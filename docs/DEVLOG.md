@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — Mission Control sin desenfoque
+
+### Cambios Clave
+- **Fondo:** el escritorio se ve nítido y solo un poco oscuro, igual que en Alt+Tab (`app_switcher::dim_desktop`, compartido). Antes se desenfocaba y se oscurecía el doble.
+- **Ventanas translúcidas:** llevan el mismo cristal que en el escritorio (`expose::CardGlass`), con lo que tienen detrás desenfocado. Antes solo lo parecían por el desenfoque general, igual que el Dock y los avisos, que ahora también dibujan aquí su cristal.
+- **Escritorios:** sin la barra que los contenía; las miniaturas van directas sobre el fondo, y los nombres llevan sombra para leerse sobre imágenes claras.
+- **Proporción:** cada miniatura tiene la de su pantalla, también en vertical o ultrapanorámica, y las ventanas ocupan dentro el mismo sitio que en la pantalla. Si no caben todas, menguan sin deformarse.
+- **Fondo de pantalla en las miniaturas**, con el mismo ajuste que en cada pantalla (`CompositorWallpaper::preview`). Se reduce una vez, en el hilo que decodifica la imagen.
+- **Un solo escritorio al iniciar**, no dos. El botón `+`, cuadrado y más pequeño que las miniaturas, añade más, hasta ocho.
+- **Cerrar un escritorio:** botón en la esquina de la miniatura al pasar el puntero, salvo si solo queda uno. Sus ventanas (también las minimizadas) pasan al activo; al cerrar el activo se pasa al de al lado con ellas.
+- **Arreglo:** con dos pantallas iguales, la segunda podía mostrar las miniaturas de la primera (la caché no distinguía la pantalla).
+
+### Verificación
+- `closing_spaces_keeps_their_windows` cierra escritorios con ventanas reales en un entorno aislado (se lanza con `--ignored`). Hay pruebas de la proporción, del botón de cerrar y de las miniaturas del fondo.
+- Visto en una sesión real.
+
+---
+
 ## [2026-12-24] — Mostrar el escritorio como macOS
 
 Medido sobre una grabación de macOS a 2880×1800. Antes, mostrar el escritorio minimizaba todas las ventanas en el Dock; ahora se apartan y vuelven.

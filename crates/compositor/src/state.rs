@@ -6184,6 +6184,7 @@ impl MalusState {
             hitboxes.extend(crate::expose::compute_spaces_bar_hitboxes(
                 &output.name(),
                 usable_raw,
+                out_geo.size,
                 space_count,
                 can_add,
             ));
@@ -6442,7 +6443,11 @@ impl MalusState {
         if !self.expose.active || !self.expose.target_open {
             return false;
         }
-        let space_hit = self.expose.hit_test_space_bar(point);
+        let close_hit = self.expose.hit_test_space_close(point);
+        // El botón sobresale un poco de su miniatura: ahí también cuenta como estar sobre ella.
+        let space_hit = close_hit
+            .map(crate::expose::SpaceDropTarget::Workspace)
+            .or_else(|| self.expose.hit_test_space_bar(point));
         if let Some(ref mut drag) = self.expose.dragging {
             drag.current_pointer = point;
             let dx = point.x - drag.start_pointer.x;
@@ -6464,6 +6469,7 @@ impl MalusState {
         let prev_hover = self.expose.hovered_index;
         let prev_sel = self.expose.selected_index;
         let prev_space_hover = self.expose.hovered_space_target.clone();
+        let prev_close = std::mem::replace(&mut self.expose.hovered_space_close, close_hit);
         self.expose.hovered_index = hit;
         self.expose.hovered_space_target = space_hit;
         if hit.is_some() {
@@ -6472,6 +6478,7 @@ impl MalusState {
         if self.expose.hovered_index != prev_hover
             || self.expose.selected_index != prev_sel
             || self.expose.hovered_space_target != prev_space_hover
+            || prev_close != close_hit
         {
             self.expose.bump_revision();
         }
@@ -6493,6 +6500,12 @@ impl MalusState {
         }
 
         if is_pressed {
+            if let Some(idx) = self.expose.hit_test_space_close(point) {
+                self.close_workspace(idx);
+                // Las miniaturas se recolocan bajo el puntero.
+                self.handle_expose_pointer_motion(point);
+                return true;
+            }
             if let Some(space_target) = self.expose.hit_test_space_bar(point) {
                 match space_target {
                     crate::expose::SpaceDropTarget::Workspace(idx) => {
@@ -6567,6 +6580,41 @@ impl MalusState {
             }
         }
         true
+    }
+
+    /// Cierra un escritorio. Sus ventanas pasan al activo; si se cierra el activo, se pasa al de al
+    /// lado con ellas. El último no se cierra.
+    pub fn close_workspace(&mut self, index: usize) {
+        if self.pending_workspace_switch.is_some() {
+            return;
+        }
+        let Some(windows) = self.workspaces.remove_workspace(index) else {
+            return;
+        };
+        let active = self.workspaces.active_index;
+        for workspace in self.minimized_window_workspaces.values_mut() {
+            if *workspace == index {
+                *workspace = active;
+            } else if *workspace > index {
+                *workspace -= 1;
+            }
+        }
+        // Las que llegan quedan debajo de las que ya se veían.
+        let already_shown: Vec<_> = self.space.elements().cloned().collect();
+        for entry in windows {
+            self.space.map_element(entry.window, entry.location, false);
+        }
+        for window in already_shown {
+            self.space.raise_element(&window, false);
+        }
+        self.space.refresh();
+        self.workspace_revision = self.workspace_revision.wrapping_add(1);
+        self.notify_running_apps();
+        if self.auto_tiling_enabled {
+            self.relayout_auto_tiling();
+        }
+        self.refresh_expose_layout();
+        tracing::info!("🖥️ Escritorio {} cerrado", index + 1);
     }
 
     /// Solicita el cambio al espacio de trabajo indicado, capturando antes el cuadro saliente

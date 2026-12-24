@@ -37,19 +37,12 @@ impl Default for WorkspaceManager {
     fn default() -> Self {
         Self {
             active_index: 0,
-            workspaces: vec![
-                WorkspaceEntry {
-                    id: 1,
-                    name: "Escritorio 1".to_string(),
-                    hidden_windows: Vec::new(),
-                },
-                WorkspaceEntry {
-                    id: 2,
-                    name: "Escritorio 2".to_string(),
-                    hidden_windows: Vec::new(),
-                },
-            ],
-            next_id: 3,
+            workspaces: vec![WorkspaceEntry {
+                id: 1,
+                name: "Escritorio 1".to_string(),
+                hidden_windows: Vec::new(),
+            }],
+            next_id: 2,
         }
     }
 }
@@ -73,21 +66,24 @@ impl WorkspaceManager {
         Some(self.workspaces.len() - 1)
     }
 
+    /// Quita un espacio, salvo el único que quede. Devuelve las ventanas que pasan a verse: las
+    /// suyas o, si era el activo, las del vecino que ocupa su lugar.
     pub fn remove_workspace(&mut self, index: usize) -> Option<Vec<WorkspaceWindow>> {
-        if self.workspaces.len() <= 1
-            || index >= self.workspaces.len()
-            || index == self.active_index
-        {
+        if self.workspaces.len() <= 1 || index >= self.workspaces.len() {
             return None;
         }
-        let removed = self.workspaces.remove(index);
-        if index < self.active_index {
+        let was_active = index == self.active_index;
+        let mut shown = self.workspaces.remove(index).hidden_windows;
+        if index < self.active_index || (was_active && index > 0) {
             self.active_index -= 1;
+        }
+        if was_active {
+            shown.append(&mut self.workspaces[self.active_index].hidden_windows);
         }
         for (i, ws) in self.workspaces.iter_mut().enumerate() {
             ws.name = format!("Escritorio {}", i + 1);
         }
-        Some(removed.hidden_windows)
+        Some(shown)
     }
 
     pub fn retain_alive(&mut self) {
@@ -126,13 +122,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn workspace_manager_starts_with_two_spaces_and_respects_max() {
+    fn workspace_manager_starts_with_one_space_and_respects_max() {
         let mut mgr = WorkspaceManager::default();
-        assert_eq!(mgr.count(), 2);
+        assert_eq!(mgr.count(), 1);
         assert_eq!(mgr.active_index, 0);
         assert_eq!(mgr.workspaces[0].name, "Escritorio 1");
-        assert_eq!(mgr.workspaces[1].name, "Escritorio 2");
 
+        assert_eq!(mgr.add_workspace(), Some(1));
+        assert_eq!(mgr.workspaces[1].name, "Escritorio 2");
         while mgr.count() < MAX_WORKSPACES {
             assert!(mgr.add_workspace().is_some());
         }
@@ -143,17 +140,21 @@ mod tests {
     #[test]
     fn workspace_manager_remove_adjusts_active_index_and_prevents_empty() {
         let mut mgr = WorkspaceManager::default();
+        mgr.add_workspace().unwrap();
         let third = mgr.add_workspace().unwrap();
         assert_eq!(third, 2);
         mgr.active_index = 2;
 
-        // No permite borrar el espacio activo
-        assert!(mgr.remove_workspace(2).is_none());
         // Al borrar el índice 0, el activo baja de 2 a 1
         assert!(mgr.remove_workspace(0).is_some());
         assert_eq!(mgr.active_index, 1);
         assert_eq!(mgr.count(), 2);
 
+        // Al borrar el activo, ocupa su lugar el anterior
+        assert!(mgr.remove_workspace(1).is_some());
+        assert_eq!((mgr.count(), mgr.active_index), (1, 0));
+        // Y si es el primero, el siguiente
+        mgr.add_workspace().unwrap();
         assert!(mgr.remove_workspace(0).is_some());
         assert_eq!(mgr.count(), 1);
         assert_eq!(mgr.active_index, 0);

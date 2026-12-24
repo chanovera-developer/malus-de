@@ -985,6 +985,21 @@ pub fn prepare_deck_cards(
     Some((progress, prepared))
 }
 
+/// Oscurece un poco el escritorio, sin desenfocarlo (Alt+Tab y Mission Control).
+pub fn dim_desktop(
+    frame: &mut GlesFrame<'_, '_>,
+    screen_size: Size<i32, Physical>,
+    damage: &[Rectangle<i32, Physical>],
+    eased: f32,
+) {
+    let _ = frame.draw_solid(
+        Rectangle::from_size(screen_size),
+        damage,
+        // Alfa premultiplicado: el color también sigue a la animación, o aclararía el fondo al abrir.
+        Color32F::new(0.02 * eased, 0.03 * eased, 0.05 * eased, 0.22 * eased),
+    );
+}
+
 /// Dibuja las tarjetas animadas del App Switcher Deck sobre el escritorio limpio (sin blur global).
 #[allow(clippy::too_many_arguments)]
 pub fn render_deck_frame(
@@ -1000,12 +1015,7 @@ pub fn render_deck_frame(
     cards: &[PreparedDeckCard],
 ) {
     let mut blur = blur;
-    let _ = frame.draw_solid(
-        Rectangle::from_size(screen_size),
-        damage,
-        // Alfa premultiplicado: el color también sigue a la animación, o aclararía el fondo al abrir.
-        Color32F::new(0.02 * eased, 0.03 * eased, 0.05 * eased, 0.22 * eased),
-    );
+    dim_desktop(frame, screen_size, damage, eased);
 
     for card in cards {
         if card.card_alpha <= 0.02 {

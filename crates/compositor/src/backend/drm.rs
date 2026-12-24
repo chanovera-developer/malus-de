@@ -6181,6 +6181,7 @@ pub fn run_drm() -> Result<()> {
                     let spaces_bar_elem = if show_overlays || active_drag.is_some() {
                         state.expose.render_spaces_bar(
                             &mut renderer,
+                            &out_name,
                             output_geo,
                             usable,
                             scale,
@@ -6188,6 +6189,8 @@ pub fn run_drm() -> Result<()> {
                             active_ws,
                             can_add_ws,
                             ws_rev,
+                            wallpaper_gpu.preview(out_surface.size),
+                            wallpaper_gpu.version(),
                         )
                     } else {
                         None
@@ -6290,22 +6293,24 @@ pub fn run_drm() -> Result<()> {
                         } else {
                             None
                         };
-                        // Aquí no hay cristal: el papel de detrás evita que la barra lateral se apague.
-                        let flags = win.wl_surface().map(|surf| {
-                            crate::state::WindowRenderFlags::from_window(&win, surf.as_ref())
+                        let glass = win.wl_surface().and_then(|surf| {
+                            let flags = crate::state::WindowRenderFlags::from_window(&win, surf.as_ref());
+                            let tone =
+                                super::window_glass_tone(flags.is_translucent, flags.is_terminal, is_dark_theme)?;
+                            Some(crate::expose::CardGlass::new(
+                                &flags,
+                                tone,
+                                orig_rect.size.to_f64().to_physical(scale).to_i32_round(),
+                                card_phys,
+                                scale,
+                                alpha,
+                                is_dark_theme,
+                            ))
                         });
-                        let paper = flags
-                            .and_then(|f| {
-                                super::window_glass_tone(f.is_translucent, f.is_terminal, is_dark_theme)
-                            })
-                            .map(|tone| {
-                                let [r, g, b, a] = tone.paper();
-                                [r, g, b, a * alpha]
-                            });
                         cards.push((
                             idx == quick_look_idx.unwrap_or(usize::MAX),
                             is_dragged,
-                            paper,
+                            glass,
                             card_phys,
                             scaled_elems,
                             highlight_elem,
@@ -6953,23 +6958,11 @@ pub fn run_drm() -> Result<()> {
                                 ref spaces_bar_elem,
                             )) = expose_render_bundle
                             {
-                                if let Some(mut blur) =
-                                    blur_pipeline.as_ref().and_then(|b| b.lock().ok())
-                                {
-                                    let _ = frame.with_context(|gl| {
-                                        blur.render_captured_blur_round(
-                                            gl,
-                                            &projection,
-                                            out_surface.size,
-                                            Rectangle::from_size(out_surface.size),
-                                            0.0,
-                                        );
-                                    });
-                                }
-                                let _ = frame.draw_solid(
-                                    screen_bounds,
+                                crate::app_switcher::dim_desktop(
+                                    &mut frame,
+                                    out_surface.size,
                                     damage,
-                                    Color32F::new(0.04, 0.05, 0.08, 0.44 * eased),
+                                    eased,
                                 );
                                 let card_radius = crate::expose::card_corner_radius_phys(scale);
                                 for draw_dragged in [false, true] {
@@ -6986,7 +6979,7 @@ pub fn run_drm() -> Result<()> {
                                     for (
                                         _,
                                         _,
-                                        paper,
+                                        glass,
                                         card_phys,
                                         scaled_elems,
                                         highlight_elem,
@@ -6994,6 +6987,13 @@ pub fn run_drm() -> Result<()> {
                                     ) in
                                         expose_cards.iter().filter(|(_, d, ..)| *d == draw_dragged)
                                     {
+                                        if let (Some(glass), Some(mut blur)) =
+                                            (glass, blur_pipeline.as_ref().and_then(|b| b.lock().ok()))
+                                        {
+                                            let _ = frame.with_context(|gl| {
+                                                glass.capture(gl, &projection, out_surface.size, &mut blur);
+                                            });
+                                        }
                                         if let Some(ref hl) = highlight_elem {
                                             let _ = draw_render_elements(
                                                 &mut frame,
@@ -7002,22 +7002,16 @@ pub fn run_drm() -> Result<()> {
                                                 damage,
                                             );
                                         }
-                                        if let (Some(paper), Some(mut blur)) =
-                                            (*paper, blur_pipeline.as_ref().and_then(|b| b.lock().ok()))
+                                        if let (Some(glass), Some(mut blur)) =
+                                            (glass, blur_pipeline.as_ref().and_then(|b| b.lock().ok()))
                                         {
                                             let _ = frame.with_context(|gl| {
-                                                blur.render_squircle_tint(
-                                                    gl,
-                                                    &projection,
-                                                    out_surface.size,
-                                                    *card_phys,
-                                                    card_radius as f32,
-                                                    paper,
-                                                    0.0,
-                                                    [0.0; 4],
-                                                );
+                                                glass.render(gl, &projection, out_surface.size, &mut blur);
                                             });
                                         }
+                                        let border = glass
+                                            .as_ref()
+                                            .map_or(crate::window_corners::WindowBorder::FULL, |g| g.border);
                                         if let Some(ref shader) = window_squircle_shader.as_ref() {
                                             for (elem, tex_params) in scaled_elems.iter().rev() {
                                                 let elem_geo = elem
@@ -7033,7 +7027,7 @@ pub fn run_drm() -> Result<()> {
                                                     sub_offset,
                                                     card_phys.size,
                                                     card_radius,
-                                                    1.0,
+                                                    border,
                                                     false,
                                                 );
                                                 let _ = draw_render_elements(
@@ -7053,6 +7047,13 @@ pub fn run_drm() -> Result<()> {
                                                     damage,
                                                 );
                                             }
+                                        }
+                                        if let (Some(glass), Some(mut blur)) =
+                                            (glass, blur_pipeline.as_ref().and_then(|b| b.lock().ok()))
+                                        {
+                                            let _ = frame.with_context(|gl| {
+                                                glass.render_rim(gl, &projection, out_surface.size, *card_phys, &mut blur);
+                                            });
                                         }
                                         if let Some(ref lbl) = label_elem {
                                             let _ = draw_render_elements(
@@ -7413,6 +7414,10 @@ pub fn run_drm() -> Result<()> {
                                     }
                                 }
 
+                            }
+
+                            // También en Mission Control: el Dock y los avisos se ven sobre el escritorio nítido.
+                            {
                                 // 2. Aplicar desenfoque de fondo Dual Kawase por GPU a las capas y popups translúcidos
                                 if !blur_init_attempted {
                                     blur_init_attempted = true;
@@ -8286,7 +8291,10 @@ pub fn run_drm() -> Result<()> {
                                         );
                                         popup.draw_content(frame);
                                     };
-                                if app_switcher_deck_frame.is_none() {
+                                // En Alt+Tab y Mission Control las ventanas no están en su sitio: van sin menús.
+                                let windows_in_place =
+                                    app_switcher_deck_frame.is_none() && expose_render_bundle.is_none();
+                                if windows_in_place {
                                     for popup in out_surface.popup_motion.closing(popup_now) {
                                         draw_moving_popup(&mut frame, &popup);
                                     }
@@ -8294,7 +8302,7 @@ pub fn run_drm() -> Result<()> {
                                 for (idx, (_, _, popups, ..)) in
                                     window_render_data.iter().enumerate()
                                 {
-                                    if app_switcher_deck_frame.is_some() || body_occluded[idx] {
+                                    if !windows_in_place || body_occluded[idx] {
                                         continue;
                                     }
                                     for (popup_elems, popup_rect, popup_effects_enabled, popup_arrow) in

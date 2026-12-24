@@ -11,7 +11,7 @@ use smithay::{
         allocator::Fourcc,
         renderer::{
             element::memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
-            gles::GlesRenderer,
+            gles::{ffi, GlesRenderer},
         },
     },
     desktop::Window,
@@ -21,8 +21,23 @@ use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
 use std::time::Instant;
 
+use crate::blur::GaussianBlur;
+use crate::cc_glass::{WindowGlass, WindowTone};
+use crate::state::WindowRenderFlags;
+use crate::wallpaper::WallpaperPreview;
+use crate::window_corners::WindowBorder;
+
 const ANIMATION_DURATION_SECS: f32 = 0.22;
-pub const SPACES_BAR_HEIGHT_LOGICAL: i32 = 96;
+pub const SPACES_BAR_HEIGHT_LOGICAL: i32 = 112;
+/// Alto de la miniatura de un escritorio; el ancho sale de la proporción de su pantalla.
+const SPACE_PREVIEW_HEIGHT: i32 = 72;
+/// Franja bajo la miniatura para el nombre.
+const SPACE_NAME_HEIGHT: i32 = 18;
+/// Lado del botón `+`, centrado en vertical con las miniaturas.
+const SPACE_ADD_SIZE: i32 = 40;
+/// Botón de cerrar un escritorio, sobre la esquina superior izquierda de su miniatura.
+const SPACE_CLOSE_SIZE: i32 = 20;
+const SPACE_CLOSE_OFFSET: i32 = -4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpaceDropTarget {
@@ -108,6 +123,7 @@ struct FilterKey {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct SpacesBarKey {
+    output_name: String,
     revision: u64,
     out_w_phys: i32,
     scale_milli: i32,
@@ -116,6 +132,8 @@ struct SpacesBarKey {
     can_add: bool,
     hovered_target: Option<(u8, usize)>,
     drop_target: Option<(u8, usize)>,
+    hovered_close: Option<usize>,
+    wallpaper_version: u64,
     lang_code: &'static str,
 }
 
@@ -135,6 +153,7 @@ pub struct ExposeState {
     pub previous_focus: Option<Window>,
     pub spaces_bar_hitboxes: Vec<SpaceBarHitbox>,
     pub hovered_space_target: Option<SpaceDropTarget>,
+    pub hovered_space_close: Option<usize>,
     pub dragging: Option<ExposeDragState>,
     pub render_revision: u64,
     highlight_cache: HashMap<HighlightKey, MemoryRenderBuffer>,
@@ -161,6 +180,7 @@ impl Default for ExposeState {
             previous_focus: None,
             spaces_bar_hitboxes: Vec::new(),
             hovered_space_target: None,
+            hovered_space_close: None,
             dragging: None,
             render_revision: 0,
             highlight_cache: HashMap::new(),
@@ -227,6 +247,7 @@ impl ExposeState {
         self.filter_query.clear();
         self.previous_focus = previous_focus;
         self.hovered_space_target = None;
+        self.hovered_space_close = None;
         self.dragging = None;
         self.anim_start_progress = self.progress;
         self.anim_started_at = Some(Instant::now());
@@ -243,6 +264,7 @@ impl ExposeState {
         self.quick_look_index = None;
         self.hovered_index = None;
         self.hovered_space_target = None;
+        self.hovered_space_close = None;
         self.dragging = None;
         self.anim_start_progress = self.progress;
         self.anim_started_at = Some(Instant::now());
@@ -299,6 +321,7 @@ impl ExposeState {
         self.previous_focus = None;
         self.spaces_bar_hitboxes.clear();
         self.hovered_space_target = None;
+        self.hovered_space_close = None;
         self.dragging = None;
         self.bump_revision();
     }
@@ -553,10 +576,25 @@ impl ExposeState {
         })
     }
 
+    /// Escritorio cuyo botón de cerrar está bajo `point`. El último que queda no se cierra.
+    pub fn hit_test_space_close(&self, point: Point<f64, Logical>) -> Option<usize> {
+        let spaces = || {
+            self.spaces_bar_hitboxes.iter().filter_map(|hb| match hb.target {
+                SpaceDropTarget::Workspace(idx) => Some((idx, hb.rect)),
+                SpaceDropTarget::NewSpace => None,
+            })
+        };
+        if self.dragging.is_some() || !spaces().any(|(idx, _)| idx > 0) {
+            return None;
+        }
+        spaces().find(|(_, rect)| space_close_rect(*rect).to_f64().contains(point)).map(|(idx, _)| idx)
+    }
+
     /// Genera o reutiliza la Barra de Espacios superior (*Spaces Bar*) para un monitor.
     pub fn render_spaces_bar(
         &mut self,
         renderer: &mut GlesRenderer,
+        output_name: &str,
         output_geo: Rectangle<i32, Logical>,
         usable: Rectangle<i32, Logical>,
         scale: f64,
@@ -564,11 +602,14 @@ impl ExposeState {
         active_workspace: usize,
         can_add: bool,
         workspace_revision: u64,
+        wallpaper: Option<&WallpaperPreview>,
+        wallpaper_version: u64,
     ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
         if spaces.is_empty() {
             return None;
         }
-        let hitboxes = compute_spaces_bar_hitboxes("", usable, spaces.len(), can_add);
+        let hitboxes =
+            compute_spaces_bar_hitboxes(output_name, usable, output_geo.size, spaces.len(), can_add);
         if hitboxes.is_empty() {
             return None;
         }
@@ -597,7 +638,8 @@ impl ExposeState {
             .map(|h| h.rect.loc.y + h.rect.size.h)
             .max()
             .unwrap_or(0);
-        let pad_x = 14;
+        // Aire para el contorno y para los nombres más anchos que su miniatura.
+        let pad_x = 24;
         let pad_y = 8;
         let bar_rect_logical = Rectangle::new(
             (min_x - pad_x, min_y - pad_y).into(),
@@ -611,6 +653,7 @@ impl ExposeState {
             ((bar_rect_logical.loc.y - output_geo.loc.y) as f64 * scale).round() as i32;
 
         let key = SpacesBarKey {
+            output_name: output_name.to_string(),
             revision: workspace_revision,
             out_w_phys: bar_phys_w,
             scale_milli: (scale * 1000.0).round() as i32,
@@ -619,6 +662,8 @@ impl ExposeState {
             can_add,
             hovered_target,
             drop_target,
+            hovered_close: self.hovered_space_close,
+            wallpaper_version,
             lang_code: current_language().code(),
         };
         if !self.spaces_bar_cache.contains_key(&key) {
@@ -637,6 +682,8 @@ impl ExposeState {
                     .as_ref()
                     .filter(|d| d.has_moved)
                     .and_then(|d| d.hovered_target.as_ref()),
+                self.hovered_space_close,
+                wallpaper,
             )?;
             let buf = MemoryRenderBuffer::from_slice(
                 &bytes,
@@ -676,23 +723,32 @@ pub fn expose_usable_zone_with_spaces_bar(
     )
 }
 
-/// Calcula los rectángulos lógicos de las miniaturas de espacios y el botón `+` en la barra superior.
+/// Calcula los rectángulos lógicos de las miniaturas de espacios (con la proporción de la pantalla
+/// `screen`, y su nombre debajo) y el botón `+` en la barra superior.
 pub fn compute_spaces_bar_hitboxes(
     output_name: &str,
     usable: Rectangle<i32, Logical>,
+    screen: Size<i32, Logical>,
     space_count: usize,
     can_add: bool,
 ) -> Vec<SpaceBarHitbox> {
-    if space_count == 0 || usable.size.w <= 80 {
+    if space_count == 0 || usable.size.w <= 80 || screen.w <= 0 || screen.h <= 0 {
         return Vec::new();
     }
-    let gap = 12;
-    let add_w = if can_add { 52 } else { 0 };
+    let aspect = screen.w as f64 / screen.h as f64;
+    let full_w = SPACE_PREVIEW_HEIGHT as f64 * aspect;
+    // Con pantallas en vertical, los nombres son más anchos que las miniaturas.
+    let gap = 14.max(80 - full_w.round() as i32);
+    let add_w = if can_add { SPACE_ADD_SIZE } else { 0 };
     let max_bar_w = (usable.size.w - 48).max(160);
     let fixed_gaps =
         (space_count.saturating_sub(1) as i32) * gap + if can_add { gap + add_w } else { 0 };
-    let thumb_w = (((max_bar_w - fixed_gaps) / space_count as i32).clamp(72, 124)) as i32;
-    let thumb_h = 68;
+    // Si no caben todas, menguan a la vez en ancho y alto.
+    let room = (max_bar_w - fixed_gaps).max(0) as f64 / space_count as f64;
+    let preview_w = full_w.min(room).max(24.0);
+    let thumb_w = preview_w.round() as i32;
+    let preview_h = (preview_w / aspect).round() as i32;
+    let thumb_h = preview_h + SPACE_NAME_HEIGHT;
     let total_w = space_count as i32 * thumb_w + fixed_gaps;
     let start_x = usable.loc.x + (usable.size.w - total_w) / 2;
     let y = usable.loc.y + 10;
@@ -710,11 +766,19 @@ pub fn compute_spaces_bar_hitboxes(
         let add_x = start_x + space_count as i32 * (thumb_w + gap);
         out.push(SpaceBarHitbox {
             output_name: output_name.to_string(),
-            rect: Rectangle::new((add_x, y).into(), (add_w, thumb_h).into()),
+            rect: Rectangle::new((add_x, y + (preview_h - add_w) / 2).into(), (add_w, add_w).into()),
             target: SpaceDropTarget::NewSpace,
         });
     }
     out
+}
+
+/// Botón de cerrar de la miniatura `thumb`.
+fn space_close_rect(thumb: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+    Rectangle::new(
+        thumb.loc + Point::from((SPACE_CLOSE_OFFSET, SPACE_CLOSE_OFFSET)),
+        (SPACE_CLOSE_SIZE, SPACE_CLOSE_SIZE).into(),
+    )
 }
 
 /// Calcula el rectángulo de una tarjeta de Exposé mientras está siendo arrastrada por el puntero.
@@ -865,6 +929,100 @@ fn lerp_rect(
         .round()
         .max(1.0) as i32;
     Rectangle::new((x, y).into(), (w, h).into())
+}
+
+/// Cristal de una tarjeta translúcida, igual que en el escritorio.
+pub struct CardGlass {
+    glass: WindowGlass,
+    /// Recorte del filo: la barra lateral, o la tarjeta entera (`None`).
+    rim_clip: Option<Rectangle<i32, Physical>>,
+    thin_rim: bool,
+    is_dark: bool,
+    pub border: WindowBorder,
+}
+
+impl CardGlass {
+    /// `original` es el tamaño de la ventana: qué parte es de cristal se decide con él, no con el de
+    /// la tarjeta, o las ventanas con barra lateral pasarían por diálogos compactos al reducirse.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        flags: &WindowRenderFlags,
+        tone: WindowTone,
+        original: Size<i32, Physical>,
+        card: Rectangle<i32, Physical>,
+        scale: f64,
+        alpha: f32,
+        is_dark: bool,
+    ) -> Self {
+        let k = card.size.w as f64 / original.w.max(1) as f64;
+        let window = Rectangle::from_size(original);
+        let radius = card_corner_radius_phys(scale);
+        let shrink = |w: i32| ((w as f64 * k).round() as i32).clamp(1, card.size.w);
+        let on_card = |r: Rectangle<i32, Physical>| {
+            Rectangle::new(card.loc, (shrink(r.size.w), card.size.h).into())
+        };
+        let (branches, full) = (flags.is_branches, flags.is_full_translucent);
+        let area = on_card(crate::backend::translucent_window_blur_rect(
+            window,
+            branches,
+            flags.is_translucent,
+            full,
+            // Lo que se mete bajo el contenido, tras reducirse, sigue cubriendo la esquina.
+            Some((radius as f64 / k).round() as i32),
+            scale,
+        ));
+        let rim_clip =
+            crate::backend::translucent_window_highlight_clip(window, branches, full, scale).map(on_card);
+        let border = crate::backend::window_border(window, Some(tone), branches, full, scale);
+        Self {
+            glass: WindowGlass {
+                src: area,
+                dst: area,
+                radius: radius as f32,
+                scale: scale as f32,
+                tone,
+                alpha,
+            },
+            thin_rim: crate::backend::has_thin_rim(Some(tone), rim_clip.is_some()),
+            rim_clip,
+            is_dark,
+            border: WindowBorder { start_x: (border.start_x as f64 * k).round() as i32, ..border },
+        }
+    }
+
+    /// Recoge lo que hay detrás. Antes de dibujar el resaltado, o su color teñiría el cristal.
+    pub fn capture(&self, gl: &ffi::Gles2, projection: &[f32; 9], screen: Size<i32, Physical>, blur: &mut GaussianBlur) {
+        blur.capture_background_region(gl, projection, screen, self.glass.src);
+    }
+
+    pub fn render(&self, gl: &ffi::Gles2, projection: &[f32; 9], screen: Size<i32, Physical>, blur: &mut GaussianBlur) {
+        blur.render_window_glass(gl, projection, screen, &self.glass);
+    }
+
+    /// El filo, sobre el contenido. No admite transparencia: las tarjetas atenuadas van sin él.
+    pub fn render_rim(
+        &self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen: Size<i32, Physical>,
+        card: Rectangle<i32, Physical>,
+        blur: &mut GaussianBlur,
+    ) {
+        if self.glass.alpha > 0.5 {
+            blur.render_glass_highlight_clipped(
+                gl,
+                projection,
+                screen,
+                card,
+                self.rim_clip,
+                self.glass.radius,
+                EXPOSE_SQUIRCLE_EXPONENT as f32,
+                self.glass.scale as f64,
+                self.is_dark,
+                self.thin_rim,
+            );
+        }
+    }
 }
 
 pub const EXPOSE_CARD_RADIUS_LOGICAL: f64 = 24.0;
@@ -1062,29 +1220,18 @@ fn rasterize_spaces_bar(
     hitboxes: &[SpaceBarHitbox],
     hovered: Option<&SpaceDropTarget>,
     drop_target: Option<&SpaceDropTarget>,
+    hovered_close: Option<usize>,
+    wallpaper: Option<&WallpaperPreview>,
 ) -> Option<Vec<u8>> {
+    let wallpaper = wallpaper.and_then(|p| {
+        let image =
+            ImageSurface::create_for_data(p.argb.clone(), Format::ARgb32, p.width, p.height, p.width * 4).ok()?;
+        Some((image, p.width as f64, p.height as f64))
+    });
     let mut surface = ImageSurface::create(Format::ARgb32, bar_w, bar_h).ok()?;
     {
         let cr = Context::new(&surface).ok()?;
         crate::ssd::apply_macos_font_options(&cr);
-        let bar_r = 20.0 * scale;
-        cairo_squircle_rect(
-            &cr,
-            0.5,
-            0.5,
-            bar_w as f64 - 1.0,
-            bar_h as f64 - 1.0,
-            bar_r,
-            EXPOSE_SQUIRCLE_EXPONENT,
-        );
-        let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-        let bar_a =
-            malus_de_common::config::scaled_liquid_glass_alpha(0.72, glass_scale, 0.16, 0.95);
-        cr.set_source_rgba(0.08, 0.09, 0.12, bar_a);
-        cr.fill_preserve().ok()?;
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.14);
-        cr.set_line_width((1.0 * scale).max(1.0));
-        cr.stroke().ok()?;
 
         for hb in hitboxes {
             let x = (hb.rect.loc.x - bar_logical.loc.x) as f64 * scale;
@@ -1101,19 +1248,26 @@ fn rasterize_spaces_bar(
                     };
                     let (accent_r, accent_g, accent_b) =
                         malus_de_common::config::load_accent_color();
-                    let card_h = (h - 18.0 * scale).max(24.0);
+                    let card_h = h - SPACE_NAME_HEIGHT as f64 * scale;
                     let r = 13.0 * scale;
                     cairo_squircle_rect(&cr, x, y, w, card_h, r, EXPOSE_SQUIRCLE_EXPONENT);
+                    if let Some((image, iw, ih)) = &wallpaper {
+                        cr.save().ok()?;
+                        cr.translate(x, y);
+                        cr.scale(w / iw, card_h / ih);
+                        cr.set_source_surface(image, 0.0, 0.0).ok()?;
+                        // Sin esto, el borde de la imagen se funde con la transparencia de fuera.
+                        cr.source().set_extend(cairo::Extend::Pad);
+                        cr.fill_preserve().ok()?;
+                        cr.restore().ok()?;
+                    } else {
+                        cr.set_source_rgba(0.13, 0.14, 0.18, 0.86);
+                        cr.fill_preserve().ok()?;
+                    }
                     if is_drop {
                         cr.set_source_rgba(accent_r, accent_g, accent_b, 0.34);
-                    } else if space.is_active {
-                        cr.set_source_rgba(0.18, 0.24, 0.36, 0.88);
-                    } else if is_hovered {
-                        cr.set_source_rgba(0.18, 0.20, 0.25, 0.86);
-                    } else {
-                        cr.set_source_rgba(0.13, 0.14, 0.18, 0.80);
+                        cr.fill_preserve().ok()?;
                     }
-                    cr.fill_preserve().ok()?;
 
                     if is_drop || space.is_active {
                         cr.set_source_rgba(accent_r, accent_g, accent_b, 0.96);
@@ -1127,15 +1281,15 @@ fn rasterize_spaces_bar(
                     }
                     cr.stroke().ok()?;
 
-                    // Miniaturas de ventanas dentro del espacio
-                    let inner_pad = 4.0 * scale;
-                    let inner_w = (w - inner_pad * 2.0).max(8.0);
-                    let inner_h = (card_h - inner_pad * 2.0).max(8.0);
+                    // Miniaturas de ventanas, en el mismo sitio que ocupan en la pantalla.
+                    cr.save().ok()?;
+                    cairo_squircle_rect(&cr, x, y, w, card_h, r, EXPOSE_SQUIRCLE_EXPONENT);
+                    cr.clip();
                     for &(nx, ny, nw, nh) in &space.mini_rects {
-                        let mx = x + inner_pad + nx.clamp(0.0, 0.92) * inner_w;
-                        let my = y + inner_pad + ny.clamp(0.0, 0.92) * inner_h;
-                        let mw = (nw * inner_w).clamp(4.0 * scale, inner_w);
-                        let mh = (nh * inner_h).clamp(3.0 * scale, inner_h);
+                        let mx = x + nx * w;
+                        let my = y + ny * card_h;
+                        let mw = nw * w;
+                        let mh = nh * card_h;
                         cairo_squircle_rect(
                             &cr,
                             mx,
@@ -1145,37 +1299,70 @@ fn rasterize_spaces_bar(
                             3.5 * scale,
                             EXPOSE_SQUIRCLE_EXPONENT,
                         );
-                        cr.set_source_rgba(0.85, 0.90, 0.98, 0.58);
-                        let _ = cr.fill();
+                        cr.set_source_rgba(0.93, 0.95, 0.98, 0.80);
+                        let _ = cr.fill_preserve();
+                        cr.set_source_rgba(0.0, 0.0, 0.0, 0.28);
+                        cr.set_line_width(scale.max(1.0));
+                        let _ = cr.stroke();
                     }
+                    cr.restore().ok()?;
 
                     // Nombre del escritorio debajo de la miniatura
                     cr.select_font_face("Inter", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
                     cr.set_font_size(10.5 * scale);
-                    if space.is_active || is_drop {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.98);
-                    } else {
-                        cr.set_source_rgba(0.85, 0.87, 0.92, 0.82);
-                    }
                     if let Ok(ext) = cr.text_extents(&space.name) {
                         let tx = x + (w - ext.width()) * 0.5 - ext.x_bearing();
                         let ty = y + card_h + 13.0 * scale;
+                        // Va directo sobre el fondo de pantalla: la sombra lo separa si es claro.
+                        cr.set_line_join(cairo::LineJoin::Round);
+                        for (width, alpha) in [(5.0, 0.10), (3.0, 0.16), (1.5, 0.22)] {
+                            cr.move_to(tx, ty + 0.5 * scale);
+                            cr.text_path(&space.name);
+                            cr.set_source_rgba(0.0, 0.0, 0.0, alpha);
+                            cr.set_line_width(width * scale);
+                            let _ = cr.stroke();
+                        }
                         cr.move_to(tx, ty);
+                        cr.set_source_rgba(1.0, 1.0, 1.0, if space.is_active || is_drop { 1.0 } else { 0.86 });
                         let _ = cr.show_text(&space.name);
+                    }
+
+                    if is_hovered && drop_target.is_none() && spaces.len() > 1 {
+                        let r = SPACE_CLOSE_SIZE as f64 * 0.5 * scale;
+                        let cx = x + SPACE_CLOSE_OFFSET as f64 * scale + r;
+                        let cy = y + SPACE_CLOSE_OFFSET as f64 * scale + r;
+                        let under_pointer = hovered_close == Some(idx);
+                        cr.new_path();
+                        cr.arc(cx, cy, r - 0.5 * scale, 0.0, std::f64::consts::TAU);
+                        let tone = if under_pointer { 0.38 } else { 0.20 };
+                        cr.set_source_rgba(tone, tone, tone, 0.94);
+                        cr.fill_preserve().ok()?;
+                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.34);
+                        cr.set_line_width(scale.max(1.0));
+                        cr.stroke().ok()?;
+                        let arm = 3.6 * scale;
+                        cr.set_line_cap(cairo::LineCap::Round);
+                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.96);
+                        cr.set_line_width((1.7 * scale).max(1.2));
+                        cr.move_to(cx - arm, cy - arm);
+                        cr.line_to(cx + arm, cy + arm);
+                        cr.move_to(cx + arm, cy - arm);
+                        cr.line_to(cx - arm, cy + arm);
+                        cr.stroke().ok()?;
+                        cr.set_line_cap(cairo::LineCap::Butt);
                     }
                 }
                 SpaceDropTarget::NewSpace => {
                     let (accent_r, accent_g, accent_b) =
                         malus_de_common::config::load_accent_color();
-                    let card_h = (h - 18.0 * scale).max(24.0);
-                    let r = 13.0 * scale;
-                    cairo_squircle_rect(&cr, x, y, w, card_h, r, EXPOSE_SQUIRCLE_EXPONENT);
+                    let r = 11.0 * scale;
+                    cairo_squircle_rect(&cr, x, y, w, h, r, EXPOSE_SQUIRCLE_EXPONENT);
                     if is_drop {
                         cr.set_source_rgba(accent_r, accent_g, accent_b, 0.34);
                     } else if is_hovered {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.22);
+                        cr.set_source_rgba(0.18, 0.20, 0.25, 0.70);
                     } else {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
+                        cr.set_source_rgba(0.13, 0.14, 0.18, 0.50);
                     }
                     cr.fill_preserve().ok()?;
                     if is_drop {
@@ -1188,7 +1375,7 @@ fn rasterize_spaces_bar(
                     cr.stroke().ok()?;
 
                     let cx = x + w * 0.5;
-                    let cy = y + card_h * 0.5;
+                    let cy = y + h * 0.5;
                     let arm = 7.0 * scale;
                     cr.set_source_rgba(1.0, 1.0, 1.0, 0.92);
                     cr.set_line_width((2.0 * scale).max(1.5));
@@ -1286,7 +1473,7 @@ mod tests {
         assert_eq!(reduced.loc.y, usable.loc.y + SPACES_BAR_HEIGHT_LOGICAL);
         assert_eq!(reduced.size.h, usable.size.h - SPACES_BAR_HEIGHT_LOGICAL);
 
-        let hitboxes = compute_spaces_bar_hitboxes("DP-1", usable, 3, true);
+        let hitboxes = compute_spaces_bar_hitboxes("DP-1", usable, (1920, 1080).into(), 3, true);
         assert_eq!(hitboxes.len(), 4);
         assert_eq!(hitboxes[0].target, SpaceDropTarget::Workspace(0));
         assert_eq!(hitboxes[2].target, SpaceDropTarget::Workspace(2));
@@ -1296,6 +1483,43 @@ mod tests {
             assert!(hb.rect.loc.y >= usable.loc.y);
             assert!(hb.rect.loc.y + hb.rect.size.h <= reduced.loc.y);
         }
+    }
+
+    #[test]
+    fn space_previews_keep_the_screen_aspect_ratio() {
+        for screen in [(2194, 1234), (1440, 900), (3440, 1440), (1080, 1920)] {
+            let usable = Rectangle::new((0, 36).into(), (screen.0, screen.1 - 36).into());
+            for count in [1, 2, 8] {
+                let boxes = compute_spaces_bar_hitboxes("DP-1", usable, screen.into(), count, count < 8);
+                assert!(boxes[0].rect.loc.x >= 0, "{count} no caben en {screen:?}");
+                for hb in &boxes[..count] {
+                    let (w, h) = (hb.rect.size.w as f64, (hb.rect.size.h - SPACE_NAME_HEIGHT) as f64);
+                    // El redondeo a puntos enteros mueve la proporción menos de un punto.
+                    assert!((w - h * screen.0 as f64 / screen.1 as f64).abs() <= 1.5, "{screen:?}: {w}×{h}");
+                }
+                if let Some(add) = boxes.get(count) {
+                    assert_eq!(add.rect.size, (SPACE_ADD_SIZE, SPACE_ADD_SIZE).into());
+                    let preview_h = boxes[0].rect.size.h - SPACE_NAME_HEIGHT;
+                    let below = preview_h - SPACE_ADD_SIZE - (add.rect.loc.y - boxes[0].rect.loc.y);
+                    assert!((add.rect.loc.y - boxes[0].rect.loc.y - below).abs() <= 1, "centrado");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_space_has_no_close_button() {
+        let usable = Rectangle::new((0, 36).into(), (1920, 1000).into());
+        let mut st = ExposeState::default();
+        let mut close_at_first = |count| {
+            st.spaces_bar_hitboxes = compute_spaces_bar_hitboxes("DP-1", usable, (1920, 1080).into(), count, true);
+            let thumb = st.spaces_bar_hitboxes[0].rect;
+            let corner = thumb.loc.to_f64() + Point::from((-2.0, -2.0));
+            let middle = thumb.loc.to_f64() + Point::from((60.0, 40.0));
+            (st.hit_test_space_close(corner), st.hit_test_space_close(middle))
+        };
+        assert_eq!(close_at_first(1), (None, None));
+        assert_eq!(close_at_first(2), (Some(0), None));
     }
 
     #[test]
@@ -1313,5 +1537,74 @@ mod tests {
         st.finish_gesture_scrub(true);
         assert!(st.is_animating());
         assert!(st.target_open);
+    }
+
+    /// Dibujado de verdad sobre un fondo a rayas: la parte de cristal lo desenfoca y el resto no lo toca.
+    #[test]
+    #[ignore = "necesita una gráfica"]
+    fn translucent_cards_blur_what_is_behind() {
+        use smithay::backend::allocator::gbm::GbmDevice;
+        use smithay::backend::egl::{EGLContext, EGLDisplay};
+        use smithay::backend::renderer::gles::GlesTexture;
+        use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Offscreen, Renderer};
+
+        let node = std::fs::OpenOptions::new().read(true).write(true).open("/dev/dri/renderD128").unwrap();
+        let display = unsafe { EGLDisplay::new(GbmDevice::new(node).unwrap()) }.unwrap();
+        let mut renderer = unsafe { GlesRenderer::new(EGLContext::new(&display).unwrap()) }.unwrap();
+        let mut blur = renderer.with_context(GaussianBlur::new).unwrap().unwrap();
+        let screen: Size<i32, Physical> = (1000, 600).into();
+        let card = Rectangle::new((200, 100).into(), (600, 400).into());
+        // Una ventana de 1200×800 puntos a escala 1, reducida a la mitad.
+        let original = Size::from((1200, 800));
+        let sidebar = (malus_de_common::config::GLASS_SIDEBAR_WIDTH as f64 * 0.5) as i32;
+        for (full, tone) in [(false, WindowTone::Light), (true, WindowTone::Neutral)] {
+            let flags = WindowRenderFlags {
+                is_firefox: false,
+                is_browser: false,
+                is_branches: false,
+                is_translucent: true,
+                is_full_translucent: full,
+                is_terminal: full,
+                popup_effects_enabled: true,
+                uses_ssd: false,
+            };
+            let glass = CardGlass::new(&flags, tone, original, card, 1.0, 1.0, false);
+            assert_eq!(glass.border.start_x, if full { 0 } else { sidebar });
+            let mut target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, (1000, 600).into()).unwrap();
+            let mut bound = renderer.bind(&mut target).unwrap();
+            let mut frame = renderer.render(&mut bound, screen, Transform::Normal).unwrap();
+            let whole = [Rectangle::from_size(screen)];
+            frame.clear(Color32F::new(0.1, 0.1, 0.1, 1.0), &whole).unwrap();
+            for x in (0..1000).step_by(8) {
+                let stripe = Rectangle::new((x, 0).into(), (4, 600).into());
+                let all = [Rectangle::from_size(stripe.size)];
+                frame.draw_solid(stripe, &all, Color32F::new(0.9, 0.9, 0.9, 1.0)).unwrap();
+            }
+            let projection = *frame.projection();
+            frame
+                .with_context(|gl| {
+                    glass.capture(gl, &projection, screen, &mut blur);
+                    glass.render(gl, &projection, screen, &mut blur);
+                    glass.render_rim(gl, &projection, screen, card, &mut blur);
+                })
+                .unwrap();
+            let _ = frame.finish().unwrap();
+            let copy = renderer
+                .copy_framebuffer(&bound, Rectangle::from_size((1000, 600).into()), Fourcc::Abgr8888)
+                .unwrap();
+            let px = renderer.map_texture(&copy).unwrap();
+            // Contraste entre rayas a media altura.
+            let contrast = |from: i32, to: i32| {
+                let row = (from..to).map(|x| px[((300 * 1000 + x) * 4) as usize]);
+                row.clone().max().unwrap() - row.min().unwrap()
+            };
+            assert!(contrast(200 + 30, 200 + sidebar - 12) < 12, "la barra lateral va desenfocada");
+            assert!(contrast(20, 180) > 190, "fuera de la tarjeta no cambia nada");
+            if full {
+                assert!(contrast(230, 770) < 12, "de cristal entera");
+            } else {
+                assert!(contrast(500, 780) > 190, "el contenido opaco no lleva cristal");
+            }
+        }
     }
 }

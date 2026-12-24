@@ -49,6 +49,21 @@ struct DecodedImage {
 struct DecodedWallpaper {
     generation: u64,
     kind: DecodedKind,
+    previews: Vec<WallpaperPreview>,
+}
+
+/// Alto de las miniaturas del fondo: los 72 puntos de Mission Control a escala 3.
+const PREVIEW_HEIGHT: i32 = 216;
+
+/// El fondo en pequeño, tal como se ve en una pantalla.
+#[derive(Clone)]
+pub struct WallpaperPreview {
+    /// Tamaño físico de la pantalla.
+    output: (i32, i32),
+    pub width: i32,
+    pub height: i32,
+    /// Opaco, en el orden de `cairo::Format::ARgb32` y sin relleno entre filas.
+    pub argb: Vec<u8>,
 }
 
 enum ActiveWallpaper {
@@ -70,6 +85,7 @@ pub struct CompositorWallpaper {
     last_dark: Option<bool>,
     /// Tamaños de pantalla para los que se decodificó la imagen, sin repetir y ordenados.
     last_outputs: Vec<(i32, i32)>,
+    previews: Vec<WallpaperPreview>,
     generation: u64,
     pending: Arc<Mutex<Option<DecodedWallpaper>>>,
     has_pending: Arc<AtomicBool>,
@@ -89,6 +105,7 @@ impl CompositorWallpaper {
             last_revision: None,
             last_dark: None,
             last_outputs: Vec::new(),
+            previews: Vec::new(),
             generation: 0,
             pending: Arc::new(Mutex::new(None)),
             has_pending: Arc::new(AtomicBool::new(false)),
@@ -133,10 +150,15 @@ impl CompositorWallpaper {
                 .name("malus-wp-decode".to_string())
                 .spawn(move || {
                     let decoded = load_wallpaper_cpu(is_dark, &outputs);
+                    let previews = outputs
+                        .iter()
+                        .filter_map(|&output| build_preview(&decoded, output))
+                        .collect();
                     if let Ok(mut slot) = pending.lock() {
                         *slot = Some(DecodedWallpaper {
                             generation: gen,
                             kind: decoded,
+                            previews,
                         });
                         flag.store(true, Ordering::Release);
                     }
@@ -168,6 +190,7 @@ impl CompositorWallpaper {
         match decoded.kind {
             DecodedKind::Solid(color) => {
                 self.active = ActiveWallpaper::Solid(color);
+                self.previews = decoded.previews;
                 self.version += 1;
                 info!("🖼️ [Wallpaper GPU] Color sólido aplicado");
                 true
@@ -193,6 +216,7 @@ impl CompositorWallpaper {
                     return false;
                 }
                 self.active = ActiveWallpaper::Textures { textures, fit };
+                self.previews = decoded.previews;
                 self.version += 1;
                 true
             }
@@ -202,6 +226,11 @@ impl CompositorWallpaper {
     /// Versión de lo que se pinta: si no cambia, el fondo tampoco.
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    /// Miniatura del fondo en la pantalla de tamaño físico `output`, si ya está lista.
+    pub fn preview(&self, output: Size<i32, Physical>) -> Option<&WallpaperPreview> {
+        self.previews.iter().find(|p| p.output == (output.w, output.h))
     }
 
     /// Pinta el fondo en el `frame` para la salida de tamaño físico `output_size`.
@@ -297,6 +326,58 @@ impl CompositorWallpaper {
             }
         }
     }
+}
+
+/// Reduce el fondo ya preparado, con la misma colocación que `CompositorWallpaper::render`.
+fn build_preview(kind: &DecodedKind, output: (i32, i32)) -> Option<WallpaperPreview> {
+    let k = f64::from(PREVIEW_HEIGHT) / f64::from(output.1);
+    let (width, height) = (((f64::from(output.0) * k).round() as i32).max(1), PREVIEW_HEIGHT);
+    let back = match kind {
+        DecodedKind::Solid(color) => *color,
+        DecodedKind::Pixels { .. } => BACKDROP_FILL,
+    };
+    let back = [back.b(), back.g(), back.r()].map(|c| (c * 255.0).round() as u8);
+    let mut argb = [back[0], back[1], back[2], 255].repeat((width * height) as usize);
+
+    if let DecodedKind::Pixels { images, fourcc, fit } = kind {
+        let image = images
+            .iter()
+            .find(|i| i.output == Some(output))
+            .or_else(|| images.iter().max_by_key(|i| i.width * i.height))?;
+        let (size, screen) = (Size::from((image.width, image.height)), Size::from(output));
+        let (src, dst) = match fit {
+            WallpaperFitMode::Fill => compute_fill_rects(size, screen),
+            WallpaperFitMode::Fit => compute_fit_rects(size, screen),
+            WallpaperFitMode::Center => compute_center_rects(size, screen),
+            WallpaperFitMode::Stretch => (Rectangle::from_size(size).to_f64(), Rectangle::from_size(screen)),
+        };
+        let at = |v: i32, max: i32| ((f64::from(v) * k).round() as i32).clamp(0, max);
+        let (x0, y0) = (at(dst.loc.x, width - 1), at(dst.loc.y, height - 1));
+        let x1 = at(dst.loc.x + dst.size.w, width).max(x0 + 1);
+        let y1 = at(dst.loc.y + dst.size.h, height).max(y0 + 1);
+        let pb = gdk_pixbuf::Pixbuf::from_mut_slice(
+            image.bytes.clone(),
+            gdk_pixbuf::Colorspace::Rgb,
+            true,
+            8,
+            image.width,
+            image.height,
+            image.width * 4,
+        );
+        let small = tight_rgba(&crop_and_scale(&pb, src, (x1 - x0, y1 - y0))?)?;
+        // Los degradados vienen de cairo, ya en su orden.
+        let order = if *fourcc == Fourcc::Argb8888 { [0, 1, 2] } else { [2, 1, 0] };
+        for (row, y) in small.chunks_exact(((x1 - x0) * 4) as usize).zip(y0..) {
+            let start = ((y * width + x0) * 4) as usize;
+            for (from, to) in row.chunks_exact(4).zip(argb[start..].chunks_exact_mut(4)) {
+                let a = u32::from(from[3]);
+                for (c, &o) in order.iter().enumerate() {
+                    to[c] = ((u32::from(from[o]) * a + u32::from(to[c]) * (255 - a) + 127) / 255) as u8;
+                }
+            }
+        }
+    }
+    Some(WallpaperPreview { output, width, height, argb })
 }
 
 fn malus_config_dir() -> PathBuf {
@@ -711,6 +792,34 @@ mod tests {
             panic!("sin imágenes");
         };
         assert_eq!((images[0].output, images[0].width, images[0].height), (None, w, h));
+    }
+
+    #[test]
+    fn preview_shows_the_wallpaper_as_the_screen_does() {
+        // Mitad izquierda roja y derecha azul, en 4:3.
+        let pb = gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, false, 8, 800, 600).unwrap();
+        for y in 0..600 {
+            for x in 0..800 {
+                pb.put_pixel(x, y, if x < 400 { 200 } else { 0 }, 0, if x < 400 { 0 } else { 200 }, 255);
+            }
+        }
+        let output = (1920, 1080);
+        let preview = |fit| build_preview(&prepare_images(&pb, fit, &[output]).unwrap(), output).unwrap();
+        let at = |p: &WallpaperPreview, x: i32, y: i32| {
+            let i = ((y * p.width + x) * 4) as usize;
+            <[u8; 4]>::try_from(&p.argb[i..i + 4]).unwrap()
+        };
+        let (red, blue, back) = ([0, 0, 200, 255], [200, 0, 0, 255], [36, 20, 13, 255]);
+        let fill = preview(WallpaperFitMode::Fill);
+        assert_eq!((fill.width, fill.height, fill.argb.len()), (384, 216, 384 * 216 * 4));
+        assert_eq!((at(&fill, 2, 2), at(&fill, 381, 213)), (red, blue));
+        // Encajada: franjas a los lados.
+        let fit = preview(WallpaperFitMode::Fit);
+        assert_eq!((at(&fit, 20, 100), at(&fit, 60, 100), at(&fit, 370, 100)), (back, red, back));
+
+        let solid = build_preview(&DecodedKind::Solid(Color32F::new(1.0, 0.0, 0.0, 1.0)), (1080, 1920)).unwrap();
+        assert_eq!((solid.width, solid.height), (122, 216));
+        assert_eq!(at(&solid, 60, 100), [0, 0, 255, 255]);
     }
 
     /// Dibuja el fondo en la GPU para varias pantallas y compara cada píxel con el preparado.

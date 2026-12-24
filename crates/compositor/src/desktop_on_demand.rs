@@ -794,4 +794,77 @@ mod tests {
         rig.state.handle_gesture_pinch_end(false);
         rig.until("vuelve", 2, |s| !s.show_desktop.is_active());
     }
+
+    /// Cerrar escritorios desde Mission Control no pierde ventanas, ni siquiera las minimizadas.
+    #[test]
+    #[ignore = "necesita un entorno aislado y los binarios"]
+    fn closing_spaces_keeps_their_windows() {
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let mut rig = Rig::new(&[("DP-1", 0)]);
+        let gallery = bin.join("malus-de-ui-gallery");
+        let _apps = [rig.spawn(&gallery), rig.spawn(&gallery), rig.spawn(&gallery)];
+        rig.until("tres ventanas", 20, |s| {
+            s.space.elements().filter(|w| w.geometry().size.w > 100).count() == 3
+        });
+        let windows: Vec<_> = rig.state.space.elements().cloned().collect();
+        let surface = |i: usize| windows[i].toplevel().unwrap().wl_surface().clone();
+        let place = |i: i32| Point::<i32, Logical>::from((100 + 200 * i, 100 + 50 * i));
+        for (i, window) in windows.iter().enumerate() {
+            rig.state.space.map_element(window.clone(), place(i as i32), false);
+        }
+        let shown = |s: &MalusState| windows.iter().filter(|w| s.space.elements().any(|e| e == *w)).count();
+        let open = |rig: &mut Rig| {
+            rig.state.open_expose(crate::expose::ExposeMode::Global);
+            rig.state.expose.progress = 1.0;
+        };
+        // Pasa por la miniatura y pulsa su botón, como con el ratón.
+        let close = |rig: &mut Rig, idx: usize| {
+            let thumb = rig.state.expose.spaces_bar_hitboxes[idx].rect.to_f64();
+            rig.state.handle_expose_pointer_motion(thumb.loc + Point::from((60.0, 40.0)));
+            assert_eq!(rig.state.expose.hovered_space_close, None);
+            let button = thumb.loc + Point::from((-1.0, 4.0));
+            rig.state.handle_expose_pointer_motion(button);
+            assert_eq!(rig.state.expose.hovered_space_close, Some(idx));
+            assert!(rig.state.handle_expose_pointer_button(button, LEFT, true));
+            assert!(rig.state.handle_expose_pointer_button(button, LEFT, false));
+        };
+
+        println!("1. Uno solo no se cierra");
+        assert_eq!(rig.state.workspaces.count(), 1);
+        open(&mut rig);
+        let corner = rig.state.expose.spaces_bar_hitboxes[0].rect.to_f64().loc + Point::from((2.0, 2.0));
+        assert_eq!(rig.state.expose.hit_test_space_close(corner), None);
+        rig.state.close_workspace(0);
+        assert_eq!((rig.state.workspaces.count(), shown(&rig.state)), (1, 3));
+
+        println!("2. Cerrar otro: sus ventanas vienen aquí, debajo");
+        rig.state.workspaces.add_workspace().unwrap();
+        rig.state.workspaces.add_workspace().unwrap();
+        rig.state.move_window_to_workspace(windows[2].clone(), place(2), 1);
+        assert_eq!(shown(&rig.state), 2);
+        close(&mut rig, 1);
+        assert_eq!((rig.state.workspaces.count(), rig.state.workspaces.active_index), (2, 0));
+        assert_eq!(rig.state.space.elements().next(), Some(&windows[2]));
+        assert_eq!(rig.state.space.element_location(&windows[2]), Some(place(2)));
+        assert_eq!(rig.state.expose.slots.len(), 3);
+        assert!(rig.state.expose.active, "Mission Control sigue abierto");
+
+        println!("3. Cerrar el activo: se pasa al de al lado, con todas y una minimizada");
+        rig.state.move_window_to_workspace(windows[1].clone(), place(1), 1);
+        rig.state.expose.close_immediately();
+        rig.state.apply_workspace_switch(1);
+        assert_eq!(shown(&rig.state), 1);
+        rig.state.minimized_windows.insert(surface(1), (windows[1].clone(), place(1)));
+        rig.state.minimized_window_workspaces.insert(surface(1), 1);
+        rig.state.space.unmap_elem(&windows[1]);
+        open(&mut rig);
+        close(&mut rig, 1);
+        assert_eq!((rig.state.workspaces.count(), rig.state.workspaces.active_index), (1, 0));
+        assert_eq!(shown(&rig.state), 2);
+        assert_eq!(rig.state.minimized_window_workspaces[&surface(1)], 0);
+        assert!(rig.state.workspaces.workspaces[0].hidden_windows.is_empty());
+
+        rig.run(Duration::from_millis(300));
+        assert!(windows.iter().all(smithay::utils::IsAlive::alive), "siguen vivas");
+    }
 }
