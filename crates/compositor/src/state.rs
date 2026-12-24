@@ -7001,8 +7001,9 @@ impl MalusState {
         }
     }
 
+    /// Las ventanas en vivo, en cascada o en fila; si no, la barra de iconos.
     pub fn app_switcher_uses_deck(&self) -> bool {
-        self.app_switcher_style == AppSwitcherStyle::Deck
+        self.app_switcher_style != AppSwitcherStyle::Classic
     }
 
     pub fn tick_app_switcher(&mut self, now: Instant) {
@@ -7147,6 +7148,10 @@ impl MalusState {
         if self.app_switcher_uses_deck() {
             let origin_rects = self.collect_deck_origin_rects();
             self.app_switcher.bar.clear();
+            self.app_switcher.deck.arrangement = match self.app_switcher_style {
+                AppSwitcherStyle::Row => crate::app_switcher::DeckArrangement::Row,
+                _ => crate::app_switcher::DeckArrangement::Cascade,
+            };
             self.app_switcher.deck.reset_on_open(
                 target_output.map(|o| o.name()),
                 initial_idx,
@@ -7363,11 +7368,7 @@ impl MalusState {
         }
         self.app_switcher.deck.hovered_index = self.deck_active_output_geometry().and_then(|geo| {
             let size_inputs = self.deck_layout_size_inputs();
-            let layouts = crate::app_switcher::compute_deck_layout(
-                geo,
-                self.app_switcher.deck.visual_focus,
-                &size_inputs,
-            );
+            let layouts = self.app_switcher.deck.layout(geo, &size_inputs);
             crate::app_switcher::hit_test_deck_card(&layouts, point)
         });
         true
@@ -7395,11 +7396,7 @@ impl MalusState {
         if is_pressed && button_code == 0x110 {
             let hit = self.deck_active_output_geometry().and_then(|geo| {
                 let size_inputs = self.deck_layout_size_inputs();
-                let layouts = crate::app_switcher::compute_deck_layout(
-                    geo,
-                    self.app_switcher.deck.visual_focus,
-                    &size_inputs,
-                );
+                let layouts = self.app_switcher.deck.layout(geo, &size_inputs);
                 crate::app_switcher::hit_test_deck_card(&layouts, point)
             });
             if let Some(idx) = hit {
@@ -14948,6 +14945,64 @@ mod tests {
         state.ext_session_locked = true;
         assert!(state.is_session_locked());
         state.set_keyboard_focus_with_sync(None, SERIAL_COUNTER.next_serial());
+    }
+
+    /// En fila, un clic en una vecina la abre y uno fuera cancela. Pasar por encima no elige: la fila
+    /// se movería bajo el puntero.
+    #[test]
+    fn app_switcher_row_opens_the_clicked_neighbour() {
+        use crate::app_switcher::DeckArrangement;
+        use malus_de_common::{config::AppSwitcherStyle, ipc::AppSwitcherItem};
+        use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
+
+        let display: smithay::reexports::wayland_server::Display<super::MalusState> =
+            smithay::reexports::wayland_server::Display::new().unwrap();
+        let mut state = super::MalusState::new(&display);
+        state.app_switcher_style = AppSwitcherStyle::Row;
+        let out = Output::new(
+            "DP-1".to_string(),
+            PhysicalProperties {
+                size: (600, 340).into(),
+                subpixel: Subpixel::Unknown,
+                make: "Malus".to_string(),
+                model: "DP-1".to_string(),
+            },
+        );
+        let mode = Mode { size: (3840, 2160).into(), refresh: 60_000 };
+        out.change_current_state(Some(mode), None, Some(Scale::Fractional(2.0)), Some((0, 0).into()));
+        state.space.map_output(&out, (0, 0));
+
+        // Sin ventana detrás cuentan como 1080 × 700: con la 1 en el centro, la 0 asoma hasta x = 380.
+        let open = |state: &mut super::MalusState| {
+            state.app_switcher.items = (0..3)
+                .map(|i| AppSwitcherItem {
+                    window_id: 9000 + i,
+                    app_id: format!("app{i}"),
+                    title: format!("App {i}"),
+                    icon_name: None,
+                    is_minimized: false,
+                })
+                .collect();
+            state.app_switcher.selected_index = 1;
+            state.app_switcher.is_active = true;
+            state.app_switcher.deck.arrangement = DeckArrangement::Row;
+            let now = std::time::Instant::now();
+            state.app_switcher.deck.reset_on_open(Some("DP-1".into()), 1, Default::default(), now);
+        };
+
+        open(&mut state);
+        assert!(state.deck_should_render_on_output("DP-1"));
+        assert!(state.handle_app_switcher_pointer_motion((370.0, 560.0).into()));
+        assert_eq!(state.app_switcher.selected_index, 1);
+        assert!(state.handle_app_switcher_pointer_button((370.0, 560.0).into(), 0x110, true));
+        assert_eq!(state.app_switcher.selected_index, 0);
+        assert!(!state.app_switcher.is_active && !state.app_switcher.deck.target_open);
+
+        open(&mut state);
+        // El hueco entre dos ventanas es fondo.
+        assert!(state.handle_app_switcher_pointer_button((400.0, 560.0).into(), 0x110, true));
+        assert_eq!(state.app_switcher.selected_index, 1);
+        assert!(!state.app_switcher.is_active);
     }
 
     /// Barra de Alt+Tab en una segunda pantalla con escala: el ratón elige, solo se repinta al cambiar algo

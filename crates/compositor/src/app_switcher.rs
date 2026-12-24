@@ -5,6 +5,8 @@
 //! - Carrusel horizontal en abanico con vistas previas en vivo (Wayland + barra SSD),
 //!   recorte squircle n=4.2 y sombras de elevación entre planos.
 //! - Encabezados superiores fuera de cada tarjeta con icono de aplicación y título.
+//!
+//! «Ventanas en fila» usa lo mismo con otra colocación: [`crate::app_switcher_row`].
 
 use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
@@ -36,7 +38,7 @@ use smithay::{
 use crate::blur::GaussianBlur;
 use crate::shadow::WindowShadowPipeline;
 use crate::ssd::{SsdManager, SSD_TITLEBAR_HEIGHT};
-use crate::window_corners::{SurfaceTexParams, WindowSquircleShader};
+use crate::window_corners::{SurfaceTexParams, WindowBorder, WindowSquircleShader};
 
 const OPEN_ANIM_DURATION: Duration = Duration::from_millis(210);
 const CLOSE_ANIM_DURATION: Duration = Duration::from_millis(180);
@@ -44,9 +46,9 @@ const FOCUS_SLIDE_DURATION: Duration = Duration::from_millis(190);
 const DESKTOP_CARD_RADIUS_LOGICAL: f64 = 12.0;
 const BASE_CARD_RADIUS_LOGICAL: f64 = 26.0;
 const CARD_SQUIRCLE_EXPONENT: f64 = 4.2;
-const HEADER_HEIGHT_LOGICAL: i32 = 34;
-const HEADER_ICON_LOGICAL: i32 = 24;
-const HEADER_GAP_LOGICAL: i32 = 10;
+pub(crate) const HEADER_HEIGHT_LOGICAL: i32 = 34;
+pub(crate) const HEADER_ICON_LOGICAL: i32 = 24;
+pub(crate) const HEADER_GAP_LOGICAL: i32 = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct HeaderCacheKey {
@@ -78,9 +80,20 @@ pub struct DeckCardLayout {
     pub header_alpha: f32,
 }
 
-/// Estado visual y de animación para el selector estilo Deck.
+/// Cómo se colocan las ventanas en vivo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DeckArrangement {
+    /// Tarjetas en cascada, reducidas y superpuestas.
+    #[default]
+    Cascade,
+    /// En fila, a su tamaño real ([`crate::app_switcher_row`]).
+    Row,
+}
+
+/// Estado visual y de animación de los estilos con ventanas en vivo.
 #[derive(Debug, Default)]
 pub struct AppSwitcherDeckState {
+    pub arrangement: DeckArrangement,
     pub active: bool,
     pub target_open: bool,
     pub progress: f32,
@@ -225,6 +238,20 @@ impl AppSwitcherDeckState {
 
     pub fn open_eased(&self, _now: Instant) -> f32 {
         self.progress.clamp(0.0, 1.0)
+    }
+
+    /// Colocación de las ventanas, en orden de pintado.
+    pub fn layout(
+        &self,
+        output_geo: Rectangle<i32, Logical>,
+        items: &[(u64, Size<i32, Logical>)],
+    ) -> Vec<DeckCardLayout> {
+        match self.arrangement {
+            DeckArrangement::Cascade => compute_deck_layout(output_geo, self.visual_focus, items),
+            DeckArrangement::Row => {
+                crate::app_switcher_row::compute_row_layout(output_geo, self.visual_focus, items)
+            }
+        }
     }
 
     fn load_cached_icon(&mut self, icon_name: &str, phys_size: i32) -> Option<ImageSurface> {
@@ -659,6 +686,60 @@ fn lerp_rect(
     )
 }
 
+/// Acabado de una ventana en el escritorio. En fila se conserva: con otra sombra, otro borde u otro
+/// radio se vería un salto al abrir y al cerrar.
+pub struct DesktopLook {
+    border: WindowBorder,
+    shadow_alpha: f32,
+    /// Filo del cristal: su recorte y si es el fino. `None` si no lleva.
+    rim: Option<(Option<Rectangle<i32, Physical>>, bool)>,
+    is_dark: bool,
+}
+
+impl DesktopLook {
+    /// El borde y la sombra siguen a `progress` si la ventana llena la pantalla, porque entonces no los
+    /// lleva en el escritorio. El filo no se puede fundir: esas van sin él.
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        flags: &crate::state::WindowRenderFlags,
+        tone: Option<crate::cc_glass::WindowTone>,
+        card: Rectangle<i32, Physical>,
+        scale: f64,
+        fills_screen: bool,
+        progress: f32,
+        is_dark: bool,
+    ) -> Self {
+        let chrome = if fills_screen { progress } else { 1.0 };
+        let border =
+            crate::backend::window_border(card, tone, flags.is_branches, flags.is_full_translucent, scale);
+        let rim = (flags.is_translucent && !fills_screen).then(|| {
+            let clip = crate::backend::translucent_window_highlight_clip(
+                card,
+                flags.is_branches,
+                flags.is_full_translucent,
+                scale,
+            );
+            (clip, crate::backend::has_thin_rim(tone, clip.is_some()))
+        });
+        Self {
+            border: WindowBorder { strength: border.strength * chrome, ..border },
+            shadow_alpha: chrome,
+            rim,
+            is_dark,
+        }
+    }
+}
+
+/// `(pantalla completa, maximizada)`.
+fn window_states(window: &Window) -> (bool, bool) {
+    use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
+    if let Some(toplevel) = window.toplevel() {
+        let states = &toplevel.current_state().states;
+        return (states.contains(State::Fullscreen), states.contains(State::Maximized));
+    }
+    window.x11_surface().map_or((false, false), |x| (x.is_fullscreen(), x.is_maximized()))
+}
+
 /// Datos preconstruidos en CPU/elementos Wayland antes de iniciar el `GlesFrame`.
 pub struct PreparedDeckCard {
     pub card_phys: Rectangle<i32, Physical>,
@@ -669,6 +750,8 @@ pub struct PreparedDeckCard {
     pub tone: Option<crate::cc_glass::WindowTone>,
     pub depth_dim: f32,
     pub is_front: bool,
+    /// `None` en la cascada, que lleva su propio acabado.
+    pub look: Option<DesktopLook>,
     pub ssd_elem: Option<MemoryRenderBufferRenderElement<GlesRenderer>>,
     pub scaled_elems: Vec<(
         RelocateRenderElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
@@ -687,6 +770,7 @@ pub fn prepare_deck_cards(
     windows_by_id: &[(u64, Window, Size<i32, Logical>, bool)],
     output_geo: Rectangle<i32, Logical>,
     scale: f64,
+    window_radius: f64,
     is_dark: bool,
     now: Instant,
 ) -> Option<(f32, Vec<PreparedDeckCard>)> {
@@ -707,7 +791,18 @@ pub fn prepare_deck_cards(
         size_inputs.push((item.window_id, win_sz));
     }
 
-    let layouts = compute_deck_layout(output_geo, deck.visual_focus, &size_inputs);
+    let mut layouts = deck.layout(output_geo, &size_inputs);
+    let in_row = deck.arrangement == DeckArrangement::Row;
+    if in_row {
+        // En la fila no se tapan, así que el orden solo cuenta al ir y volver del escritorio, donde
+        // tiene que ser el de las ventanas.
+        layouts.sort_by_key(|card| {
+            (!items[card.index].is_minimized)
+                .then(|| windows_by_id.iter().position(|(id, ..)| *id == card.window_id))
+                .flatten()
+        });
+    }
+    let screen = Rectangle::from_size(output_geo.size.to_f64().to_physical(scale).to_i32_round());
     let mut prepared = Vec::with_capacity(layouts.len());
 
     for layout in layouts {
@@ -722,8 +817,9 @@ pub fn prepare_deck_cards(
                 + (layout.corner_radius_logical - DESKTOP_CARD_RADIUS_LOGICAL) * progress as f64;
             (rect, 1.0_f32, radius)
         } else {
-            let start_w = ((layout.rect.size.w as f32) * 0.80).round().max(32.0) as i32;
-            let start_h = ((layout.rect.size.h as f32) * 0.80).round().max(24.0) as i32;
+            let start_k = if in_row { 1.0 } else { 0.80 };
+            let start_w = ((layout.rect.size.w as f32) * start_k).round().max(32.0) as i32;
+            let start_h = ((layout.rect.size.h as f32) * start_k).round().max(24.0) as i32;
             let start_rect = Rectangle::new(
                 (
                     layout.rect.loc.x + (layout.rect.size.w - start_w) / 2,
@@ -744,9 +840,44 @@ pub fn prepare_deck_cards(
             .to_physical(scale)
             .to_i32_round();
         let card_phys_size = draw_rect.size.to_f64().to_physical(scale).to_i32_round();
-        let card_phys = Rectangle::new(card_phys_loc, card_phys_size);
-        let card_radius_phys = (radius_logical * scale).round().max(8.0) as i32;
+        let card_phys: Rectangle<i32, Physical> = Rectangle::new(card_phys_loc, card_phys_size);
         let is_front = layout.delta.abs() < 0.35;
+        let mut card_radius_phys = (radius_logical * scale).round().max(8.0) as i32;
+        let mut look = None;
+        if in_row {
+            // A tamaño real la fila suele salirse de la pantalla: lo que no se ve no se prepara.
+            let reach = crate::shadow::window_shadow_reach(scale);
+            let drawn = Rectangle::new(
+                card_phys.loc - Point::from((reach, reach)),
+                card_phys.size + Size::from((reach * 2, reach * 2)),
+            );
+            if !drawn.overlaps(screen) {
+                continue;
+            }
+            let (fullscreen, maximized) =
+                win_entry.map_or((false, false), |(_, win, ..)| window_states(win));
+            let k = win_entry.map_or(1.0, |(_, _, total, _)| {
+                draw_rect.size.w as f64 / total.w.max(1) as f64
+            });
+            let rounding = if fullscreen { progress as f64 } else { 1.0 };
+            card_radius_phys = (window_radius * rounding * k * scale).round().max(2.0) as i32;
+            if let Some((_, win, ..)) = win_entry {
+                if let Some(surf) = win.wl_surface() {
+                    let flags = crate::state::WindowRenderFlags::from_window(win, surf.as_ref());
+                    let tone =
+                        crate::backend::window_glass_tone(flags.is_translucent, flags.is_terminal, is_dark);
+                    look = Some(DesktopLook::new(
+                        &flags,
+                        tone,
+                        card_phys,
+                        scale * k,
+                        fullscreen || maximized,
+                        progress,
+                        is_dark,
+                    ));
+                }
+            }
+        }
 
         let mut ssd_elem = None;
         let mut scaled_elems = Vec::new();
@@ -844,6 +975,7 @@ pub fn prepare_deck_cards(
             tone,
             depth_dim: layout.depth_dim * header_alpha,
             is_front,
+            look,
             ssd_elem,
             scaled_elems,
             header_elem,
@@ -871,7 +1003,8 @@ pub fn render_deck_frame(
     let _ = frame.draw_solid(
         Rectangle::from_size(screen_size),
         damage,
-        Color32F::new(0.02, 0.03, 0.05, 0.22 * eased),
+        // Alfa premultiplicado: el color también sigue a la animación, o aclararía el fondo al abrir.
+        Color32F::new(0.02 * eased, 0.03 * eased, 0.05 * eased, 0.22 * eased),
     );
 
     for card in cards {
@@ -881,6 +1014,18 @@ pub fn render_deck_frame(
         if let Some(sh) = shadow {
             let shadow_alpha = if card.is_front { 0.96 } else { 0.68 } * card.card_alpha;
             let _ = frame.with_context(|gl| {
+                if let Some(look) = &card.look {
+                    sh.render_shadow_alpha(
+                        gl,
+                        projection,
+                        card.card_phys,
+                        card.card_radius_phys as f32,
+                        card.is_front,
+                        scale,
+                        look.shadow_alpha * card.card_alpha,
+                    );
+                    return;
+                }
                 sh.render_menu_shadow_alpha(
                     gl,
                     projection,
@@ -920,11 +1065,17 @@ pub fn render_deck_frame(
                         alpha: card.card_alpha,
                     };
                     let _ = frame.with_context(|gl| {
+                        // Como en el escritorio, el cristal deja ver las ventanas que tiene debajo:
+                        // sin esto las perdería de golpe al abrir la fila.
+                        if card.look.is_some() {
+                            b.capture_background_region(gl, projection, screen_size, blur_rect);
+                        }
                         b.render_window_glass(gl, projection, screen_size, &glass);
                     });
                 }
             }
 
+            let border = card.look.as_ref().map_or(WindowBorder::NONE, |look| look.border);
             if let Some(shader) = squircle_shader {
                 for (elem, tex_params) in card.scaled_elems.iter().rev() {
                     let elem_geo = elem.geometry(Scale::from(scale));
@@ -939,7 +1090,7 @@ pub fn render_deck_frame(
                         sub_offset,
                         card.card_phys.size,
                         card.card_radius_phys,
-                        0.0,
+                        border,
                         false,
                     );
                     let _ = draw_render_elements(frame, scale, std::slice::from_ref(elem), damage);
@@ -951,12 +1102,15 @@ pub fn render_deck_frame(
                         card.card_phys.loc.x - tb_geo.loc.x,
                         card.card_phys.loc.y - tb_geo.loc.y,
                     ));
-                    shader.apply_clip_to_frame(
+                    shader.apply_surface_to_frame(
                         frame,
+                        None,
                         tb_geo.size,
                         sub_offset,
                         card.card_phys.size,
                         card.card_radius_phys,
+                        border,
+                        false,
                     );
                     let _ = draw_render_elements(frame, 1.0, std::slice::from_ref(tb_elem), damage);
                     frame.clear_tex_program_override();
@@ -967,6 +1121,25 @@ pub fn render_deck_frame(
                 }
                 if let Some(ref tb_elem) = card.ssd_elem {
                     let _ = draw_render_elements(frame, 1.0, std::slice::from_ref(tb_elem), damage);
+                }
+            }
+
+            if let (Some(b), Some(look)) = (blur.as_deref_mut(), &card.look) {
+                if let Some((clip, thin)) = look.rim {
+                    let _ = frame.with_context(|gl| {
+                        b.render_glass_highlight_clipped(
+                            gl,
+                            projection,
+                            screen_size,
+                            card.card_phys,
+                            clip,
+                            card.card_radius_phys as f32,
+                            CARD_SQUIRCLE_EXPONENT as f32,
+                            scale,
+                            look.is_dark,
+                            thin,
+                        );
+                    });
                 }
             }
 

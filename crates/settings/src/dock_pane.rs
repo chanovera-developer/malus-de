@@ -52,9 +52,10 @@ const PREFER_TABS_OPTION_KEYS: [&str; 3] = [
     "settings_dock.tabs_always_docs",
     "settings_dock.tabs_fullscreen",
 ];
-const SWITCHER_OPTION_KEYS: [&str; 2] = [
+const SWITCHER_OPTION_KEYS: [&str; 3] = [
     "settings_dock.switcher_deck",
     "settings_dock.switcher_classic",
+    "settings_dock.switcher_row",
 ];
 
 const HOT_CORNER_LABELS: [(HotCornerAction, &str); 5] = [
@@ -944,6 +945,7 @@ pub fn create_dock_pane(
     let sw_idx = match dock_cfg.borrow().app_switcher_style {
         AppSwitcherStyle::Deck => 0,
         AppSwitcherStyle::Classic => 1,
+        AppSwitcherStyle::Row => 2,
     };
     let switcher_opts = localized_options(&SWITCHER_OPTION_KEYS);
     let (switcher_row, set_switcher) = build_dropdown_row(
@@ -959,10 +961,10 @@ pub fn create_dock_pane(
                     return;
                 }
                 let mut b = dc.borrow_mut();
-                b.app_switcher_style = if idx == 1 {
-                    AppSwitcherStyle::Classic
-                } else {
-                    AppSwitcherStyle::Deck
+                b.app_switcher_style = match idx {
+                    1 => AppSwitcherStyle::Classic,
+                    2 => AppSwitcherStyle::Row,
+                    _ => AppSwitcherStyle::Deck,
                 };
                 save_dock_and_reload(&b);
             }
@@ -972,6 +974,7 @@ pub fn create_dock_pane(
         set_switcher(match c.app_switcher_style {
             AppSwitcherStyle::Deck => 0,
             AppSwitcherStyle::Classic => 1,
+            AppSwitcherStyle::Row => 2,
         });
     }));
     dock_card1.append(&switcher_row);

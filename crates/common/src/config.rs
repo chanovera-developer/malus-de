@@ -2555,6 +2555,8 @@ pub enum AppSwitcherStyle {
     Deck,
     /// Barra de iconos como la de macOS Tahoe. La dibuja el compositor.
     Classic,
+    /// Ventanas vivas a tamaño real, en fila y sin taparse.
+    Row,
 }
 
 const DOCK_BOUNCE_HEADROOM: u32 = 28;
@@ -9067,6 +9069,10 @@ apps = []
         let toml_classic = format!("{toml_without_field}app_switcher_style = \"classic\"\n");
         let parsed_classic: DockConfig = toml::from_str(&toml_classic).unwrap();
         assert_eq!(parsed_classic.app_switcher_style, AppSwitcherStyle::Classic);
+
+        let toml_row = format!("{toml_without_field}app_switcher_style = \"row\"\n");
+        let parsed_row: DockConfig = toml::from_str(&toml_row).unwrap();
+        assert_eq!(parsed_row.app_switcher_style, AppSwitcherStyle::Row);
     }
 
     #[test]

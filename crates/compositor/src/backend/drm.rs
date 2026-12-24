@@ -5289,6 +5289,7 @@ pub fn run_drm() -> Result<()> {
                             &deck_windows,
                             output_geo,
                             scale,
+                            win_corner_radius_pt,
                             is_dark_theme,
                             now,
                         )

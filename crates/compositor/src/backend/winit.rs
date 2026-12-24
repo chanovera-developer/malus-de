@@ -1793,6 +1793,7 @@ pub fn run_winit() -> Result<()> {
                         &deck_windows,
                         output_geo,
                         1.0,
+                        win_corner_radius_pt,
                         is_dark_theme,
                         now,
                     )

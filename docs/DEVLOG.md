@@ -4,6 +4,31 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — Alt+Tab: ventanas en fila a tamaño real
+
+Tercer estilo del selector (**Ajustes > Escritorio y Dock > Selector de aplicaciones > Ventanas en fila**, `app_switcher_style = "row"`). Las tarjetas y la barra de iconos siguen igual.
+
+### Cambios Clave
+- **Las ventanas en vivo van una al lado de otra, sin taparse y a su tamaño real**, con la elegida en el centro. Al pulsar Tab la fila se desliza. La colocación está en [`app_switcher_row.rs`](../crates/compositor/src/app_switcher_row.rs); la animación, el oscurecido y los encabezados son los de las tarjetas ([`app_switcher.rs`](../crates/compositor/src/app_switcher.rs), `DeckArrangement::Row`).
+- **Solo se reducen las que llenan la pantalla:** con más del 85 % del ancho pasan al 70 %, para que asomen las vecinas. Una demasiado alta se reduce lo justo para que quepa su encabezado.
+- **Sin saltos al abrir y al cerrar:** cada ventana conserva su radio, su sombra, su borde, su cristal y su orden de apilado del escritorio.
+- **Encabezado** con icono y título en todas; el de una vecina que se sale por la izquierda se queda a la vista.
+- **Ratón:** un clic abre, un clic fuera cancela y la rueda recorre la fila. Pasar por encima no elige, porque la fila se movería bajo el puntero.
+- Las ventanas que quedan fuera de la pantalla no se dibujan.
+
+### Corregido
+- El velo oscuro no llevaba el alfa premultiplicado y aclaraba el fondo en el primer y el último fotograma. También pasaba en las tarjetas.
+
+### Aviso
+- Un proceso anterior a este cambio no conoce `"row"`: da `dock.toml` por roto y lo reescribe con los valores de fábrica. Hay que reiniciar la sesión antes de elegirlo.
+
+### Verificación
+- Dibujado en la GPU a 3840×2160 y al 175 % con cuatro ventanas de un cliente Wayland: un damero de un píxel sale intacto en las tres normales, y el primer fotograma coincide con el escritorio salvo por la sombra de la elegida.
+- Pruebas de colocación, encabezados, deslizamiento y ratón.
+- Visto en una sesión real.
+
+---
+
 ## [2026-12-24] — Alt+Tab: la barra de iconos de macOS Tahoe
 
 Sustituye a la «Barra clásica de iconos» (**Ajustes > Escritorio y Dock > Selector de aplicaciones**). Está medida sobre dos grabaciones de macOS a 3360×2100; las tarjetas (Deck) no cambian.
