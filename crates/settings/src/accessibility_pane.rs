@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
 
+use crate::general_pane::{HUB_BADGE_GLYPH, HUB_BADGE_RADIUS, HUB_BADGE_SIZE, HUB_CARD_GAP};
 use crate::general_pane::make_pending_badge;
 use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
@@ -400,6 +401,7 @@ fn build_a11y_hub_pane(
     navigate: &Rc<dyn Fn(&str)>,
 ) -> ScrolledWindow {
     let (scrolled, pane) = make_scrolled_pane();
+    pane.set_spacing(HUB_CARD_GAP);
 
     let hero_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let hero_row = GtkBox::builder()
@@ -760,7 +762,7 @@ fn append_hub_group(
             card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
         }
         card.append(&hub_row(
-            badge::badge(28, ico, 15, WIFI_BADGE_SQUIRCLE_RADIUS, *top, *bot),
+            badge::badge(HUB_BADGE_SIZE, ico, HUB_BADGE_GLYPH, HUB_BADGE_RADIUS, *top, *bot),
             title,
             *pending,
             target,

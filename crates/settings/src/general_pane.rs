@@ -349,6 +349,13 @@ fn make_scrolled_pane() -> (ScrolledWindow, GtkBox) {
     (scrolled, pane)
 }
 
+/// Medidas de las listas de navegación (General y Accesibilidad), tomadas de Ajustes de macOS
+/// Tahoe: iconos de 24 px y 10 px entre tarjetas. El alto de la fila está en `.net-service-row`.
+pub(crate) const HUB_BADGE_SIZE: i32 = 24;
+pub(crate) const HUB_BADGE_GLYPH: i32 = 14;
+pub(crate) const HUB_BADGE_RADIUS: f64 = 13.0;
+pub(crate) const HUB_CARD_GAP: i32 = 10;
+
 fn build_hub_nav_row(
     badge: Overlay,
     title: &str,
@@ -402,6 +409,7 @@ fn build_hub_nav_row(
 
 fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     let (scrolled, pane) = make_scrolled_pane();
+    pane.set_spacing(HUB_CARD_GAP);
 
     // Tarjeta hero centrada superior
     let hero_box = GtkBox::builder()
@@ -442,10 +450,10 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     let g1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     g1.append(&build_hub_nav_row(
         badge::badge(
-            28,
+            HUB_BADGE_SIZE,
             "computer-symbolic",
-            15,
-            WIFI_BADGE_SQUIRCLE_RADIUS,
+            HUB_BADGE_GLYPH,
+            HUB_BADGE_RADIUS,
             GRAY_TOP,
             GRAY_BOT,
         ),
@@ -457,10 +465,10 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     g1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     g1.append(&build_hub_nav_row(
         badge::badge(
-            28,
+            HUB_BADGE_SIZE,
             "emblem-system-symbolic",
-            15,
-            WIFI_BADGE_SQUIRCLE_RADIUS,
+            HUB_BADGE_GLYPH,
+            HUB_BADGE_RADIUS,
             GRAY_TOP,
             GRAY_BOT,
         ),
@@ -472,10 +480,10 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     g1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     g1.append(&build_hub_nav_row(
         badge::badge(
-            28,
+            HUB_BADGE_SIZE,
             "drive-harddisk-symbolic",
-            15,
-            WIFI_BADGE_SQUIRCLE_RADIUS,
+            HUB_BADGE_GLYPH,
+            HUB_BADGE_RADIUS,
             GRAY_TOP,
             GRAY_BOT,
         ),
@@ -490,10 +498,10 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     let g3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     g3.append(&build_hub_nav_row(
         badge::blue(
-            28,
+            HUB_BADGE_SIZE,
             "network-wireless-hotspot-symbolic",
-            15,
-            WIFI_BADGE_SQUIRCLE_RADIUS,
+            HUB_BADGE_GLYPH,
+            HUB_BADGE_RADIUS,
         ),
         t("settings_general.subpanel_airdrop"),
         false,
@@ -574,7 +582,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             g4.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
         }
         g4.append(&build_hub_nav_row(
-            badge::badge(28, ico, 15, WIFI_BADGE_SQUIRCLE_RADIUS, top, bot),
+            badge::badge(HUB_BADGE_SIZE, ico, HUB_BADGE_GLYPH, HUB_BADGE_RADIUS, top, bot),
             title,
             pending,
             target,
@@ -587,10 +595,10 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     let g5 = GtkBox::builder().orientation(Orientation::Vertical).build();
     g5.append(&build_hub_nav_row(
         badge::badge(
-            28,
+            HUB_BADGE_SIZE,
             "security-high-symbolic",
-            15,
-            WIFI_BADGE_SQUIRCLE_RADIUS,
+            HUB_BADGE_GLYPH,
+            HUB_BADGE_RADIUS,
             GRAY_TOP,
             GRAY_BOT,
         ),
@@ -605,10 +613,10 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     let g6 = GtkBox::builder().orientation(Orientation::Vertical).build();
     g6.append(&build_hub_nav_row(
         badge::badge(
-            28,
+            HUB_BADGE_SIZE,
             "view-refresh-symbolic",
-            15,
-            WIFI_BADGE_SQUIRCLE_RADIUS,
+            HUB_BADGE_GLYPH,
+            HUB_BADGE_RADIUS,
             GRAY_TOP,
             GRAY_BOT,
         ),

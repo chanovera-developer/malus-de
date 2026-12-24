@@ -4,6 +4,16 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Ajustes: filas de navegación con el alto de macOS
+
+- **Filas de 48 px en vez de 60:** `min-height` no incluye el relleno, así que los 44 px previstos se quedaban en 60. Se corrige en `.net-service-row`, que comparten General, Accesibilidad, Red, Notificaciones, Enfoque, Tiempo en pantalla, Aspecto y Pip.
+- **General y Accesibilidad:** iconos de 24 px (antes 28) y 10 px entre tarjetas (antes 12), medidos sobre una captura de macOS Tahoe.
+
+### Verificación
+- Alto medido en los ocho paneles, antes y después, en una sesión aislada; capturas revisadas de cuatro de ellos en modo claro.
+
+---
+
 ## [2026-12-23] — Dock: ya no tira la shell tras apagarse o cambiar una pantalla
 
 Al pasar el puntero por el Dock desaparecieron a la vez el Dock, la barra y el Centro de Control, y no volvieron.

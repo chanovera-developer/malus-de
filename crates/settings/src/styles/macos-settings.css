@@ -1205,12 +1205,13 @@ label.bt-inline-desc link:hover {
 }
 
 /* Panel de Red y Firewall estilo macOS Tahoe */
+/* min-height no incluye el relleno: 32 + 8 + 8 = 48 px, como en macOS. */
 .net-service-row {
     background: transparent;
     border: none;
     border-radius: 0px;
     padding: 8px 14px 8px 12px;
-    min-height: 44px;
+    min-height: 32px;
     color: @window_fg_color;
     box-shadow: none;
 }
