@@ -23,6 +23,11 @@ pub struct AuthRequest {
     pub message: String,
     pub cookie: String,
     pub identities: Vec<Identity>,
+    pub action_id: String,
+    /// Orden que `pkexec` ejecutará, con sus argumentos; vacía si la petición no es suya.
+    pub command: Vec<String>,
+    /// Programa de Malus que lo pide, si es uno.
+    pub requester: Option<String>,
 }
 
 pub enum AgentEvent {
@@ -57,7 +62,7 @@ impl Agent {
         action_id: &str,
         message: &str,
         _icon_name: &str,
-        _details: HashMap<String, String>,
+        details: HashMap<String, String>,
         cookie: &str,
         identities: Vec<(String, HashMap<String, OwnedValue>)>,
     ) -> Result<(), AgentError> {
@@ -71,6 +76,9 @@ impl Agent {
             message: message.to_string(),
             cookie: cookie.to_string(),
             identities,
+            action_id: action_id.to_string(),
+            command: pid_of(&details, "polkit.caller-pid").map(pkexec_command).unwrap_or_default(),
+            requester: pid_of(&details, "polkit.subject-pid").and_then(malus_program),
         };
         self.tx
             .send(AgentEvent::Begin { request, reply })
@@ -92,6 +100,94 @@ impl Agent {
     }
 }
 
+fn pid_of(details: &HashMap<String, String>, key: &str) -> Option<u32> {
+    details.get(key)?.parse().ok()
+}
+
+/// La orden que va a ejecutar `pkexec`, leída del propio proceso: corre como root, así que quien lo
+/// lanzó ya no puede cambiarla. polkit solo la da recortada, dentro de un texto en inglés.
+fn pkexec_command(pid: u32) -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = std::path::PathBuf::from(format!("/proc/{pid}"));
+    let is_pkexec = std::fs::read_to_string(dir.join("comm")).is_ok_and(|c| c.trim_end() == "pkexec")
+        && std::fs::metadata(&dir).is_ok_and(|m| m.uid() == 0);
+    if !is_pkexec {
+        return Vec::new();
+    }
+    std::fs::read(dir.join("cmdline")).map(|raw| parse_pkexec(&raw)).unwrap_or_default()
+}
+
+/// Quita las opciones de `pkexec`. Vacía si no es para root o lleva alguna que no conocemos: vale
+/// más no decir la orden que decir otra.
+fn parse_pkexec(raw: &[u8]) -> Vec<String> {
+    let raw = raw.strip_suffix(b"\0").unwrap_or(raw);
+    let mut args = raw.split(|b| *b == 0).skip(1).map(|a| String::from_utf8_lossy(a).into_owned()).peekable();
+    while let Some(option) = args.next_if(|a| a.starts_with('-')) {
+        match option.as_str() {
+            "--disable-internal-agent" | "--keep-cwd" => {}
+            "--user" | "-u" if args.next_if(|u| u == "root").is_some() => {}
+            _ => return Vec::new(),
+        }
+    }
+    args.collect()
+}
+
+/// Nombre del programa, si es uno de los que se instalan junto al agente.
+fn malus_program(pid: u32) -> Option<String> {
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let ours = std::env::current_exe().ok()?;
+    malus_name(&exe, &ours)
+}
+
+fn malus_name(exe: &std::path::Path, ours: &std::path::Path) -> Option<String> {
+    // Tras actualizar el binario, el núcleo añade esto al del proceso que sigue en marcha.
+    let clean = |p: &std::path::Path| {
+        let s = p.to_string_lossy();
+        std::path::PathBuf::from(s.strip_suffix(" (deleted)").unwrap_or(&s))
+    };
+    let (exe, ours) = (clean(exe), clean(ours));
+    let dir = exe.parent()?;
+    if Some(dir) != ours.parent() && dir != std::path::Path::new("/usr/local/bin") {
+        return None;
+    }
+    let name = exe.file_name()?.to_str()?;
+    name.starts_with("malus-de-").then(|| name.to_string())
+}
+
+/// Idioma en que polkit ha de dar sus textos: el de Malus, o el del sistema si se deja en automático.
+fn registration_locale() -> String {
+    use malus_de_common::i18n::{current_preference, LanguagePreference};
+    match current_preference() {
+        LanguagePreference::System => ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .find_map(|v| std::env::var(v).ok().filter(|v| !v.is_empty()))
+            .unwrap_or_else(|| "C.UTF-8".to_string()),
+        chosen => format!("{}.UTF-8", chosen.resolve().locale_pair().0),
+    }
+}
+
+/// Avisa cada vez que se cambia el idioma en Ajustes.
+fn watch_language() -> async_channel::Receiver<()> {
+    use std::io::BufRead;
+    let (tx, rx) = async_channel::unbounded();
+    std::thread::spawn(move || loop {
+        if let Ok(stream) = malus_de_common::ipc::connect_ipc_socket() {
+            for line in std::io::BufReader::new(stream).lines().map_while(Result::ok) {
+                let changed = line.contains("LanguageChanged")
+                    && matches!(
+                        serde_json::from_str(&line),
+                        Ok(malus_de_common::ipc::IpcMessage::LanguageChanged { .. })
+                    );
+                if changed && tx.send_blocking(()).is_err() {
+                    return;
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    });
+    rx
+}
+
 /// Registra el agente en un hilo propio. Si polkit lo rechaza (p. ej. ya hay otro agente para
 /// esta sesión) el proceso termina con error para que el script de sesión use uno alternativo.
 pub fn spawn(tx: async_channel::Sender<AgentEvent>) {
@@ -104,19 +200,28 @@ pub fn spawn(tx: async_channel::Sender<AgentEvent>) {
             let session_id = current_session_id(&conn).await?;
             let mut subject_details: HashMap<&str, Value> = HashMap::new();
             subject_details.insert("session-id", Value::from(session_id.clone()));
-            let locale = std::env::var("LC_ALL")
-                .or_else(|_| std::env::var("LC_MESSAGES"))
-                .or_else(|_| std::env::var("LANG"))
-                .unwrap_or_else(|_| "C.UTF-8".to_string());
-            conn.call_method(
-                Some("org.freedesktop.PolicyKit1"),
-                "/org/freedesktop/PolicyKit1/Authority",
-                Some("org.freedesktop.PolicyKit1.Authority"),
-                "RegisterAuthenticationAgent",
-                &(("unix-session", subject_details), locale.as_str(), AGENT_PATH),
-            )
-            .await?;
-            tracing::info!("🛡️ [Polkit] Agente registrado para la sesión {session_id}");
+            let subject = ("unix-session", subject_details);
+            let authority = |method: &'static str| {
+                (Some("org.freedesktop.PolicyKit1"), "/org/freedesktop/PolicyKit1/Authority", method)
+            };
+            let (dest, path, register) = authority("RegisterAuthenticationAgent");
+            let interface = Some("org.freedesktop.PolicyKit1.Authority");
+            let mut locale = registration_locale();
+            conn.call_method(dest, path, interface, register, &(&subject, locale.as_str(), AGENT_PATH)).await?;
+            tracing::info!("🛡️ [Polkit] Agente registrado para la sesión {session_id} ({locale})");
+            // polkit fija el idioma al registrarse: para cambiarlo hay que volver a hacerlo.
+            let language = watch_language();
+            while language.recv().await.is_ok() {
+                let new = registration_locale();
+                if new == locale {
+                    continue;
+                }
+                locale = new;
+                let (dest, path, unregister) = authority("UnregisterAuthenticationAgent");
+                conn.call_method(dest, path, interface, unregister, &(&subject, AGENT_PATH)).await?;
+                conn.call_method(dest, path, interface, register, &(&subject, locale.as_str(), AGENT_PATH)).await?;
+                tracing::info!("🛡️ [Polkit] Idioma de los avisos: {locale}");
+            }
             std::future::pending::<()>().await;
             Ok(())
         });
@@ -274,6 +379,27 @@ pub fn display_name(id: &Identity) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_command_from_pkexec() {
+        let parse = |s: &str| parse_pkexec(s.as_bytes());
+        assert_eq!(parse("pkexec\0--disable-internal-agent\0/usr/bin/dnf5\0-y\0"), ["/usr/bin/dnf5", "-y"]);
+        assert_eq!(parse("pkexec\0useradd\0-c\0Ana Paz\0ana\0"), ["useradd", "-c", "Ana Paz", "ana"]);
+        assert_eq!(parse("pkexec\0--user\0root\0id\0"), ["id"]);
+        assert!(parse("pkexec\0--user\0ana\0id\0").is_empty());
+        assert!(parse("pkexec\0--otra\0id\0").is_empty());
+        // Este proceso no es `pkexec`.
+        assert!(pkexec_command(std::process::id()).is_empty());
+    }
+
+    #[test]
+    fn only_malus_programs_are_named() {
+        let name = |exe: &str| malus_name(exe.as_ref(), "/opt/m/malus-de-polkit-agent (deleted)".as_ref());
+        assert_eq!(name("/opt/m/malus-de-store").as_deref(), Some("malus-de-store"));
+        assert_eq!(name("/usr/local/bin/malus-de-settings (deleted)").as_deref(), Some("malus-de-settings"));
+        assert_eq!(name("/home/ana/malus-de-store"), None);
+        assert_eq!(name("/usr/local/bin/otra"), None);
+    }
 
     #[test]
     fn finds_identity_by_username_or_full_name() {

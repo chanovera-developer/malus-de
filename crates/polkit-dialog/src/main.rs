@@ -6,6 +6,7 @@
 //! `polkit-agent-helper-1` y sale con código `0` si la autenticación tuvo éxito o `1` si se
 //! cancela o cierra la tubería `stdin`.
 
+mod describe;
 mod fprint;
 mod helper;
 mod squircle;
@@ -37,6 +38,14 @@ struct AuthRequest {
     message: String,
     cookie: String,
     identities: Vec<Identity>,
+    #[serde(default)]
+    action_id: String,
+    /// Orden que `pkexec` ejecutará, con sus argumentos; vacía si la petición no es suya.
+    #[serde(default)]
+    command: Vec<String>,
+    /// Programa de Malus que lo pide, si es uno.
+    #[serde(default)]
+    requester: Option<String>,
 }
 
 fn find_identity<'a>(identities: &'a [Identity], typed: &str) -> Option<&'a Identity> {
@@ -190,7 +199,11 @@ fn main() {
         let identity = request.identities[0].clone();
         let app_clone = app.clone();
         let cancelled_early = cancelled_early_act.clone();
+        // Al volver de `activate` aún no hay ventana: sin retenerla, GTK daría la aplicación por
+        // terminada y polkit lo entendería como una cancelación.
+        let hold = app.hold();
         glib::spawn_future_local(async move {
+            let _hold = hold;
             let user = identity.username.clone();
             let has_fingerprint = gio::spawn_blocking(move || fprint::has_enrolled_fingerprint(&user))
                 .await
@@ -494,19 +507,6 @@ fn build_ui(
         window.set_layer(Layer::Overlay);
         window.set_namespace("malus-polkit-agent");
         window.set_keyboard_mode(KeyboardMode::Exclusive);
-        if let Some(geo) = parent {
-            // Cubre exactamente la ventana de la app (coordenadas absolutas de la salida).
-            window.set_exclusive_zone(-1);
-            window.set_anchor(Edge::Top, true);
-            window.set_anchor(Edge::Left, true);
-            window.set_margin(Edge::Top, geo.y);
-            window.set_margin(Edge::Left, geo.x);
-            window.set_default_size(geo.width, geo.height);
-            window.set_size_request(geo.width, geo.height);
-            if let Some(monitor) = monitor_for_output(&geo.output) {
-                window.set_monitor(&monitor);
-            }
-        }
     }
 
     // Contenido centrado sobre una hoja squircle como la de los modales de Ajustes.
@@ -562,14 +562,25 @@ fn build_ui(
     avatar_box.add_overlay(&badge);
     content.append(&avatar_box);
 
+    let prompt = describe::describe(&describe::Facts {
+        action_id: &request.action_id,
+        message: &request.message,
+        command: &request.command,
+        requester: request.requester.as_deref(),
+    });
     let title = Label::builder()
-        .label(&request.message)
+        .label(&prompt.title)
         .css_classes(["pk-title"])
         .justify(gtk4::Justification::Center)
         .xalign(0.5)
         .wrap(true)
+        // Una ruta o un nombre largo no debe ensanchar la hoja.
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
         .max_width_chars(28)
         .build();
+    if let Some(detail) = &prompt.detail {
+        title.set_tooltip_text(Some(&describe::detail_label(detail)));
+    }
     content.append(&title);
     let subtitle = Label::builder()
         .label(if mode == Mode::Biometric {
@@ -613,7 +624,7 @@ fn build_ui(
         .placeholder_text(t("polkit_agent.password_placeholder"))
         .css_classes(["pk-entry"])
         .build();
-    let (confirm, confirm_wrap) = button(t("polkit_agent.confirm"), true);
+    let (confirm, confirm_wrap) = button(&prompt.confirm, true);
     let (cancel_pw, cancel_pw_wrap) = button(t("polkit_agent.cancel"), false);
     let fields = GtkBox::builder()
         .orientation(Orientation::Vertical)
@@ -640,11 +651,43 @@ fn build_ui(
     bio_box.append(&cancel_bio_wrap);
     content.append(&bio_box);
 
-    if parent.is_some() && gtk4_layer_shell::is_supported() {
+    if let Some(geo) = parent.filter(|_| gtk4_layer_shell::is_supported()) {
         // Capa oscura sobre la app y la hoja centrada encima, como los modales anclados.
-        let root = Overlay::builder().child(&squircle::parent_scrim()).build();
-        root.add_overlay(&card);
+        let scrim = squircle::parent_scrim();
+        let holder = GtkBox::builder().halign(Align::Start).valign(Align::Start).build();
+        card.set_hexpand(true);
+        card.set_vexpand(true);
+        holder.append(&card);
+        let root = Overlay::builder().child(&scrim).build();
+        root.add_overlay(&holder);
         window.set_child(Some(&root));
+
+        // El hueco se reserva para la vista de contraseña, la más alta, aunque se empiece por la
+        // huella: así la hoja no se recorta al cambiar de una a otra.
+        bio_box.set_visible(false);
+        pw_box.set_visible(true);
+        let (_, card_w, _, _) = card.measure(Orientation::Horizontal, -1);
+        let (_, card_h, _, _) = card.measure(Orientation::Vertical, card_w);
+        bio_box.set_visible(mode == Mode::Biometric);
+        pw_box.set_visible(mode == Mode::Password);
+
+        let monitor = monitor_for_output(&geo.output);
+        let app_rect = Rect { x: geo.x, y: geo.y, w: geo.width, h: geo.height };
+        let screen = monitor.as_ref().map(|m| (m.geometry().width(), m.geometry().height()));
+        let (surface, sheet) = place_sheet(app_rect, (card_w, card_h), screen);
+
+        window.set_exclusive_zone(-1);
+        window.set_anchor(Edge::Top, true);
+        window.set_anchor(Edge::Left, true);
+        window.set_margin(Edge::Top, surface.y);
+        window.set_margin(Edge::Left, surface.x);
+        window.set_default_size(surface.w, surface.h);
+        window.set_size_request(surface.w, surface.h);
+        if let Some(monitor) = &monitor {
+            window.set_monitor(monitor);
+        }
+        put(&scrim, app_rect, surface);
+        put(&holder, sheet, surface);
     } else {
         window.set_child(Some(&card));
     }
@@ -695,6 +738,46 @@ fn build_ui(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rect {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+/// Dónde va la hoja, centrada en la ventana de la app pero sin salirse de la pantalla, y la
+/// superficie que abarca a las dos: la ventana puede ser más pequeña que la hoja (un modal).
+fn place_sheet(app: Rect, (w, h): (i32, i32), screen: Option<(i32, i32)>) -> (Rect, Rect) {
+    let fit = |pos: i32, len: i32, max: Option<i32>| match max {
+        Some(max) => pos.min(max - len).max(0),
+        None => pos,
+    };
+    let sheet = Rect {
+        x: fit(app.x + (app.w - w) / 2, w, screen.map(|s| s.0)),
+        y: fit(app.y + (app.h - h) / 2, h, screen.map(|s| s.1)),
+        w,
+        h,
+    };
+    let (x, y) = (app.x.min(sheet.x), app.y.min(sheet.y));
+    let surface = Rect {
+        x,
+        y,
+        w: (app.x + app.w).max(sheet.x + w) - x,
+        h: (app.y + app.h).max(sheet.y + h) - y,
+    };
+    (surface, sheet)
+}
+
+/// Coloca un widget en `rect`, en coordenadas de la salida, dentro de la superficie.
+fn put(widget: &impl IsA<gtk4::Widget>, rect: Rect, surface: Rect) {
+    widget.set_halign(Align::Start);
+    widget.set_valign(Align::Start);
+    widget.set_margin_start(rect.x - surface.x);
+    widget.set_margin_top(rect.y - surface.y);
+    widget.set_size_request(rect.w, rect.h);
+}
+
 /// Monitor de GDK cuyo conector coincide con el nombre de salida del compositor.
 fn monitor_for_output(name: &str) -> Option<gtk4::gdk::Monitor> {
     let display = gtk4::gdk::Display::default()?;
@@ -702,4 +785,35 @@ fn monitor_for_output(name: &str) -> Option<gtk4::gdk::Monitor> {
     (0..monitors.n_items())
         .filter_map(|i| monitors.item(i).and_downcast::<gtk4::gdk::Monitor>())
         .find(|m| m.connector().is_some_and(|c| c == name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: Option<(i32, i32)> = Some((1920, 1080));
+
+    #[test]
+    fn a_big_window_is_covered_exactly() {
+        let app = Rect { x: 100, y: 50, w: 1000, h: 800 };
+        let (surface, sheet) = place_sheet(app, (300, 400), SCREEN);
+        assert_eq!(surface, app);
+        assert_eq!(sheet, Rect { x: 450, y: 250, w: 300, h: 400 });
+    }
+
+    #[test]
+    fn a_small_modal_does_not_crop_the_sheet() {
+        let app = Rect { x: 600, y: 400, w: 352, h: 251 };
+        let (surface, sheet) = place_sheet(app, (288, 401), SCREEN);
+        assert_eq!(sheet, Rect { x: 632, y: 325, w: 288, h: 401 });
+        assert_eq!(surface, Rect { x: 600, y: 325, w: 352, h: 401 });
+    }
+
+    #[test]
+    fn the_sheet_stays_on_screen() {
+        let app = Rect { x: 1800, y: 0, w: 352, h: 100 };
+        let (surface, sheet) = place_sheet(app, (288, 400), SCREEN);
+        assert_eq!(sheet, Rect { x: 1632, y: 0, w: 288, h: 400 });
+        assert_eq!(surface, Rect { x: 1632, y: 0, w: 520, h: 400 });
+    }
 }
