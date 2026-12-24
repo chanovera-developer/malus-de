@@ -64,7 +64,7 @@ impl DesktopOnDemand {
 }
 
 /// Mismo reloj que los eventos de libinput.
-fn monotonic_msec() -> u32 {
+pub(crate) fn monotonic_msec() -> u32 {
     let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
     (now.tv_sec as u64 * 1000 + now.tv_nsec as u64 / 1_000_000) as u32
 }
@@ -436,6 +436,7 @@ mod tests {
             }
             self.display.dispatch_clients(&mut self.state).unwrap();
             self.state.process_ipc_messages();
+            self.state.tick_show_desktop(Instant::now());
             self.state.space.refresh();
             self.state.popups.cleanup();
             self.state.active_popups.retain(|p| p.alive());
@@ -688,5 +689,109 @@ mod tests {
             rig.run(Duration::from_secs(7));
             assert!(desktop_focused(&rig.state, "DP-1"));
         }
+    }
+
+    /// Clic en el fondo: las ventanas se apartan y otro clic las devuelve. Necesita además
+    /// `desktop-dock.toml` con `click_wallpaper_shows_desktop = 0`.
+    #[test]
+    #[ignore = "necesita un entorno aislado y los binarios"]
+    fn clicking_the_wallpaper_moves_the_windows_aside() {
+        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+        assert_eq!(
+            std::fs::read_dir(home.join("Escritorio")).expect("falta ~/Escritorio").count(),
+            0,
+            "HOME no es el de pruebas"
+        );
+        assert_eq!(malus_de_common::config::DesktopDockConfig::load().click_wallpaper_shows_desktop, 0);
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let mut rig = Rig::new(&[("DP-1", 0), ("HDMI-A-1", 2194)]);
+        let _shell = rig.spawn(&bin.join("malus-de-shell"));
+        rig.until("barra visible", 30, |s| !s.topbar_layer_surfaces.is_empty());
+        rig.run(Duration::from_secs(3));
+        let _app = rig.spawn(&bin.join("malus-de-ui-gallery"));
+        rig.until("ventana", 20, |s| {
+            s.space.elements().next().is_some_and(|w| w.geometry().size.w > 100)
+        });
+        rig.run(Duration::from_millis(500));
+
+        let win = rig.state.space.elements().next().unwrap().clone();
+        let surface = win.toplevel().unwrap().wl_surface().clone();
+        let home_loc: Point<i32, Logical> = (600, 200).into();
+        rig.state.space.map_element(win.clone(), home_loc, true);
+        rig.state.set_keyboard_focus_with_sync(Some(surface.clone()), SERIAL_COUNTER.next_serial());
+        let id = rig.state.window_ids[&surface];
+        let size = win.geometry().size;
+        let over_window = Point::from((600.0 + size.w as f64 / 2.0, 200.0 + size.h as f64 / 2.0));
+        let click = |rig: &mut Rig, p: (f64, f64)| {
+            rig.move_to(p);
+            rig.button(LEFT, true);
+            rig.run(Duration::from_millis(60));
+            rig.button(LEFT, false);
+        };
+        let at_rest = |s: &MalusState| s.show_desktop.is_open() && !s.show_desktop.is_animating();
+
+        println!("1. Clic en el fondo, fuera de la ventana");
+        assert!(rig.state.window_under(over_window).is_some());
+        click(&mut rig, (300.0, 700.0));
+        rig.until("se aparta", 4, at_rest);
+        assert!(rig.state.show_desktop.moves(id));
+        assert!(rig.state.window_under(over_window).is_none(), "donde estaba, se ve el escritorio");
+        assert_eq!(rig.state.space.element_location(&win), Some(home_loc), "no se ha movido");
+        assert!(rig.state.minimized_windows.is_empty());
+        rig.run(Duration::from_secs(1));
+        assert!(rig.state.show_desktop.is_open(), "se queda a la vista");
+
+        println!("2. Clic en el fondo, justo donde estaba la ventana");
+        click(&mut rig, (over_window.x, over_window.y));
+        rig.until("vuelve", 4, |s| !s.show_desktop.is_active());
+        assert!(rig.state.window_under(over_window).is_some());
+
+        println!("3. Con un atajo: el teclado deja la ventana y vuelve a ella");
+        let focus = |s: &MalusState| s.seat.get_keyboard().and_then(|k| k.current_focus());
+        rig.state.set_keyboard_focus_with_sync(Some(surface.clone()), SERIAL_COUNTER.next_serial());
+        rig.state.toggle_show_desktop();
+        assert_ne!(focus(&rig.state), Some(surface.clone()));
+        rig.until("se aparta", 2, at_rest);
+        rig.state.toggle_show_desktop();
+        assert_eq!(focus(&rig.state), Some(surface.clone()));
+        rig.until("vuelve", 2, |s| !s.show_desktop.is_active());
+
+        println!("4. Activarla desde el Dock las devuelve");
+        rig.state.toggle_show_desktop();
+        rig.until("se aparta", 2, at_rest);
+        rig.state.switch_to_window(id);
+        rig.until("vuelve", 2, |s| !s.show_desktop.is_active());
+
+        println!("5. Clic en la tira que asoma");
+        rig.state.toggle_show_desktop();
+        rig.until("se aparta", 2, at_rest);
+        assert!(!rig.state.handle_show_desktop_press((1000.0, 600.0).into()));
+        let strips = [(4.0, over_window.y), (2190.0, over_window.y), (over_window.x, 1230.0)];
+        assert_eq!(
+            strips.iter().filter(|p| rig.state.handle_show_desktop_press(Point::from(**p))).count(),
+            1,
+            "asoma por un solo lado"
+        );
+        rig.until("vuelve", 2, |s| !s.show_desktop.is_active());
+
+        println!("6. Cuatro dedos: siguen a la mano, y a medias vuelven atrás");
+        rig.state.input_cfg.show_desktop_gesture = true;
+        assert!(rig.state.handle_gesture_pinch_begin(4));
+        rig.state.handle_gesture_pinch_update(1.12);
+        rig.step();
+        assert!(rig.state.show_desktop.is_active() && !rig.state.show_desktop.is_open());
+        rig.state.handle_gesture_pinch_end(false);
+        rig.until("vuelve", 2, |s| !s.show_desktop.is_active());
+        rig.state.handle_gesture_pinch_begin(4);
+        rig.state.handle_gesture_pinch_update(1.15);
+        rig.step();
+        rig.state.handle_gesture_pinch_update(1.4);
+        rig.state.handle_gesture_pinch_end(false);
+        rig.until("se aparta", 2, at_rest);
+        rig.state.handle_gesture_pinch_begin(4);
+        rig.state.handle_gesture_pinch_update(0.7);
+        assert!(!rig.state.canopy.is_open(), "juntar los dedos aquí no abre Apps");
+        rig.state.handle_gesture_pinch_end(false);
+        rig.until("vuelve", 2, |s| !s.show_desktop.is_active());
     }
 }

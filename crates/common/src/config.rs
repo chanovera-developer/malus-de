@@ -3985,7 +3985,7 @@ impl Default for DesktopDockConfig {
         Self {
             show_items_on_desktop: true,
             show_items_in_stage_manager: false,
-            click_wallpaper_shows_desktop: 1,
+            click_wallpaper_shows_desktop: 0,
             stage_manager_enabled: false,
             stage_manager_recent_apps: false,
             stage_manager_app_windows: 0,

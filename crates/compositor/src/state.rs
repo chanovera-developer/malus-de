@@ -487,6 +487,8 @@ pub struct PinchGestureState {
     pub fingers: u32,
     pub last_scale: f64,
     pub triggered: bool,
+    /// El escritorio ya estaba a la vista al empezar: juntar los dedos devuelve las ventanas.
+    pub desktop_was_shown: bool,
 }
 
 /// Detector y controlador de animación para *Agitar el puntero para encontrarlo*.
@@ -869,7 +871,7 @@ pub struct MalusState {
     pub notification_banner_glass: Vec<malus_de_common::ipc::NotificationBannerGlass>,
     pub input_cfg: malus_de_common::config::InputConfig,
     pub input_config_dirty: bool,
-    pub show_desktop_hidden_ids: Vec<u64>,
+    pub show_desktop: crate::show_desktop::ShowDesktop,
     pub hot_corner_hover: Option<(String, &'static str, Instant, bool)>,
     /// Última entrada del usuario, mensaje IPC o commit de un cliente. El bucle DRM sigue
     /// despertando a ritmo de fotograma durante un rato después, por los retardos cortos que
@@ -2712,7 +2714,7 @@ impl MalusState {
             notification_banner_glass: Vec::new(),
             input_cfg,
             input_config_dirty: false,
-            show_desktop_hidden_ids: Vec::new(),
+            show_desktop: Default::default(),
             hot_corner_hover: None,
             loop_last_activity: Instant::now(),
             dock_auto_hide_edge_active: false,
@@ -3044,7 +3046,7 @@ impl MalusState {
                 drop_loc,
             } => {
                 if app.desktop_file.trim().is_empty()
-                    || self.space.element_under(drop_loc).is_some()
+                    || self.window_under(drop_loc).is_some()
                 {
                     return;
                 }
@@ -6017,6 +6019,9 @@ impl MalusState {
         WlSurface,
         Point<i32, Logical>,
     )> {
+        if self.desktop_shown_at(point) {
+            return None;
+        }
         self.space.elements().rev().find_map(|window| {
             let location = self.space.element_location(window)?;
             let render_loc = location - window.geometry().loc;
@@ -6307,6 +6312,7 @@ impl MalusState {
             self.dismiss_app_switcher_immediately();
         }
 
+        self.show_desktop.clear();
         let previous_focus = self.get_active_window();
         let (slots, hitboxes) = self.compute_expose_slots_and_hitboxes(&mode);
 
@@ -6906,6 +6912,7 @@ impl MalusState {
                 fingers,
                 last_scale: 1.0,
                 triggered: false,
+                desktop_was_shown: self.show_desktop.is_open(),
             };
             return true;
         }
@@ -6913,29 +6920,33 @@ impl MalusState {
         false
     }
 
-    /// Actualiza un gesto de pellizco de 4 dedos: juntar abre Apps/Canopy; separar muestra el escritorio.
+    /// Actualiza un gesto de pellizco de 4 dedos: juntar abre Apps/Canopy, o devuelve las ventanas si se
+    /// ve el escritorio; separar las aparta, siguiendo a los dedos.
     pub fn handle_gesture_pinch_update(&mut self, scale: f64) -> bool {
         if !self.pinch_gesture.active {
             return false;
         }
         self.pinch_gesture.last_scale = scale;
-        if !self.pinch_gesture.triggered {
-            if scale <= 0.72 && self.input_cfg.trackpad_apps_gesture {
-                self.pinch_gesture.triggered = true;
-                self.toggle_canopy();
-            } else if scale >= 1.28 && self.input_cfg.show_desktop_gesture {
-                self.pinch_gesture.triggered = true;
-                self.toggle_show_desktop();
-            }
+        if self.pinch_gesture.triggered {
+            return true;
+        }
+        let was_shown = self.pinch_gesture.desktop_was_shown;
+        if self.input_cfg.show_desktop_gesture && self.scrub_show_desktop(was_shown, scale) {
+            return true;
+        }
+        if scale <= 0.72 && !was_shown && self.input_cfg.trackpad_apps_gesture {
+            self.pinch_gesture.triggered = true;
+            self.toggle_canopy();
         }
         true
     }
 
     /// Finaliza el gesto de pellizco de 4 dedos.
-    pub fn handle_gesture_pinch_end(&mut self, _cancelled: bool) -> bool {
+    pub fn handle_gesture_pinch_end(&mut self, cancelled: bool) -> bool {
         if !self.pinch_gesture.active {
             return false;
         }
+        self.finish_show_desktop_scrub(self.pinch_gesture.desktop_was_shown, cancelled);
         self.pinch_gesture = PinchGestureState::default();
         true
     }
@@ -7146,6 +7157,8 @@ impl MalusState {
         self.app_switcher.closed_dirty = false;
 
         if self.app_switcher_uses_deck() {
+            // Las ventanas en vivo salen de su sitio, no del borde.
+            self.show_desktop.clear();
             let origin_rects = self.collect_deck_origin_rects();
             self.app_switcher.bar.clear();
             self.app_switcher.deck.arrangement = match self.app_switcher_style {
@@ -8802,37 +8815,6 @@ impl MalusState {
             .broadcast(&IpcMessage::AutoTilingChanged { enabled });
     }
 
-    /// Muestra el escritorio minimizando temporalmente las ventanas visibles (o las restaura).
-    pub fn toggle_show_desktop(&mut self) {
-        let visible_wins: Vec<(u64, smithay::wayland::shell::xdg::ToplevelSurface)> = self
-            .space
-            .elements()
-            .filter_map(|w| {
-                let surf = w.wl_surface()?;
-                if self.minimized_windows.contains_key(surf.as_ref()) {
-                    return None;
-                }
-                let toplevel = w.toplevel()?.clone();
-                let id = self.window_ids.get(surf.as_ref()).copied()?;
-                Some((id, toplevel))
-            })
-            .collect();
-
-        if !visible_wins.is_empty() {
-            let mut ids = Vec::with_capacity(visible_wins.len());
-            for (id, toplevel) in visible_wins {
-                ids.push(id);
-                self.minimize_toplevel(&toplevel);
-            }
-            self.show_desktop_hidden_ids = ids;
-        } else {
-            let to_restore = std::mem::take(&mut self.show_desktop_hidden_ids);
-            for id in to_restore {
-                self.restore_window_by_id(id);
-            }
-        }
-    }
-
     /// Evalúa las esquinas activas (`InputConfig.hot_corners`) al mover el puntero.
     pub fn check_hot_corners(&mut self, point: Point<f64, Logical>) {
         use malus_de_common::config::HotCornerAction;
@@ -9666,6 +9648,9 @@ impl MalusState {
         f64,
         f64,
     )> {
+        if self.desktop_shown_at(point) {
+            return None;
+        }
         for window in self.space.elements().rev() {
             let Some(loc) = self.space.element_location(window) else {
                 continue;
@@ -9927,6 +9912,7 @@ impl MalusState {
             || self.expose.active
             || self.popup_grab_active()
             || self.popup_under(point).is_some()
+            || self.desktop_shown_at(point)
             || self.space.outputs().any(|output| {
                 let Some(output_geo) = self.space.output_geometry(output) else {
                     return false;
@@ -9986,12 +9972,7 @@ impl MalusState {
                 self.ssd.update_hover(None, 0.0, 0.0, 0.0);
                 return;
             }
-            if let Some((_win, edge, _loc)) = crate::grabs::find_window_resize_edge_under(
-                &self.space,
-                point,
-                8.0,
-                self.ssd.buttons_right,
-            ) {
+            if let Some((_win, edge, _loc)) = self.window_resize_edge_under(point) {
                 self.ssd.cursor_override = true;
                 self.ssd.update_hover(None, 0.0, 0.0, 0.0);
                 self.cursor_status = smithay::input::pointer::CursorImageStatus::Named(
@@ -10980,6 +10961,10 @@ impl MalusState {
         let Some(_output_geo) = self.space.output_geometry(output) else {
             return false;
         };
+        // Apartada, no tapa la barra ni el Dock.
+        if self.show_desktop.is_open() {
+            return false;
+        }
         for window in self.space.elements() {
             let is_fullscreen = window
                 .toplevel()
@@ -12526,8 +12511,7 @@ impl XdgShellHandler for MalusState {
             }
             let loc = pointer.current_location();
             let new_target = self
-                .space
-                .element_under(loc)
+                .window_under(loc)
                 .and_then(|(win, win_loc)| {
                     let local_point = loc - win_loc.to_f64();
                     win.surface_under(local_point, smithay::desktop::WindowSurfaceType::all())

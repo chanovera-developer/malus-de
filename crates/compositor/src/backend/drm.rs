@@ -2367,16 +2367,11 @@ pub(crate) fn resolve_target_under(
         (Some((surf, focus_loc)), None, None, true)
     } else if let Some((_window, loc, surf, sub_loc)) = state.popup_under(point) {
         (Some((surf, (loc + sub_loc).to_f64())), None, None, true)
-    } else if let Some((win, _edge, loc)) = crate::grabs::find_window_resize_edge_under(
-        &state.space,
-        point,
-        8.0,
-        state.ssd.buttons_right,
-    ) {
+    } else if let Some((win, _edge, loc)) = state.window_resize_edge_under(point) {
         (None, None, Some((win, loc)), false)
     } else if let Some((win, loc, _, _, _, _)) = state.ssd_titlebar_under(point) {
         (None, None, Some((win, loc)), false)
-    } else if let Some((window, loc)) = state.space.element_under(point) {
+    } else if let Some((window, loc)) = state.window_under(point) {
         let local_point = point - loc.to_f64();
         let target = window
             .surface_under(
@@ -3103,6 +3098,9 @@ pub fn run_drm() -> Result<()> {
                         if state.handle_app_switcher_pointer_button(point, event.button_code(), true) {
                             return;
                         }
+                        if state.handle_show_desktop_press(point) {
+                            return;
+                        }
 
                         if !state.is_session_locked() {
                             let popup_parent_ns = if is_popup {
@@ -3176,12 +3174,7 @@ pub fn run_drm() -> Result<()> {
                             && !state.popup_grab_active()
                         {
                             if let Some((resize_win, edge, win_loc)) =
-                                crate::grabs::find_window_resize_edge_under(
-                                    &state.space,
-                                    point,
-                                    8.0,
-                                    state.ssd.buttons_right,
-                                )
+                                state.window_resize_edge_under(point)
                             {
                                 let was_already_top = state
                                     .space
@@ -3844,7 +3837,9 @@ pub fn run_drm() -> Result<()> {
         state.tick_snap_layouts(frame_start);
         state.tick_media_keys(frame_start);
         state.tick_app_switcher(frame_start);
-        if state.snap_layouts.take_closed_dirty()
+        let show_desktop_dirty = state.tick_show_desktop(frame_start);
+        if show_desktop_dirty
+            || state.snap_layouts.take_closed_dirty()
             || state.media_keys.take_closed_dirty()
             || state.take_app_switcher_dirty()
         {
@@ -4097,6 +4092,7 @@ pub fn run_drm() -> Result<()> {
             || state.media_keys.has_active_repeat()
             || state.app_switcher.deck.active
             || state.app_switcher.bar.needs_frame()
+            || state.show_desktop.is_animating()
             || state.theme_transition_started_at.is_some()
             || state.pending_theme_transition_capture.is_some()
             || state.workspace_transition.is_some()
@@ -4331,6 +4327,7 @@ pub fn run_drm() -> Result<()> {
                         || state.media_keys.should_render_on_output(&out_name)
                         || state.deck_should_render_on_output(&out_name)
                         || state.app_switcher.bar.needs_frame()
+                        || state.show_desktop.is_animating()
                         || state.dock_folder_popup_closing.is_some()
                         || out_surface.popup_motion.is_animating()
                         || out_surface
@@ -4776,9 +4773,20 @@ pub fn run_drm() -> Result<()> {
                         } else {
                             0
                         };
+                        // Con el escritorio a la vista, dónde se dibuja apartada.
+                        let window_id = state.window_ids.get(main_surface.as_ref()).copied();
+                        let crate::show_desktop::Placement::At(aside) =
+                            state.show_desktop.placement(window_id, &out_surface.output.name())
+                        else {
+                            continue;
+                        };
                         let win_global_rect = Rectangle::new(
                             Point::from((effective_loc.x, effective_loc.y - ssd_top)),
                             Size::from((effective_size.w, effective_size.h + ssd_top)),
+                        );
+                        let win_global_rect = Rectangle::new(
+                            win_global_rect.loc + aside.to_i32_round(),
+                            win_global_rect.size,
                         );
                         if output_geo.overlaps(win_global_rect) {
                             let (
@@ -4826,6 +4834,13 @@ pub fn run_drm() -> Result<()> {
                                 );
                                 (pl, None, c_off, c_sz, w_rect)
                             };
+
+                            let aside: Point<i32, Physical> = aside.to_physical(scale).to_i32_round();
+                            let phys_loc = phys_loc + aside;
+                            let transition_clip =
+                                transition_clip.map(|r| Rectangle::new(r.loc + aside, r.size));
+                            let win_screen_rect =
+                                Rectangle::new(win_screen_rect.loc + aside, win_screen_rect.size);
 
                             let win_surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                                 render_elements_from_surface_tree(
@@ -6009,6 +6024,7 @@ pub fn run_drm() -> Result<()> {
                     || media_osd_frame.is_some()
                     || app_switcher_deck_frame.is_some()
                     || app_switcher_bar_closing
+                    || state.show_desktop.is_animating()
                     || expose_animating
                     || expose_just_closed
                     || expose_rev_changed
@@ -6674,6 +6690,7 @@ pub fn run_drm() -> Result<()> {
                     && active_genies.is_empty()
                     && !black_hole_active_on_output
                     && state.snap_transitions.is_empty()
+                    && !state.show_desktop.is_animating()
                     && !state.quicklook_zoom_animating()
                     && state.snap_preview.is_none()
                     && snap_layouts_preview.is_none()
@@ -7383,6 +7400,16 @@ pub fn run_drm() -> Result<()> {
                                                 win_phys_r,
                                             );
                                         }
+                                    }
+                                }
+
+                                // Marco oscuro del escritorio a la vista: sobre las ventanas y bajo la barra y el Dock.
+                                if let Some(edge) =
+                                    state.show_desktop.edge_frame(&out_surface.output.name(), out_surface.size, scale)
+                                {
+                                    let corners = phys_r.and_then(|r| squircle_corner_cache.get(&r));
+                                    if let Err(e) = edge.draw(&mut frame, corners) {
+                                        warn!("Marco del escritorio: {e:?}");
                                     }
                                 }
 

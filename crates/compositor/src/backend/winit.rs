@@ -297,6 +297,7 @@ pub fn run_winit() -> Result<()> {
         state.tick_snap_layouts(frame_start);
         state.tick_media_keys(frame_start);
         state.tick_app_switcher(frame_start);
+        let _ = state.tick_show_desktop(frame_start);
         let _ = state.snap_layouts.take_closed_dirty();
         let _ = state.media_keys.take_closed_dirty();
         let _ = state.take_app_switcher_dirty();
@@ -422,18 +423,13 @@ pub fn run_winit() -> Result<()> {
                         Some((surf, focus_loc))
                     } else if let Some((_, loc, surf, sub_loc)) = state.popup_under(point) {
                         Some((surf, (loc + sub_loc).to_f64()))
-                    } else if crate::grabs::find_window_resize_edge_under(
-                        &state.space,
-                        point,
-                        8.0,
-                        state.ssd.buttons_right,
-                    )
+                    } else if state.window_resize_edge_under(point)
                     .is_some()
                     {
                         None
                     } else if state.ssd_titlebar_under(point).is_some() {
                         None
-                    } else if let Some((window, loc)) = state.space.element_under(point) {
+                    } else if let Some((window, loc)) = state.window_under(point) {
                         let local_point = point - loc.to_f64();
                         window
                             .surface_under(
@@ -572,17 +568,12 @@ pub fn run_winit() -> Result<()> {
                             true,
                         )
                     } else if let Some((win, _edge, loc)) =
-                        crate::grabs::find_window_resize_edge_under(
-                            &state.space,
-                            point,
-                            8.0,
-                            state.ssd.buttons_right,
-                        )
+                        state.window_resize_edge_under(point)
                     {
                         (None, None, Some((win, loc)), false)
                     } else if let Some((win, loc, _, _, _, _)) = state.ssd_titlebar_under(point) {
                         (None, None, Some((win, loc)), false)
-                    } else if let Some((window, loc)) = state.space.element_under(point) {
+                    } else if let Some((window, loc)) = state.window_under(point) {
                         let local_point = point - loc.to_f64();
                         let target = window
                             .surface_under(
@@ -642,6 +633,9 @@ pub fn run_winit() -> Result<()> {
                         }
 
                         if state.handle_app_switcher_pointer_button(point, event.button_code(), true) {
+                            return;
+                        }
+                        if state.handle_show_desktop_press(point) {
                             return;
                         }
 
@@ -711,12 +705,7 @@ pub fn run_winit() -> Result<()> {
                             && !state.popup_grab_active()
                         {
                             if let Some((resize_win, edge, win_loc)) =
-                                crate::grabs::find_window_resize_edge_under(
-                                    &state.space,
-                                    point,
-                                    8.0,
-                                    state.ssd.buttons_right,
-                                )
+                                state.window_resize_edge_under(point)
                             {
                                 let was_already_top = state
                                     .space
@@ -1379,7 +1368,18 @@ pub fn run_winit() -> Result<()> {
                                 (loc, geo.size, false)
                             };
 
+                        // Con el escritorio a la vista, dónde se dibuja apartada.
+                        let window_id = state.window_ids.get(main_surface.as_ref()).copied();
+                        let crate::show_desktop::Placement::At(aside) =
+                            state.show_desktop.placement(window_id, &output.name())
+                        else {
+                            continue;
+                        };
                         let win_global_rect = Rectangle::new(effective_loc, effective_size);
+                        let win_global_rect = Rectangle::new(
+                            win_global_rect.loc + aside.to_i32_round(),
+                            win_global_rect.size,
+                        );
                         if output_geo.overlaps(win_global_rect) {
                             let (
                                 phys_loc,
@@ -1402,6 +1402,13 @@ pub fn run_winit() -> Result<()> {
                                 );
                                 (pl, None, c_off, c_sz, w_rect)
                             };
+
+                            let aside: Point<i32, Physical> = aside.to_physical(1.0).to_i32_round();
+                            let phys_loc = phys_loc + aside;
+                            let transition_clip =
+                                transition_clip.map(|r| Rectangle::new(r.loc + aside, r.size));
+                            let win_screen_rect =
+                                Rectangle::new(win_screen_rect.loc + aside, win_screen_rect.size);
 
                             let win_surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                                 render_elements_from_surface_tree(
@@ -2223,6 +2230,16 @@ pub fn run_winit() -> Result<()> {
                                     1.0,
                                     win_phys_r,
                                 );
+                            }
+                        }
+
+                        // Marco oscuro del escritorio a la vista: sobre las ventanas y bajo la barra y el Dock.
+                        if let Some(edge) =
+                            state.show_desktop.edge_frame(&output.name(), size, 1.0)
+                        {
+                            let corners = phys_r.and_then(|r| squircle_corner_cache.get(&r));
+                            if let Err(e) = edge.draw(&mut frame, corners) {
+                                warn!("Marco del escritorio: {e:?}");
                             }
                         }
 
@@ -3802,7 +3819,7 @@ pub fn run_winit() -> Result<()> {
                             if let Some(pointer) = state.seat.get_pointer() {
                                 let loc = pointer.current_location();
                                 let target =
-                                    state.space.element_under(loc).and_then(|(win, win_loc)| {
+                                    state.window_under(loc).and_then(|(win, win_loc)| {
                                         let local_point = loc - win_loc.to_f64();
                                         win.surface_under(
                                             local_point,

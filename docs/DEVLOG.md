@@ -4,6 +4,29 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — Mostrar el escritorio como macOS
+
+Medido sobre una grabación de macOS a 2880×1800. Antes, mostrar el escritorio minimizaba todas las ventanas en el Dock; ahora se apartan y vuelven.
+
+### Cambios Clave
+- **[`show_desktop.rs`](../crates/compositor/src/show_desktop.rs):** cada ventana sale a tamaño real por el borde que tiene más cerca (izquierda, derecha o abajo) y deja asomar 12 puntos. Los diálogos acompañan a su ventana.
+- **Movimiento:** muelle con amortiguación crítica de 25 rad/s, ajustado a la grabación. Se resuelve de forma exacta, así que no depende de los fotogramas, y quieto no repinta.
+- **Marco oscuro** (negro al 24 %) de 16 puntos en los bordes; arriba, del alto de la barra de menús. Va sobre las ventanas y bajo la barra y el Dock. Por dentro lleva las mismas esquinas squircle que la pantalla, con el radio de **Ajustes > Apariencia** (`screen_corner_radius`).
+- **Las ventanas no se mueven en `Space`**, solo cambia dónde se dibujan. Una ventana apartada solo se ve en su pantalla, aunque la vecina empiece justo donde acaba.
+- **Cómo se llega:** clic en el fondo, separar cuatro dedos, esquina activa o los botones de la barra. Con los dedos, las ventanas siguen a la mano; al soltar a menos del 30 % vuelven atrás.
+- **Cómo se vuelve:** lo mismo otra vez, juntar los dedos, clic en una tira, o activar o abrir una ventana. Quick Look no cuenta: se abre desde los iconos del escritorio.
+- **Teclado:** con el gesto o un atajo, la ventana activa deja el teclado y lo recupera al volver.
+- **Ajustes:** «Hacer clic en el fondo de pantalla» vale «Siempre» de fábrica, como en macOS. Antes era «Sólo en el organizador visual», que aún no existe, así que no hacía nada.
+
+### Sin replicar
+- En la grabación, las ventanas laterales suben además unos 45 puntos. No está claro de qué depende; aquí salen en línea recta.
+
+### Verificación
+- `clicking_the_wallpaper_moves_the_windows_aside` recorre todo con el shell real, sin pantalla y en un entorno aislado (se lanza con `--ignored`). Hay pruebas del muelle contra la grabación, del borde de salida, del gesto y del marco; `frame_follows_the_screen_radius` dibuja el marco con la GPU y compara cada píxel con la superelipse.
+- Visto en una sesión real.
+
+---
+
 ## [2026-12-24] — Alt+Tab: ventanas en fila a tamaño real
 
 Tercer estilo del selector (**Ajustes > Escritorio y Dock > Selector de aplicaciones > Ventanas en fila**, `app_switcher_style = "row"`). Las tarjetas y la barra de iconos siguen igual.

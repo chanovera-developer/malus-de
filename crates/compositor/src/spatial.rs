@@ -972,7 +972,7 @@ impl MalusState {
             return;
         };
         self.last_pointer_location = Some(point);
-        let under = self.space.element_under(point).and_then(|(w, loc)| {
+        let under = self.window_under(point).and_then(|(w, loc)| {
             w.surface_under(point - loc.to_f64(), smithay::desktop::WindowSurfaceType::ALL)
                 .map(|(s, sloc)| (s, (sloc + loc).to_f64()))
         });
@@ -999,7 +999,7 @@ impl MalusState {
         };
         let point = pointer.current_location();
         if pressed {
-            if let Some((win, _)) = self.space.element_under(point) {
+            if let Some((win, _)) = self.window_under(point) {
                 let win = win.clone();
                 if let Some(surf) = win.wl_surface() {
                     let serial = SERIAL_COUNTER.next_serial();
