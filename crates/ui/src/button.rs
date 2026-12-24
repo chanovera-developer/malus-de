@@ -259,6 +259,18 @@ pub fn style_menu_row(button: &Button, pad_x: i32, pad_y: i32) {
     style(button, Look::MenuRow, pad_x, pad_y);
 }
 
+/// Para un botón que lleva otros dentro, como la fila de una app con su «Obtener»: los de dentro
+/// atienden primero su clic. Los botones de GTK miran el clic de fuera hacia dentro, así que sin
+/// esto el de fuera se quedaría con todos.
+pub fn yield_to_inner(button: &Button) {
+    let controllers = button.observe_controllers();
+    for i in 0..controllers.n_items() {
+        if let Some(click) = controllers.item(i).and_downcast::<gtk4::GestureClick>() {
+            click.set_propagation_phase(gtk4::PropagationPhase::Bubble);
+        }
+    }
+}
+
 /// Botón de ayuda `?`: círculo gris de 22 px ([`surface::Round::Solid`]) que abre un globo
 /// (pásale el `Popover` con `set_popover`). Devuelve lo que hay que colocar y el botón.
 pub fn help(tooltip: &str) -> (gtk4::Overlay, MenuButton) {

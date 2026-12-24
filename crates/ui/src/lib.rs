@@ -5,6 +5,12 @@
 //! - [`paint`]: colores vistos desde un widget (primer plano, tema, acento).
 //! - [`surface`]: fondos squircle, tarjetas (también la de sección de Ajustes), cápsulas y
 //!   controles redondos.
+//! - [`about`]: la ventana «Acerca de …».
+//! - [`app_icon`]: el icono de una app como baldosa squircle, igual que en el Dock.
+//! - [`avatar`]: foto redonda del usuario.
+//! - [`progress_ring`]: anillo de avance con «parar».
+//! - [`install_button`]: cápsula que se convierte en ese anillo y vuelve (App Store).
+//! - [`shelf`]: estante horizontal con ⟨ ⟩ (App Store).
 //! - [`badge`]: insignia squircle de color con un glifo (filas de Ajustes).
 //! - [`button`]: botones suave, de icono y fila de menú.
 //! - [`bubble`]: globo de cristal con pico, y menú de cristal sin él.
@@ -22,6 +28,9 @@
 //!
 //! Cada componente instala solo la hoja CSS del crate la primera vez que se crea.
 
+pub mod about;
+pub mod app_icon;
+pub mod avatar;
 pub mod badge;
 pub mod bubble;
 pub mod button;
@@ -35,17 +44,20 @@ pub mod frosted_header;
 pub mod glass;
 pub mod icon_selection;
 pub mod image_decode;
+pub mod install_button;
 pub mod lights;
 pub mod list;
 pub mod live_text;
 pub mod modal;
 pub mod paint;
 pub mod popover;
+pub mod progress_ring;
 pub mod quicklook_zoom;
 pub mod range;
 pub mod segmented;
 pub mod select;
 pub mod shape;
+pub mod shelf;
 pub mod sidebar_style;
 pub mod sidebar_window;
 mod style;

@@ -91,10 +91,12 @@ struct Group {
 
 struct Inner {
     window: ApplicationWindow,
+    sidebar: GtkBox,
     sidebar_body: GtkBox,
     search: Option<SearchEntry>,
     title: Label,
     subtitle: Label,
+    toolbar_center: GtkBox,
     toolbar_end: GtkBox,
     stack: Stack,
     frosted: FrostedHeaderOverlay,
@@ -115,6 +117,19 @@ struct Inner {
 #[derive(Clone)]
 pub struct SidebarWindow {
     inner: Rc<Inner>,
+}
+
+/// Botón de icono de una cápsula de la barra de herramientas.
+fn pill_icon(icon: &str, tooltip: &str) -> Button {
+    let img = Image::from_icon_name(icon);
+    img.set_pixel_size(18);
+    Button::builder()
+        .child(&img)
+        .tooltip_text(tooltip)
+        .css_classes(["branches-nav-btn"])
+        .has_frame(false)
+        .valign(Align::Center)
+        .build()
 }
 
 impl SidebarWindow {
@@ -215,20 +230,10 @@ impl SidebarWindow {
             let pill = crate::glass::GlassPill::new_box();
             pill.add_css_class("branches-nav-group");
             pill.add_css_class("linked");
-            let nav_btn = |icon: &str, tip: &str| {
-                let img = Image::from_icon_name(icon);
-                img.set_pixel_size(18);
-                Button::builder()
-                    .child(&img)
-                    .tooltip_text(tip)
-                    .css_classes(["branches-nav-btn"])
-                    .has_frame(false)
-                    .sensitive(false)
-                    .valign(Align::Center)
-                    .build()
-            };
-            let back = nav_btn("go-previous-symbolic", malus_de_common::i18n::t("common.back"));
-            let forward = nav_btn("go-next-symbolic", malus_de_common::i18n::t("common.forward"));
+            let back = pill_icon("go-previous-symbolic", malus_de_common::i18n::t("common.back"));
+            let forward = pill_icon("go-next-symbolic", malus_de_common::i18n::t("common.forward"));
+            back.set_sensitive(false);
+            forward.set_sensitive(false);
             pill.append(&back);
             pill.append(
                 &GtkBox::builder()
@@ -282,6 +287,16 @@ impl SidebarWindow {
             .hexpand(true)
             .vexpand(true)
             .build();
+        // El centro va encima, sin empujar a lo demás ni impedir arrastrar la ventana.
+        let toolbar_center = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .margin_start(SIDEBAR_WIDTH)
+            .can_target(false)
+            .build();
+        let toolbar = gtk4::Overlay::builder().child(&toolbar).build();
+        toolbar.add_overlay(&toolbar_center);
         let frosted = FrostedHeaderOverlay::new(
             &stack,
             &WindowHandle::builder().child(&toolbar).hexpand(true).build(),
@@ -305,10 +320,12 @@ impl SidebarWindow {
         let this = Self {
             inner: Rc::new(Inner {
                 window,
+                sidebar,
                 sidebar_body,
                 search,
                 title,
                 subtitle,
+                toolbar_center,
                 toolbar_end,
                 stack,
                 frosted,
@@ -325,6 +342,16 @@ impl SidebarWindow {
             }),
         };
         this.wire_navigation();
+        {
+            // El esmerilado sigue al desplazamiento de la página que se ve, no al de la anterior.
+            let weak = Rc::downgrade(&this.inner);
+            this.inner.stack.connect_visible_child_notify(move |stack| {
+                let Some(inner) = weak.upgrade() else { return };
+                if let Some(page) = stack.visible_child().and_downcast::<ScrolledWindow>() {
+                    inner.frosted.sync_to(&page);
+                }
+            });
+        }
         if spec.search_filters_rows {
             this.wire_search();
         }
@@ -351,6 +378,23 @@ impl SidebarWindow {
     /// Zona de la barra de herramientas a la derecha del título, para los botones de la app.
     pub fn toolbar_end(&self) -> &GtkBox {
         &self.inner.toolbar_end
+    }
+
+    /// Centro de la barra de herramientas, respecto al contenido: el nombre de lo que se ve cuando su
+    /// título ya no está a la vista. No recibe el ratón.
+    pub fn toolbar_center(&self) -> &GtkBox {
+        &self.inner.toolbar_center
+    }
+
+    /// Botón de icono en su cápsula de cristal, como los de atrás y adelante. Devuelve lo que hay
+    /// que colocar y el botón.
+    pub fn toolbar_button(icon: &str, tooltip: &str) -> (GtkBox, Button) {
+        let pill = crate::glass::GlassPill::new_box();
+        pill.add_css_class("branches-nav-group");
+        pill.set_valign(Align::Center);
+        let button = pill_icon(icon, tooltip);
+        pill.append(&button);
+        (pill, button)
     }
 
     /// Columna de la barra lateral, bajo el buscador: para añadir contenido propio (los
@@ -434,6 +478,27 @@ impl SidebarWindow {
         button
     }
 
+    /// Número (o texto corto) a la derecha de la fila `id`; `None` lo quita.
+    pub fn set_row_badge(&self, id: &str, text: Option<&str>) {
+        let rows = self.inner.rows.borrow();
+        let content = rows.iter().find(|r| r.id == id).and_then(|r| row_content(&r.button));
+        let Some(content) = content else { return };
+        let last = content.last_child().filter(|w| w.has_css_class("malus-sw-row-badge")).and_downcast::<Label>();
+        match (last, text) {
+            (Some(label), Some(text)) => label.set_label(text),
+            (Some(label), None) => content.remove(&label),
+            (None, Some(text)) => content.append(
+                &Label::builder().label(text).css_classes(["malus-sw-row-badge"]).margin_end(8).valign(Align::Center).build(),
+            ),
+            (None, None) => {}
+        }
+    }
+
+    /// Pie fijo de la barra lateral (la cuenta del usuario).
+    pub fn set_sidebar_footer(&self, footer: &impl IsA<gtk4::Widget>) {
+        self.inner.sidebar.append(footer);
+    }
+
     /// Palabras extra con las que el buscador encuentra la fila `id`.
     pub fn set_row_keywords(&self, id: &str, keywords: &str) {
         if let Some(row) = self.inner.rows.borrow_mut().iter_mut().find(|r| r.id == id) {
@@ -462,6 +527,14 @@ impl SidebarWindow {
             page.set_margin_top(page.margin_top() + HEADER_HEIGHT);
         }
         self.inner.stack.add_named(page, Some(id));
+    }
+
+    /// Quita la página `id`, si no es la que se ve.
+    pub fn remove_page(&self, id: &str) {
+        let stack = &self.inner.stack;
+        if let Some(page) = stack.child_by_name(id).filter(|p| stack.visible_child().as_ref() != Some(p)) {
+            stack.remove(&page);
+        }
     }
 
     /// `ScrolledWindow` listo para [`Self::add_page`].
@@ -546,6 +619,16 @@ impl SidebarWindow {
         }
     }
 
+    /// Hay una página a la que volver.
+    pub fn can_go_back(&self) -> bool {
+        self.inner.index.get() > 0
+    }
+
+    /// Lo mismo que el botón ‹.
+    pub fn back(&self) {
+        self.step(-1);
+    }
+
     fn step(&self, delta: isize) {
         let target = {
             let history = self.inner.history.borrow();
@@ -608,8 +691,13 @@ fn row_matches(row: &Row, query: &str) -> bool {
     query.is_empty() || row.label.contains(query) || row.keywords.contains(query) || row.id.contains(query)
 }
 
+/// La caja con el icono y el texto de una fila de [`nav_button`], sobre la capa del fondo.
+fn row_content(button: &Button) -> Option<GtkBox> {
+    button.child().and_downcast::<Overlay>()?.last_child().and_downcast()
+}
+
 fn row_label(button: &Button) -> Option<String> {
-    let mut child = button.child().and_then(|row| row.first_child());
+    let mut child = row_content(button).and_then(|row| row.first_child());
     while let Some(w) = child {
         if let Ok(label) = w.clone().downcast::<Label>() {
             return Some(label.label().to_string());

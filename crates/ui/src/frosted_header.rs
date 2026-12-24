@@ -937,6 +937,12 @@ impl FrostedHeaderOverlay {
         });
     }
 
+    /// Pone el fondo como toca al desplazamiento de `scrolled`, ya vinculada: al cambiar de página.
+    pub fn sync_to(&self, scrolled: &gtk4::ScrolledWindow) {
+        self.imp().effect_strength.set(scroll_frost_strength(scrolled.vadjustment().value(), SIDEBAR_SCROLL_RAMP_PX));
+        self.queue_draw();
+    }
+
     /// Da a `widget` (un control dentro de la cabecera, como un buscador) un fondo esmerilado propio:
     /// el contenido que se desplaza por debajo se ve desenfocado dentro de sus límites, recortado
     /// con esquinas de radio `corner_radius`. El control dibuja encima su relleno translúcido.

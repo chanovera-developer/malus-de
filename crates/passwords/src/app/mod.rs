@@ -1,7 +1,6 @@
 //! Interfaz de Contraseñas: barra lateral con mosaicos (se puede ocultar), lista, detalle con el
 //! buscador; bloqueo; menú global.
 
-mod about;
 mod detail;
 mod editor;
 mod fixed_width;
@@ -979,7 +978,17 @@ impl Ui {
     }
 
     fn show_about(&self) {
-        about::show(self.shell.window.upcast_ref());
+        malus_de_ui::about::show(
+            self.shell.window.upcast_ref(),
+            &malus_de_ui::about::About {
+                app_id: APP_ID,
+                title: &tf("passwords.menu_about_app", &[("app", t("passwords.app_name"))]),
+                name: t("passwords.app_name"),
+                version: &tf("passwords.about_version", &[("version", env!("CARGO_PKG_VERSION"))]),
+                copyright: t("passwords.about_copyright"),
+                logo: include_str!("../../../../data/icons/passwords-logo.svg"),
+            },
+        );
     }
 }
 

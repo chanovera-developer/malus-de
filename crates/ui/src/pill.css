@@ -39,3 +39,32 @@ button.mui-pill.mui-pill-destructive label {
     color: #ffffff;
     font-weight: 600;
 }
+
+/* La de la Tienda: 26 px de alto, texto en negrita del color de acento. */
+button.mui-pill.mui-pill-get,
+button.mui-pill.mui-pill-get:hover,
+button.mui-pill.mui-pill-get:active,
+button.mui-pill.mui-pill-get:focus,
+button.mui-pill.mui-pill-get:disabled,
+button.mui-pill.mui-pill-get label {
+    min-height: 26px;
+    padding: 0 13px;
+    font-size: 13px;
+    font-weight: 700;
+    color: @accent_bg_color;
+}
+button.mui-pill.mui-pill-get label { padding: 0; }
+button.mui-pill.mui-pill-get:disabled label { opacity: 0.45; }
+
+button.mui-pill.mui-pill-on-color,
+button.mui-pill.mui-pill-on-color:hover,
+button.mui-pill.mui-pill-on-color:active,
+button.mui-pill.mui-pill-on-color:focus,
+button.mui-pill.mui-pill-on-color label {
+    min-height: 26px;
+    padding: 0 13px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #1d1d1f;
+}
+button.mui-pill.mui-pill-on-color label { padding: 0; }

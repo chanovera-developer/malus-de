@@ -176,10 +176,63 @@ pub enum Pill {
     Accent,
     /// Rojo del sistema, para la acción que borra o no se puede deshacer (Eliminar, Vaciar).
     Destructive,
+    /// Gris con el texto en acento y negrita: «Obtener», «Abrir» y «Actualizar» en la Tienda.
+    Get,
+    /// Blanca con el texto oscuro, sobre una imagen o un color.
+    OnColor,
 }
 
 /// Radio mínimo de una cápsula: más bajas, se ven como squircle y no como cápsula.
 const PILL_MIN_RADIUS: f64 = 11.5;
+
+pub(crate) fn pill_radius(height: f64) -> f64 {
+    (height * 0.48).max(PILL_MIN_RADIUS)
+}
+
+/// Relleno de una cápsula según el estado de su control.
+pub(crate) fn pill_fill(look: Pill, dark: bool, flags: StateFlags) -> Rgba {
+    let hover = flags.contains(StateFlags::PRELIGHT);
+    let pressed = flags.contains(StateFlags::ACTIVE);
+    let solid = |color: Rgba| {
+        let a = if flags.contains(StateFlags::INSENSITIVE) { 0.45 } else { 1.0 };
+        let fill = if pressed {
+            color.scaled(0.8)
+        } else if hover {
+            color.toward_white(0.08)
+        } else {
+            color
+        };
+        fill.with_alpha(a)
+    };
+    match look {
+        Pill::Accent => solid(crate::tokens::accent()),
+        Pill::Destructive => solid(crate::tokens::color::RED),
+        Pill::Get => ink(
+            dark,
+            match (dark, pressed, hover) {
+                (true, true, _) => 0.24,
+                (true, false, true) => 0.18,
+                (true, false, false) => 0.13,
+                (false, true, _) => 0.14,
+                (false, false, true) => 0.095,
+                (false, false, false) => 0.06,
+            },
+        ),
+        Pill::OnColor => Rgba::new(1.0, 1.0, 1.0, if pressed { 0.72 } else if hover { 1.0 } else { 0.92 }),
+        Pill::Soft => ink(
+            dark,
+            match (dark, pressed, hover) {
+                (true, true, _) => 0.22,
+                (true, false, true) => 0.16,
+                (true, false, false) => 0.10,
+                (false, true, _) => 0.16,
+                (false, false, true) => 0.11,
+                // Sobre blanco da #ECECEC, y sobre una tarjeta #E4E4E4, como macOS.
+                (false, false, false) => 0.075,
+            },
+        ),
+    }
+}
 
 /// Pone detrás de `control` (un botón o un `MenuButton`) una cápsula squircle con el aspecto
 /// `look`, que sigue su estado (cursor, pulsado, desactivado). `control` lleva la clase
@@ -196,6 +249,8 @@ pub fn pill(control: &impl IsA<gtk4::Widget>, look: Pill) -> Overlay {
     match look {
         Pill::Accent => control.add_css_class("mui-pill-accent"),
         Pill::Destructive => control.add_css_class("mui-pill-destructive"),
+        Pill::Get => control.add_css_class("mui-pill-get"),
+        Pill::OnColor => control.add_css_class("mui-pill-on-color"),
         Pill::Soft => {}
     }
     let bg = DrawingArea::builder().can_target(false).hexpand(true).vexpand(true).build();
@@ -209,48 +264,20 @@ pub fn pill(control: &impl IsA<gtk4::Widget>, look: Pill) -> Overlay {
         let hover = flags.contains(StateFlags::PRELIGHT);
         let pressed = flags.contains(StateFlags::ACTIVE);
         let dark = crate::glass::widget_is_dark(area);
-        shape::squircle(cr, 0.5, 0.5, w - 1.0, h - 1.0, ((h - 1.0) * 0.48).max(PILL_MIN_RADIUS));
+        shape::squircle(cr, 0.5, 0.5, w - 1.0, h - 1.0, pill_radius(h - 1.0));
+        let fill = pill_fill(look, dark, flags);
+        let a = if flags.contains(StateFlags::INSENSITIVE) { 0.45 } else { 1.0 };
         match look {
-            Pill::Accent => {
-                let a = if flags.contains(StateFlags::INSENSITIVE) { 0.45 } else { 1.0 };
-                let accent = crate::tokens::accent();
-                let fill = if pressed {
-                    accent.scaled(0.8)
-                } else if hover {
-                    accent.toward_white(0.08)
-                } else {
-                    accent
-                };
-                fill_and_stroke(cr, fill.with_alpha(a), accent.scaled(0.75).with_alpha(0.25 * a));
-            }
-            Pill::Destructive => {
-                let a = if flags.contains(StateFlags::INSENSITIVE) { 0.45 } else { 1.0 };
-                let red = crate::tokens::color::RED;
-                let fill = if pressed {
-                    red.scaled(0.8)
-                } else if hover {
-                    red.toward_white(0.08)
-                } else {
-                    red
-                };
-                fill_and_stroke(cr, fill.with_alpha(a), red.scaled(0.75).with_alpha(0.25 * a));
-            }
+            Pill::Accent => fill_and_stroke(cr, fill, crate::tokens::accent().scaled(0.75).with_alpha(0.25 * a)),
+            Pill::Destructive => fill_and_stroke(cr, fill, crate::tokens::color::RED.scaled(0.75).with_alpha(0.25 * a)),
+            Pill::Get | Pill::OnColor => shape::fill(cr, fill),
             Pill::Soft => {
-                let fill = match (dark, pressed, hover) {
-                    (true, true, _) => 0.22,
-                    (true, false, true) => 0.16,
-                    (true, false, false) => 0.10,
-                    (false, true, _) => 0.16,
-                    (false, false, true) => 0.11,
-                    // Sobre blanco da #ECECEC, y sobre una tarjeta #E4E4E4, como macOS.
-                    (false, false, false) => 0.075,
-                };
                 let stroke = match (dark, pressed || hover) {
                     (true, _) => 0.14,
                     (false, true) => 0.09,
                     (false, false) => 0.065,
                 };
-                fill_and_stroke(cr, ink(dark, fill), ink(dark, stroke));
+                fill_and_stroke(cr, fill, ink(dark, stroke));
             }
         }
     });
