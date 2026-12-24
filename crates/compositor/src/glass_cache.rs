@@ -364,6 +364,15 @@ unsafe fn copy(
     gl.BindFramebuffer(other, draw as u32);
     gl.BindFramebuffer(target, fbo);
     gl.FramebufferTexture2D(target, ffi::COLOR_ATTACHMENT0, ffi::TEXTURE_2D, texture.tex_id(), 0);
+    // Al grabar o capturar la pantalla, `copy_framebuffer` deja su búfer sin origen de lectura, y con eso la
+    // copia sale vacía sin dar error.
+    let mut read_buffer = 0;
+    gl.GetIntegerv(ffi::READ_BUFFER, &mut read_buffer);
+    gl.ReadBuffer(if matches!(direction, Direction::Store) && draw == 0 {
+        ffi::BACK
+    } else {
+        ffi::COLOR_ATTACHMENT0
+    });
     let complete = gl.CheckFramebufferStatus(target) == ffi::FRAMEBUFFER_COMPLETE;
     if complete {
         let (on_screen, stored) = ([x, y, x + w, y + h], [0, 0, w, h]);
@@ -379,6 +388,7 @@ unsafe fn copy(
         );
     }
 
+    gl.ReadBuffer(read_buffer as u32);
     gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, draw as u32);
     gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, read as u32);
     gl.DeleteFramebuffers(1, &fbo);
@@ -584,13 +594,26 @@ mod tests {
     #[test]
     #[ignore = "necesita una gráfica"]
     fn cached_frames_match_drawn_frames() {
-        use smithay::backend::allocator::gbm::GbmDevice;
+        use smithay::backend::allocator::dmabuf::AsDmabuf;
+        use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
+        use smithay::backend::allocator::{Allocator, Modifier};
         use smithay::backend::egl::{EGLContext, EGLDisplay};
         use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Renderer};
 
         let node = std::fs::OpenOptions::new().read(true).write(true).open("/dev/dri/renderD128").unwrap();
+        let mut allocator =
+            GbmAllocator::new(GbmDevice::new(node.try_clone().unwrap()).unwrap(), GbmBufferFlags::RENDERING);
         let display = unsafe { EGLDisplay::new(GbmDevice::new(node).unwrap()) }.unwrap();
         let mut renderer = unsafe { GlesRenderer::new(EGLContext::new(&display).unwrap()) }.unwrap();
+        // Los mismos búferes se turnan, como en DRM: conservan el estado que deja `copy_framebuffer` al grabar.
+        let mut targets: Vec<_> = (0..3)
+            .map(|_| {
+                let buffer = allocator
+                    .create_buffer(SIZE.0 as u32, SIZE.1 as u32, Fourcc::Abgr8888, &[Modifier::Linear])
+                    .unwrap();
+                buffer.export().unwrap()
+            })
+            .collect();
         let mut blur = renderer.with_context(crate::blur::GaussianBlur::new).unwrap().unwrap();
         let shadow = renderer.with_context(crate::shadow::WindowShadowPipeline::new).unwrap().unwrap();
         let screen: Size<i32, Physical> = SIZE.into();
@@ -643,9 +666,7 @@ mod tests {
 
                 let mut images = Vec::new();
                 for cached in [false, true] {
-                    let mut target: GlesTexture =
-                        renderer.create_buffer(Fourcc::Abgr8888, SIZE.into()).unwrap();
-                    let mut bound = renderer.bind(&mut target).unwrap();
+                    let mut bound = renderer.bind(&mut targets[frames % 3]).unwrap();
                     let mut frame = renderer.render(&mut bound, screen, Transform::Normal).unwrap();
                     frame.clear(Color32F::new(0.1, 0.1, 0.1, 1.0), &full).unwrap();
                     for i in 0..60 {
