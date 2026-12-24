@@ -613,6 +613,25 @@ pub fn spawn_desktop_entry_path(path: &Path) -> Result<(), String> {
     }
 }
 
+/// La aplicación a la que pertenece una ventana, según su `app_id`: primero el lanzador que se llama
+/// igual, y si no, el que lo tenga entre sus nombres. Lee disco: quien llame debe guardar el resultado.
+pub fn application_for_window(app_id: &str) -> Option<DesktopAppEntry> {
+    let app_id = app_id.trim();
+    if app_id.is_empty() || app_id.contains('/') {
+        return None;
+    }
+    let lower = app_id.to_lowercase();
+    let same_name = application_dirs()
+        .iter()
+        .flat_map(|dir| [app_id, lower.as_str()].map(|id| dir.join(format!("{id}.desktop"))))
+        .find_map(|path| parse_desktop_file_any(&path));
+    same_name.or_else(|| {
+        index_applications()
+            .into_iter()
+            .find(|app| app.matchers.iter().any(|m| m.eq_ignore_ascii_case(app_id)))
+    })
+}
+
 pub fn index_applications() -> Vec<DesktopAppEntry> {
     let mut apps = Vec::new();
     let dirs = application_dirs();

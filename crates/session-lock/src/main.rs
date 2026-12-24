@@ -1002,6 +1002,17 @@ fn trigger_shake(widget: &impl IsA<gtk4::Widget>) {
     });
 }
 
+/// Escala exacta del monitor, también fraccionaria. `scale_factor` la redondea hacia arriba
+/// (1,75 → 2) y el fondo se prepararía a un tamaño que no es el de la pantalla.
+fn monitor_scale(monitor: &gtk4::gdk::Monitor) -> f64 {
+    // GTK 4.14 o posterior; en las anteriores solo existe la entera.
+    if monitor.find_property("scale").is_some() {
+        monitor.property::<f64>("scale")
+    } else {
+        f64::from(monitor.scale_factor().max(1))
+    }
+}
+
 fn build_lock_window(
     app: &Application,
     monitor: Option<&gtk4::gdk::Monitor>,
@@ -1065,8 +1076,7 @@ fn build_lock_window(
     let (mon_w, mon_h) = monitor
         .map(|m| {
             let g = m.geometry();
-            let scale = m.scale_factor().max(1);
-            (g.width().max(1) * scale, g.height().max(1) * scale)
+            blur_bg::physical_size(g.width(), g.height(), monitor_scale(m))
         })
         .unwrap_or((1920, 1080));
 

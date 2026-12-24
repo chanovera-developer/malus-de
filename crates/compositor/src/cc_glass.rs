@@ -157,6 +157,8 @@ const WINDOW_TARGETS: usize = 4;
 pub const EDIT_DIM: f32 = 0.115;
 /// Margen del trazo exterior del filo (px lógicos).
 const RIM_OUTSET_PT: f32 = 1.5;
+/// Alcance de la lectura de la barra de Alt+Tab fuera del panel: 2,6 σ de su desenfoque.
+const SWITCHER_READ_PAD_PT: f32 = 14.0;
 
 /// Una tarjeta o panel de cristal, en píxeles físicos de la salida.
 #[derive(Debug, Clone, Copy)]
@@ -623,6 +625,65 @@ impl WindowGlass {
         )
         .intersection(Rectangle::from_size(screen))
         .unwrap_or_default()
+    }
+}
+
+/// Curva continua de las esquinas de Apple: puntos desde el vértice, en radios. Va del borde horizontal
+/// al vertical, ambos a [`APPLE_CORNER_REACH`] del vértice.
+pub const APPLE_CORNER: [[[f64; 2]; 4]; 3] = [
+    [[1.52866483, 0.0], [1.08849323, 0.0], [0.86840689, 0.0], [0.66993427, 0.065496]],
+    [[0.63149399, 0.074911], [0.37282392, 0.16905899], [0.16906013, 0.37282401], [0.074911, 0.63149399]],
+    [[0.074911, 0.63149399], [0.0, 0.86840701], [0.0, 1.08849299], [0.0, 1.52866483]],
+];
+/// Donde la esquina deja de ser recta, en radios.
+pub const APPLE_CORNER_REACH: f64 = APPLE_CORNER[0][0][0];
+/// Puntos con que la recorre el shader (`CURVE`).
+const APPLE_CORNER_POINTS: usize = 36;
+
+fn apple_corner_points() -> [[f32; 2]; APPLE_CORNER_POINTS] {
+    let mut out = [[0.0; 2]; APPLE_CORNER_POINTS];
+    for (i, p) in out.iter_mut().enumerate() {
+        // Entre los puntos 10 y 11 va la recta que une las dos primeras curvas; la última empieza donde
+        // acaba la segunda.
+        let (curve, step, steps) = match i {
+            0..=10 => (0, i, 10),
+            11..=25 => (1, i - 11, 14),
+            _ => (2, i - 25, 10),
+        };
+        let t = step as f64 / steps as f64;
+        let u = 1.0 - t;
+        let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+        for (axis, v) in p.iter_mut().enumerate() {
+            *v = (0..4).map(|k| w[k] * APPLE_CORNER[curve][k][axis]).sum::<f64>() as f32;
+        }
+    }
+    out
+}
+
+/// Barra de iconos de Alt+Tab. Rectángulos en píxeles físicos.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwitcherGlass {
+    pub panel: Rectangle<i32, Physical>,
+    pub radius: f32,
+    /// Hueco del icono elegido.
+    pub selected: Option<Rectangle<i32, Physical>>,
+    pub select_radius: f32,
+    pub scale: f32,
+    pub dark: bool,
+    /// Preferencia de opacidad; 1 es el cristal de macOS.
+    pub opacity: f32,
+    pub alpha: f32,
+}
+
+impl SwitcherGlass {
+    /// Lo que lee de la pantalla: el panel y lo que alcanza el desenfoque desde su borde.
+    pub fn region(&self, screen: Size<i32, Physical>) -> Rectangle<i32, Physical> {
+        let pad = (SWITCHER_READ_PAD_PT * self.scale).ceil() as i32;
+        let grown = Rectangle::new(
+            (self.panel.loc.x - pad, self.panel.loc.y - pad).into(),
+            (self.panel.size.w + pad * 2, self.panel.size.h + pad * 2).into(),
+        );
+        grown.intersection(Rectangle::from_size(screen)).unwrap_or_default()
     }
 }
 
@@ -1466,6 +1527,144 @@ void main() {
 }
 "#;
 
+/// Barra de iconos de Alt+Tab, medida sobre dos grabaciones de macOS Tahoe a 3360×2100. Todo en puntos.
+const SWITCHER_FRAG_SRC: &str = r#"#version 300 es
+precision highp float;
+
+in vec2 v_px;
+out vec4 frag_color;
+
+const int CURVE = 36;
+
+uniform sampler2D u_texture;
+uniform vec4 u_region;
+uniform vec2 u_screen;
+uniform float u_top_down;
+uniform float u_scale;
+uniform float u_alpha;
+uniform float u_dark;
+uniform float u_opacity;
+// Panel y hueco del icono elegido: x, y, ancho y alto en píxeles de pantalla.
+uniform vec4 u_panel;
+uniform vec4 u_select;
+uniform float u_panel_radius;
+uniform float u_select_radius;
+// Esquina continua de Apple, medida desde el vértice en radios.
+uniform vec2 u_curve[CURVE];
+
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+// Distancia al contorno (negativa dentro) y normal hacia fuera.
+vec3 outline(vec2 px, vec4 box, float r) {
+    vec2 half_size = box.zw * 0.5;
+    vec2 p = px - box.xy - half_size;
+    vec2 sp = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    vec2 v = half_size - abs(p);
+    vec2 c = v / r;
+    if (max(c.x, c.y) >= u_curve[0].x) {
+        return (v.x < v.y) ? vec3(-v.x, sp.x, 0.0) : vec3(-v.y, 0.0, sp.y);
+    }
+    float best = 1e9;
+    vec2 n = vec2(0.0);
+    float side = 1.0;
+    for (int i = 0; i + 1 < CURVE; i++) {
+        vec2 e = u_curve[i + 1] - u_curve[i];
+        vec2 w = c - u_curve[i];
+        w -= e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+        float d = dot(w, w);
+        if (d < best) {
+            best = d;
+            n = vec2(-e.y, e.x);
+            side = dot(n, w);
+        }
+    }
+    float d = sqrt(best) * r;
+    return vec3(side > 0.0 ? d : -d, sp * abs(n) / max(length(n), 1e-6));
+}
+
+vec3 backdrop(vec2 px) {
+    px = clamp(px, u_region.xy + 0.5, u_region.xy + u_region.zw - 0.5);
+    vec2 t = px / u_screen;
+    return texture(u_texture, vec2(t.x, (u_top_down < 0.5) ? 1.0 - t.y : t.y)).rgb;
+}
+
+vec3 frosted(vec2 px, float sigma) {
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 48; i++) {
+        float fi = float(i) + 0.5;
+        float r = min(sqrt(-2.0 * log(1.0 - fi / 48.0)), 2.6) * sigma;
+        float th = fi * 2.39996323;
+        acc += backdrop(px + vec2(cos(th), sin(th)) * r);
+    }
+    return acc / 48.0;
+}
+
+// Luz del filo y trazo oscuro exterior según la normal: a los lados, 22,5°, 45°, 67,5° y arriba o abajo.
+vec2 lighting(vec2 n) {
+    vec2 k[5] = vec2[5](vec2(0.06, 0.54), vec2(0.18, 0.245), vec2(0.365, 0.26), vec2(0.25, 0.12), vec2(1.0, 0.03));
+    float a = atan(abs(n.y), abs(n.x)) / 1.5707963 * 4.0;
+    int i = min(int(a), 3);
+    return mix(k[i], k[i + 1], a - float(i));
+}
+
+// Parte del píxel, de medio ancho `h`, que cae entre las profundidades `from` y `to`.
+float band(float d, float h, float from, float to) {
+    return clamp(min(d + h, to) - max(d - h, from), 0.0, 1.0) / (2.0 * h);
+}
+
+void main() {
+    vec3 shape = outline(v_px, u_panel, u_panel_radius);
+    vec2 n = shape.yz;
+    float cover = clamp(0.5 - shape.x, 0.0, 1.0);
+    float d_pt = -shape.x / u_scale;
+    float half_px = 0.5 / u_scale;
+    vec2 light = lighting(n);
+    float dark = light.y * band(-d_pt, half_px, 0.0, 0.5) * (1.0 - cover);
+    if (cover <= 0.0) {
+        if (dark <= 0.002) {
+            discard;
+        }
+        frag_color = vec4(0.0, 0.0, 0.0, dark * u_alpha);
+        return;
+    }
+
+    // Lente hacia dentro, según la normal de una cápsula de la altura del panel.
+    float d_in = max(d_pt, 0.0);
+    vec2 p = v_px - u_panel.xy - u_panel.zw * 0.5;
+    vec2 cap = max(abs(p) - u_panel.zw * 0.5 + vec2(u_panel.w * 0.5), vec2(0.0));
+    float cap_len = length(cap);
+    vec2 lens_n = (cap_len > 1e-3) ? sign(p) * cap / cap_len : n;
+    float bend = 24.36 * pow(clamp(1.0 - d_in / 33.5, 0.0, 1.0), 8.4);
+    vec3 seen = frosted(v_px - lens_n * bend * u_scale, mix(2.25, 4.95, smoothstep(0.0, 143.0, d_in)) * u_scale);
+
+    float luma = dot(seen, LUMA);
+    vec3 day = 0.769 * mix(vec3(luma), seen, 1.664) + 0.1264;
+    vec3 night = 0.52 * mix(vec3(luma), seen, 1.664) + 0.035;
+    vec3 col = clamp(mix(day, night, u_dark), 0.0, 1.0);
+    // Preferencia de opacidad, como en los menús: por debajo de 1 asoma el fondo; por encima, el papel.
+    col = mix(seen, col, clamp(u_opacity, 0.0, 1.0));
+    col = mix(col, mix(vec3(0.98), vec3(0.14), u_dark), clamp(u_opacity - 1.0, 0.0, 0.9) * 0.8);
+
+    vec3 tinted = max(col - 0.58 * dot(col, LUMA), vec3(0.0));
+    float rim = 0.25 * band(d_pt, half_px, 0.0, 0.5) + 0.1215 * band(d_pt, half_px, 0.5, 1.0);
+    vec3 edge = (vec3(rim) + 0.35 * band(d_pt, half_px, 0.0, 1.0) * tinted) * light.x;
+    vec3 glow = (0.052 + 0.077 * tinted) * exp(-(d_in - 1.0) / 1.98) * step(1.0, d_in) * light.x;
+
+    if (u_select.z > 0.0) {
+        vec3 pick = outline(v_px, u_select, u_select_radius);
+        float inside = clamp(0.5 - pick.x, 0.0, 1.0);
+        if (inside > 0.0) {
+            vec3 chosen = mix(0.9 * col - 0.169, 0.9 * col + 0.16, u_dark);
+            chosen += mix(0.02, 0.067, pick.z * pick.z) * band(-pick.x / u_scale, half_px, 0.0, 0.5);
+            col = mix(col, max(chosen, vec3(0.0)), inside);
+        }
+    }
+    col = clamp(col + glow, 0.0, 1.0);
+    vec3 premul = min(col * cover + edge, vec3(1.0));
+    frag_color = vec4(premul, cover + dark * (1.0 - cover)) * u_alpha;
+}
+"#;
+
 /// Programa GL con sus uniforms resueltos bajo demanda por nombre.
 #[derive(Debug, Clone, Copy)]
 struct Program(ffi::types::GLuint);
@@ -1530,6 +1729,7 @@ pub struct ControlCenterGlass {
     /// Lo mismo para las ventanas de cristal.
     window_targets: [[VeilTargets; 2]; WINDOW_TARGETS],
     canopy: Program,
+    switcher: Program,
     window_next: usize,
 }
 
@@ -1583,12 +1783,12 @@ impl ControlCenterGlass {
     pub fn new(gl: &ffi::Gles2) -> Option<Self> {
         unsafe {
             let sources =
-                [VEIL_FRAG_SRC, DIM_FRAG_SRC, FLAT_FRAG_SRC, COPY_FRAG_SRC, TILE_FRAG_SRC, FROST_FRAG_SRC, MENU_FRAG_SRC, WINDOW_FRAG_SRC, CANOPY_FRAG_SRC];
+                [VEIL_FRAG_SRC, DIM_FRAG_SRC, FLAT_FRAG_SRC, COPY_FRAG_SRC, TILE_FRAG_SRC, FROST_FRAG_SRC, MENU_FRAG_SRC, WINDOW_FRAG_SRC, CANOPY_FRAG_SRC, SWITCHER_FRAG_SRC];
             let programs: Vec<Program> = sources
                 .iter()
                 .map_while(|src| Program::new(gl, src))
                 .collect();
-            let [veil, dim, flat, copy, tile, frost, menu, window, canopy] = programs[..] else {
+            let [veil, dim, flat, copy, tile, frost, menu, window, canopy, switcher] = programs[..] else {
                 for p in programs {
                     gl.DeleteProgram(p.0);
                 }
@@ -1621,6 +1821,7 @@ impl ControlCenterGlass {
                 window_targets,
                 window_next: 0,
                 canopy,
+                switcher,
             })
         }
     }
@@ -2174,6 +2375,62 @@ impl ControlCenterGlass {
         }
     }
 
+    /// Dibuja la barra de iconos de Alt+Tab. La captura debe cubrir [`SwitcherGlass::region`].
+    pub fn render_switcher(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen: Size<i32, Physical>,
+        backdrop: Backdrop,
+        glass: &SwitcherGlass,
+    ) {
+        let region = glass.region(screen);
+        if region.size.w < 8 || region.size.h < 8 || backdrop.size != (screen.w, screen.h) || glass.alpha <= 0.002 {
+            return;
+        }
+        let curve = apple_corner_points();
+        unsafe {
+            let state = GlState::save(gl);
+            for i in 0..2 {
+                if gl.VertexAttribDivisor.is_loaded() {
+                    gl.VertexAttribDivisor(i, 0);
+                }
+                gl.DisableVertexAttribArray(i);
+            }
+            gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
+            gl.Disable(ffi::SCISSOR_TEST);
+            gl.Disable(ffi::CULL_FACE);
+            gl.Enable(ffi::BLEND);
+            gl.BlendFuncSeparate(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA, ffi::ZERO, ffi::ONE);
+            let p = self.switcher;
+            gl.UseProgram(p.0);
+            gl.ActiveTexture(ffi::TEXTURE0);
+            gl.BindTexture(ffi::TEXTURE_2D, backdrop.tex);
+            gl.Uniform1i(p.loc(gl, c"u_texture"), 0);
+            gl.UniformMatrix3fv(p.loc(gl, c"u_matrix"), 1, ffi::FALSE, projection.as_ptr());
+            // Un punto más por lado para el trazo exterior.
+            let [x, y, w, h] = rect_f(glass.panel);
+            let out = (RIM_OUTSET_PT * glass.scale).ceil();
+            p.f4(gl, c"u_rect", [x - out, y - out, w + out * 2.0, h + out * 2.0]);
+            p.f1(gl, c"u_ndc", 0.0);
+            p.f1(gl, c"u_top_down", if backdrop.top_down { 1.0 } else { 0.0 });
+            p.f2(gl, c"u_screen", [screen.w as f32, screen.h as f32]);
+            p.f4(gl, c"u_region", rect_f(region));
+            p.f4(gl, c"u_panel", [x, y, w, h]);
+            p.f1(gl, c"u_panel_radius", glass.radius);
+            p.f4(gl, c"u_select", glass.selected.map_or([0.0; 4], rect_f));
+            p.f1(gl, c"u_select_radius", glass.select_radius);
+            p.f1(gl, c"u_scale", glass.scale.max(0.1));
+            p.f1(gl, c"u_dark", if glass.dark { 1.0 } else { 0.0 });
+            p.f1(gl, c"u_opacity", glass.opacity);
+            p.f1(gl, c"u_alpha", glass.alpha.min(1.0));
+            gl.Uniform2fv(p.loc(gl, c"u_curve"), curve.len() as i32, curve.as_ptr().cast());
+            gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+            gl.BindTexture(ffi::TEXTURE_2D, 0);
+            state.restore(gl);
+        }
+    }
+
     /// Atenúa la barra superior, con sus iconos ya dibujados, igual que el resto del telón.
     pub fn render_menu_bar_dim(
         &self,
@@ -2590,6 +2847,16 @@ mod tests {
         let last = ARROW_OUTLINE_POINTS - 1;
         assert!(MENU_FRAG_SRC.contains(&format!("i < {last};")));
         assert!(MENU_FRAG_SRC.contains(&format!("u_tip[{last}].x")));
+    }
+
+    #[test]
+    fn switcher_shader_takes_the_whole_corner() {
+        assert!(SWITCHER_FRAG_SRC.contains(&format!("const int CURVE = {APPLE_CORNER_POINTS};")));
+        let points = apple_corner_points();
+        let reach = APPLE_CORNER_REACH as f32;
+        assert_eq!((points[0], points[APPLE_CORNER_POINTS - 1]), ([reach, 0.0], [0.0, reach]));
+        // Sin puntos repetidos: el shader divide entre los tramos.
+        assert!(points.windows(2).all(|w| (w[0][0] - w[1][0]).hypot(w[0][1] - w[1][1]) > 1e-3));
     }
 
     #[test]

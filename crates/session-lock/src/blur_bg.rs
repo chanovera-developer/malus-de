@@ -63,6 +63,12 @@ pub fn compute_cover_crop_geometry(
     (scaled_w, scaled_h, crop_x, crop_y)
 }
 
+/// Píxeles físicos de una pantalla a partir de su tamaño lógico y su escala exacta.
+pub fn physical_size(logical_w: i32, logical_h: i32, scale: f64) -> (i32, i32) {
+    let side = |v: i32| (f64::from(v.max(1)) * scale).round().max(1.0) as i32;
+    (side(logical_w), side(logical_h))
+}
+
 fn build_gradient_pixbuf(target_w: i32, target_h: i32) -> Option<gdk_pixbuf::Pixbuf> {
     let w = target_w.max(1);
     let h = target_h.max(1);
@@ -399,6 +405,15 @@ mod tests {
         assert!(sw > 1000);
         assert_eq!(cx, (sw - 1000) / 2);
         assert_eq!(cy, 0);
+    }
+
+    #[test]
+    fn physical_size_undoes_fractional_scaling() {
+        // Escalas que da GDK para dos pantallas 4K configuradas a 1,75 y 1,53.
+        assert_eq!(physical_size(2194, 1234, 2160.0 / 1234.0), (3840, 2160));
+        assert_eq!(physical_size(2510, 1412, 3840.0 / 2510.0), (3840, 2160));
+        assert_eq!(physical_size(1920, 1080, 1.0), (1920, 1080));
+        assert_eq!(physical_size(1280, 720, 2.0), (2560, 1440));
     }
 
     #[test]

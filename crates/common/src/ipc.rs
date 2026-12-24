@@ -189,13 +189,6 @@ pub enum IpcMessage {
     HideOtherWindows,
     /// Cerrar la ventana activa actualmente (⌘Q)
     CloseActiveWindow,
-    /// Mostrar selector visual de aplicaciones estilo macOS (⌘Tab)
-    ShowAppSwitcher {
-        items: Vec<AppSwitcherItem>,
-        selected_index: usize,
-    },
-    /// Actualizar índice seleccionado en el selector visual de aplicaciones
-    UpdateAppSwitcher { selected_index: usize },
     /// Ocultar y descartar el selector visual de aplicaciones
     HideAppSwitcher,
     /// Conmutar a una ventana específica por su identificador
@@ -1332,43 +1325,6 @@ mod tests {
         let restore_msg = IpcMessage::AnimateRestore { window_id: 10 };
         let json_restore = serde_json::to_string(&restore_msg).unwrap();
         assert!(json_restore.contains("AnimateRestore"));
-    }
-
-    #[test]
-    fn test_app_switcher_serialization() {
-        let msg = IpcMessage::ShowAppSwitcher {
-            items: vec![
-                AppSwitcherItem {
-                    window_id: 1,
-                    app_id: "org.gnome.Ptyxis".to_string(),
-                    title: "Terminal".to_string(),
-                    icon_name: Some("utilities-terminal".to_string()),
-                    is_minimized: false,
-                },
-                AppSwitcherItem {
-                    window_id: 2,
-                    app_id: "org.gnome.Nautilus".to_string(),
-                    title: "Archivos".to_string(),
-                    icon_name: Some("system-file-manager".to_string()),
-                    is_minimized: true,
-                },
-            ],
-            selected_index: 1,
-        };
-
-        let json = serde_json::to_string(&msg).expect("Serialización falló");
-        let parsed: IpcMessage = serde_json::from_str(&json).expect("Deserialización falló");
-        if let IpcMessage::ShowAppSwitcher {
-            items,
-            selected_index,
-        } = parsed
-        {
-            assert_eq!(items.len(), 2);
-            assert_eq!(selected_index, 1);
-            assert!(items[1].is_minimized);
-        } else {
-            panic!("Tipo incorrecto");
-        }
     }
 
     #[test]

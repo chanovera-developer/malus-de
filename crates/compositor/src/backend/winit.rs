@@ -66,10 +66,7 @@ fn find_background_layer_under(
     let layer_map = smithay::desktop::layer_map_for_output(output);
     let layer = layer_map
         .layer_under(Layer::Bottom, point)
-        .or_else(|| layer_map.layer_under(Layer::Background, point))
-        .filter(|layer| {
-            !(layer.namespace() == "malus-app-switcher" && !state.app_switcher_classic_active())
-        })?;
+        .or_else(|| layer_map.layer_under(Layer::Background, point))?;
     let geometry = layer_map.layer_geometry(layer)?;
     let local_point = point - geometry.loc.to_f64();
     let hit = if !state.active_popups.is_empty() {
@@ -299,10 +296,10 @@ pub fn run_winit() -> Result<()> {
         state.resume_timed_out_dock_animations(frame_start);
         state.tick_snap_layouts(frame_start);
         state.tick_media_keys(frame_start);
-        state.tick_app_switcher_deck(frame_start);
+        state.tick_app_switcher(frame_start);
         let _ = state.snap_layouts.take_closed_dirty();
         let _ = state.media_keys.take_closed_dirty();
-        let _ = state.take_app_switcher_deck_closed_dirty();
+        let _ = state.take_app_switcher_dirty();
 
         let status = winit_event_loop.dispatch_new_events(|event| match event {
             WinitEvent::CloseRequested => {
@@ -344,7 +341,7 @@ pub fn run_winit() -> Result<()> {
                         state.screenshot_ui.update_pointer_motion(output_geo, point);
                     }
                     state.update_canopy_drag_dock_hover(point);
-                    let _ = state.handle_app_switcher_deck_pointer_motion(point);
+                    let _ = state.handle_app_switcher_pointer_motion(point);
 
                     if state.handle_expose_pointer_motion(point) {
                         let serial = SERIAL_COUNTER.next_serial();
@@ -365,7 +362,6 @@ pub fn run_winit() -> Result<()> {
                     let layer_target = {
                         let layer_map = smithay::desktop::layer_map_for_output(&output);
                         let under_layer = layer_map.layer_under(Layer::Overlay, point)
-                            .filter(|l| !(l.namespace() == "malus-app-switcher" && !state.app_switcher.is_active))
                             .or_else(|| {
                                 if !has_fullscreen {
                                     layer_map.layer_under(Layer::Top, point)
@@ -486,7 +482,6 @@ pub fn run_winit() -> Result<()> {
                     let layer_target = {
                         let layer_map = smithay::desktop::layer_map_for_output(&output);
                         let under_layer = layer_map.layer_under(Layer::Overlay, point)
-                            .filter(|l| !(l.namespace() == "malus-app-switcher" && !state.app_switcher.is_active))
                             .or_else(|| {
                                 if !has_fullscreen {
                                     layer_map.layer_under(Layer::Top, point)
@@ -646,13 +641,8 @@ pub fn run_winit() -> Result<()> {
                             return;
                         }
 
-                        if state.handle_app_switcher_deck_pointer_button(point, event.button_code(), true) {
+                        if state.handle_app_switcher_pointer_button(point, event.button_code(), true) {
                             return;
-                        }
-
-                        if state.app_switcher.is_active {
-                            info!("🖱️ Click detectado mientras AppSwitcher está activo -> cerrando AppSwitcher");
-                            state.dismiss_app_switcher();
                         }
 
                         if !state.is_session_locked() {
@@ -980,7 +970,7 @@ pub fn run_winit() -> Result<()> {
                         if state.handle_snap_layouts_pointer_button(point, event.button_code(), false) {
                             return;
                         }
-                        if state.handle_app_switcher_deck_pointer_button(point, event.button_code(), false) {
+                        if state.handle_app_switcher_pointer_button(point, event.button_code(), false) {
                             return;
                         }
                         if event.button_code() == 0x110 && !pointer.is_grabbed() {
@@ -1010,7 +1000,7 @@ pub fn run_winit() -> Result<()> {
                 }
                 InputEvent::PointerAxis { event } => {
                     if let Some(vertical) = event.amount(Axis::Vertical) {
-                        if state.handle_app_switcher_deck_axis(vertical) {
+                        if state.handle_app_switcher_axis(vertical) {
                             return;
                         }
                     }
@@ -1150,11 +1140,6 @@ pub fn run_winit() -> Result<()> {
                 let mut dock_popups = Vec::new();
                 let mut topbar_popups = Vec::new();
                 let mut wallpaper_popups = Vec::new();
-                let mut layer_glass_highlights: Vec<(
-                    Rectangle<i32, Physical>,
-                    f32,
-                    f32,
-                )> = Vec::new();
                 let mut dnd_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
                 let mut dnd_fallback_elem: Option<
                     smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement<
@@ -1196,10 +1181,6 @@ pub fn run_winit() -> Result<()> {
                     .layers()
                     .any(|surface| surface.namespace() == "malus-canopy-results");
                 for surface in layer_map.layers().rev() {
-                    if surface.namespace() == "malus-app-switcher" && !state.app_switcher.is_active
-                    {
-                        continue;
-                    }
                     if let Some(geo) = layer_map.layer_geometry(surface) {
                         let namespace = surface.namespace();
                         if namespace == "malus-control-center" {
@@ -1819,6 +1800,21 @@ pub fn run_winit() -> Result<()> {
                     None
                 };
 
+                let app_switcher_bar_frame = if state.app_switcher.bar.is_on_output(&output.name()) {
+                    state.app_switcher.bar.prepare(
+                        renderer,
+                        &state.app_switcher.items,
+                        state.app_switcher.selected_index,
+                        &state.dock_cfg.apps,
+                        size,
+                        1.0,
+                        is_dark_theme,
+                        now,
+                    )
+                } else {
+                    None
+                };
+
                 let screenshot_request = state
                     .pending_screenshot_requests
                     .pop_front()
@@ -2283,9 +2279,6 @@ pub fn run_winit() -> Result<()> {
                                         continue;
                                     }
                                     let ns = surface.namespace();
-                                    if ns == "malus-app-switcher" && !state.app_switcher.is_active {
-                                        continue;
-                                    }
                                     if crate::state::is_top_bar_namespace(&ns) {
                                         continue;
                                     }
@@ -2453,7 +2446,6 @@ pub fn run_winit() -> Result<()> {
                                         let dock_radius = state.dock_cfg.dock_corner_radius();
                                         let radius = match ns.as_ref() {
                                             "malus-dock" | "malus-dock-secondary" => dock_radius,
-                                            "malus-app-switcher" => 32.0,
                                             "malus-lock" => 0.0,
                                             "malus-canopy-controls"
                                             | "malus-canopy-input"
@@ -2533,17 +2525,6 @@ pub fn run_winit() -> Result<()> {
                                                     is_canopy_comp,
                                                     shadow_kind,
                                                 ));
-                                                // El brillo (reflejo de cristal) de las notificaciones lo pinta el
-                                                // propio cliente recortado a la silueta squircle de la tarjeta:
-                                                // el rect de la capa incluye el relleno inferior de las tarjetas
-                                                // apiladas y el brillo se asomaba fuera del globo de texto.
-                                                if ns == "malus-app-switcher" {
-                                                    layer_glass_highlights.push((
-                                                        phys_rect,
-                                                        effective_radius,
-                                                        4.2,
-                                                    ));
-                                                }
                                             }
                                         }
                                     }
@@ -3135,25 +3116,6 @@ pub fn run_winit() -> Result<()> {
                                 });
                             }
                         }
-                        if !layer_glass_highlights.is_empty() {
-                            if let Some(blur) = blur_pipeline.as_mut() {
-                                let _ = frame.with_context(|gl| {
-                                    for (rect, radius, exp_val) in &layer_glass_highlights {
-                                        blur.render_glass_highlight(
-                                            gl,
-                                            &projection,
-                                            size,
-                                            *rect,
-                                            *radius,
-                                            *exp_val,
-                                            1.0,
-                                            is_dark_theme,
-                                        );
-                                    }
-                                });
-                            }
-                        }
-
                         for (popup_elems, popup_rect, is_submenu, glass) in &dock_popups {
                             let is_frameless_fan = !*is_submenu
                                 && (state.dock_folder_popup_open
@@ -3496,6 +3458,18 @@ pub fn run_winit() -> Result<()> {
                                 window_squircle_shader.as_ref(),
                                 deck_eased,
                                 deck_cards,
+                            );
+                        }
+
+                        // Barra de iconos de Alt+Tab
+                        if let Some(bar) = &app_switcher_bar_frame {
+                            crate::app_switcher_bar::render(
+                                &mut frame,
+                                &projection,
+                                size,
+                                &[damage],
+                                blur_pipeline.as_mut(),
+                                bar,
                             );
                         }
 

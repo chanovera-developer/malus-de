@@ -450,6 +450,7 @@ pub struct AppSwitcherState {
     pub items: Vec<AppSwitcherItem>,
     pub selected_index: usize,
     pub deck: crate::app_switcher::AppSwitcherDeckState,
+    pub bar: crate::app_switcher_bar::AppSwitcherBar,
     pub closed_dirty: bool,
 }
 
@@ -1025,7 +1026,7 @@ fn matches_app_target(target_lower: &str, app_id: Option<&str>, title: Option<&s
 }
 
 pub const PRIMARY_SHELL_LAYER_NAMESPACES: &[&str] =
-    &["malus-top-bar", "malus-dock", "malus-app-switcher"];
+    &["malus-top-bar", "malus-dock"];
 
 /// Barras de menús: la principal (`malus-top-bar`, siempre en la pantalla principal) y las de
 /// las pantallas secundarias (`malus-top-bar-secondary`, cada una en la suya).
@@ -2796,11 +2797,12 @@ impl MalusState {
             config.clamped_background_opacity(),
         );
         if self.app_switcher_style != config.app_switcher_style
-            && (self.app_switcher.is_active || self.app_switcher.deck.active)
+            && (self.app_switcher.is_active || self.app_switcher.deck.active || self.app_switcher.bar.is_visible())
         {
             self.dismiss_app_switcher_immediately();
         }
         self.app_switcher_style = config.app_switcher_style;
+        self.app_switcher.bar.forget_apps();
     }
 
     /// Carga los tamaños y posiciones de ventana guardados por aplicación desde ~/.config/malus-de/window_sizes.json,
@@ -6301,7 +6303,7 @@ impl MalusState {
             self.canopy.close();
             self.ipc_broadcaster.broadcast(&IpcMessage::HideCanopy);
         }
-        if self.app_switcher.is_active || self.app_switcher.deck.active {
+        if self.app_switcher.is_active || self.app_switcher.deck.active || self.app_switcher.bar.is_visible() {
             self.dismiss_app_switcher_immediately();
         }
 
@@ -7003,17 +7005,16 @@ impl MalusState {
         self.app_switcher_style == AppSwitcherStyle::Deck
     }
 
-    pub fn app_switcher_classic_active(&self) -> bool {
-        self.app_switcher.is_active && !self.app_switcher_uses_deck()
-    }
-
-    pub fn tick_app_switcher_deck(&mut self, now: Instant) {
+    pub fn tick_app_switcher(&mut self, now: Instant) {
         if self.app_switcher.deck.active {
             let _ = self.app_switcher.deck.tick(now);
         }
+        // La barra solo se repinta cuando cambia algo: abierta y quieta no gasta gráfica.
+        self.app_switcher.closed_dirty |= self.app_switcher.bar.tick(now);
     }
 
-    pub fn take_app_switcher_deck_closed_dirty(&mut self) -> bool {
+    /// Hay que repintar las pantallas porque el selector ha cambiado o se ha cerrado.
+    pub fn take_app_switcher_dirty(&mut self) -> bool {
         let dirty = self.app_switcher.closed_dirty || self.app_switcher.deck.take_closed_dirty();
         self.app_switcher.closed_dirty = false;
         dirty
@@ -7145,20 +7146,16 @@ impl MalusState {
 
         if self.app_switcher_uses_deck() {
             let origin_rects = self.collect_deck_origin_rects();
+            self.app_switcher.bar.clear();
             self.app_switcher.deck.reset_on_open(
                 target_output.map(|o| o.name()),
                 initial_idx,
                 origin_rects,
                 Instant::now(),
             );
-            self.ipc_broadcaster.broadcast(&IpcMessage::HideAppSwitcher);
         } else {
             self.app_switcher.deck.clear();
-            self.ipc_broadcaster
-                .broadcast(&IpcMessage::ShowAppSwitcher {
-                    items: self.app_switcher.items.clone(),
-                    selected_index: initial_idx,
-                });
+            self.app_switcher.bar.open(target_output.map(|o| o.name()));
         }
     }
 
@@ -7176,10 +7173,7 @@ impl MalusState {
         if self.app_switcher_uses_deck() {
             self.app_switcher.deck.retarget_focus(idx, Instant::now());
         } else {
-            self.ipc_broadcaster
-                .broadcast(&IpcMessage::UpdateAppSwitcher {
-                    selected_index: idx,
-                });
+            self.app_switcher.bar.touch();
         }
     }
 
@@ -7190,11 +7184,10 @@ impl MalusState {
 
     pub fn commit_app_switcher_at(&mut self, index: usize) {
         let target_id = self.app_switcher.items.get(index).map(|i| i.window_id);
+        let now = Instant::now();
+        self.app_switcher.is_active = false;
+        self.app_switcher.selected_index = index.min(self.app_switcher.items.len().saturating_sub(1));
         if self.app_switcher_uses_deck() {
-            let now = Instant::now();
-            self.app_switcher.is_active = false;
-            self.app_switcher.selected_index =
-                index.min(self.app_switcher.items.len().saturating_sub(1));
             self.app_switcher
                 .deck
                 .retarget_focus(self.app_switcher.selected_index, now);
@@ -7202,9 +7195,8 @@ impl MalusState {
                 self.focus_or_unminimize_for_deck_close(window_id);
             }
             self.app_switcher.deck.begin_close(now);
-            self.ipc_broadcaster.broadcast(&IpcMessage::HideAppSwitcher);
         } else {
-            self.dismiss_app_switcher_immediately();
+            self.app_switcher.bar.close(now);
             if let Some(window_id) = target_id {
                 self.switch_to_window(window_id);
             }
@@ -7212,12 +7204,12 @@ impl MalusState {
     }
 
     pub fn dismiss_app_switcher(&mut self) {
+        let now = Instant::now();
+        self.app_switcher.is_active = false;
         if self.app_switcher_uses_deck() {
-            self.app_switcher.is_active = false;
-            self.app_switcher.deck.begin_close(Instant::now());
-            self.ipc_broadcaster.broadcast(&IpcMessage::HideAppSwitcher);
+            self.app_switcher.deck.begin_close(now);
         } else {
-            self.dismiss_app_switcher_immediately();
+            self.app_switcher.bar.close(now);
         }
     }
 
@@ -7226,10 +7218,10 @@ impl MalusState {
             && self.app_switcher_uses_deck();
         self.app_switcher.is_active = false;
         self.app_switcher.deck.clear();
+        self.app_switcher.bar.clear();
         if was_deck {
             self.app_switcher.closed_dirty = true;
         }
-        self.ipc_broadcaster.broadcast(&IpcMessage::HideAppSwitcher);
     }
 
     pub fn close_selected_app_switcher_window(&mut self) {
@@ -7254,11 +7246,7 @@ impl MalusState {
                 .deck
                 .retarget_focus(new_idx, Instant::now());
         } else {
-            self.ipc_broadcaster
-                .broadcast(&IpcMessage::ShowAppSwitcher {
-                    items: self.app_switcher.items.clone(),
-                    selected_index: new_idx,
-                });
+            self.app_switcher.bar.touch();
         }
     }
 
@@ -7274,13 +7262,6 @@ impl MalusState {
         self.hide_window_by_id(target_id);
         self.app_switcher.items[idx].is_minimized = true;
         self.app_switcher.deck.origin_rects.remove(&target_id);
-        if !self.app_switcher_uses_deck() {
-            self.ipc_broadcaster
-                .broadcast(&IpcMessage::ShowAppSwitcher {
-                    items: self.app_switcher.items.clone(),
-                    selected_index: idx,
-                });
-        }
     }
 
     pub fn deck_windows_for_render(
@@ -7353,9 +7334,32 @@ impl MalusState {
             .collect()
     }
 
-    pub fn handle_app_switcher_deck_pointer_motion(&mut self, point: Point<f64, Logical>) -> bool {
-        if !self.app_switcher.is_active || !self.app_switcher_uses_deck() {
+    /// Lo que hay de la barra de iconos bajo el puntero.
+    fn app_switcher_bar_hit(&self, point: Point<f64, Logical>) -> crate::app_switcher_bar::Hit {
+        let bar = &self.app_switcher.bar;
+        let Some((geo, output)) = self.space.outputs().find(|o| bar.is_on_output(&o.name())).and_then(|o| {
+            Some((self.space.output_geometry(o)?, o))
+        }) else {
+            return crate::app_switcher_bar::Hit::Outside;
+        };
+        let scale = output.current_scale().fractional_scale();
+        let size = geo.size.to_f64().to_physical(scale).to_i32_round();
+        let local = (point - geo.loc.to_f64()).to_physical(scale);
+        bar.hit(size, scale, self.app_switcher.items.len(), local)
+    }
+
+    pub fn handle_app_switcher_pointer_motion(&mut self, point: Point<f64, Logical>) -> bool {
+        if !self.app_switcher.is_active {
             return false;
+        }
+        if !self.app_switcher_uses_deck() {
+            if let crate::app_switcher_bar::Hit::Icon(index) = self.app_switcher_bar_hit(point) {
+                if index != self.app_switcher.selected_index {
+                    self.app_switcher.selected_index = index;
+                    self.app_switcher.bar.touch();
+                }
+            }
+            return true;
         }
         self.app_switcher.deck.hovered_index = self.deck_active_output_geometry().and_then(|geo| {
             let size_inputs = self.deck_layout_size_inputs();
@@ -7369,14 +7373,24 @@ impl MalusState {
         true
     }
 
-    pub fn handle_app_switcher_deck_pointer_button(
+    pub fn handle_app_switcher_pointer_button(
         &mut self,
         point: Point<f64, Logical>,
         button_code: u32,
         is_pressed: bool,
     ) -> bool {
-        if !self.app_switcher.is_active || !self.app_switcher_uses_deck() {
+        if !self.app_switcher.is_active {
             return false;
+        }
+        if !self.app_switcher_uses_deck() {
+            if is_pressed && button_code == 0x110 {
+                match self.app_switcher_bar_hit(point) {
+                    crate::app_switcher_bar::Hit::Icon(index) => self.commit_app_switcher_at(index),
+                    crate::app_switcher_bar::Hit::Panel => {}
+                    crate::app_switcher_bar::Hit::Outside => self.dismiss_app_switcher(),
+                }
+            }
+            return true;
         }
         if is_pressed && button_code == 0x110 {
             let hit = self.deck_active_output_geometry().and_then(|geo| {
@@ -7397,8 +7411,8 @@ impl MalusState {
         true
     }
 
-    pub fn handle_app_switcher_deck_axis(&mut self, delta: f64) -> bool {
-        if !self.app_switcher.is_active || !self.app_switcher_uses_deck() {
+    pub fn handle_app_switcher_axis(&mut self, delta: f64) -> bool {
+        if !self.app_switcher.is_active {
             return false;
         }
         if delta.abs() > 0.01 {
@@ -9930,10 +9944,6 @@ impl MalusState {
                         smithay::wayland::shell::wlr_layer::Layer::Overlay,
                         output_local_point,
                     )
-                    .filter(|l| {
-                        !(l.namespace() == "malus-app-switcher"
-                            && !self.app_switcher_classic_active())
-                    })
                     .or_else(|| {
                         if !self.has_fullscreen_window_on_output(output) {
                             layer_map.layer_under(
@@ -10610,8 +10620,8 @@ impl MalusState {
         self.primary_output_for_config(&displays_cfg)
     }
 
-    /// Reubica de inmediato las capas principales del shell (`malus-top-bar`, `malus-dock` y
-    /// `malus-app-switcher`) al monitor principal definido en `displays_cfg`.
+    /// Reubica de inmediato las capas principales del shell (`malus-top-bar` y
+    /// `malus-dock`) al monitor principal definido en `displays_cfg`.
     pub fn relocate_primary_shell_layers_for_config(
         &mut self,
         displays_cfg: &malus_de_common::config::DisplaysConfig,
@@ -14940,6 +14950,82 @@ mod tests {
         state.set_keyboard_focus_with_sync(None, SERIAL_COUNTER.next_serial());
     }
 
+    /// Barra de Alt+Tab en una segunda pantalla con escala: el ratón elige, solo se repinta al cambiar algo
+    /// y al soltar se funde con el icono elegido.
+    #[test]
+    fn app_switcher_bar_follows_the_pointer_and_fades_out() {
+        use malus_de_common::{config::AppSwitcherStyle, ipc::AppSwitcherItem};
+        use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
+        use std::time::{Duration, Instant};
+
+        let display: smithay::reexports::wayland_server::Display<super::MalusState> =
+            smithay::reexports::wayland_server::Display::new().unwrap();
+        let mut state = super::MalusState::new(&display);
+        state.app_switcher_style = AppSwitcherStyle::Classic;
+        for (name, x) in [("DP-1", 0), ("DP-2", 1920)] {
+            let out = Output::new(
+                name.to_string(),
+                PhysicalProperties {
+                    size: (600, 340).into(),
+                    subpixel: Subpixel::Unknown,
+                    make: "Malus".to_string(),
+                    model: name.to_string(),
+                },
+            );
+            let mode = Mode { size: (3840, 2160).into(), refresh: 60_000 };
+            out.change_current_state(Some(mode), None, Some(Scale::Fractional(2.0)), Some((x, 0).into()));
+            state.space.map_output(&out, (x, 0));
+        }
+        let open = |state: &mut super::MalusState| {
+            state.app_switcher.items = (0..4)
+                .map(|i| AppSwitcherItem {
+                    window_id: 9000 + i,
+                    app_id: format!("app{i}"),
+                    title: format!("App {i}"),
+                    icon_name: None,
+                    is_minimized: false,
+                })
+                .collect();
+            state.app_switcher.selected_index = 1;
+            state.app_switcher.is_active = true;
+            state.app_switcher.bar.open(Some("DP-2".into()));
+            state.tick_app_switcher(Instant::now());
+            assert!(state.take_app_switcher_dirty());
+        };
+        // Cuatro iconos: 578 × 176 puntos en el centro de DP-2.
+        let icon = |i: usize| (1920.0 + 960.0 - 289.0 + 36.0 + 134.0 * i as f64 + 52.0, 540.0).into();
+
+        open(&mut state);
+        assert!(state.handle_app_switcher_pointer_motion(icon(1)));
+        state.tick_app_switcher(Instant::now());
+        assert!(!state.take_app_switcher_dirty(), "sin cambios no se repinta");
+        state.handle_app_switcher_pointer_motion(icon(3));
+        assert_eq!(state.app_switcher.selected_index, 3);
+        state.handle_app_switcher_pointer_motion((960.0, 540.0).into());
+        assert_eq!(state.app_switcher.selected_index, 3, "la otra pantalla no cuenta");
+        state.tick_app_switcher(Instant::now());
+        assert!(state.take_app_switcher_dirty());
+
+        // El borde del panel no hace nada; fuera, se descarta.
+        assert!(state.handle_app_switcher_pointer_button((1920.0 + 960.0 - 285.0, 540.0).into(), 0x110, true));
+        assert!(state.app_switcher.is_active);
+        assert!(state.handle_app_switcher_pointer_button((2000.0, 50.0).into(), 0x110, true));
+        assert!(!state.app_switcher.is_active && state.app_switcher.bar.is_closing());
+
+        // Un clic elige ese icono y la barra se funde.
+        open(&mut state);
+        assert!(state.handle_app_switcher_pointer_button(icon(2), 0x110, true));
+        assert_eq!(state.app_switcher.selected_index, 2);
+        assert!(!state.app_switcher.is_active && state.app_switcher.bar.is_closing());
+        state.tick_app_switcher(Instant::now() + Duration::from_millis(400));
+        assert!(!state.app_switcher.bar.is_visible() && state.take_app_switcher_dirty());
+
+        // Al bloquear la sesión desaparece sin fundido.
+        open(&mut state);
+        state.dismiss_app_switcher_immediately();
+        assert!(!state.app_switcher.bar.is_visible());
+    }
+
     #[test]
     fn commit_ignores_non_root_surfaces_for_window_centering() {
         let state_src = include_str!("state.rs");
@@ -15033,9 +15119,6 @@ mod tests {
         );
         assert!(super::is_primary_shell_layer_namespace("malus-top-bar"));
         assert!(super::is_primary_shell_layer_namespace("malus-dock"));
-        assert!(super::is_primary_shell_layer_namespace(
-            "malus-app-switcher"
-        ));
         assert!(!super::is_primary_shell_layer_namespace("malus-wallpaper"));
     }
 

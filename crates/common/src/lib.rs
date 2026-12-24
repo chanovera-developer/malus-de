@@ -17,6 +17,7 @@ pub mod graft;
 pub mod phone;
 pub mod spatial;
 pub mod i18n;
+pub mod icon_tile;
 pub mod housekeeping;
 pub mod ipc;
 pub mod logging;

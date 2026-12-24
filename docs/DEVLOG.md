@@ -4,6 +4,51 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — Alt+Tab: la barra de iconos de macOS Tahoe
+
+Sustituye a la «Barra clásica de iconos» (**Ajustes > Escritorio y Dock > Selector de aplicaciones**). Está medida sobre dos grabaciones de macOS a 3360×2100; las tarjetas (Deck) no cambian.
+
+### Cambios Clave
+- **La dibuja el compositor** ([`app_switcher_bar.rs`](../crates/compositor/src/app_switcher_bar.rs)), porque la lente y el desenfoque necesitan lo que hay detrás. Desaparecen la ventana GTK `malus-app-switcher` del Dock, su CSS y los mensajes `ShowAppSwitcher` y `UpdateAppSwitcher`.
+- **Cristal** (`SwitcherGlass` en [`cc_glass.rs`](../crates/compositor/src/cc_glass.rs)): lente de 24,4 pt que se apaga a 33,5 pt del borde, desenfoque de 2,25 a 4,95 pt hacia el centro, y filo cuya luz depende del ángulo del contorno. El hueco del elegido oscurece el cristal (`0,9·c − 0,169`).
+- **Geometría**, en puntos: alto 176, ancho `134·n + 42`, iconos de 104, hueco de 120. Las esquinas usan la curva continua de Apple medida en las grabaciones (58,3, 27,5 y 33,5), no el squircle n=4,2 del resto del sistema.
+- **Tiempos:** aparece y cambia de icono en un fotograma; al soltar se funde en 233 ms.
+- **Rótulo:** nombre de la aplicación según su `.desktop`, o título de la ventana si hay varias de la misma. Se sigue listando por ventana.
+- **Iconos** con la misma baldosa que en el Dock: el análisis y el fondo pasan a [`icon_tile.rs`](../crates/common/src/icon_tile.rs), que comparten los dos.
+- **Ratón:** pasar por encima elige, un clic activa y un clic fuera descarta.
+- **Reposo:** abierta y quieta no pide fotogramas; solo al cambiar algo y durante el fundido.
+- Si no caben los iconos, todo se encoge hasta ocupar el 92 % del ancho.
+
+### Sin referencia en las grabaciones
+- El **modo oscuro** es diseño propio: cristal más oscuro, hueco que aclara y texto blanco.
+- También el encogido con muchas ventanas, y el papel liso con «Reducir transparencia».
+
+### Verificación
+- El shader, dibujado en la GPU sobre el fondo de cada grabación, difiere del fotograma de macOS en 1,31 y 1,44 de media sobre 255 en el cristal, y en 1,26 y 1,98 en el hueco del elegido.
+- Pruebas de disposición, ratón, fundido y repintado; `glass_has_the_measured_tones` necesita una gráfica y se lanza con `--ignored`.
+- **Pendiente:** verlo en una sesión real.
+
+---
+
+## [2026-12-24] — El fondo se ve a la resolución real de cada pantalla
+
+### Causa
+- La textura del fondo tenía un tope de 4096 px de lado. Una foto de 5120×2698 en una pantalla 4K se quedaba en 4096×2158, menos alto que la pantalla, y la GPU la volvía a ampliar: dos reescalados y pérdida de nitidez.
+- Todas las pantallas compartían la textura de la más exigente, así que las demás la reducían al dibujar.
+- La pantalla de bloqueo calculaba el tamaño con la escala entera de GDK: a 1,75 preparaba 4388×2468 para una pantalla de 3840×2160.
+
+### Cambios Clave
+- **[`wallpaper.rs`](../crates/compositor/src/wallpaper.rs):** una textura por resolución física conectada, con un solo reescalado desde el original y dibujada píxel a píxel. La escala lógica no interviene. Dos pantallas iguales comparten textura, y si cambia la resolución se prepara otra.
+- **Sin tope de 4096 px** cuando se conoce la pantalla: la textura nunca es mayor que ella. Una imagen con menos píxeles que la pantalla se amplía al dibujarla.
+- **Bloqueo y acceso** ([`main.rs`](../crates/session-lock/src/main.rs)): usan la escala fraccionaria exacta del monitor.
+
+### Verificación
+- En la GPU, a 1080p, 1440p y 4K, lo dibujado es idéntico a la textura (`drawn_wallpaper_is_identical_to_the_prepared_pixels`, que necesita una gráfica y se lanza con `--ignored`).
+- Foto de 5120×2698 a 4K: un 11,5 % más de nitidez (energía del gradiente) que antes.
+- **Pendiente:** verlo en una sesión real.
+
+---
+
 ## [2026-12-23] — Ajustes: los elementos de inicio se abren de verdad
 
 **General > Elementos de inicio** con el diseño de macOS Tahoe, a partir de un video de referencia.

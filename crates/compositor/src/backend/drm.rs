@@ -2101,10 +2101,7 @@ fn find_layer_under_layer(
         let output_local_point = point - output_geo.loc.to_f64();
         let layer_map = smithay::desktop::layer_map_for_output(output);
         let under_layer = layer_map
-            .layer_under(target_layer, output_local_point)
-            .filter(|l| {
-                !(l.namespace() == "malus-app-switcher" && !state.app_switcher_classic_active())
-            });
+            .layer_under(target_layer, output_local_point);
 
         if let Some(layer) = under_layer {
             if let Some(geo) = layer_map.layer_geometry(layer) {
@@ -2923,7 +2920,7 @@ pub fn run_drm() -> Result<()> {
                         state.screenshot_ui.update_pointer_motion(output_geo, point);
                     }
                     state.update_canopy_drag_dock_hover(point);
-                    let _ = state.handle_app_switcher_deck_pointer_motion(point);
+                    let _ = state.handle_app_switcher_pointer_motion(point);
 
                     if state.handle_expose_pointer_motion(point) {
                         let serial = SERIAL_COUNTER.next_serial();
@@ -3003,7 +3000,7 @@ pub fn run_drm() -> Result<()> {
                                 .update_pointer_motion(ui_output_geo, point);
                         }
                         state.update_canopy_drag_dock_hover(point);
-                        let _ = state.handle_app_switcher_deck_pointer_motion(point);
+                        let _ = state.handle_app_switcher_pointer_motion(point);
 
                         if state.handle_expose_pointer_motion(point) {
                             let serial = SERIAL_COUNTER.next_serial();
@@ -3103,13 +3100,8 @@ pub fn run_drm() -> Result<()> {
                             return;
                         }
 
-                        if state.handle_app_switcher_deck_pointer_button(point, event.button_code(), true) {
+                        if state.handle_app_switcher_pointer_button(point, event.button_code(), true) {
                             return;
-                        }
-
-                        if state.app_switcher.is_active {
-                            info!("🖱️ Click detectado mientras AppSwitcher está activo -> cerrando AppSwitcher");
-                            state.dismiss_app_switcher();
                         }
 
                         if !state.is_session_locked() {
@@ -3441,7 +3433,7 @@ pub fn run_drm() -> Result<()> {
                         if state.handle_snap_layouts_pointer_button(point, event.button_code(), false) {
                             return;
                         }
-                        if state.handle_app_switcher_deck_pointer_button(point, event.button_code(), false) {
+                        if state.handle_app_switcher_pointer_button(point, event.button_code(), false) {
                             return;
                         }
                         if event.button_code() == 0x110 && !pointer.is_grabbed() {
@@ -3481,7 +3473,7 @@ pub fn run_drm() -> Result<()> {
                     }
                 }
                 if let Some(vertical) = event.amount(Axis::Vertical) {
-                    if state.handle_app_switcher_deck_axis(vertical) {
+                    if state.handle_app_switcher_axis(vertical) {
                         return;
                     }
                 }
@@ -3851,10 +3843,10 @@ pub fn run_drm() -> Result<()> {
         state.resume_timed_out_dock_animations(frame_start);
         state.tick_snap_layouts(frame_start);
         state.tick_media_keys(frame_start);
-        state.tick_app_switcher_deck(frame_start);
+        state.tick_app_switcher(frame_start);
         if state.snap_layouts.take_closed_dirty()
             || state.media_keys.take_closed_dirty()
-            || state.take_app_switcher_deck_closed_dirty()
+            || state.take_app_switcher_dirty()
         {
             let full_bufs = if ENABLE_DAMAGE_TRACKING { 3 } else { 1 };
             if let Ok(mut surfs) = shared_surfaces.lock() {
@@ -4104,6 +4096,7 @@ pub fn run_drm() -> Result<()> {
             || state.media_keys.is_osd_open()
             || state.media_keys.has_active_repeat()
             || state.app_switcher.deck.active
+            || state.app_switcher.bar.needs_frame()
             || state.theme_transition_started_at.is_some()
             || state.pending_theme_transition_capture.is_some()
             || state.workspace_transition.is_some()
@@ -4337,6 +4330,7 @@ pub fn run_drm() -> Result<()> {
                         || state.snap_layouts.should_render_on_output(&out_name)
                         || state.media_keys.should_render_on_output(&out_name)
                         || state.deck_should_render_on_output(&out_name)
+                        || state.app_switcher.bar.needs_frame()
                         || state.dock_folder_popup_closing.is_some()
                         || out_surface.popup_motion.is_animating()
                         || out_surface
@@ -4552,20 +4546,10 @@ pub fn run_drm() -> Result<()> {
                 let mut dock_popups = Vec::new();
                 let mut topbar_popups = Vec::new();
                 let mut wallpaper_popups = Vec::new();
-                let mut layer_glass_highlights: Vec<(
-                    Rectangle<i32, Physical>,
-                    f32,
-                    f32,
-                )> = Vec::new();
                 let canopy_active = layer_map
                     .layers()
                     .any(|surface| surface.namespace() == "malus-canopy-results");
                 for surface in layer_map.layers().rev() {
-                    if surface.namespace() == "malus-app-switcher"
-                        && !state.app_switcher_classic_active()
-                    {
-                        continue;
-                    }
                     if let Some(geo) = layer_map.layer_geometry(surface) {
                         let namespace = surface.namespace();
                         if namespace == "malus-control-center" {
@@ -5312,6 +5296,25 @@ pub fn run_drm() -> Result<()> {
                         None
                     };
 
+                let app_switcher_bar_frame =
+                    if state.app_switcher.bar.is_on_output(&out_surface.output.name()) {
+                        state.app_switcher.bar.prepare(
+                            &mut renderer,
+                            &state.app_switcher.items,
+                            state.app_switcher.selected_index,
+                            &state.dock_cfg.apps,
+                            out_surface.size,
+                            scale,
+                            is_dark_theme,
+                            now,
+                        )
+                    } else {
+                        None
+                    };
+                // Abierta y quieta no pide fotogramas; mientras se funde, sí.
+                let app_switcher_bar_closing =
+                    app_switcher_bar_frame.is_some() && state.app_switcher.bar.is_closing();
+
                 let damage_buffers_per_event = if ENABLE_DAMAGE_TRACKING { 3 } else { 1 };
                 let expose_rev_changed =
                     out_surface.last_expose_revision != state.expose.render_revision;
@@ -6004,6 +6007,7 @@ pub fn run_drm() -> Result<()> {
                     || snap_layouts_frame.is_some()
                     || media_osd_frame.is_some()
                     || app_switcher_deck_frame.is_some()
+                    || app_switcher_bar_closing
                     || expose_animating
                     || expose_just_closed
                     || expose_rev_changed
@@ -6376,6 +6380,7 @@ pub fn run_drm() -> Result<()> {
                     || snap_layouts_frame.is_some()
                     || media_osd_frame.is_some()
                     || app_switcher_deck_frame.is_some()
+                    || app_switcher_bar_frame.is_some()
                 {
                     this_frame_extra_damage.push(Rectangle::from_size(out_surface.size));
                 }
@@ -7443,11 +7448,6 @@ pub fn run_drm() -> Result<()> {
                                                 continue;
                                             }
                                             let ns = surface.namespace();
-                                            if ns == "malus-app-switcher"
-                                                && !state.app_switcher_classic_active()
-                                            {
-                                                continue;
-                                            }
                                             if crate::state::is_top_bar_namespace(&ns) {
                                                 continue;
                                             }
@@ -7683,7 +7683,6 @@ pub fn run_drm() -> Result<()> {
                                                 let dock_radius = state.dock_cfg.dock_corner_radius();
                                                 let radius = match ns.as_ref() {
                                                     "malus-dock" | "malus-dock-secondary" => dock_radius * scale as f32,
-                                                    "malus-app-switcher" => 32.0 * scale as f32,
                                                     "malus-canopy-controls"
                                                     | "malus-canopy-input"
                                                     | "malus-canopy-apps"
@@ -7792,17 +7791,6 @@ pub fn run_drm() -> Result<()> {
                                                                 is_canopy_comp,
                                                                 shadow_kind,
                                                             ));
-                                                            // El brillo (reflejo de cristal) de las notificaciones lo pinta el
-                                                            // propio cliente recortado a la silueta squircle de la tarjeta:
-                                                            // el rect de la capa incluye el relleno inferior de las tarjetas
-                                                            // apiladas y el brillo se asomaba fuera del globo de texto.
-                                                            if ns == "malus-app-switcher" {
-                                                                layer_glass_highlights.push((
-                                                                    phys_rect,
-                                                                    effective_radius,
-                                                                    4.2,
-                                                                ));
-                                                            }
                                                         }
                                                     }
                                                 }
@@ -8532,27 +8520,6 @@ pub fn run_drm() -> Result<()> {
                                     });
                                 }
                             }
-                            if !layer_glass_highlights.is_empty() {
-                                if let Some(mut blur) =
-                                    blur_pipeline.as_ref().and_then(|b| b.lock().ok())
-                                {
-                                    let _ = frame.with_context(|gl| {
-                                        for (rect, radius, exp_val) in &layer_glass_highlights {
-                                            blur.render_glass_highlight(
-                                                gl,
-                                                &projection,
-                                                out_surface.size,
-                                                *rect,
-                                                *radius,
-                                                *exp_val,
-                                                scale,
-                                                is_dark_theme,
-                                            );
-                                        }
-                                    });
-                                }
-                            }
-
                             let mut live_dock_stack_keys = std::collections::HashSet::new();
                             for (popup_elems, popup_rect, is_submenu, glass) in &dock_popups {
                                 let popup_key = popup_elems
@@ -9139,6 +9106,19 @@ pub fn run_drm() -> Result<()> {
                                     window_squircle_shader.as_deref(),
                                     deck_eased,
                                     deck_cards,
+                                );
+                            }
+
+                            // Barra de iconos de Alt+Tab
+                            if let Some(bar) = &app_switcher_bar_frame {
+                                let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                crate::app_switcher_bar::render(
+                                    &mut frame,
+                                    &projection,
+                                    out_surface.size,
+                                    damage,
+                                    blur.as_deref_mut(),
+                                    bar,
                                 );
                             }
 

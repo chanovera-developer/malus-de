@@ -1,0 +1,261 @@
+//! Reconoce los iconos que ya son una baldosa cuadrada con relleno, que comparten el Dock y el selector de
+//! aplicaciones.
+
+/// Baldosa lista para recortarse con la silueta que haga falta: sin margen exterior y con las esquinas
+/// rellenas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SolidTile {
+    pub width: usize,
+    pub height: usize,
+    /// Filas de `width` × 4 bytes en orden BGRA (el de Cairo en little-endian), todo opaco.
+    pub bgra: Vec<u8>,
+}
+
+/// Analiza los píxeles de un icono (RGB o RGBA sin premultiplicar) para determinar si ya es una baldosa
+/// cuadrada o squircle con relleno sólido.
+/// - Si es un símbolo con canal alfa, un círculo o un logo con forma libre (como Antigravity), devuelve
+///   `None`: necesita un fondo propio y verse algo más pequeño.
+/// - Si ya es un icono con relleno sólido, recorta el margen exterior transparente y rellena las esquinas
+///   extrapolando los colores del borde de cada fila.
+pub fn solid_tile(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    channels: usize,
+    rowstride: usize,
+    has_alpha: bool,
+) -> Option<SolidTile> {
+    if channels < 3 || width < 16 || height < 16 {
+        return None;
+    }
+
+    let sample_rgba = |x: usize, y: usize| -> (u8, u8, u8, u8) {
+        let idx = y * rowstride + x * channels;
+        let r = pixels.get(idx).copied().unwrap_or(0);
+        let g = pixels.get(idx + 1).copied().unwrap_or(0);
+        let b = pixels.get(idx + 2).copied().unwrap_or(0);
+        let a = if has_alpha && channels >= 4 {
+            pixels.get(idx + 3).copied().unwrap_or(0)
+        } else {
+            255
+        };
+        (r, g, b, a)
+    };
+
+    // 1. Hallar el bounding box de los píxeles opacos (alpha >= 225)
+    let mut min_x = width;
+    let mut max_x = 0usize;
+    let mut min_y = height;
+    let mut max_y = 0usize;
+    let mut opaque_count = 0usize;
+
+    for y in 0..height {
+        for x in 0..width {
+            let (_, _, _, a) = sample_rgba(x, y);
+            if a >= 225 {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+                opaque_count += 1;
+            }
+        }
+    }
+
+    if min_x >= max_x || min_y >= max_y || opaque_count == 0 {
+        return None;
+    }
+
+    let bw = max_x - min_x + 1;
+    let bh = max_y - min_y + 1;
+
+    // La baldosa rellena debe tener proporción prácticamente cuadrada (1:1) y cubrir una fracción significativa del lienzo
+    let aspect = bw as f64 / bh as f64;
+    if bw < width * 55 / 100 || bh < height * 55 / 100 || !(0.85..=1.18).contains(&aspect) {
+        return None;
+    }
+
+    // 2. Relación de relleno dentro de su propio bounding box:
+    // Un círculo inscrito tiene pi/4 ≈ 0.785 (78.5%) y un logo en forma de 'A' o triángulo tiene < 75%.
+    // Un bloque cuadrado o squircle relleno supera siempre el 86% de su bounding box.
+    let mut bbox_opaque = 0usize;
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            if sample_rgba(x, y).3 >= 225 {
+                bbox_opaque += 1;
+            }
+        }
+    }
+    let bbox_fill_ratio = bbox_opaque as f64 / (bw * bh) as f64;
+    if bbox_fill_ratio < 0.86 {
+        return None;
+    }
+
+    // 3. El núcleo central (20%..80%) debe ser completamente sólido sin huecos internos transparentes (>= 98.5%)
+    let core_x0 = min_x + bw * 20 / 100;
+    let core_x1 = max_x.saturating_sub(bw * 20 / 100).max(core_x0);
+    let core_y0 = min_y + bh * 20 / 100;
+    let core_y1 = max_y.saturating_sub(bh * 20 / 100).max(core_y0);
+    let mut core_total = 0usize;
+    let mut core_opaque = 0usize;
+    for y in core_y0..=core_y1 {
+        for x in core_x0..=core_x1 {
+            core_total += 1;
+            if sample_rgba(x, y).3 >= 240 {
+                core_opaque += 1;
+            }
+        }
+    }
+    if core_total == 0 || (core_opaque as f64 / core_total as f64) < 0.985 {
+        return None;
+    }
+
+    // 4. Los 4 «hombros» diagonales del squircle (u, v en {0.13, 0.87}) deben ser opacos:
+    // En un círculo o logo libre, (0.13, 0.13) está a distancia sqrt(0.37^2 + 0.37^2) = 0.523 > 0.50 del centro (transparente),
+    // mientras que en un icono cuadrado o squircle está dentro del cuerpo sólido.
+    for (u, v) in [(0.13, 0.13), (0.87, 0.13), (0.13, 0.87), (0.87, 0.87)] {
+        let sx = min_x + ((bw - 1) as f64 * u).round() as usize;
+        let sy = min_y + ((bh - 1) as f64 * v).round() as usize;
+        if sample_rgba(sx, sy).3 < 225 {
+            return None;
+        }
+    }
+
+    // 5. Las 4 bandas rectas cardinales (arriba, abajo, izquierda, derecha, a 6% del borde entre 28%..72%) deben ser opacas
+    let edge_inset_x = (bw * 6 / 100).max(1);
+    let edge_inset_y = (bh * 6 / 100).max(1);
+    let span_x0 = min_x + bw * 28 / 100;
+    let span_x1 = min_x + bw * 72 / 100;
+    let span_y0 = min_y + bh * 28 / 100;
+    let span_y1 = min_y + bh * 72 / 100;
+
+    let mut cardinal_total = 0usize;
+    let mut cardinal_opaque = 0usize;
+    for x in span_x0..=span_x1 {
+        cardinal_total += 2;
+        if sample_rgba(x, min_y + edge_inset_y).3 >= 225 {
+            cardinal_opaque += 1;
+        }
+        if sample_rgba(x, max_y - edge_inset_y).3 >= 225 {
+            cardinal_opaque += 1;
+        }
+    }
+    for y in span_y0..=span_y1 {
+        cardinal_total += 2;
+        if sample_rgba(min_x + edge_inset_x, y).3 >= 225 {
+            cardinal_opaque += 1;
+        }
+        if sample_rgba(max_x - edge_inset_x, y).3 >= 225 {
+            cardinal_opaque += 1;
+        }
+    }
+    if cardinal_total == 0 || (cardinal_opaque as f64 / cardinal_total as f64) < 0.95 {
+        return None;
+    }
+
+    // 6. Rellenar cualquier esquina transparente con el color opaco del borde de cada fila, para que al
+    // recortar la silueta quede 100 % rellena.
+    let mut bgra = vec![255u8; bw * bh * 4];
+    let mut fallback_left = (48u8, 48u8, 52u8);
+    let mut fallback_right = (48u8, 48u8, 52u8);
+
+    // Pre-muestrear la primera fila con píxeles opacos para inicializar el color de respaldo
+    for sy in min_y..=max_y {
+        let mut first = None;
+        let mut last = None;
+        for sx in min_x..=max_x {
+            let (r, g, b, a) = sample_rgba(sx, sy);
+            if a >= 240 {
+                if first.is_none() {
+                    first = Some((r, g, b));
+                }
+                last = Some((r, g, b));
+            }
+        }
+        if let (Some(l), Some(r)) = (first, last) {
+            fallback_left = l;
+            fallback_right = r;
+            break;
+        }
+    }
+
+    for ry in 0..bh {
+        let sy = min_y + ry;
+        let mut row_left_rgb = None;
+        let mut row_right_rgb = None;
+        for rx in 0..bw {
+            let (r, g, b, a) = sample_rgba(min_x + rx, sy);
+            if a >= 240 {
+                if row_left_rgb.is_none() {
+                    row_left_rgb = Some((r, g, b));
+                }
+                row_right_rgb = Some((r, g, b));
+            }
+        }
+        let left_fill = row_left_rgb.unwrap_or(fallback_left);
+        let right_fill = row_right_rgb.unwrap_or(fallback_right);
+        fallback_left = left_fill;
+        fallback_right = right_fill;
+
+        let dst_row = &mut bgra[ry * bw * 4..];
+        for rx in 0..bw {
+            let (sr, sg, sb, sa) = sample_rgba(min_x + rx, sy);
+            let bg = if rx < bw / 2 { left_fill } else { right_fill };
+            let alpha = u32::from(sa);
+            let over = |c: u8, b: u8| ((u32::from(c) * alpha + u32::from(b) * (255 - alpha) + 127) / 255) as u8;
+            let di = rx * 4;
+            dst_row[di] = over(sb, bg.2);
+            dst_row[di + 1] = over(sg, bg.1);
+            dst_row[di + 2] = over(sr, bg.0);
+        }
+    }
+    Some(SolidTile { width: bw, height: bh, bgra })
+}
+
+/// Fondo que llevan los iconos que no son ya una baldosa, según el estilo elegido en Ajustes › Aspecto.
+/// Los colores son RGBA sin premultiplicar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Paper {
+    /// Relleno de arriba y de abajo.
+    pub fill: [[f64; 4]; 2],
+    /// Brillo blanco encima: opacidad arriba. Baja a 0,04 en el centro y a 0 abajo.
+    pub sheen: Option<f64>,
+    /// Opacidad del filo blanco de un píxel.
+    pub border: Option<f64>,
+}
+
+impl Paper {
+    pub fn current(dark: bool) -> Self {
+        let plain = |r, g, b| [[r, g, b, 1.0]; 2];
+        let (fill, sheen, border) = match crate::config::load_icon_widget_style_index() {
+            // Obscuro: baldosa oscura estilo macOS incluso en modo claro.
+            1 => ([[0.15, 0.16, 0.19, 1.0], [0.07, 0.08, 0.10, 1.0]], None, Some(0.12)),
+            // Transparente: cristal translúcido, o gris sólido con «Reducir transparencia».
+            2 if crate::config::load_reduce_transparency() => {
+                let fill = if dark { plain(0.24, 0.25, 0.28) } else { plain(0.56, 0.58, 0.62) };
+                (fill, None, Some(0.22))
+            }
+            2 => {
+                let alpha = crate::config::scaled_liquid_glass_alpha(
+                    if dark { 0.44 } else { 0.36 },
+                    crate::config::current_liquid_glass_scale(),
+                    0.16,
+                    0.88,
+                );
+                let fill = if dark { [0.14, 0.15, 0.19, alpha] } else { [0.95, 0.96, 0.99, alpha] };
+                let (sheen, border) = if dark { (0.20, 0.26) } else { (0.34, 0.52) };
+                ([fill; 2], Some(sheen), Some(border))
+            }
+            // Teñido con el color de énfasis.
+            3 => {
+                let (r, g, b) = crate::config::load_accent_color();
+                let top = [r, g, b].map(|c| (c * 1.12).min(1.0));
+                ([[top[0], top[1], top[2], 1.0], [r * 0.80, g * 0.80, b * 0.80, 1.0]], None, Some(0.26))
+            }
+            // Predeterminado: blanco en modo claro, oscuro en modo oscuro.
+            _ if dark => (plain(0.06, 0.06, 0.07), None, None),
+            _ => (plain(1.0, 1.0, 1.0), None, None),
+        };
+        Self { fill, sheen, border }
+    }
+}

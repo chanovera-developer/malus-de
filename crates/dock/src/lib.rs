@@ -4,7 +4,7 @@ use gtk4::prelude::*;
 use gtk4::{
     Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, DrawingArea,
     EventControllerKey, EventControllerMotion, GestureClick, GestureDrag, Image, Label,
-    Orientation, Overlay, Picture, Popover, Separator, Window,
+    Orientation, Overlay, Picture, Popover, Separator,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use libadwaita as adw;
@@ -3549,25 +3549,6 @@ fn attach_dock_hover_tooltip(anchor: &Button, label_text: &str) -> Popover {
     tooltip
 }
 
-fn resize_switcher_window(
-    window: &Window,
-    surface: &Overlay,
-    switcher_box: &GtkBox,
-    background: &DrawingArea,
-) {
-    switcher_box.queue_resize();
-    surface.queue_resize();
-
-    let (_, width, _, _) = surface.measure(Orientation::Horizontal, -1);
-    let width = width.max(1);
-    let (_, height, _, _) = surface.measure(Orientation::Vertical, width);
-    let height = height.max(1);
-
-    window.set_default_size(width, height);
-    window.queue_resize();
-    background.queue_draw();
-}
-
 fn update_dock_surface_input_region(window: &ApplicationWindow, revealed: bool, width: i32, height: i32) {
     if let Some(surface) = window.surface() {
         if revealed {
@@ -5059,56 +5040,6 @@ fn build_dock_ui(app: &Application) {
         window.add_controller(dock_key_ctrl);
     }
 
-    // Ventana modal Overlay del Selector Visual de Aplicaciones (⌘Tab App Switcher HUD)
-    let switcher_window = Window::builder()
-        .title(t("dock.switcher_title"))
-        .css_classes(["malus-switcher-window"])
-        .build();
-
-    if gtk4_layer_shell::is_supported() {
-        switcher_window.init_layer_shell();
-        switcher_window.set_layer(Layer::Overlay);
-        switcher_window.set_namespace("malus-app-switcher");
-        switcher_window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
-        switcher_window.set_exclusive_zone(0);
-    } else {
-        switcher_window.set_decorated(false);
-    }
-
-    let switcher_box = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .css_classes(["switcher-container"])
-        .spacing(8)
-        .halign(gtk4::Align::Center)
-        .valign(gtk4::Align::Center)
-        .build();
-
-    let win_dismiss_click = GestureClick::new();
-    win_dismiss_click.connect_released(|_, _, _, _| {
-        let _ = send_ipc_message(&IpcMessage::HideAppSwitcher);
-    });
-    switcher_box.set_visible(false);
-    let switcher_background = DrawingArea::new();
-    switcher_background.add_css_class("switcher-container-background");
-    switcher_background.set_can_target(false);
-    switcher_background.set_draw_func(|area, context, width, height| {
-        draw_switcher_squircle(
-            area,
-            context,
-            width as f64,
-            height as f64,
-            32.0,
-            false,
-            true,
-        );
-    });
-    let switcher_surface = Overlay::new();
-    switcher_surface.add_css_class("switcher-surface");
-    switcher_surface.set_child(Some(&switcher_background));
-    switcher_surface.add_overlay(&switcher_box);
-    switcher_surface.set_measure_overlay(&switcher_box, true);
-    switcher_window.set_child(Some(&switcher_surface));
-
     // Canales y estado compartido
     let running_cache = Rc::new(RefCell::new(Vec::<String>::new()));
     let active_app_cache = Rc::new(RefCell::new(Vec::<String>::new()));
@@ -5771,14 +5702,6 @@ fn build_dock_ui(app: &Application) {
     let on_rf_ipc = on_refresh.clone();
     let on_rf_running_ipc = on_running_refresh.clone();
     let refresh_pending_ipc = Rc::new(Cell::new(false));
-    let switcher_win_ipc = switcher_window.clone();
-    let switcher_surface_ipc = switcher_surface.clone();
-    let switcher_bg_ipc = switcher_background.clone();
-    let switcher_box_ipc = switcher_box.clone();
-    let switcher_cards_ipc: Rc<RefCell<Vec<(DrawingArea, Rc<std::cell::Cell<bool>>)>>> =
-        Rc::new(RefCell::new(Vec::new()));
-    let switcher_cards_show = switcher_cards_ipc.clone();
-
     let layout_ipc = layout_refs.clone();
     let auto_hide_ipc = auto_hide_revealed.clone();
     let hovered_ipc = dock_hovered.clone();
@@ -6089,134 +6012,6 @@ fn build_dock_ui(app: &Application) {
                         &dock_bar_ref,
                     );
                 }
-                // El selector de apps (⌘Tab) es del Dock principal.
-                IpcMessage::ShowAppSwitcher { .. }
-                | IpcMessage::UpdateAppSwitcher { .. }
-                | IpcMessage::HideAppSwitcher
-                    if dock_secondary_output().is_some() => {}
-                IpcMessage::ShowAppSwitcher {
-                    items,
-                    selected_index,
-                } => {
-                    while let Some(c) = switcher_box_ipc.first_child() {
-                        switcher_box_ipc.remove(&c);
-                    }
-                    switcher_cards_show.borrow_mut().clear();
-                    for (i, item) in items.iter().enumerate() {
-                        let content = GtkBox::builder()
-                            .orientation(Orientation::Vertical)
-                            .spacing(6)
-                            .margin_top(18)
-                            .margin_bottom(18)
-                            .margin_start(20)
-                            .margin_end(20)
-                            .halign(gtk4::Align::Center)
-                            .valign(gtk4::Align::Center)
-                            .build();
-                        let selected = Rc::new(std::cell::Cell::new(i == selected_index));
-                        let card_background = DrawingArea::new();
-                        card_background.add_css_class("switcher-card-background");
-                        card_background.set_can_target(false);
-                        let selected_for_draw = selected.clone();
-                        card_background.set_draw_func(move |area, context, width, height| {
-                            draw_switcher_squircle(
-                                area,
-                                context,
-                                width as f64,
-                                height as f64,
-                                22.0,
-                                selected_for_draw.get(),
-                                false,
-                            );
-                        });
-                        let card = Overlay::new();
-                        card.add_css_class("switcher-card");
-                        if selected.get() {
-                            card.add_css_class("selected");
-                        }
-                        card.set_child(Some(&card_background));
-                        card.add_overlay(&content);
-                        card.set_measure_overlay(&content, true);
-
-                        let icon_name = item
-                            .icon_name
-                            .as_deref()
-                            .unwrap_or("application-x-executable");
-                        let icon = Image::builder()
-                            .icon_name(icon_name)
-                            .pixel_size(64)
-                            .halign(gtk4::Align::Center)
-                            .build();
-                        content.append(&icon);
-
-                        let title_label = Label::builder()
-                            .label(&item.title)
-                            .css_classes(["switcher-title"])
-                            .ellipsize(gtk4::pango::EllipsizeMode::End)
-                            .max_width_chars(14)
-                            .halign(gtk4::Align::Center)
-                            .build();
-                        content.append(&title_label);
-
-                        // Conmutar a la ventana al hacer clic sobre su tarjeta
-                        let target_wid = item.window_id;
-                        let card_click = GestureClick::new();
-                        card_click.connect_released(move |_, _, _, _| {
-                            let _ = send_ipc_message(&IpcMessage::SwitchToWindow {
-                                window_id: target_wid,
-                            });
-                        });
-                        card.add_controller(card_click);
-
-                        switcher_box_ipc.append(&card);
-                        switcher_cards_show
-                            .borrow_mut()
-                            .push((card_background, selected));
-                    }
-                    switcher_box_ipc.set_visible(true);
-                    resize_switcher_window(
-                        &switcher_win_ipc,
-                        &switcher_surface_ipc,
-                        &switcher_box_ipc,
-                        &switcher_bg_ipc,
-                    );
-                    if !switcher_win_ipc.is_visible() {
-                        switcher_win_ipc.set_visible(true);
-                    }
-                    switcher_win_ipc.present();
-                }
-                IpcMessage::UpdateAppSwitcher { selected_index } => {
-                    for (index, (background, selected)) in
-                        switcher_cards_show.borrow().iter().enumerate()
-                    {
-                        selected.set(index == selected_index);
-                        background.queue_draw();
-                    }
-                    let mut idx = 0;
-                    let mut child = switcher_box_ipc.first_child();
-                    while let Some(c) = child {
-                        if idx == selected_index {
-                            c.add_css_class("selected");
-                        } else {
-                            c.remove_css_class("selected");
-                        }
-                        idx += 1;
-                        child = c.next_sibling();
-                    }
-                }
-                IpcMessage::HideAppSwitcher => {
-                    switcher_box_ipc.set_visible(false);
-                    switcher_cards_show.borrow_mut().clear();
-                    while let Some(c) = switcher_box_ipc.first_child() {
-                        switcher_box_ipc.remove(&c);
-                    }
-                    // No llamar set_visible(false) sobre una LayerSurface de gtk4-layer-shell:
-                    // GTK4 envía wl_surface.attach(nil)+commit() tras destruir zwlr_layer_surface_v1,
-                    // y Smithay 0.7.0 dispara Error::InvalidSize cerrando todo el cliente (Dock + Switcher).
-                    switcher_win_ipc.set_default_size(1, 1);
-                    switcher_win_ipc.queue_resize();
-                    switcher_bg_ipc.queue_draw();
-                }
                 IpcMessage::ThemeChanged { is_dark, .. } => {
                     info!("🎨 [Dock] IPC ThemeChanged recibido: is_dark={}", is_dark);
                     adw::StyleManager::default().set_color_scheme(if is_dark {
@@ -6242,7 +6037,6 @@ fn build_dock_ui(app: &Application) {
                         "✨ [Dock] IPC LiquidGlassOpacityChanged recibido: opacity={:.2} (fondo del Dock independiente)",
                         opacity
                     );
-                    switcher_bg_ipc.queue_draw();
                     dock_root_ref.queue_draw();
                     win_ref.queue_draw();
                 }
@@ -8705,11 +8499,8 @@ fn inspect_filled_icon_surface(
     )
 }
 
-/// Analiza los píxeles de un icono para determinar si ya es una baldosa cuadrada/squircle con relleno sólido.
-/// - Si es un símbolo con canal alfa, círculo o logo con forma libre (como Antigravity), devuelve `None`
-///   para que el Dock le cree el contenedor squircle estándar y reduzca su tamaño.
-/// - Si ya es un icono con relleno sólido, recorta el margen exterior transparente, rellena el resto de las
-///   esquinas extrapolando los colores del borde de cada fila y devuelve la superficie lista para recortar con `squircle_path`.
+/// La baldosa de un icono que ya tiene relleno sólido, lista para recortar con `squircle_path`; `None` si
+/// necesita el contenedor del Dock.
 fn analyze_dock_icon_pixels(
     pixels: &[u8],
     width: usize,
@@ -8718,203 +8509,18 @@ fn analyze_dock_icon_pixels(
     rowstride: usize,
     has_alpha: bool,
 ) -> Option<gtk4::cairo::ImageSurface> {
-    if channels < 3 || width < 16 || height < 16 {
-        return None;
-    }
-
-    let sample_rgba = |x: usize, y: usize| -> (u8, u8, u8, u8) {
-        let idx = y * rowstride + x * channels;
-        let r = pixels.get(idx).copied().unwrap_or(0);
-        let g = pixels.get(idx + 1).copied().unwrap_or(0);
-        let b = pixels.get(idx + 2).copied().unwrap_or(0);
-        let a = if has_alpha && channels >= 4 {
-            pixels.get(idx + 3).copied().unwrap_or(0)
-        } else {
-            255
-        };
-        (r, g, b, a)
-    };
-
-    // 1. Hallar el bounding box de los píxeles opacos (alpha >= 225)
-    let mut min_x = width;
-    let mut max_x = 0usize;
-    let mut min_y = height;
-    let mut max_y = 0usize;
-    let mut opaque_count = 0usize;
-
-    for y in 0..height {
-        for x in 0..width {
-            let (_, _, _, a) = sample_rgba(x, y);
-            if a >= 225 {
-                min_x = min_x.min(x);
-                max_x = max_x.max(x);
-                min_y = min_y.min(y);
-                max_y = max_y.max(y);
-                opaque_count += 1;
-            }
-        }
-    }
-
-    if min_x >= max_x || min_y >= max_y || opaque_count == 0 {
-        return None;
-    }
-
-    let bw = max_x - min_x + 1;
-    let bh = max_y - min_y + 1;
-
-    // La baldosa rellena debe tener proporción prácticamente cuadrada (1:1) y cubrir una fracción significativa del lienzo
-    let aspect = bw as f64 / bh as f64;
-    if bw < width * 55 / 100 || bh < height * 55 / 100 || !(0.85..=1.18).contains(&aspect) {
-        return None;
-    }
-
-    // 2. Relación de relleno dentro de su propio bounding box:
-    // Un círculo inscrito tiene pi/4 ≈ 0.785 (78.5%) y un logo en forma de 'A' o triángulo tiene < 75%.
-    // Un bloque cuadrado o squircle relleno supera siempre el 86% de su bounding box.
-    let mut bbox_opaque = 0usize;
-    for y in min_y..=max_y {
-        for x in min_x..=max_x {
-            if sample_rgba(x, y).3 >= 225 {
-                bbox_opaque += 1;
-            }
-        }
-    }
-    let bbox_fill_ratio = bbox_opaque as f64 / (bw * bh) as f64;
-    if bbox_fill_ratio < 0.86 {
-        return None;
-    }
-
-    // 3. El núcleo central (20%..80%) debe ser completamente sólido sin huecos internos transparentes (>= 98.5%)
-    let core_x0 = min_x + bw * 20 / 100;
-    let core_x1 = max_x.saturating_sub(bw * 20 / 100).max(core_x0);
-    let core_y0 = min_y + bh * 20 / 100;
-    let core_y1 = max_y.saturating_sub(bh * 20 / 100).max(core_y0);
-    let mut core_total = 0usize;
-    let mut core_opaque = 0usize;
-    for y in core_y0..=core_y1 {
-        for x in core_x0..=core_x1 {
-            core_total += 1;
-            if sample_rgba(x, y).3 >= 240 {
-                core_opaque += 1;
-            }
-        }
-    }
-    if core_total == 0 || (core_opaque as f64 / core_total as f64) < 0.985 {
-        return None;
-    }
-
-    // 4. Los 4 «hombros» diagonales del squircle (u, v en {0.13, 0.87}) deben ser opacos:
-    // En un círculo o logo libre, (0.13, 0.13) está a distancia sqrt(0.37^2 + 0.37^2) = 0.523 > 0.50 del centro (transparente),
-    // mientras que en un icono cuadrado o squircle está dentro del cuerpo sólido.
-    for (u, v) in [(0.13, 0.13), (0.87, 0.13), (0.13, 0.87), (0.87, 0.87)] {
-        let sx = min_x + ((bw - 1) as f64 * u).round() as usize;
-        let sy = min_y + ((bh - 1) as f64 * v).round() as usize;
-        if sample_rgba(sx, sy).3 < 225 {
-            return None;
-        }
-    }
-
-    // 5. Las 4 bandas rectas cardinales (arriba, abajo, izquierda, derecha, a 6% del borde entre 28%..72%) deben ser opacas
-    let edge_inset_x = (bw * 6 / 100).max(1);
-    let edge_inset_y = (bh * 6 / 100).max(1);
-    let span_x0 = min_x + bw * 28 / 100;
-    let span_x1 = min_x + bw * 72 / 100;
-    let span_y0 = min_y + bh * 28 / 100;
-    let span_y1 = min_y + bh * 72 / 100;
-
-    let mut cardinal_total = 0usize;
-    let mut cardinal_opaque = 0usize;
-    for x in span_x0..=span_x1 {
-        cardinal_total += 2;
-        if sample_rgba(x, min_y + edge_inset_y).3 >= 225 {
-            cardinal_opaque += 1;
-        }
-        if sample_rgba(x, max_y - edge_inset_y).3 >= 225 {
-            cardinal_opaque += 1;
-        }
-    }
-    for y in span_y0..=span_y1 {
-        cardinal_total += 2;
-        if sample_rgba(min_x + edge_inset_x, y).3 >= 225 {
-            cardinal_opaque += 1;
-        }
-        if sample_rgba(max_x - edge_inset_x, y).3 >= 225 {
-            cardinal_opaque += 1;
-        }
-    }
-    if cardinal_total == 0 || (cardinal_opaque as f64 / cardinal_total as f64) < 0.95 {
-        return None;
-    }
-
-    // 6. Construir una superficie Cairo (bw × bh) rellenando cualquier esquina transparente
-    // con el color opaco del borde de cada fila para que al aplicar `squircle_path` quede 100% relleno.
-    let mut surface =
-        gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, bw as i32, bh as i32)
-            .ok()?;
-    let dst_stride = surface.stride() as usize;
-    {
-        let mut dst = surface.data().ok()?;
-        let mut fallback_left = (48u8, 48u8, 52u8);
-        let mut fallback_right = (48u8, 48u8, 52u8);
-
-        // Pre-muestrear la primera fila con píxeles opacos para inicializar el color de respaldo
-        for sy in min_y..=max_y {
-            let mut first = None;
-            let mut last = None;
-            for sx in min_x..=max_x {
-                let (r, g, b, a) = sample_rgba(sx, sy);
-                if a >= 240 {
-                    if first.is_none() {
-                        first = Some((r, g, b));
-                    }
-                    last = Some((r, g, b));
-                }
-            }
-            if let (Some(l), Some(r)) = (first, last) {
-                fallback_left = l;
-                fallback_right = r;
-                break;
-            }
-        }
-
-        for ry in 0..bh {
-            let sy = min_y + ry;
-            let mut row_left_rgb = None;
-            let mut row_right_rgb = None;
-            for rx in 0..bw {
-                let (r, g, b, a) = sample_rgba(min_x + rx, sy);
-                if a >= 240 {
-                    if row_left_rgb.is_none() {
-                        row_left_rgb = Some((r, g, b));
-                    }
-                    row_right_rgb = Some((r, g, b));
-                }
-            }
-            let left_fill = row_left_rgb.unwrap_or(fallback_left);
-            let right_fill = row_right_rgb.unwrap_or(fallback_right);
-            fallback_left = left_fill;
-            fallback_right = right_fill;
-
-            let dst_row = &mut dst[ry * dst_stride..];
-            for rx in 0..bw {
-                let (sr, sg, sb, sa) = sample_rgba(min_x + rx, sy);
-                let bg = if rx < bw / 2 { left_fill } else { right_fill };
-                let alpha_f = u32::from(sa);
-                let inv_a = 255 - alpha_f;
-                let out_r = ((u32::from(sr) * alpha_f + u32::from(bg.0) * inv_a + 127) / 255) as u8;
-                let out_g = ((u32::from(sg) * alpha_f + u32::from(bg.1) * inv_a + 127) / 255) as u8;
-                let out_b = ((u32::from(sb) * alpha_f + u32::from(bg.2) * inv_a + 127) / 255) as u8;
-
-                let di = rx * 4;
-                dst_row[di] = out_b;
-                dst_row[di + 1] = out_g;
-                dst_row[di + 2] = out_r;
-                dst_row[di + 3] = 255;
-            }
-        }
-    }
-    surface.flush();
-    Some(surface)
+    let tile = malus_de_common::icon_tile::solid_tile(
+        pixels, width, height, channels, rowstride, has_alpha,
+    )?;
+    let stride = tile.width as i32 * 4;
+    gtk4::cairo::ImageSurface::create_for_data(
+        tile.bgra,
+        gtk4::cairo::Format::ARgb32,
+        tile.width as i32,
+        tile.height as i32,
+        stride,
+    )
+    .ok()
 }
 
 fn create_magnifiable_icon(
@@ -9000,92 +8606,28 @@ fn dock_squircle_radius(width: f64, height: f64) -> f64 {
 }
 
 fn draw_squircle(context: &gtk4::cairo::Context, width: f64, height: f64) {
-    let style_idx = malus_de_common::config::load_icon_widget_style_index();
-    let is_dark = adw::StyleManager::default().is_dark();
-    let radius = dock_squircle_radius(width, height);
-
-    match style_idx {
-        // 1 = Obscuro: baldosa oscura estilo macOS incluso en modo claro
-        1 => {
-            squircle_path(context, width, height, radius);
-            let grad = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height);
-            grad.add_color_stop_rgb(0.0, 0.15, 0.16, 0.19);
-            grad.add_color_stop_rgb(1.0, 0.07, 0.08, 0.10);
-            let _ = context.set_source(&grad);
-            let _ = context.fill_preserve();
-            context.set_source_rgba(1.0, 1.0, 1.0, 0.12);
-            context.set_line_width(1.0);
-            let _ = context.stroke();
+    let paper = malus_de_common::icon_tile::Paper::current(adw::StyleManager::default().is_dark());
+    squircle_path(context, width, height, dock_squircle_radius(width, height));
+    let fill = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height);
+    for (at, [r, g, b, a]) in [0.0, 1.0].into_iter().zip(paper.fill) {
+        fill.add_color_stop_rgba(at, r, g, b, a);
+    }
+    let _ = context.set_source(&fill);
+    let _ = context.fill_preserve();
+    if let Some(top) = paper.sheen {
+        let sheen = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height);
+        for (at, a) in [(0.0, top), (0.5, 0.04), (1.0, 0.0)] {
+            sheen.add_color_stop_rgba(at, 1.0, 1.0, 1.0, a);
         }
-        // 2 = Transparente: cristal translúcido Liquid Glass (o gris sólido si Reducir transparencia está activo)
-        2 => {
-            squircle_path(context, width, height, radius);
-            if malus_de_common::config::load_reduce_transparency() {
-                if is_dark {
-                    context.set_source_rgb(0.24, 0.25, 0.28);
-                } else {
-                    context.set_source_rgb(0.56, 0.58, 0.62);
-                }
-                let _ = context.fill_preserve();
-                context.set_source_rgba(1.0, 1.0, 1.0, 0.22);
-                context.set_line_width(1.0);
-                let _ = context.stroke();
-            } else {
-                let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-                let base_alpha = malus_de_common::config::scaled_liquid_glass_alpha(
-                    if is_dark { 0.44 } else { 0.36 },
-                    glass_scale,
-                    0.16,
-                    0.88,
-                );
-                if is_dark {
-                    context.set_source_rgba(0.14, 0.15, 0.19, base_alpha);
-                } else {
-                    context.set_source_rgba(0.95, 0.96, 0.99, base_alpha);
-                }
-                let _ = context.fill_preserve();
-
-                let sheen = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height);
-                sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, if is_dark { 0.20 } else { 0.34 });
-                sheen.add_color_stop_rgba(0.5, 1.0, 1.0, 1.0, 0.04);
-                sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
-                let _ = context.set_source(&sheen);
-                let _ = context.fill_preserve();
-
-                context.set_source_rgba(1.0, 1.0, 1.0, if is_dark { 0.26 } else { 0.52 });
-                context.set_line_width(1.0);
-                let _ = context.stroke();
-            }
-        }
-        // 3 = Teñido: fondo teñido con el color de énfasis activo
-        3 => {
-            let (r, g, b) = malus_de_common::config::load_accent_color();
-            squircle_path(context, width, height, radius);
-            let grad = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height);
-            grad.add_color_stop_rgb(
-                0.0,
-                (r * 1.12).min(1.0),
-                (g * 1.12).min(1.0),
-                (b * 1.12).min(1.0),
-            );
-            grad.add_color_stop_rgb(1.0, r * 0.80, g * 0.80, b * 0.80);
-            let _ = context.set_source(&grad);
-            let _ = context.fill_preserve();
-
-            context.set_source_rgba(1.0, 1.0, 1.0, 0.26);
-            context.set_line_width(1.0);
-            let _ = context.stroke();
-        }
-        // 0 = Predeterminado: blanco en modo claro, oscuro en modo oscuro
-        _ => {
-            squircle_path(context, width, height, radius);
-            if is_dark {
-                context.set_source_rgb(0.06, 0.06, 0.07);
-            } else {
-                context.set_source_rgb(1.0, 1.0, 1.0);
-            }
-            let _ = context.fill();
-        }
+        let _ = context.set_source(&sheen);
+        let _ = context.fill_preserve();
+    }
+    if let Some(alpha) = paper.border {
+        context.set_source_rgba(1.0, 1.0, 1.0, alpha);
+        context.set_line_width(1.0);
+        let _ = context.stroke();
+    } else {
+        context.new_path();
     }
 }
 
@@ -9109,79 +8651,6 @@ fn draw_filled_squircle_icon(
     let _ = context.set_source_surface(surface, 0.0, 0.0);
     let _ = context.paint();
     let _ = context.restore();
-}
-
-fn draw_switcher_squircle(
-    area: &DrawingArea,
-    context: &gtk4::cairo::Context,
-    width: f64,
-    height: f64,
-    radius: f64,
-    selected: bool,
-    container: bool,
-) {
-    let background_color = theme_color(
-        area,
-        if container {
-            "window_bg_color"
-        } else if selected {
-            "accent_bg_color"
-        } else {
-            "window_fg_color"
-        },
-    );
-    let foreground = theme_color(area, "window_fg_color");
-    let accent_color = theme_color(area, "accent_bg_color");
-
-    squircle_path(context, width, height, radius);
-    let fill_color = if container {
-        background_color
-    } else if selected {
-        accent_color
-    } else {
-        foreground
-    };
-    let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-    let container_alpha =
-        malus_de_common::config::scaled_liquid_glass_alpha(0.42, glass_scale, 0.10, 0.92) as f32;
-    let fill_alpha = if container {
-        container_alpha
-    } else if selected {
-        0.22
-    } else {
-        0.055
-    };
-    context.set_source_rgba(
-        fill_color.red() as f64,
-        fill_color.green() as f64,
-        fill_color.blue() as f64,
-        (fill_color.alpha() * fill_alpha) as f64,
-    );
-    let _ = context.fill_preserve();
-
-    let border_color = if selected { accent_color } else { foreground };
-    let border_alpha = if container {
-        0.18
-    } else if selected {
-        0.95
-    } else {
-        0.14
-    };
-    context.set_source_rgba(
-        border_color.red() as f64,
-        border_color.green() as f64,
-        border_color.blue() as f64,
-        (border_color.alpha() * border_alpha) as f64,
-    );
-    context.set_line_width(if selected { 1.5 } else { 1.0 });
-    let _ = context.stroke();
-}
-
-#[allow(deprecated)]
-fn theme_color(area: &DrawingArea, name: &str) -> gtk4::gdk::RGBA {
-    area.style_context()
-        .lookup_color(name)
-        .unwrap_or_else(|| area.color())
 }
 
 fn squircle_path(context: &gtk4::cairo::Context, width: f64, height: f64, radius: f64) {
@@ -12612,7 +12081,7 @@ mod tests {
         let row = GtkBox::new(Orientation::Horizontal, 0);
         row.append(&trash);
         row.append(&folder_item);
-        let window = Window::builder().child(&row).build();
+        let window = gtk4::Window::builder().child(&row).build();
         window.present();
         run_pending_gtk_events();
 

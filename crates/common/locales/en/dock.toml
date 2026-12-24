@@ -2,7 +2,6 @@
 
 [dock]
 window_title = "Malus DE Dock"
-switcher_title = "Malus DE App Switcher"
 
 app_system_settings = "System Settings"
 app_files = "Files"

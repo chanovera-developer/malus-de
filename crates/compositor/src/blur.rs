@@ -1988,6 +1988,39 @@ impl GaussianBlur {
         false
     }
 
+    /// Dibuja la barra de iconos de Alt+Tab, con el hueco del icono elegido.
+    pub fn render_switcher_glass(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        glass: &crate::cc_glass::SwitcherGlass,
+    ) {
+        self.capture_background_region(gl, projection, screen_size, glass.region(screen_size));
+        if self.has_control_center_glass() {
+            let backdrop = crate::cc_glass::Backdrop {
+                tex: self.snapshot_tex,
+                size: self.snapshot_size,
+                top_down: self.snapshot_is_drm,
+                valid_uv: self.snapshot_valid_uv,
+            };
+            if let Some(cc) = self.cc_glass.as_mut() {
+                cc.render_switcher(gl, projection, screen_size, backdrop, glass);
+            }
+            return;
+        }
+        // Sin el cristal, o con «Reducir transparencia»: papel liso con la misma forma aproximada.
+        let (paper, pick) = if glass.dark { (0.16, 1.0) } else { (0.94, 0.0) };
+        let mut tint = |rect, radius, [v, a]: [f32; 2]| {
+            let fill = [v, v, v, a * glass.alpha];
+            self.render_squircle_tint(gl, projection, screen_size, rect, radius, fill, 0.0, [0.0; 4]);
+        };
+        tint(glass.panel, glass.radius, [paper, 1.0]);
+        if let Some(rect) = glass.selected {
+            tint(rect, glass.select_radius, [pick, 0.16]);
+        }
+    }
+
     /// Dibuja el cristal de Canopy, con su sombra. Solo con [`Self::has_control_center_glass`].
     pub fn render_canopy_glass(
         &mut self,

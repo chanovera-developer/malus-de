@@ -2553,7 +2553,7 @@ pub enum AppSwitcherStyle {
     /// Tarjetas vivas en cascada 3D sobre el escritorio desenfocado (predeterminado).
     #[default]
     Deck,
-    /// Barra flotante clásica de iconos en `malus-app-switcher`.
+    /// Barra de iconos como la de macOS Tahoe. La dibuja el compositor.
     Classic,
 }
 

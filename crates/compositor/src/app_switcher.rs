@@ -590,7 +590,7 @@ fn rasterize_card_header(
     surface.data().ok().map(|d| d.to_vec())
 }
 
-fn fit_text_to_width(cr: &Context, text: &str, max_w: f64) -> String {
+pub(crate) fn fit_text_to_width(cr: &Context, text: &str, max_w: f64) -> String {
     if let Ok(ext) = cr.text_extents(text) {
         if ext.width() <= max_w {
             return text.to_string();

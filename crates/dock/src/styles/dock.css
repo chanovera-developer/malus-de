@@ -431,61 +431,6 @@ popover.malus-popover-menu > contents.background {
     filter: brightness(0.82);
 }
 
-/* Selector Visual de Aplicaciones estilo macOS (⌘Tab App Switcher HUD) */
-window.malus-switcher-window,
-window.malus-switcher-window.background,
-window.malus-switcher-window decoration,
-.switcher-surface,
-.switcher-container,
-.switcher-card {
-    background-color: transparent;
-    background-image: none;
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-}
-
-.switcher-container {
-    background-color: transparent;
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-    padding: 12px 16px;
-}
-
-.switcher-container-background {
-    color: @window_bg_color;
-}
-
-.switcher-card-background {
-    color: @accent_bg_color;
-}
-
-.switcher-card {
-    background-color: transparent;
-    border: none;
-    border-radius: 0;
-    padding: 0;
-    opacity: 1.0;
-    transition: all 120ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
-}
-
-.switcher-card.selected {
-    opacity: 1.0;
-}
-
-.switcher-title {
-    color: @window_fg_color;
-    font-size: 12px;
-    font-weight: 600;
-    margin-top: 6px;
-}
-
-.switcher-card.selected .switcher-title {
-    color: @accent_fg_color;
-    font-weight: 700;
-}
-
 button.popover-menu-item.malus-squircle-menu-item,
 button.popover-menu-item.malus-squircle-menu-item:hover,
 button.popover-menu-item.malus-squircle-menu-item:active,

@@ -1,4 +1,5 @@
 pub mod app_switcher;
+pub mod app_switcher_bar;
 pub mod backdrop_luma;
 pub mod backend;
 pub mod black_hole;
