@@ -4,6 +4,26 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Dock: ya no tira la shell tras apagarse o cambiar una pantalla
+
+Al pasar el puntero por el Dock desaparecieron a la vez el Dock, la barra y el Centro de Control, y no volvieron.
+
+### Causa
+- **La caída:** cuando una pantalla se desconecta y vuelve, gtk4-layer-shell recrea la ventana del Dock con los mismos botones. Sus globos y menús se soltaban en `unrealize` y nadie los volvía a enganchar; mostrar un popover sin padre es una violación de segmento dentro de GTK.
+- **Que no volviera:** `malus-session` usa `set -e`, así que la primera caída terminaba el bucle que debía relanzar la shell.
+
+### Cambios Clave
+- `attach_popover_to_anchor` ([`lib.rs`](../crates/dock/src/lib.rs)): cierra y suelta el popover en `unrealize`, y lo reengancha en `realize`. La usan el nombre de los iconos, los menús contextuales, las carpetas y la papelera.
+- La vigilancia de las carpetas fijadas se reanuda también; antes quedaba apagada.
+- [`malus-session`](../scripts/malus-session) relanza la shell si cae.
+
+### Verificación
+- Prueba nueva que recrea la ventana: sin el arreglo cae con los mismos mensajes de GTK que la sesión real; con él pasa. Necesita pantalla, por eso va con `--ignored`.
+- Bucle de relanzado, con una shell falsa que siempre cae: antes 1 arranque, ahora sigue intentándolo.
+- **Pendiente:** apagar y encender una pantalla en la sesión real.
+
+---
+
 ## [2026-12-23] — Portapapeles: el contenido, alineado con su barra
 
 ### Cambios Clave

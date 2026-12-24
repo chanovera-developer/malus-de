@@ -3447,6 +3447,34 @@ fn apply_empty_popover_input_region(popover: &Popover) {
     }
 }
 
+/// Engancha `popover` a `anchor` y lo mantiene enganchado mientras `anchor` esté en una ventana.
+///
+/// GTK exige soltar los popovers de un widget que se va (`unrealize`), pero `unrealize` no significa
+/// que se vaya para siempre: al apagarse o cambiar una pantalla, gtk4-layer-shell recrea la ventana
+/// del Dock con los mismos botones. Por eso se vuelve a enganchar en `realize`; mostrar un popover
+/// sin padre es una violación de segmento dentro de GTK y se lleva por delante toda la shell.
+pub(crate) fn attach_popover_to_anchor(anchor: &impl IsA<gtk4::Widget>, popover: &Popover) {
+    let anchor = anchor.upcast_ref::<gtk4::Widget>();
+    popover.set_parent(anchor);
+    let pop_out = popover.clone();
+    anchor.connect_unrealize(move |_| {
+        // Cerrarlo antes de soltarlo: así avisa con `closed` y no reaparece solo al reengancharse.
+        // `get_visible` y no `is_visible`: la ventana ya está oculta y este último daría falso.
+        if pop_out.get_visible() {
+            pop_out.popdown();
+        }
+        if pop_out.parent().is_some() {
+            pop_out.unparent();
+        }
+    });
+    let pop_in = popover.clone();
+    anchor.connect_realize(move |anchor| {
+        if pop_in.parent().is_none() {
+            pop_in.set_parent(anchor);
+        }
+    });
+}
+
 /// Crea y adjunta un popover píldora con cola curva estilo macOS Tahoe para el nombre de la app al pasar el cursor.
 fn attach_dock_hover_tooltip(anchor: &Button, label_text: &str) -> Popover {
     let tooltip = Popover::builder()
@@ -3507,14 +3535,8 @@ fn attach_dock_hover_tooltip(anchor: &Button, label_text: &str) -> Popover {
     pill_box.set_margin_bottom(35 + POPOVER_SHADOW_GUTTER);
 
     tooltip.set_child(Some(&overlay));
-    tooltip.set_parent(anchor);
+    attach_popover_to_anchor(anchor, &tooltip);
     apply_empty_popover_input_region(&tooltip);
-
-    let tip_unroot = tooltip.clone();
-    anchor.connect_unrealize(move |_| {
-        tip_unroot.popdown();
-        tip_unroot.unparent();
-    });
 
     register_dock_hover_tooltip(anchor, &tooltip);
     DOCK_BUTTON_LABELS.with(|cell| {
@@ -10009,7 +10031,7 @@ fn create_trash_item(icon_size: i32) -> (GtkBox, Image) {
         Some(tail_anchor_cell.clone()),
     );
     popover.set_child(Some(&popover_surface));
-    popover.set_parent(&btn);
+    attach_popover_to_anchor(&btn, &popover);
     apply_dock_popover_body_input_region(&popover);
     attach_dock_menu_keyboard_nav(&popover, &menu_box);
     let btn_show = btn.clone();
@@ -10033,10 +10055,6 @@ fn create_trash_item(icon_size: i32) -> (GtkBox, Image) {
         DOCK_CONTEXT_MENU_OPEN.set(false);
         btn_closed.remove_css_class("dock-menu-open");
         notify_dock_context_menu_closed();
-    });
-    let p_unroot = popover.clone();
-    btn.connect_unrealize(move |_| {
-        p_unroot.unparent();
     });
 
     let open_trash_menu: Rc<dyn Fn()> = {
@@ -10227,7 +10245,7 @@ fn attach_dock_separator_context_menu(
         Some(tail_anchor_cell.clone()),
     );
     popover.set_child(Some(&popover_surface));
-    popover.set_parent(sep_hit);
+    attach_popover_to_anchor(sep_hit, &popover);
     apply_dock_popover_body_input_region(&popover);
     attach_dock_menu_keyboard_nav(&popover, &menu_box);
 
@@ -10509,13 +10527,11 @@ fn attach_dock_separator_context_menu(
         });
     }
     {
-        let p_unroot = popover.clone();
         let subs_unroot = active_submenus;
         sep_hit.connect_unrealize(move |_| {
             for sub in subs_unroot.borrow_mut().drain(..) {
                 sub.unparent();
             }
-            p_unroot.unparent();
         });
     }
 
@@ -11555,7 +11571,7 @@ fn create_dock_item(
         Some(tail_anchor_cell.clone()),
     );
     popover.set_child(Some(&popover_surface));
-    popover.set_parent(&btn);
+    attach_popover_to_anchor(&btn, &popover);
     apply_dock_popover_body_input_region(&popover);
     attach_dock_menu_keyboard_nav(&popover, &menu_box);
     let btn_show = btn.clone();
@@ -11586,7 +11602,6 @@ fn create_dock_item(
         btn_closed.remove_css_class("dock-menu-open");
         notify_dock_context_menu_closed();
     });
-    let p_unroot = popover.clone();
     let subs_unroot = active_submenus.clone();
     btn.connect_unrealize(move |_| {
         for sub in subs_unroot.borrow_mut().drain(..) {
@@ -11595,7 +11610,6 @@ fn create_dock_item(
             }
             sub.unparent();
         }
-        p_unroot.unparent();
     });
 
     let open_app_menu: Rc<dyn Fn()> = {
@@ -12598,5 +12612,72 @@ mod tests {
             1.0
         );
         assert_eq!(dock_auto_hide_opacity(hidden, shown, hidden), 0.0);
+    }
+
+    fn run_pending_gtk_events() {
+        let until = std::time::Instant::now() + Duration::from_millis(250);
+        while std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Al apagarse o cambiar una pantalla, gtk4-layer-shell recrea la ventana del Dock con los mismos
+    /// botones: sus globos y menús tienen que seguir enganchados (mostrarlos sueltos tira la shell).
+    ///
+    /// Necesita una pantalla: `gtk4-broadwayd :9 &` y luego
+    /// `GTK_THEME=Adwaita GDK_BACKEND=broadway BROADWAY_DISPLAY=:9 cargo test -p malus-de-dock -- --ignored recreating`.
+    #[test]
+    #[ignore = "necesita una pantalla de GTK (vale gtk4-broadwayd)"]
+    fn recreating_the_dock_window_keeps_popovers_attached() {
+        gtk4::init().expect("GTK sin pantalla");
+        let folder = std::env::temp_dir().join(format!("malus-dock-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("nota.txt"), b"hola").unwrap();
+
+        let config = Rc::new(RefCell::new(DockConfig::default()));
+        let on_refresh: Rc<dyn Fn()> = Rc::new(|| {});
+        let (trash, _) = create_trash_item(48);
+        let folder_item = folders::create_folder_dock_item(
+            &malus_de_common::config::DockFolderConfig::new(folder.to_string_lossy()),
+            48,
+            &config,
+            &on_refresh,
+        );
+        let row = GtkBox::new(Orientation::Horizontal, 0);
+        row.append(&trash);
+        row.append(&folder_item);
+        let window = Window::builder().child(&row).build();
+        window.present();
+        run_pending_gtk_events();
+
+        for _ in 0..2 {
+            window.set_visible(false);
+            gtk4::prelude::WidgetExt::unrealize(&window);
+            window.set_visible(true);
+            run_pending_gtk_events();
+
+            for item in [&trash, &folder_item] {
+                let btn = find_dock_widget_with_class(item.upcast_ref(), "dock-item-btn")
+                    .and_downcast::<Button>()
+                    .unwrap();
+                DOCK_CONTEXT_MENU_OPEN.set(false);
+                show_hover_tooltip_for_button(&btn);
+                run_pending_gtk_events();
+                let tooltip = ACTIVE_HOVER_TOOLTIP
+                    .with(|cell| cell.borrow().as_ref().and_then(|w| w.upgrade()))
+                    .expect("sin globo activo");
+                assert_eq!(tooltip.parent().as_ref(), Some(btn.upcast_ref()));
+
+                // El menú contextual queda abierto: la siguiente vuelta recrea la ventana con él.
+                assert!(open_context_menu_for_button(&btn));
+                run_pending_gtk_events();
+                assert!(DOCK_CONTEXT_MENU_OPEN.get());
+            }
+        }
+        window.set_visible(false);
+        gtk4::prelude::WidgetExt::unrealize(&window);
+        assert!(!DOCK_CONTEXT_MENU_OPEN.get(), "el menú soltado no avisó de su cierre");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

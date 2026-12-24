@@ -3275,7 +3275,7 @@ fn attach_stack_options_submenu(
 
     let sub_surface = create_submenu_surface(&sub_box);
     sub_popover.set_child(Some(&sub_surface));
-    sub_popover.set_parent(trigger);
+    crate::attach_popover_to_anchor(trigger, &sub_popover);
     crate::apply_dock_popover_input_region(&sub_popover, 18, 0);
     crate::register_dock_submenu_for_trigger(trigger, &sub_popover, &sub_box);
 
@@ -3313,14 +3313,12 @@ fn attach_stack_options_submenu(
         trigger.connect_unmap(move |_| close_sub());
     }
     {
-        let sp = sub_popover.clone();
         let stack_weak = stack_popover.downgrade();
         let handler = RefCell::new(Some(closed_handler));
         trigger.connect_unrealize(move |_| {
             if let (Some(stack), Some(id)) = (stack_weak.upgrade(), handler.borrow_mut().take()) {
                 stack.disconnect(id);
             }
-            sp.unparent();
         });
     }
 
@@ -3686,7 +3684,7 @@ fn build_folder_context_menu(
 
     let sub_surface = create_submenu_surface(&sub_box);
     sub_popover.set_child(Some(&sub_surface));
-    sub_popover.set_parent(&options_btn);
+    crate::attach_popover_to_anchor(&options_btn, &sub_popover);
     crate::apply_dock_popover_input_region(&sub_popover, 18, 0);
     crate::register_dock_submenu_for_trigger(&options_btn, &sub_popover, &sub_box);
 
@@ -3720,12 +3718,6 @@ fn build_folder_context_menu(
             if sp_close.is_visible() {
                 sp_close.popdown();
             }
-        });
-    }
-    {
-        let sp_unparent = sub_popover.clone();
-        options_btn.connect_unrealize(move |_| {
-            sp_unparent.unparent();
         });
     }
 
@@ -3775,7 +3767,7 @@ fn build_folder_context_menu(
         Some(tail_anchor_cell.clone()),
     );
     popover.set_child(Some(&popover_surface));
-    popover.set_parent(anchor_btn);
+    crate::attach_popover_to_anchor(anchor_btn, &popover);
     crate::apply_dock_popover_body_input_region(&popover);
     crate::attach_dock_menu_keyboard_nav(&popover, &menu_box);
 
@@ -3800,10 +3792,6 @@ fn build_folder_context_menu(
         crate::DOCK_CONTEXT_MENU_OPEN.set(false);
         btn_closed.remove_css_class("dock-menu-open");
         crate::notify_dock_context_menu_closed();
-    });
-    let p_unroot = popover.clone();
-    anchor_btn.connect_unrealize(move |_| {
-        p_unroot.unparent();
     });
 
     (popover, tail_anchor_cell)
@@ -3997,7 +3985,7 @@ pub(crate) fn create_folder_dock_item(
         Some(stack_tail_cell.clone()),
     );
     stack_popover.set_child(Some(&stack_surface));
-    stack_popover.set_parent(&btn);
+    crate::attach_popover_to_anchor(&btn, &stack_popover);
     crate::apply_dock_popover_body_input_region(&stack_popover);
 
     // La animación de escala/traslación de apertura y cierre la ejecuta en un solo pase GPU el
@@ -4226,55 +4214,73 @@ pub(crate) fn create_folder_dock_item(
         });
     }
     let folder_monitor_slot: Rc<RefCell<Option<gio::FileMonitor>>> = Rc::new(RefCell::new(None));
-    if let Ok(monitor) = gio::File::for_path(&folder_cfg.path)
-        .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-    {
+    // Se detiene al salir el botón de la ventana y se reanuda si esta se recrea (cambio de pantalla).
+    let start_folder_monitor: Rc<dyn Fn()> = {
+        let slot = folder_monitor_slot.clone();
+        let folder = gio::File::for_path(&folder_cfg.path);
         let debounce_gen = Rc::new(Cell::new(0u64));
         let refresh_vis = refresh_folder_visual.clone();
         let pop_mon = stack_popover.clone();
         let render_mon = render_dir_slot.clone();
         let curr_mon = current_dir.clone();
         let root_mon = root_dir.clone();
-        monitor.connect_changed(move |_, _, _, event| {
-            let relevant = matches!(
-                event,
-                gio::FileMonitorEvent::Changed
-                    | gio::FileMonitorEvent::ChangesDoneHint
-                    | gio::FileMonitorEvent::Deleted
-                    | gio::FileMonitorEvent::Created
-                    | gio::FileMonitorEvent::MovedIn
-                    | gio::FileMonitorEvent::MovedOut
-                    | gio::FileMonitorEvent::Renamed
-            );
-            if !relevant {
+        Rc::new(move || {
+            if slot.borrow().is_some() {
                 return;
             }
-            let my_gen = debounce_gen.get().wrapping_add(1);
-            debounce_gen.set(my_gen);
-            let gen_check = debounce_gen.clone();
-            let refresh_cb = refresh_vis.clone();
-            let pop_cb = pop_mon.clone();
-            let render_cb = render_mon.clone();
-            let curr_cb = curr_mon.clone();
-            let root_cb = root_mon.clone();
-            glib::timeout_add_local_once(Duration::from_millis(220), move || {
-                if gen_check.get() != my_gen {
+            let Ok(monitor) =
+                folder.monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+            else {
+                return;
+            };
+            let debounce_gen = debounce_gen.clone();
+            let refresh_vis = refresh_vis.clone();
+            let pop_mon = pop_mon.clone();
+            let render_mon = render_mon.clone();
+            let curr_mon = curr_mon.clone();
+            let root_mon = root_mon.clone();
+            monitor.connect_changed(move |_, _, _, event| {
+                let relevant = matches!(
+                    event,
+                    gio::FileMonitorEvent::Changed
+                        | gio::FileMonitorEvent::ChangesDoneHint
+                        | gio::FileMonitorEvent::Deleted
+                        | gio::FileMonitorEvent::Created
+                        | gio::FileMonitorEvent::MovedIn
+                        | gio::FileMonitorEvent::MovedOut
+                        | gio::FileMonitorEvent::Renamed
+                );
+                if !relevant {
                     return;
                 }
-                refresh_cb();
-                if pop_cb.is_visible() {
-                    let target_dir = {
-                        let cur = curr_cb.borrow().clone();
-                        if cur.is_dir() { cur } else { root_cb.clone() }
-                    };
-                    if let Some(render) = render_cb.borrow().as_ref() {
-                        render(target_dir);
+                let my_gen = debounce_gen.get().wrapping_add(1);
+                debounce_gen.set(my_gen);
+                let gen_check = debounce_gen.clone();
+                let refresh_cb = refresh_vis.clone();
+                let pop_cb = pop_mon.clone();
+                let render_cb = render_mon.clone();
+                let curr_cb = curr_mon.clone();
+                let root_cb = root_mon.clone();
+                glib::timeout_add_local_once(Duration::from_millis(220), move || {
+                    if gen_check.get() != my_gen {
+                        return;
                     }
-                }
+                    refresh_cb();
+                    if pop_cb.is_visible() {
+                        let target_dir = {
+                            let cur = curr_cb.borrow().clone();
+                            if cur.is_dir() { cur } else { root_cb.clone() }
+                        };
+                        if let Some(render) = render_cb.borrow().as_ref() {
+                            render(target_dir);
+                        }
+                    }
+                });
             });
-        });
-        *folder_monitor_slot.borrow_mut() = Some(monitor);
-    }
+            *slot.borrow_mut() = Some(monitor);
+        })
+    };
+    start_folder_monitor();
 
     // Registrar la carpeta fijada como destino de drop centralizado en dock_root:
     // soltar archivos o subcarpetas los mueve/copia dentro.
@@ -4301,7 +4307,6 @@ pub(crate) fn create_folder_dock_item(
     }
 
     {
-        let p_unroot = stack_popover.clone();
         let mon_unroot = folder_monitor_slot.clone();
         btn.connect_unrealize(move |_| {
             if let Some(mon) = mon_unroot.borrow_mut().take() {
@@ -4316,8 +4321,8 @@ pub(crate) fn create_folder_dock_item(
                     *cell.borrow_mut() = None;
                 }
             });
-            p_unroot.unparent();
         });
+        btn.connect_realize(move |_| start_folder_monitor());
     }
 
     // 2. Menú contextual (clic derecho) con el rabillo centrado

@@ -616,8 +616,9 @@ fi
 echo "🍏 [1/2] Iniciando Shell Unificado (malus-de-shell)..."
 (
     while kill -0 "$COMPOSITOR_PID" 2>/dev/null; do
-        "$BIN_DIR/malus-de-shell"
-        EXIT_CODE=$?
+        # `|| …`: con `set -e`, una caída de la shell terminaría este bucle sin llegar a relanzarla.
+        EXIT_CODE=0
+        "$BIN_DIR/malus-de-shell" || EXIT_CODE=$?
         if ! kill -0 "$COMPOSITOR_PID" 2>/dev/null; then
             break
         fi
