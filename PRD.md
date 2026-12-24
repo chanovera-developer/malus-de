@@ -190,7 +190,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 
 - Bloqueo con `ext-session-lock-v1` y PAM. Si el programa de bloqueo falla, la pantalla queda en negro y se relanza: nunca se ve el escritorio.
 - El mismo programa sirve de pantalla de acceso para greetd.
-- Diálogo de autorización propio para polkit, con contraseña o huella.
+- Diálogo de autorización propio para polkit, con contraseña o huella. Dice qué se va a hacer y quién lo pide, en el idioma de Malus.
 - **Pendiente:** bloqueo automático por inactividad y al suspender (M18).
 
 ### 3.11. Branches (`crates/branches`)
@@ -256,7 +256,7 @@ Hay dos modos, que se eligen en Ajustes. En el modo **Super** (predeterminado), 
 
 - Busca, instala, actualiza y quita apps de Flathub, Fedora y cualquier otro repositorio, con calificaciones, reseñas (también se pueden escribir) y permisos ([ADR 0028](docs/decisiones/0028-tienda.md)).
 - Añade orígenes de Flatpak, RPM y COPR. Las actualizaciones del sistema se instalan al reiniciar.
-- **Pendiente:** probarla en una sesión real, incluidas las operaciones con contraseña.
+- **Pendiente:** probar en una sesión real las apps de Flatpak, los orígenes del sistema y la actualización al reiniciar. Instalar un paquete de Fedora ya está probado.
 
 ---
 
@@ -301,7 +301,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M33** | Memoria y fluidez | ✅ | Shell unificado y fases 0–4. Las fases 5 y 6 están aplazadas (⏸️): el N5100 ya va fluido ([ADR 0026](docs/decisiones/0026-arquitectura-ligera-shell-unificado.md), [0027](docs/decisiones/0027-fluidez-equipos-modestos.md)). |
 | **M34** | Nube | 📋 | Propuesta: Google Drive y OneDrive con archivos a demanda ([ADR 0017](docs/decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md)). |
 | **M35** | Vista Previa | 📋 | Aplicación propia para imágenes, PDF, documentos y vídeo ([ADR 0007](docs/decisiones/0007-preview-app-pendiente.md)). |
-| **M36** | Tienda | 🟡 | Hecha; falta probarla en una sesión real ([ADR 0028](docs/decisiones/0028-tienda.md)). |
+| **M36** | Tienda | 🟡 | Hecha, y probada al instalar un paquete de Fedora; falta el resto en una sesión real ([ADR 0028](docs/decisiones/0028-tienda.md)). |
 
 ---
 

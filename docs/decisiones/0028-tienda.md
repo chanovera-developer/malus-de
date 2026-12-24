@@ -1,6 +1,6 @@
 # ADR 0028 — Tienda: app store propia
 
-- **Estado:** Implementada el 2026-12-24. Falta probarla en una sesión real, incluidas las operaciones que piden contraseña.
+- **Estado:** Implementada el 2026-12-24. Instalar un paquete de Fedora, con su contraseña, está probado en una sesión real; faltan Flatpak, los orígenes del sistema y la actualización al reiniciar.
 - **Fecha:** 2026-12-24
 - **Relacionados:** [ADR 0022](0022-framework-ui-malus.md) (controles), [ADR 0024](0024-auditoria-seguridad.md) (seguridad)
 

@@ -4,6 +4,26 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — El cuadro de contraseña
+
+Al instalar una app desde la Tienda no se pedía la contraseña y no se instalaba nada. Afectaba a todo lo que pide permiso de administrador.
+
+### Cambios Clave
+- **Se cerraba solo a los 0,2 s:** la ventana se crea después de consultar la huella, y al volver de `activate` no había ninguna, así que GTK daba la aplicación por terminada. polkit lo tomaba por una cancelación. Ahora se retiene con `app.hold()`.
+- **Salía recortado sobre un modal pequeño:** la superficie medía lo mismo que la ventana de detrás. Ahora abarca a las dos, y la hoja no se sale de la pantalla (`place_sheet`).
+- **Dice qué se va a hacer y quién lo pide** ([`describe.rs`](../crates/polkit-dialog/src/describe.rs)): «La Tienda quiere instalar «gimp».», en español o inglés y con su botón. Antes salía el texto de `pkexec`, en inglés y con la orden.
+- **La frase sale de la orden exacta.** polkit solo da un texto recortado, así que el agente la lee de `/proc` del propio `pkexec`, que corre como root. Lo que no se reconoce por entero se enseña tal cual, y a los guiones de `sh -c` solo se les cree si los lanza un programa de Malus.
+- **Idioma:** polkit lo fija al registrar el agente, que ahora se vuelve a registrar cuando cambia en Ajustes.
+
+Una orden nueva con `pkexec` necesita su frase en `describe.rs` y en `[polkit_agent.do]` de los dos `shell.toml`; sin ella sale la orden.
+
+### Verificación
+- Pruebas unitarias: todas las órdenes de Ajustes, Tienda y Link en los dos idiomas, y las que intentan hacerse pasar por otras.
+- En una sesión real: el cuadro aparece, entero sobre un modal pequeño, y la instalación termina.
+- **Sin probar en una sesión real:** los textos nuevos, la vista de huella y el cambio de idioma.
+
+---
+
 ## [2026-12-24] — Tienda: «Obtener» abría la ficha
 
 - **Causa:** la fila de una app es un botón con otro dentro, y los de GTK miran el clic de fuera hacia dentro: la fila se quedaba con el de «Obtener», «Abrir» y el anillo. Las pruebas pulsaban por código (`emit_clicked`), que no pasa por ahí.
@@ -47,7 +67,7 @@ El recorrido de «Obtener» a «Abrir», medido sobre una grabación del App Sto
 
 ### Verificación
 - Pruebas unitarias, y el recorrido completo a velocidad real con un `pkexec` simulado: aceptar, cancelar y negar la contraseña, en claro y oscuro.
-- **Sin probar:** una instalación real con el cuadro de contraseña de Malus, y las fases con Flatpak.
+- Probado después en una sesión real: instalar un paquete de Fedora con el cuadro de contraseña de Malus. **Sin probar:** las fases con Flatpak.
 
 ---
 
@@ -90,7 +110,7 @@ App store propia, con el contenido de GNOME Software y el diseño del App Store 
 - Pruebas unitarias, y las de red contra los catálogos y los seis tipos de origen reales.
 - Con un Flatpak aislado: instalar, detener a medias, desinstalar y añadir un origen, desde los botones de la app.
 - Capturas en claro y oscuro, español e inglés, y de 1024 a 1700 puntos de ancho.
-- **Sin probar:** lo que pide contraseña (paquetes de Fedora, instalar Flatpak, repositorios del sistema, actualización al reiniciar) y el cristal de la ventana en una sesión real.
+- **Sin probar:** lo demás que pide contraseña (instalar Flatpak, repositorios del sistema, actualización al reiniciar) y el cristal de la ventana en una sesión real.
 
 ---
 
