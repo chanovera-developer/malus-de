@@ -16,8 +16,14 @@
   - Consulta asíncrona de actualizaciones con `dnf check-update` y preferencia de actualizaciones automáticas.
 - **Almacenamiento (`General04.png`)**:
   - Barra segmentada en Cairo con cálculo asíncrono real de `~/Documentos`, `~/Imágenes`, `~/Descargas`, `~/.local/share/Trash`, `~/.local/share/flatpak`, `~/.cache` y espacio disponible del volumen raíz.
-- **Compartir (`General07.png`)**:
-  - Control de `sshd` (Sesión remota) y `cups` (Compartir impresora) vía `systemctl`, además de edición de hostname local (`pkexec hostnamectl set-hostname`).
+- **Compartir (`General07.png`)**, rehecho el 2026-12-23 (`sharing_pane.rs`, `sharing.rs` y `scripts/malus-de-sharing.sh`):
+  - **Archivos:** Samba, solo con las carpetas elegidas de dentro de la personal (de entrada, la Pública) y una contraseña propia. Van en `/etc/samba/malus-de-shares.conf`, que `smb.conf` incluye. El `[homes]` de fábrica, que comparte la carpeta personal entera, se desactiva si nadie usaba Samba antes.
+  - **Sesión remota:** `sshd`, con la orden para entrar desde otro equipo.
+  - **Impresoras:** `cupsctl --share-printers`. Al desactivarlo CUPS sigue en marcha.
+  - **Internet:** punto de acceso Wi-Fi de NetworkManager. Necesita que Internet llegue por otra tarjeta (cable o teléfono por USB).
+  - Un solo script con una sola autorización por cambio: instala el paquete que falte y abre el cortafuegos (firewalld o ufw). Al desactivar cierra solo lo que él abrió.
+  - El interruptor muestra el estado real: si se cancela o falla, vuelve a su sitio y se explica el error.
+  - Nombre del equipo en la red local (`hostnamectl`).
 - **Disco de arranque (`General08.png`)**:
   - Muestra el volumen raíz activo y permite reiniciar el sistema (`systemctl reboot`).
 - **Elementos de inicio (`General09.png` / `General10.png`)**:
@@ -37,7 +43,7 @@
    - **Widgets y duplicación del teléfono:** `por implementar`; se rehace en torno a Android en el [ADR 0019](0019-telefono-android-duplicacion-y-continuidad.md).
    - **Receptor de AirPlay: descartado (2026-12-20).** Se quitó de Ajustes con sus preferencias. Enviar vídeo a una TV no irá por AirPlay: la Roku TV probada (Sharp, Roku OS 16) solo acepta vídeo por AirPlay duplicando la pantalla, y la duplicación queda fuera. Si se retoma, enviar vídeo a Roku irá por su protocolo propio (ECP).
 3. **App integrada de Contraseñas y Autorrelleno del sistema (`General06.png`)**: El botón `"Abrir Contraseñas"` lanza la app propia `malus-de-passwords` ([ADR 0020](0020-app-contrasenas.md)); ya no lleva la etiqueta `por implementar`. El autorrelleno en navegadores y fuera de ellos sigue pendiente (fases 7 y 8 del ADR 0020).
-4. **Servicios de Compartir adicionales (`General07.png`)**: Compartir pantalla RDP/PipeWire desde Ajustes, Caché de contenido, Administración remota ARD y Scripts de apps remotas.
+4. **Servicios de Compartir adicionales (`General07.png`)**: contenido multimedia (DLNA), pantalla (depende de M20 del PRD), Bluetooth (OBEX), contenido en caché, administración remota y scripts de apps remotas. Salen con la etiqueta y sin interruptor. Los tres últimos son servicios de Apple sin equivalente claro en Linux.
 5. **Extensiones del sistema (`General09.png` / `General10.png`)**: Catálogo visual implementado con pestañas `Por app` y `Por categoría`; el sistema de plugins de compartición/acciones entre apps de Malus DE está etiquetado `por implementar`.
 6. **Tratamiento gramatical y Texto en vivo OCR (`General12.png`)**: Preferencias persistidas y etiquetadas `por implementar`.
 7. **Time Machine (`general-timemachine`), Admón. de dispositivos MDM (`general-mdm`) y Asistente de Migración (`general-reset`)**: Subvistas con descripción técnica y etiqueta `por implementar`.

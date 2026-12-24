@@ -37,6 +37,8 @@ mod notifications_pane;
 mod printers_pane;
 mod privacy_pane;
 mod screentime_pane;
+mod sharing;
+mod sharing_pane;
 mod siri_pane;
 mod sound_pane;
 mod system_report;

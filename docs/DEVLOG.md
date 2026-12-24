@@ -24,6 +24,26 @@ Al pasar el puntero por el Dock desaparecieron a la vez el Dock, la barra y el C
 
 ---
 
+## [2026-12-23] — Ajustes: Compartir funciona de verdad
+
+En **General > Compartir** casi todos los interruptores eran de adorno, y los dos que hacían algo (SSH y CUPS) no avisaban si fallaban ni abrían el cortafuegos.
+
+### Cambios Clave
+- **Cuatro servicios reales:** archivos (Samba), sesión remota (SSH), impresoras (CUPS) e Internet (punto de acceso Wi-Fi). Cada uno tiene un botón de información con sus opciones ([`sharing_pane.rs`](../crates/settings/src/sharing_pane.rs)).
+- **Un script con privilegios** ([`malus-de-sharing.sh`](../scripts/malus-de-sharing.sh)): instala lo que falte, abre el cortafuegos y, al desactivar, cierra solo lo que él abrió. Las contraseñas van por la entrada estándar, no como argumento.
+- **Samba solo comparte lo elegido:** se desactiva el `[homes]` de fábrica, y no se admiten la carpeta personal entera ni rutas de fuera de ella.
+- **Estado real:** el interruptor vuelve a su sitio si se cancela la autorización o algo falla.
+- **Sin fingir:** lo que no está hecho conserva «por implementar» y pierde el interruptor.
+- Detalles y pendientes en el [ADR 0011](decisiones/0011-general-pendiente.md).
+
+### Verificación
+- 11 pruebas nuevas, cuatro de ellas ejecutan el script con programas simulados.
+- La configuración de Samba, validada con el `testparm` de Fedora 45 y su `smb.conf`; el perfil Wi-Fi, con `nmcli --offline`.
+- Todas las hojas, con capturas aisladas en modo claro.
+- **Pendiente:** activar cada servicio en un equipo real y entrar desde otro.
+
+---
+
 ## [2026-12-23] — Portapapeles: el contenido, alineado con su barra
 
 ### Cambios Clave
