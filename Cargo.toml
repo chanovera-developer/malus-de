@@ -97,3 +97,11 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Compilaciones de desarrollo: solo archivo y línea para las trazas de error, y nada en las
+# dependencias. La información completa llenaba `target/debug` de decenas de GB.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
