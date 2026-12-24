@@ -1,0 +1,37 @@
+[package]
+name = "malus-de-store"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Tienda: catálogo, instalación y actualización de apps de Malus DE (ADR 0028)"
+
+[lib]
+name = "store_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "malus-de-store"
+path = "src/main.rs"
+
+[features]
+# Recorrido con capturas para revisar la interfaz (src/app/shots.rs).
+shots = []
+
+[dependencies]
+async-channel.workspace = true
+flate2 = "1.1"
+gio.workspace = true
+glib.workspace = true
+gtk4.workspace = true
+libadwaita.workspace = true
+libc = "0.2"
+malus-de-common.workspace = true
+malus-de-dialogs.workspace = true
+malus-de-ui.workspace = true
+quick-xml = "0.41"
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+zbus.workspace = true

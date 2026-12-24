@@ -1279,6 +1279,7 @@ fn launch_desktop(id: &str) {
 /// Centro de software instalado, si lo hay.
 fn software_center() -> Option<String> {
     [
+        "dev.malus.Store.desktop",
         "org.gnome.Software.desktop",
         "org.kde.discover.desktop",
         "io.github.kolunmi.Bazaar.desktop",

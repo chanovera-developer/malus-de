@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Tienda</title>
+  <defs>
+    <clipPath id="squircle-clip">
+      <path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z"/>
+    </clipPath>
+    <clipPath id="medallion-clip">
+      <circle cx="256" cy="256" r="154"/>
+    </clipPath>
+
+    <!-- Fondo obsidiana grafito-a-negro estilo Tahoe -->
+    <linearGradient id="bg-grad" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#25272c"/>
+      <stop offset="36%" stop-color="#131519"/>
+      <stop offset="74%" stop-color="#08090c"/>
+      <stop offset="100%" stop-color="#040507"/>
+    </linearGradient>
+
+    <!-- Sutil halo frío detrás del medallón -->
+    <radialGradient id="ambient-glow" cx="256" cy="256" r="218" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8ecaff" stop-opacity="0.16"/>
+      <stop offset="68%" stop-color="#5ca4e8" stop-opacity="0.055"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Cuerpo simétrico del medallón de cristal esmerilado con grosor óptico uniforme en el borde -->
+    <radialGradient id="medallion-body" cx="256" cy="256" r="154" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7fc0ff"/>
+      <stop offset="48%" stop-color="#4d9dfa"/>
+      <stop offset="76%" stop-color="#2a77e4"/>
+      <stop offset="89%" stop-color="#1d5cc0"/>
+      <stop offset="96%" stop-color="#5a9bee"/>
+      <stop offset="100%" stop-color="#c2e0ff"/>
+    </radialGradient>
+
+    <!-- Profundidad óptica del domo del medallón -->
+    <linearGradient id="medallion-sheen" x1="138" y1="120" x2="374" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.46"/>
+      <stop offset="32%" stop-color="#e5f0ff" stop-opacity="0.10"/>
+      <stop offset="62%" stop-color="#0b1018" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#d2e6ff" stop-opacity="0.28"/>
+    </linearGradient>
+
+    <!-- Brillo óptico suave del cristal superior izquierdo -->
+    <radialGradient id="medallion-highlight" cx="188" cy="176" r="115" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.42"/>
+      <stop offset="55%" stop-color="#eef5ff" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Bisel exterior metálico/cristal del medallón -->
+    <linearGradient id="medallion-bevel" x1="145" y1="145" x2="367" y2="367" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="24%" stop-color="#d2e0f0" stop-opacity="0.68"/>
+      <stop offset="54%" stop-color="#465262" stop-opacity="0.45"/>
+      <stop offset="82%" stop-color="#b4c8df" stop-opacity="0.66"/>
+      <stop offset="100%" stop-color="#f2f8ff" stop-opacity="0.90"/>
+    </linearGradient>
+
+    <!-- Surcos concéntricos mecanizados en el dial -->
+    <linearGradient id="ring-groove" x1="158" y1="158" x2="354" y2="354" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.64"/>
+      <stop offset="46%" stop-color="#18202c" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#e6f1ff" stop-opacity="0.58"/>
+    </linearGradient>
+
+    <!-- Cuerpo y asa de la bolsa -->
+    <linearGradient id="bag-fill" x1="256" y1="226" x2="256" y2="348" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="60%" stop-color="#eaf4ff"/>
+      <stop offset="100%" stop-color="#c4deff"/>
+    </linearGradient>
+    <linearGradient id="bag-handle" x1="256" y1="166" x2="256" y2="254" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="66%" stop-color="#eaf4ff"/>
+      <stop offset="68%" stop-color="#3b82e6"/>
+      <stop offset="100%" stop-color="#2563c4"/>
+    </linearGradient>
+
+    <!-- Reflejo diagonal suave de vidrio pulido -->
+    <linearGradient id="diag-sheen" x1="70" y1="10" x2="365" y2="315" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.088"/>
+      <stop offset="55%" stop-color="#e8f2ff" stop-opacity="0.044"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.018"/>
+    </linearGradient>
+
+    <!-- Filo de cristal fino estilo Tahoe en el borde squircle -->
+    <linearGradient id="rim-main" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.74"/>
+      <stop offset="22%" stop-color="#e4ecff" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.055"/>
+      <stop offset="78%" stop-color="#dce8ff" stop-opacity="0.19"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.58"/>
+    </linearGradient>
+    <linearGradient id="rim-soft" x1="512" y1="0" x2="0" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.15"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.13"/>
+    </linearGradient>
+
+    <!-- Filtros ópticos -->
+    <filter id="glow-bag" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <filter id="medallion-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#000000" flood-opacity="0.80"/>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#squircle-clip)">
+    <!-- 1. Base squircle obsidiana -->
+    <rect width="512" height="512" fill="url(#bg-grad)"/>
+    <rect width="512" height="512" fill="url(#ambient-glow)"/>
+
+    <g transform="translate(256 256) scale(1.2) translate(-256 -256)">
+      <!-- 2. Medallón central de cristal esmerilado -->
+      <g filter="url(#medallion-shadow)">
+        <circle cx="256" cy="256" r="154" fill="url(#medallion-body)"/>
+      </g>
+      <g clip-path="url(#medallion-clip)">
+        <circle cx="256" cy="256" r="154" fill="url(#medallion-sheen)"/>
+        <circle cx="256" cy="256" r="154" fill="url(#medallion-highlight)"/>
+      </g>
+      <!-- Bisel exterior luminoso -->
+      <circle cx="256" cy="256" r="151.5" stroke="url(#medallion-bevel)" stroke-width="5"/>
+      <circle cx="256" cy="256" r="147.2" stroke="#0d131c" stroke-opacity="0.38" stroke-width="1.8"/>
+      <!-- Anillos concéntricos mecanizados en el cristal -->
+      <circle cx="256" cy="256" r="133" stroke="url(#ring-groove)" stroke-width="2.4"/>
+      <circle cx="256" cy="256" r="127" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.1"/>
+    </g>
+
+    <!-- 3. Bolsa de la compra luminosa -->
+    <g stroke-linejoin="round" stroke-linecap="round">
+      <path d="M 193 226 L 319 226 Q 330.5 226 332 237.500 L 343.500 330 Q 345.500 348 327.500 348 L 184.500 348 Q 166.500 348 168.500 330 L 180 237.500 Q 181.500 226 193 226 Z" stroke="#a6d6ff" stroke-width="12" opacity="0.6" filter="url(#glow-bag)"/>
+      <path d="M 193 226 L 319 226 Q 330.5 226 332 237.500 L 343.500 330 Q 345.500 348 327.500 348 L 184.500 348 Q 166.500 348 168.500 330 L 180 237.500 Q 181.500 226 193 226 Z" fill="url(#bag-fill)"/>
+      <path d="M 214 254 L 214 208 A 42 42 0 0 1 298 208 L 298 254" stroke="#0c2a5c" stroke-opacity="0.35" stroke-width="20"/>
+      <path d="M 214 254 L 214 208 A 42 42 0 0 1 298 208 L 298 254" stroke="url(#bag-handle)" stroke-width="13"/>
+      <path d="M 193 226 L 319 226 Q 330.5 226 332 237.500 L 343.500 330 Q 345.500 348 327.500 348 L 184.500 348 Q 166.500 348 168.500 330 L 180 237.500 Q 181.500 226 193 226 Z" stroke="#ffffff" stroke-width="3" opacity="0.95"/>
+    </g>
+
+    <!-- 4. Reflejo diagonal suave de vidrio pulido -->
+    <polygon points="0,0 478,0 0,478" fill="url(#diag-sheen)"/>
+
+    <!-- 5. Filo fino de cristal Liquid Glass en el borde squircle -->
+    <path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z" stroke="url(#rim-main)" stroke-width="5.5"/>
+    <path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z" stroke="url(#rim-soft)" stroke-width="3.0"/>
+  </g>
+</svg>

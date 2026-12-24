@@ -1978,7 +1978,8 @@ pub fn apply_firefox_profile_styles(profile_dir: &Path) {
 }
 
 /// Configura las asociaciones MIME por defecto en `mimeapps.list` para que
-/// paquetes de aplicaciones (.rpm, .flatpakref, .deb, etc.) se abran con GNOME Software al hacer doble clic.
+/// los orígenes y apps de Flatpak (.flatpakrepo, .flatpakref) se abran con la Tienda, y los paquetes
+/// sueltos (.rpm, .flatpak, .deb) con GNOME Software, al hacer doble clic.
 pub fn setup_default_mime_applications(malus_config_dir: &Path) {
     let mime_path = malus_config_dir.join("mimeapps.list");
     let default_package_associations: &[(&str, &str)] = &[
@@ -1998,11 +1999,11 @@ pub fn setup_default_mime_applications(malus_config_dir: &Path) {
         ),
         (
             "application/vnd.flatpak.ref",
-            "gnome-software-local-file-flatpak.desktop",
+            "dev.malus.Store.desktop",
         ),
         (
             "application/vnd.flatpak.repo",
-            "gnome-software-local-file-flatpak.desktop",
+            "dev.malus.Store.desktop",
         ),
         (
             "application/x-deb",
@@ -2049,9 +2050,13 @@ pub fn setup_default_mime_applications(malus_config_dir: &Path) {
             .iter_mut()
             .find(|entry| entry.starts_with(&prefix))
         {
-            if *app == "dev.malus.Branches.desktop"
-                && existing.contains("org.gnome.Nautilus.desktop")
-            {
+            // Lo que apuntaba a la app de GNOME pasa a la propia.
+            let replaced = match *app {
+                "dev.malus.Branches.desktop" => "org.gnome.Nautilus.desktop",
+                "dev.malus.Store.desktop" => "gnome-software-local-file-flatpak.desktop",
+                _ => "",
+            };
+            if !replaced.is_empty() && existing.contains(replaced) {
                 *existing = format!("{}={}", mime, app);
             }
         } else {
@@ -8871,9 +8876,9 @@ image/png=org.gnome.Loupe.desktop;
             content.contains("application/vnd.flatpak=gnome-software-local-file-flatpak.desktop")
         );
         assert!(content
-            .contains("application/vnd.flatpak.ref=gnome-software-local-file-flatpak.desktop"));
+            .contains("application/vnd.flatpak.ref=dev.malus.Store.desktop"));
         assert!(content
-            .contains("application/vnd.flatpak.repo=gnome-software-local-file-flatpak.desktop"));
+            .contains("application/vnd.flatpak.repo=dev.malus.Store.desktop"));
         assert!(content.contains("application/x-deb=gnome-software-local-file-packagekit.desktop"));
 
         let _ = std::fs::remove_dir_all(&config_dir);

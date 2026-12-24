@@ -63,6 +63,7 @@ BINARIES=(
     "malus-de-portal"
     "malus-de-crash-reporter"
     "malus-de-passwords"
+    "malus-de-store"
     "malus-de-terminal"
     "malus-de-spatial-viewer"
 )
@@ -157,6 +158,11 @@ if [ -f "$PROJECT_DIR/data/dev.malus.Passwords.desktop" ]; then
     chmod 644 /usr/share/applications/dev.malus.Passwords.desktop
     echo "   ✔ /usr/share/applications/dev.malus.Passwords.desktop"
 fi
+if [ -f "$PROJECT_DIR/data/dev.malus.Store.desktop" ]; then
+    cp -f "$PROJECT_DIR/data/dev.malus.Store.desktop" /usr/share/applications/dev.malus.Store.desktop
+    chmod 644 /usr/share/applications/dev.malus.Store.desktop
+    echo "   ✔ /usr/share/applications/dev.malus.Store.desktop"
+fi
 if [ -f "$PROJECT_DIR/data/dev.malus.Terminal.desktop" ]; then
     cp -f "$PROJECT_DIR/data/dev.malus.Terminal.desktop" /usr/share/applications/dev.malus.Terminal.desktop
     chmod 644 /usr/share/applications/dev.malus.Terminal.desktop
@@ -194,6 +200,17 @@ if [ -f "$PROJECT_DIR/data/icons/passwords-logo.svg" ]; then
         gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
     fi
     echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Passwords.svg"
+fi
+if [ -f "$PROJECT_DIR/data/icons/store-logo.svg" ]; then
+    mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps
+    cp -f "$PROJECT_DIR/data/icons/store-logo.svg" /usr/share/icons/hicolor/scalable/apps/dev.malus.Store.svg
+    chmod 644 /usr/share/icons/hicolor/scalable/apps/dev.malus.Store.svg
+    cp -f "$PROJECT_DIR/data/icons/store-logo.svg" /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Store.svg
+    chmod 644 /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Store.svg
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    fi
+    echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Store.svg"
 fi
 if [ -f "$PROJECT_DIR/data/icons/terminal-logo.svg" ]; then
     mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps

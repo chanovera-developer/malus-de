@@ -102,10 +102,14 @@ sudo dnf install -y \
     xorg-x11-server-Xwayland \
     android-tools \
     scrcpy \
-    dnf5-plugin-automatic
+    dnf5-plugin-automatic \
+    flatpak \
+    cpio
 ```
 
 > **Teléfono Android (`scrcpy` en Fedora):** `scrcpy` no está en los repositorios oficiales de Fedora; `automate-install.sh` habilita el COPR `zeno/scrcpy` (configurable con `MALUS_SCRCPY_COPR`) antes de instalarlo (`sudo dnf copr enable -y zeno/scrcpy`).
+
+> **Tienda:** `flatpak` es opcional: sin él la Tienda funciona con los paquetes de Fedora y ofrece instalarlo al pedir una app de Flathub. `cpio` extrae el catálogo de Fedora. No hacen falta `gnome-software` ni `PackageKit`.
 
 > **Malus Link (LocalSend, Graft y KDE Connect):** `openssl` crea el certificado con el que se cifran las transferencias. Además hay que abrir los puertos `53317` (LocalSend/Graft) y `1714–1764` (KDE Connect) por TCP y UDP en el cortafuegos; [`scripts/install-session.sh`](../scripts/install-session.sh) lo hace con [`scripts/malus-de-link-firewall.sh --with-kdeconnect`](../scripts/malus-de-link-firewall.sh) en firewalld (zona predeterminada) y en ufw. Si al activar la recepción sigue cerrado, Malus Link ofrece abrirlo.
 

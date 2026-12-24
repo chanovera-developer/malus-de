@@ -4,6 +4,96 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — Tienda: «Obtener» abría la ficha
+
+- **Causa:** la fila de una app es un botón con otro dentro, y los de GTK miran el clic de fuera hacia dentro: la fila se quedaba con el de «Obtener», «Abrir» y el anillo. Las pruebas pulsaban por código (`emit_clicked`), que no pasa por ahí.
+- **Arreglo:** `malus-de-ui::button::yield_to_inner`, para cualquier botón que lleve otros dentro.
+- **Detener:** ya no se pierde si se pulsa mientras la orden arranca, ni depende de que quien abrió la Tienda ignorase Ctrl+C.
+- **Verificación:** con eventos de puntero reales (Broadway) y un `pkexec` simulado: obtener desde una fila y desde la portada, aceptar, detener, y la fila sigue abriendo la ficha.
+
+---
+
+## [2026-12-24] — Tienda: los menús del App Store
+
+Los cinco menús de una grabación del App Store de macOS: el de la app, Edición, Tienda, Ventana y Ayuda.
+
+### Cambios Clave
+- **Tienda** (`app/menu.rs`): secciones con su icono y ⌘1–⌘8, Atrás, Ver todo (el de la sección que se está viendo), Cuenta ⌘0 y Configuración ⌘, que ahora son dos páginas. Las entradas se activan según la página, el foco y si hay una hoja abierta. Ayuda y privacidad son dos hojas de texto.
+- **Barra** (`ui/dbus_rows.rs`): los menús por `dbusmenu` admiten iconos (`icon-name`, solo simbólicos), encabezados de grupo (`x-malus-header`) y un buscador de entradas en Ayuda (`x-malus-help-menu`). Si una entrada lleva ✓, todas dejan su hueco. Los submenús se abren al pasar por encima. Vale para cualquier app que exporte su menú.
+- **Compositor:** `IpcMessage::PlaceActiveWindow` coloca la ventana activa en mitades, cuartos, a pantalla útil, centrada o como estaba, y reparte la pantalla con las que tiene detrás.
+- **`malus-de-ui::about`:** la ventana «Acerca de …» de Contraseñas, ahora para cualquier app.
+- **Glifos:** `scripts/phosphor-icons.py` puede reflejar un dibujo (`+x`, `+y`, `+xy`).
+
+### Diferencias con macOS
+- «Instaladas» en lugar de Arcade, y sin «Cerrar sesión»: no hay cuenta. Se añaden los orígenes de apps y «Actualizar todas las apps».
+- Desactivado, porque Malus no lo ofrece: servicios, herramientas de escritura, autorrelleno, dictado, pantalla dividida, «Mostrar todo» y «Quitar ventana del conjunto».
+- Los atajos con 🌐 son los de Malus (⌘ y las flechas).
+
+### Verificación
+- Pruebas unitarias. Los menús, dibujados por la barra a partir de lo que exporta la Tienda, y las hojas nuevas, en claro y oscuro.
+- **Sin probar en una sesión real:** abrir los menús desde la barra, los submenús con el ratón, el buscador con el teclado y colocar ventanas.
+
+---
+
+## [2026-12-24] — Tienda: instalar una app
+
+El recorrido de «Obtener» a «Abrir», medido sobre una grabación del App Store de macOS.
+
+### Cambios Clave
+- **Hoja de confirmación** (`app/install.rs`): app, desarrollador, origen, tamaño y para qué cuentas se instala. Tras aceptar pasa por «Procesando» (hasta que se da la contraseña, si hace falta) y «Listo», y se cierra sola. Si falta Flatpak lo avisa ahí mismo, sin un segundo cuadro.
+- **Botón** (`malus-de-ui::install_button`): encoge hasta quedar en el anillo y, al acabar, la cápsula crece desde la izquierda. Ya no cambia el ancho de la fila.
+- **Anillo:** gris, abierto y girando mientras se espera; azul con el cuadro de detener al descargar; sin cuadro, y sin poder detenerse, al instalar.
+- **Fases en `store_core`:** `process::Step` distingue esperar permiso, empezar, descargar e instalar.
+
+### Verificación
+- Pruebas unitarias, y el recorrido completo a velocidad real con un `pkexec` simulado: aceptar, cancelar y negar la contraseña, en claro y oscuro.
+- **Sin probar:** una instalación real con el cuadro de contraseña de Malus, y las fases con Flatpak.
+
+---
+
+## [2026-12-24] — Tienda: ficha, búsqueda y reseñas
+
+La ficha de una app, las sugerencias y los resultados de búsqueda, como en el App Store de macOS. El orden y lo que cambia, en el [ADR 0028](decisiones/0028-tienda.md#interfaz).
+
+### Cambios Clave
+- **Ficha** (`app/detail.rs`): nuevo orden, historial de versiones, texto recortado con «más» en la última línea, permisos en tarjetas, ficha técnica a dos columnas, «Parte de» y franja final.
+- **Barra de herramientas** (`app/bar.rs`): nombre y botón de la app al desplazarse, y menú Compartir (correo, navegador, copiar enlace).
+- **Buscador** (`app/search.rs`): menú de propuestas, y resultados con nota y captura, por tipo (Flatpak o RPM) y con filtros.
+- **Reseñas** (`app/review.rs`): página con todas y ventana para publicar en ODRS.
+- **`malus-de-ui`:** `SidebarWindow::toolbar_center` y `SidebarWindow::toolbar_button`.
+- 18 glifos nuevos de Phosphor.
+
+### Verificación
+- Pruebas unitarias, y publicar una reseña contra un servidor local: aceptada, y rechazada con reintento.
+- Capturas en claro y oscuro, español e inglés, y a 1024, 1180 y 1700 puntos.
+- **Sin probar:** publicar en el servidor real de ODRS, y los menús y la barra con el cristal de una sesión real.
+- `malus-de-branches` tiene dos pruebas que fallan sin relación con esto (`grid_columns_adapt_to_window_and_pane_width` y `multi_selection_helpers_and_views_work_across_list_columns_and_gallery`).
+
+---
+
+## [2026-12-24] — Tienda
+
+App store propia, con el contenido de GNOME Software y el diseño del App Store de macOS. Decisiones y fuentes, en el [ADR 0028](decisiones/0028-tienda.md).
+
+### Cambios Clave
+- **`crates/store`** (`malus-de-store`): Descubrir, Crear, Trabajar, Jugar, Desarrollar, Categorías, Instaladas y Actualizaciones; búsqueda, y ficha con capturas, novedades, reseñas, permisos y complementos.
+- **Orígenes:** en la cuenta, al pie de la barra lateral. Se añaden `.flatpakrepo`, `.flatpakref`, `.repo`, direcciones de repositorios y proyectos de COPR.
+- **En el sistema:** «Software» del menú del sistema, Ajustes > Almacenamiento > Aplicaciones y los archivos `.flatpakref` y `.flatpakrepo` abren la Tienda. `setup_default_mime_applications` cambia también a quien los tuviera con GNOME Software.
+- **`malus-de-ui`:** `Shelf`, `ProgressRing`, `app_icon`, `avatar`, `Pill::Get`, `Pill::OnColor`, insignia de fila y pie en `SidebarWindow`.
+
+### Fallos encontrados al probarla
+- **Krita salía como «Aislada».** `flatpak remote-info --cached --show-metadata` contesta en blanco y sin error, y se leía como «no pide permisos». Ahora los metadatos se piden al servidor y, sin datos válidos, no se afirma nada.
+- **El primer arranque tardaba más de medio minuto,** esperando a que DNF bajara sus listas para el catálogo de Fedora. Se abre con el primer catálogo que llega.
+- **VLC salía «Instalado» y no se podía abrir:** al juntar los orígenes de una app se perdía el nombre de su lanzador en cada uno.
+
+### Verificación
+- Pruebas unitarias, y las de red contra los catálogos y los seis tipos de origen reales.
+- Con un Flatpak aislado: instalar, detener a medias, desinstalar y añadir un origen, desde los botones de la app.
+- Capturas en claro y oscuro, español e inglés, y de 1024 a 1700 puntos de ancho.
+- **Sin probar:** lo que pide contraseña (paquetes de Fedora, instalar Flatpak, repositorios del sistema, actualización al reiniciar) y el cristal de la ventana en una sesión real.
+
+---
+
 ## [2026-12-24] — Organizador visual
 
 Medido sobre una grabación de macOS a 2880×1800. Se activa en **Ajustes > Escritorio y Dock > Organizador visual**; sus opciones ya no llevan la etiqueta «por implementar».

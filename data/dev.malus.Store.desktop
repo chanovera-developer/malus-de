@@ -1,0 +1,17 @@
+[Desktop Entry]
+Name=Store
+Name[es]=Tienda
+GenericName=App Store
+GenericName[es]=Tienda de aplicaciones
+Comment=Find, install and update apps
+Comment[es]=Encuentra, instala y actualiza apps
+Exec=malus-de-store %U
+Icon=dev.malus.Store
+Terminal=false
+Type=Application
+StartupNotify=true
+StartupWMClass=dev.malus.Store
+Categories=System;PackageManager;GTK;
+MimeType=application/vnd.flatpak.ref;application/vnd.flatpak.repo;x-scheme-handler/appstream;
+Keywords=Apps;Software;Install;Updates;Flatpak;Flathub;Repositories;Malus;
+Keywords[es]=Apps;Programas;Software;Instalar;Actualizaciones;Flatpak;Flathub;Repositorios;Malus;

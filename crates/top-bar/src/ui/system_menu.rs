@@ -332,6 +332,7 @@ pub fn create_system_menu() -> MenuButton {
         popover_clone.popdown();
         info!("Abriendo tienda de aplicaciones...");
         let stores = [
+            "malus-de-store",
             "gnome-software",
             "io.elementary.appcenter",
             "plasma-discover",

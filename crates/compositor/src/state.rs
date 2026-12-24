@@ -899,6 +899,8 @@ pub fn guess_icon_name(app_id: &str, title: &str) -> String {
         "dev.malus.Clipboard".to_string()
     } else if app == "dev.malus.passwords" || app == "malus-de-passwords" {
         "dev.malus.Passwords".to_string()
+    } else if app == "dev.malus.store" || app == "malus-de-store" {
+        "dev.malus.Store".to_string()
     } else if app == "dev.malus.settings" || app == "malus-de-settings" {
         "dev.malus.Settings".to_string()
     } else if app.contains("nautilus")
@@ -1490,6 +1492,7 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
                 || lower.contains("malus_de_settings")
                 || lower.contains("malus.clipboard")
                 || lower.contains("malus.passwords")
+                || lower.contains("malus.store")
                 || lower == "branches"
                 || lower.contains("malus.branches")
                 || lower.contains("malus-de-branches")
@@ -1575,6 +1578,7 @@ impl WindowRenderFlags {
                     || lower.contains("malus_de_settings")
                     || lower.contains("malus.clipboard")
                     || lower.contains("malus.passwords")
+                    || lower.contains("malus.store")
             })
             || title_lower.as_deref().is_some_and(|lower| {
                 lower == "ajustes del sistema" || lower == "system settings"
@@ -4688,6 +4692,7 @@ impl MalusState {
             || app_lower == "dev.malus.settings"
             || app_lower == "dev.malus.clipboard"
             || app_lower == "dev.malus.passwords"
+            || app_lower == "dev.malus.store"
             || app_lower == "dev.malus.terminal"
         {
             return (20.5, 24.0);

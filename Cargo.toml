@@ -26,6 +26,7 @@ members = [
     "crates/ui",
     "crates/ui-gallery",
     "crates/spatial-viewer",
+    "crates/store",
 ]
 
 [workspace.package]

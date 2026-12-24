@@ -58,7 +58,7 @@ graph TD
     end
 
     subgraph Demanda ["Se abren al usarlos"]
-        Apps["Branches · Ajustes · Terminal · Contraseñas"]
+        Apps["Branches · Ajustes · Terminal · Contraseñas · Tienda"]
         Dialogs["clipboard-ui · polkit-dialog · screenshot<br/>portal · spatial-viewer"]
         Lock["malus-de-session-lock<br/>bloqueo y pantalla de acceso"]
     end
@@ -252,6 +252,12 @@ Hay dos modos, que se eligen en Ajustes. En el modo **Super** (predeterminado), 
 
 `Impr Pant` captura la pantalla; con `Mayús`, un área. Las teclas de volumen, brillo, multimedia y luz del teclado muestran un OSD.
 
+### 3.17. Tienda (`crates/store`)
+
+- Busca, instala, actualiza y quita apps de Flathub, Fedora y cualquier otro repositorio, con calificaciones, reseñas (también se pueden escribir) y permisos ([ADR 0028](docs/decisiones/0028-tienda.md)).
+- Añade orígenes de Flatpak, RPM y COPR. Las actualizaciones del sistema se instalan al reiniciar.
+- **Pendiente:** probarla en una sesión real, incluidas las operaciones con contraseña.
+
 ---
 
 ## 4. Hitos
@@ -295,6 +301,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M33** | Memoria y fluidez | ✅ | Shell unificado y fases 0–4. Las fases 5 y 6 están aplazadas (⏸️): el N5100 ya va fluido ([ADR 0026](docs/decisiones/0026-arquitectura-ligera-shell-unificado.md), [0027](docs/decisiones/0027-fluidez-equipos-modestos.md)). |
 | **M34** | Nube | 📋 | Propuesta: Google Drive y OneDrive con archivos a demanda ([ADR 0017](docs/decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md)). |
 | **M35** | Vista Previa | 📋 | Aplicación propia para imágenes, PDF, documentos y vídeo ([ADR 0007](docs/decisiones/0007-preview-app-pendiente.md)). |
+| **M36** | Tienda | 🟡 | Hecha; falta probarla en una sesión real ([ADR 0028](docs/decisiones/0028-tienda.md)). |
 
 ---
 

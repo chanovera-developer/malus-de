@@ -4295,6 +4295,21 @@ fn resolve_launchable_desktop_app_config(identifier: &str) -> Option<DockAppConf
         });
     }
 
+    // 1.5. La Tienda de Malus DE
+    if lower == "dev.malus.store" || lower == "malus-de-store" {
+        return Some(DockAppConfig {
+            name: t("dock.app_store").to_string(),
+            icon: "dev.malus.Store".to_string(),
+            command: "malus-de-store".to_string(),
+            matchers: vec![
+                "dev.malus.Store".to_string(),
+                "dev.malus.store".to_string(),
+                "malus-de-store".to_string(),
+            ],
+            icon_appearance: DockIconAppearance::Auto,
+        });
+    }
+
     let candidates = [
         format!("{}.desktop", identifier),
         format!("{}.desktop", lower),
@@ -9198,6 +9213,7 @@ fn resolve_graft_app_icon_and_name(app_id: &str) -> (String, String) {
             t("dock.app_system_settings").to_string(),
         ),
         "dev.malus.Passwords" => ("dev.malus.Passwords".to_string(), "Passwords".to_string()),
+        "dev.malus.Store" => ("dev.malus.Store".to_string(), t("dock.app_store").to_string()),
         "firefox" => ("firefox".to_string(), "Firefox".to_string()),
         "chromium" | "google-chrome" | "web-browser" => {
             ("web-browser".to_string(), "Web".to_string())

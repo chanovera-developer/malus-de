@@ -5363,6 +5363,7 @@ mod tests {
             "terminal-logo.svg",
             "clipboard-logo.svg",
             "passwords-logo.svg",
+            "store-logo.svg",
             "settings-logo.svg",
         ] {
             let p = icons_dir.join(file);

@@ -1,0 +1,114 @@
+/* Tienda: solo tamaños de texto y huecos. Los fondos, esquinas y botones son de malus-de-ui. */
+
+window.malus-store,
+window.store-dialog { font-size: 13px; }
+
+label.store-page-title { font-size: 32px; font-weight: 700; letter-spacing: -0.4px; }
+label.store-section-title { font-size: 21px; font-weight: 600; letter-spacing: -0.2px; }
+label.store-status-title { font-size: 20px; font-weight: 600; }
+label.store-note { font-size: 13px; font-weight: 400; color: alpha(currentColor, 0.6); }
+label.store-body { font-size: 13px; font-weight: 400; line-height: 1.35; }
+
+button.store-link,
+button.store-link:hover,
+button.store-link:active { font-size: 14px; font-weight: 400; color: @accent_bg_color; }
+button.store-link:hover label { text-decoration: underline; }
+button.store-link:active { opacity: 0.6; }
+
+/* Filas de apps */
+button.store-row { font-weight: 400; }
+label.store-app-name { font-size: 14px; font-weight: 500; }
+label.store-app-summary { font-size: 12px; font-weight: 400; color: alpha(currentColor, 0.58); }
+label.store-rank { font-size: 15px; font-weight: 600; }
+flowbox.store-grid > flowboxchild { padding: 0; background: none; border-radius: 0; outline: none; }
+
+/* Portada, tarjetas y colecciones */
+.store-on-dark { color: #ffffff; }
+.store-on-light { color: #1d1d1f; }
+label.store-eyebrow { font-size: 11px; font-weight: 700; color: alpha(currentColor, 0.72); }
+label.store-hero-title { font-size: 30px; font-weight: 700; letter-spacing: -0.4px; }
+label.store-hero-text { font-size: 15px; font-weight: 400; color: alpha(currentColor, 0.86); }
+label.store-feature-eyebrow { font-size: 11px; font-weight: 600; color: @accent_bg_color; }
+label.store-feature-title { font-size: 18px; font-weight: 500; }
+label.store-feature-text { font-size: 16px; font-weight: 400; color: alpha(currentColor, 0.58); }
+label.store-story-eyebrow { font-size: 11px; font-weight: 600; color: alpha(currentColor, 0.58); }
+label.store-story-title { font-size: 23px; font-weight: 500; letter-spacing: -0.2px; }
+label.store-story-text { font-size: 13px; font-weight: 400; color: alpha(currentColor, 0.58); }
+
+/* Categorías */
+image.store-category-icon { color: @accent_bg_color; }
+label.store-category-name { font-size: 15px; font-weight: 500; }
+
+/* Ficha */
+label.store-detail-name { font-size: 24px; font-weight: 700; letter-spacing: -0.3px; }
+button.store-link.store-detail-dev,
+button.store-link.store-detail-dev:hover,
+button.store-link.store-detail-dev:active { font-size: 15px; color: alpha(currentColor, 0.6); }
+box.store-detail-get button.mui-pill { min-height: 28px; padding: 0 15px; font-size: 14px; font-weight: 700; }
+box.store-detail-get button.mui-pill label { font-weight: 700; }
+image.store-verified { color: @accent_bg_color; }
+label.store-fact-title { font-size: 11px; font-weight: 600; color: alpha(currentColor, 0.42); }
+label.store-fact-value { font-size: 21px; font-weight: 700; color: alpha(currentColor, 0.62); }
+image.store-fact-icon { color: alpha(currentColor, 0.72); min-height: 26px; }
+label.store-fact-note { font-size: 11px; font-weight: 400; color: alpha(currentColor, 0.55); }
+box.store-stars { color: alpha(currentColor, 0.6); }
+box.store-stars.store-stars-color { color: #ff9500; }
+label.store-rating-big { font-size: 58px; font-weight: 700; letter-spacing: -1px; color: alpha(currentColor, 0.78); }
+label.store-rating-of { font-size: 14px; font-weight: 700; color: alpha(currentColor, 0.62); }
+label.store-rating-count { font-size: 14px; color: alpha(currentColor, 0.62); }
+label.store-rate { font-size: 15px; color: alpha(currentColor, 0.6); }
+box.store-picker { color: @accent_bg_color; }
+label.store-review-title { font-size: 13px; font-weight: 700; }
+label.store-review-note { font-size: 13px; color: alpha(currentColor, 0.55); }
+label.store-info-title { font-size: 13px; color: alpha(currentColor, 0.58); }
+label.store-info-value { font-size: 13px; }
+image.store-info-arrow { color: alpha(currentColor, 0.5); }
+label.store-risk-title { font-size: 15px; font-weight: 700; }
+label.store-perm { font-size: 13px; }
+image.store-perm-icon { color: alpha(currentColor, 0.75); }
+label.store-tile-name { font-size: 15px; font-weight: 500; }
+button.store-link.store-more,
+button.store-link.store-more:hover,
+button.store-link.store-more:active { font-size: 13px; }
+button.store-link.store-side-dev { font-size: 14px; }
+label.store-side-link { font-size: 15px; font-weight: 400; color: alpha(currentColor, 0.6); }
+image.store-side-icon { color: alpha(currentColor, 0.6); }
+textview.store-review-text, textview.store-review-text text { background: none; font-size: 13px; }
+
+/* Barra de herramientas y menús */
+label.store-bar-name { font-size: 15px; font-weight: 600; }
+box.store-bar-action button.mui-pill { min-height: 35px; padding: 0 16px; font-size: 16px; font-weight: 600; }
+label.store-share-name { font-size: 13px; font-weight: 700; }
+label.store-suggestion { font-size: 13px; }
+image.store-suggestion-icon { color: alpha(currentColor, 0.65); }
+label.store-filters { font-size: 17px; }
+image.store-risk-high { color: #ff3b30; }
+image.store-risk-some { color: #ff9500; }
+image.store-risk-none { color: #34c759; }
+button.mui-pill.store-side-pill { min-height: 26px; padding: 0 13px; font-size: 13px; }
+
+/* Cuenta, al pie de la barra lateral, y sus ventanas */
+button.store-account { padding: 0; }
+label.store-account-name { font-size: 13px; font-weight: 600; }
+window.store-dialog,
+window.store-dialog.background {
+    background-color: @window_bg_color;
+    color: @window_fg_color;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+}
+label.store-dialog-title { font-size: 15px; font-weight: 700; }
+label.store-guide-title { font-size: 13px; font-weight: 700; }
+label.store-dialog-name { font-size: 17px; font-weight: 700; }
+/* La hoja que confirma una instalación */
+window.store-dialog.store-install,
+window.store-dialog.store-install.background { background-color: mix(@window_bg_color, @window_fg_color, 0.09); }
+label.store-install-name { font-size: 13px; font-weight: 500; }
+label.store-install-note { font-size: 12px; font-weight: 400; color: alpha(currentColor, 0.6); }
+label.store-install-age { font-size: 9px; font-weight: 600; color: alpha(currentColor, 0.6); }
+label.store-install-status { font-size: 13px; font-weight: 500; }
+button.mui-pill.store-install-accept { min-height: 30px; padding: 0 26px; font-size: 13px; }
+label.store-group-title { font-size: 12px; font-weight: 600; color: alpha(currentColor, 0.55); }
+label.store-warning { font-size: 12px; color: #ff9500; }
+label.store-error { font-size: 12px; color: #ff3b30; }

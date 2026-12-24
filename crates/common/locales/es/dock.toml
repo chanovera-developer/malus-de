@@ -3,6 +3,7 @@
 [dock]
 window_title = "Malus DE Dock"
 
+app_store = "Tienda"
 app_system_settings = "Ajustes del Sistema"
 app_files = "Archivos"
 app_text_editor = "Editor de Texto"
