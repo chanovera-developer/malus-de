@@ -146,8 +146,7 @@ pub(crate) fn build(
             }
             glib::Propagation::Proceed
         });
-        let info = button::icon("preferences-system-details-symbolic", t("settings_general.sharing_info"));
-        info.set_valign(Align::Center);
+        let info = button::info(t("settings_general.sharing_info"));
         row.root.insert_child_after(&info, row.switch.prev_sibling().as_ref());
         let weak = Rc::downgrade(&pane);
         info.connect_clicked(move |_| {

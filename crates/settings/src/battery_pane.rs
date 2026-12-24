@@ -2,7 +2,7 @@ use malus_de_ui::{button, popover, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Image, Label,
-    MenuButton, Orientation, Overlay, PolicyType, Popover, Scale, ScrolledWindow,
+    MenuButton, Orientation, PolicyType, Popover, Scale, ScrolledWindow,
 };
 use malus_de_common::i18n::{t, tf};
 use malus_de_ui::switch::MacSwitch as Switch;
@@ -292,10 +292,9 @@ pub fn create_battery_pane(
         .css_classes(["card-section-sub"])
         .valign(Align::Center)
         .build();
-    let (cond_info_wrap, cond_info_btn) =
-        make_circle_info_button(t("settings_battery.battery_health_tooltip"));
+    let cond_info_btn = button::info(t("settings_battery.battery_health_tooltip"));
     cond_row.append(&cond_status_lbl);
-    cond_row.append(&cond_info_wrap);
+    cond_row.append(&cond_info_btn);
     info_card.append(&cond_row);
 
     info_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
@@ -313,9 +312,8 @@ pub fn create_battery_pane(
             .hexpand(true)
             .build(),
     );
-    let (charge_info_wrap, charge_info_btn) =
-        make_circle_info_button(t("settings_battery.charging_tooltip"));
-    charge_row.append(&charge_info_wrap);
+    let charge_info_btn = button::info(t("settings_battery.charging_tooltip"));
+    charge_row.append(&charge_info_btn);
     info_card.append(&charge_row);
 
     pane.append(&surface::section_card(&info_card, WIFI_CARD_SQUIRCLE_RADIUS));
@@ -598,24 +596,6 @@ pub fn create_battery_pane(
 
     run_reload();
     (scrolled, run_reload)
-}
-
-fn make_circle_info_button(tooltip: &str) -> (Overlay, Button) {
-    let info_lbl = Label::builder()
-        .label("i")
-        .css_classes(["bt-info-glyph"])
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .build();
-    let info_btn = Button::builder()
-        .child(&info_lbl)
-        .css_classes(["wifi-more-btn"])
-        .has_frame(false)
-        .valign(Align::Center)
-        .tooltip_text(tooltip)
-        .build();
-    let wrap = surface::round(&info_btn, 20, surface::Round::Outline);
-    (wrap, info_btn)
 }
 
 fn make_selector_menu_button<F: Fn(usize) + 'static>(

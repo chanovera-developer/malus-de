@@ -854,22 +854,8 @@ fn populate_bluetooth_devices_card(
         action_btn.connect_clicked(move |_| t2());
 
         if is_my_devices {
-            let info_glyph = Label::builder()
-                .label("i")
-                .css_classes(["bt-info-glyph"])
-                .halign(Align::Center)
-                .valign(Align::Center)
-                .build();
-            let info_btn = Button::builder()
-                .child(&info_glyph)
-                .css_classes(["wifi-more-btn"])
-                .has_frame(false)
-                .valign(Align::Center)
-                .tooltip_text(t("settings_bluetooth.device_info_tooltip"))
-                .build();
-            let info_wrap =
-                surface::round(&info_btn, 20, surface::Round::Outline);
-            right_controls.append(&info_wrap);
+            let info_btn = button::info(t("settings_bluetooth.device_info_tooltip"));
+            right_controls.append(&info_btn);
 
             let win_d = parent_window.clone();
             let dev_d = dev.clone();

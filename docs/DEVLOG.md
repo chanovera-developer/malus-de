@@ -4,6 +4,17 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Ajustes: los botones ⓘ, como los de macOS
+
+- **`button::info(ayuda)`** en el framework ([`button.rs`](../crates/ui/src/button.rs)): el ⓘ de 20 px va en gris, no cambia al pasar el ratón y se oscurece solo mientras se pulsa. El gris y el trazo están medidos sobre una captura de macOS Tahoe.
+- **Un solo ⓘ en Ajustes:** lo usan Compartir, Almacenamiento, Batería, Bluetooth, VPN, Actualización de software, Usuarios y grupos y Canopy. Antes había siete copias, con una «i» de texto, un icono de GTK o un fondo gris al pasar el ratón.
+- **Icono nuevo de Phosphor** (`info-button-symbolic`), de trazo fino: `phosphor-icons.py` acepta ahora `dibujo/regular`. Se copia al iniciar sesión.
+
+### Verificación
+- Estados normal, ratón encima, pulsado, con foco y desactivado en capturas aisladas, en claro y en oscuro. Bluetooth y VPN no se han visto: hacen falta dispositivos y perfiles.
+
+---
+
 ## [2026-12-23] — Ajustes: filas de navegación con el alto de macOS
 
 - **Filas de 48 px en vez de 60:** `min-height` no incluye el relleno, así que los 44 px previstos se quedaban en 60. Se corrige en `.net-service-row`, que comparten General, Accesibilidad, Red, Notificaciones, Enfoque, Tiempo en pantalla, Aspecto y Pip.

@@ -573,6 +573,9 @@ fn buttons(scrim: &Scrim, toast: &malus_de_ui::toast::Toast) -> gtk4::Box {
     let help_bubble = malus_de_ui::bubble::Bubble::menu();
     help_bubble.body.append(&Label::builder().label("Texto de ayuda del panel.").margin_top(8).margin_bottom(8).margin_start(12).margin_end(12).build());
     help_btn.set_popover(Some(&help_bubble.popover));
+    let info = button::info("Más información");
+    let info_off = button::info("Desactivado");
+    info_off.set_sensitive(false);
     let (more_pill, more_pill_btn) = button::menu_pill("view-more-symbolic", "Acciones");
     more_pill_btn.set_popover(Some(&menu_of(&["Desactivar servicio", "Cambiar nombre…"])));
     let (add_pill, add_pill_btn) = button::menu_pill("list-add-symbolic", "Añadir");
@@ -590,6 +593,8 @@ fn buttons(scrim: &Scrim, toast: &malus_de_ui::toast::Toast) -> gtk4::Box {
         off_pill.upcast_ref(),
         more.upcast_ref(),
         help.upcast_ref(),
+        info.upcast_ref(),
+        info_off.upcast_ref(),
         more_pill.upcast_ref(),
         add_pill.upcast_ref(),
         dots.upcast_ref(),

@@ -4,7 +4,7 @@
 Uso: scripts/phosphor-icons.py <carpeta «assets» de @phosphor-icons/core 2.1.1>
 
 `MAP` dice qué dibujo lleva cada icono `-symbolic`: `dibujo: icono icono…`. El dibujo es el de trazo
-`bold`; con `dibujo/fill`, el relleno. Se sustituye en todas las carpetas `symbolic` donde esté el icono;
+`bold`; con `dibujo/fill`, el relleno, y con `dibujo/regular`, el fino. Se sustituye en todas las carpetas `symbolic` donde esté el icono;
 si no está en ninguna, se crea en la que indique `context`.
 
 Después quita de Colloid las copias de esos glifos fuera de `symbolic` (`22`, `scalable`…): GTK las prefiere,
@@ -211,6 +211,7 @@ translate: preferences-desktop-locale
 person-arms-spread: preferences-desktop-accessibility
 squares-four: preferences-desktop-multitasking
 info: preferences-system-details user-info focus-top-bar
+info/regular: info-button
 network: network-wired network-idle network-wired-acquiring preferences-system-network
 network-x: network-wired-disconnected network-offline network-no-route network-wired-no-route
 globe: web-browser preferences-system-network-proxy
@@ -364,7 +365,8 @@ def main():
     for name, drawing in table().items():
         drawing, _, weight = drawing.partition("/")
         weight = weight or "bold"
-        text = (source / weight / f"{drawing}-{weight}.svg").read_text()
+        file = drawing if weight == "regular" else f"{drawing}-{weight}"
+        text = (source / weight / f"{file}.svg").read_text()
         svg[name] = re.sub(r"^<svg xmlns=\"[^\"]+\"", r'\g<0> width="16" height="16"', text).strip() + "\n"
     written = 0
     for theme in ("Malus", "Malus-Dark"):

@@ -2,7 +2,7 @@ use malus_de_ui::{badge, button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button,
+    Align, ApplicationWindow, Box as GtkBox,
     Label, Orientation, PolicyType, Popover, ScrolledWindow,
 };
 use malus_de_ui::switch::MacSwitch as Switch;
@@ -330,21 +330,7 @@ fn populate_vpn_profiles_card(
             glib::Propagation::Proceed
         });
 
-        let info_lbl = Label::builder()
-            .label("i")
-            .css_classes(["bt-info-glyph"])
-            .halign(Align::Center)
-            .valign(Align::Center)
-            .build();
-        let info_btn = Button::builder()
-            .child(&info_lbl)
-            .css_classes(["wifi-more-btn"])
-            .has_frame(false)
-            .valign(Align::Center)
-            .tooltip_text(t("settings_vpn.details_tooltip"))
-            .build();
-        let info_wrap =
-            surface::round(&info_btn, 20, surface::Round::Outline);
+        let info_btn = button::info(t("settings_vpn.details_tooltip"));
 
         let win_i = parent_window.clone();
         let prof_i = profile.clone();
@@ -366,7 +352,7 @@ fn populate_vpn_profiles_card(
         row.append(&badge);
         row.append(&text_col);
         row.append(&*sw);
-        row.append(&info_wrap);
+        row.append(&info_btn);
         container.append(&row);
     }
 }

@@ -2,7 +2,7 @@ use malus_de_ui::{button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, DropDown, Entry,
+    Align, ApplicationWindow, Box as GtkBox, CheckButton, DrawingArea, DropDown, Entry,
     Image, Label, Orientation, PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner,
     StringList, Window,
 };
@@ -391,15 +391,6 @@ fn make_user_avatar_widget(username: &str, full_name: &str, home: &str, size: i3
         }
     });
     area
-}
-
-fn make_info_circle_button(tooltip: &str) -> Button {
-    Button::builder()
-        .icon_name("dialog-information-symbolic")
-        .css_classes(["circular", "flat"])
-        .valign(Align::Center)
-        .tooltip_text(tooltip)
-        .build()
 }
 
 fn show_user_detail_modal(
@@ -1526,7 +1517,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
                     );
                     row.append(&col);
 
-                    let info_btn = make_info_circle_button(t("settings_users.user_details_tooltip"));
+                    let info_btn = button::info(t("settings_users.user_details_tooltip"));
                     let u_clone = user.clone();
                     let w_clone = win_r.clone();
                     let sl_clone = slot_r.clone();
@@ -1594,7 +1585,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
                     );
                     row.append(&col);
 
-                    let info_btn = make_info_circle_button(t("settings_users.group_details_tooltip"));
+                    let info_btn = button::info(t("settings_users.group_details_tooltip"));
                     let g_clone = grp.clone();
                     let w_clone = win_r.clone();
                     let sl_clone = slot_r.clone();
@@ -1659,7 +1650,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
                         .build(),
                 );
                 guest_row.append(&guest_col);
-                let guest_info = make_info_circle_button(t("settings_users.guest_session_tooltip"));
+                let guest_info = button::info(t("settings_users.guest_session_tooltip"));
                 guest_info.set_sensitive(false);
                 guest_row.append(&guest_info);
                 card_r.append(&guest_row);

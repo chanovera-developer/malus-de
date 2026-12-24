@@ -18,6 +18,19 @@ button.mui-button:disabled {
     padding: 0;
 }
 
+/* Botón ⓘ (button::info): gris como el de macOS, igual con el ratón encima; oscuro al pulsarlo.
+   `window_fg_color` ya lleva un 80 % de opacidad en claro: 0.62 deja el 50 % de macOS. */
+button.mui-info,
+button.mui-info:hover {
+    min-width: 0;
+    min-height: 0;
+    color: alpha(@window_fg_color, 0.62);
+    transition: none;
+}
+button.mui-info:active {
+    color: alpha(@window_fg_color, 0.95);
+}
+
 /* Globos y menús de cristal (bubble, popover::style): el contenedor de GTK, transparente
    (franja del pico incluida); el relleno y el reflejo los dibuja bubble.rs, y el compositor
    desenfoca, sombrea y recorta el cuerpo. */
@@ -150,13 +163,9 @@ box.mui-scrim { background-color: rgba(0, 0, 0, 0.22); }
 /* Glifo de una insignia (badge::badge), blanco sobre el color. */
 image.mui-badge-glyph { color: #ffffff; }
 
-/* Botón de ayuda «?» (button::help): sin fondo de CSS, lo dibuja surface::round. También para
-   un botón normal con la clase (la «i» de Canopy). */
+/* Botón de ayuda «?» (button::help): sin fondo de CSS, lo dibuja surface::round. */
 menubutton.mui-help,
 menubutton.mui-help > button,
-button.mui-help,
-button.mui-help:hover,
-button.mui-help:active,
 menubutton.mui-help > button:hover,
 menubutton.mui-help > button:active,
 menubutton.mui-help > button:checked {

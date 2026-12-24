@@ -1111,22 +1111,10 @@ fn build_software_update_subpane(
         .label(auto_updates_state_text(auto_state_now))
         .css_classes(["card-section-sub"])
         .build();
-    let info_lbl = Label::builder()
-        .label("i")
-        .css_classes(["bt-info-glyph"])
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .build();
-    let info_btn = Button::builder()
-        .child(&info_lbl)
-        .css_classes(["wifi-more-btn"])
-        .has_frame(false)
-        .valign(Align::Center)
-        .build();
-    let info_wrap = surface::round(&info_btn, 20, surface::Round::Outline);
+    let info_btn = button::info(t("settings_general.update_auto_title"));
     info_btn.set_sensitive(auto_state_now != AutoUpdatesState::Unsupported);
     auto_row.append(&auto_state_lbl);
-    auto_row.append(&info_wrap);
+    auto_row.append(&info_btn);
     auto_card.append(&auto_row);
     pane.append(&surface::section_card(&auto_card, WIFI_CARD_SQUIRCLE_RADIUS));
     // Error o cancelación al activar/desactivar (oculto si todo fue bien).

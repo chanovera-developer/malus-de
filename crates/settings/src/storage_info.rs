@@ -1750,24 +1750,11 @@ pub(crate) fn info_button(
     cat: Category,
     parent: &ApplicationWindow,
     on_changed: Rc<dyn Fn()>,
-) -> gtk4::Overlay {
-    let glyph = Label::builder()
-        .label("i")
-        .css_classes(["bt-info-glyph"])
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .build();
-    let btn = Button::builder()
-        .child(&glyph)
-        .css_classes(["wifi-more-btn"])
-        .has_frame(false)
-        .valign(Align::Center)
-        .tooltip_text(cat.title())
-        .build();
-    let wrap = surface::round(&btn, 20, surface::Round::Outline);
+) -> Button {
+    let btn = button::info(cat.title());
     let parent = parent.clone();
     btn.connect_clicked(move |_| show(cat, &parent, on_changed.clone()));
-    wrap
+    btn
 }
 
 pub(crate) fn show(cat: Category, parent: &ApplicationWindow, on_changed: Rc<dyn Fn()>) {

@@ -20,6 +20,8 @@ pub enum Look {
     Soft,
     /// Sin fondo; gris al pasar el ratón (copiar, revelar…).
     Icon,
+    /// El ⓘ de una fila: nunca lleva fondo; al pulsarlo se oscurece el dibujo (style.css).
+    Info,
     /// Fila de menú: sin fondo; acento al pasar el ratón.
     MenuRow,
 }
@@ -56,6 +58,9 @@ pub fn style(button: &Button, look: Look, pad_x: i32, pad_y: i32) {
         // El texto pasa a blanco sobre el acento (style.css).
         button.add_css_class("mui-menu-row");
     }
+    if look == Look::Info {
+        button.add_css_class("mui-info");
+    }
     let bg = DrawingArea::builder().can_target(false).build();
     let weak = button.downgrade();
     bg.set_draw_func(move |area, cr, w, h| {
@@ -84,6 +89,7 @@ pub fn style(button: &Button, look: Look, pad_x: i32, pad_y: i32) {
         // La fila de menú es concéntrica con el globo que la contiene; los demás, radio de botón.
         let r = match look {
             Look::MenuRow => concentric_radius(crate::bubble::body_radius(), crate::bubble::BODY_PADDING, h),
+            Look::Info => h / 2.0,
             _ => radius::BUTTON,
         };
         if let Some(color) = fill {
@@ -141,6 +147,24 @@ pub fn icon(icon_name: &str, tooltip: &str) -> Button {
         .height_request(28)
         .build();
     style(&b, Look::Icon, 0, 0);
+    b
+}
+
+/// Botón ⓘ de una fila, de 20 × 20: abre los detalles de lo que tiene al lado. Gris, sin fondo
+/// al pasar el ratón, y más oscuro solo mientras se pulsa.
+pub fn info(tooltip: &str) -> Button {
+    let img = Image::from_icon_name("info-button-symbolic");
+    img.set_pixel_size(20);
+    let b = Button::builder()
+        .child(&img)
+        .tooltip_text(tooltip)
+        .has_frame(false)
+        .width_request(20)
+        .height_request(20)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .build();
+    style(&b, Look::Info, 0, 0);
     b
 }
 

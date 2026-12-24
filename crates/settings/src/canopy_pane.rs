@@ -536,16 +536,8 @@ fn make_pending_button_row(title: &str, subtitle: Option<&str>, button_label: &s
     row
 }
 
-fn make_files_info_button() -> gtk4::Overlay {
-    let btn = Button::builder()
-        .label("i")
-        .has_frame(false)
-        .tooltip_text(t("settings_canopy.files_info_tooltip"))
-        .css_classes(["mui-help"])
-        .width_request(20)
-        .height_request(20)
-        .valign(Align::Center)
-        .build();
+fn make_files_info_button() -> Button {
+    let btn = button::info(t("settings_canopy.files_info_tooltip"));
 
     let popover = Popover::builder()
         .autohide(true)
@@ -580,7 +572,7 @@ fn make_files_info_button() -> gtk4::Overlay {
     let pop_c = popover.clone();
     btn.connect_clicked(move |_| pop_c.popup());
 
-    surface::round(&btn, 20, surface::Round::Outline)
+    btn
 }
 
 #[cfg(test)]
