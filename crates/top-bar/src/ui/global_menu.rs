@@ -8,8 +8,9 @@ use std::sync::Arc;
 use tracing::{info, warn};
 
 use crate::services::dbusmenu::{
-    ActiveWindowKeys, DbusMenuCategory, DbusMenuItem, DbusMenuService,
+    ActiveWindowKeys, DbusMenuCategory, DbusMenuService,
 };
+use crate::ui::dbus_rows;
 
 #[derive(Clone)]
 pub struct GlobalMenuHandles {
@@ -906,6 +907,8 @@ fn render_dbus_categories(
         handles.menus_container.remove(&child);
     }
 
+    // El buscador de Ayuda mira en todos.
+    let all = Rc::new(categories.clone());
     let mut categories = categories;
     if let Some(pos) = categories.iter().position(|c| c.is_app_menu) {
         let cat = categories.remove(pos);
@@ -947,8 +950,10 @@ fn render_dbus_categories(
             .margin_end(0)
             .build();
 
-        for item in &cat.items {
-            append_dbus_menu_item(&menu_box, item, service, path, &popover);
+        if cat.is_help_menu {
+            dbus_rows::append_help(&menu_box, &cat.items, all.clone(), service, path, &popover);
+        } else {
+            dbus_rows::append_items(&menu_box, &cat.items, service, path, &popover);
         }
 
         let cat_id = cat.id;
@@ -976,155 +981,13 @@ fn render_dbus_categories(
 fn render_dbus_app_menu(handles: &GlobalMenuHandles, cat: &DbusMenuCategory, service: &str, path: &str) {
     clear_app_menu_contents(handles);
     handles.app_menu_content.set_width_request(-1);
-    for item in &cat.items {
-        append_dbus_menu_item(&handles.app_menu_content, item, service, path, &handles.app_menu_popover);
-    }
+    dbus_rows::append_items(&handles.app_menu_content, &cat.items, service, path, &handles.app_menu_popover);
     handles.app_menu_is_branches.set(false);
     *handles.app_menu_dbus_app.borrow_mut() = handles.current_active.borrow().0.clone();
     crate::ui::theme::apply_theme_to_popover(
         &handles.app_menu_popover,
         crate::ui::theme::is_dark_mode_enabled(),
     );
-}
-
-pub(crate) fn append_dbus_menu_item(
-    menu_box: &GtkBox,
-    item: &DbusMenuItem,
-    service: &str,
-    path: &str,
-    parent_popover: &Popover,
-) {
-    if item.is_separator {
-        menu_box.append(&create_divider());
-        return;
-    }
-
-    if !item.children.is_empty() {
-        // Elemento con submenú en cascada (macOS style)
-        let row_btn = Button::builder()
-            .css_classes(["popover-menu-item"])
-            .has_frame(false)
-            .sensitive(item.enabled)
-            .build();
-
-        let row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(16)
-            .build();
-
-        let label = Label::builder()
-            .label(&item.label)
-            .xalign(0.0)
-            .hexpand(true)
-            .css_classes(["menu-row-label"])
-            .build();
-        row.append(&label);
-
-        let chevron = Label::builder()
-            .label("›")
-            .css_classes(["menu-shortcut-hint"])
-            .build();
-        row.append(&chevron);
-
-        row_btn.set_child(Some(&row));
-        malus_de_ui::button::style_menu_row(&row_btn, 10, 4);
-
-        let sub_popover = Popover::builder()
-            .css_classes(["malus-popover-menu"])
-            .has_arrow(false)
-            .position(gtk4::PositionType::Right)
-            .build();
-        sub_popover.set_parent(&row_btn);
-        crate::ui::theme::register_popover(&sub_popover);
-        {
-            let sp_close = sub_popover.downgrade();
-            parent_popover.connect_closed(move |_| {
-                if let Some(sp) = sp_close.upgrade() {
-                    if sp.is_visible() {
-                        sp.popdown();
-                    }
-                }
-            });
-        }
-
-        let sub_box = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(1)
-            .margin_top(0)
-            .margin_bottom(0)
-            .margin_start(0)
-            .margin_end(0)
-            .build();
-
-        for child in &item.children {
-            append_dbus_menu_item(&sub_box, child, service, path, parent_popover);
-        }
-
-        malus_de_ui::popover::set_content(&sub_popover, &sub_box);
-
-        sub_popover.set_offset(0, 0);
-
-        let sp_clone = sub_popover.clone();
-        let srv = service.to_string();
-        let pth = path.to_string();
-        let item_id = item.id;
-
-        row_btn.connect_clicked(move |_| {
-            let srv_c = srv.clone();
-            let pth_c = pth.clone();
-            glib::MainContext::default().spawn_local(async move {
-                if let Err(err) = DbusMenuService::about_to_show(&srv_c, &pth_c, item_id).await {
-                    warn!("No se pudo actualizar el submenú D-Bus {item_id}: {err}");
-                }
-            });
-            sp_clone.popup();
-        });
-
-        menu_box.append(&row_btn);
-        return;
-    }
-
-    // Elemento regular de menú
-    let btn = create_menu_row(&item.label, item.shortcut.as_deref());
-    btn.set_sensitive(item.enabled);
-    // Opciones activables (casilla / radio): la marca va delante de la etiqueta.
-    if item.toggle_type.as_deref().is_some_and(|t| t == "checkmark" || t == "radio") {
-        let row = btn.child().and_then(|child| {
-            child.clone().downcast::<GtkBox>().ok().or_else(|| {
-                child
-                    .downcast::<gtk4::Overlay>()
-                    .ok()
-                    .and_then(|ov| ov.last_child())
-                    .and_then(|c| c.downcast::<GtkBox>().ok())
-            })
-        });
-        if let Some(row) = row {
-            let mark = Label::builder()
-                .label(if item.toggle_state == 1 { "✓" } else { "" })
-                .width_chars(1)
-                .css_classes(["menu-row-label"])
-                .build();
-            row.prepend(&mark);
-        }
-    }
-
-    let pop_c = parent_popover.clone();
-    let srv = service.to_string();
-    let pth = path.to_string();
-    let item_id = item.id;
-
-    btn.connect_clicked(move |_| {
-        pop_c.popdown();
-        let srv_c = srv.clone();
-        let pth_c = pth.clone();
-        glib::MainContext::default().spawn_local(async move {
-            if let Err(err) = DbusMenuService::trigger_event(&srv_c, &pth_c, item_id).await {
-                warn!("No se pudo activar el elemento de menú D-Bus {item_id}: {err}");
-            }
-        });
-    });
-
-    menu_box.append(&btn);
 }
 
 fn get_static_categories(

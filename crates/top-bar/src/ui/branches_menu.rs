@@ -218,7 +218,7 @@ pub fn branches_app_menu_labels(es: bool) -> [&'static str; 7] {
     ]
 }
 
-fn create_divider() -> Separator {
+pub(super) fn create_divider() -> Separator {
     let sep = Separator::new(Orientation::Horizontal);
     sep.add_css_class("menu-separator");
     sep
@@ -329,7 +329,7 @@ fn create_trailing_glyph_menu_item(
     create_menu_item(icon_name, label_text, Some(trailing_glyph), false, enabled)
 }
 
-fn attach_cascading_submenu(
+pub(super) fn attach_cascading_submenu(
     parent_popover: &Popover,
     menu_vbox: &GtkBox,
     trigger_btn: &Button,
@@ -421,7 +421,7 @@ fn attach_cascading_submenu(
     sub_pop
 }
 
-fn close_submenus_on_hover(row_btn: &Button, tracked_submenus: &Rc<RefCell<Vec<Popover>>>) {
+pub(super) fn close_submenus_on_hover(row_btn: &Button, tracked_submenus: &Rc<RefCell<Vec<Popover>>>) {
     let subs = tracked_submenus.clone();
     let motion = gtk4::EventControllerMotion::new();
     motion.connect_enter(move |_, _, _| {

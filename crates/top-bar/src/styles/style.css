@@ -694,6 +694,20 @@ popover.light-popover .sound-menu-title,
     color: #14161a;
 }
 
+label.menu-group-title {
+    margin: 4px 10px 2px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+popover.malus-popover-menu label.menu-group-title.menu-dark-text {
+    color: rgba(244, 244, 245, 0.50);
+}
+
+popover.light-popover.malus-popover-menu label.menu-group-title.menu-light-text {
+    color: rgba(20, 22, 26, 0.50);
+}
+
 .sound-menu-section {
     font-size: 12px;
     font-weight: 600;

@@ -52,6 +52,10 @@ pub struct DbusMenuItem {
     pub id: i32,
     pub label: String,
     pub shortcut: Option<String>,
+    /// Icono simbólico (`icon-name`); los de color que mandan otras apps no se ponen.
+    pub icon: Option<String>,
+    /// Encabezado de un grupo de entradas (`x-malus-header`).
+    pub is_header: bool,
     pub is_separator: bool,
     pub enabled: bool,
     pub visible: bool,
@@ -67,6 +71,8 @@ pub struct DbusMenuCategory {
     pub items: Vec<DbusMenuItem>,
     /// La app pide que estas entradas vayan en el menú con su nombre (`x-malus-app-menu`).
     pub is_app_menu: bool,
+    /// Es el menú Ayuda y lleva un buscador (`x-malus-help-menu`).
+    pub is_help_menu: bool,
 }
 
 pub struct AppMenuRegistrar {
@@ -460,7 +466,8 @@ fn parse_raw_category_from_value(val: &Value) -> Option<DbusMenuCategory> {
         }
 
         let is_app_menu = extract_bool_from_dict(&fields[1], "x-malus-app-menu").unwrap_or(false);
-        return Some(DbusMenuCategory { id, title, items, is_app_menu });
+        let is_help_menu = extract_bool_from_dict(&fields[1], "x-malus-help-menu").unwrap_or(false);
+        return Some(DbusMenuCategory { id, title, items, is_app_menu, is_help_menu });
     }
     None
 }
@@ -494,6 +501,8 @@ fn parse_raw_item_from_value(val: &Value) -> Option<DbusMenuItem> {
 
         let shortcut =
             extract_value_from_dict(&fields[1], "shortcut").and_then(parse_shortcut_value);
+        let icon = extract_string_from_dict(&fields[1], "icon-name").filter(|i| i.ends_with("-symbolic"));
+        let is_header = extract_bool_from_dict(&fields[1], "x-malus-header").unwrap_or(false);
         let toggle_type = extract_string_from_dict(&fields[1], "toggle-type");
         let toggle_state = extract_i32_from_dict(&fields[1], "toggle-state").unwrap_or(0);
 
@@ -510,6 +519,8 @@ fn parse_raw_item_from_value(val: &Value) -> Option<DbusMenuItem> {
             id,
             label,
             shortcut,
+            icon,
+            is_header,
             is_separator,
             enabled,
             visible,
@@ -616,6 +627,9 @@ fn parse_shortcut_value(val: &Value<'_>) -> Option<String> {
                                     "period" => ".".to_string(),
                                     "minus" => "-".to_string(),
                                     "plus" => "+".to_string(),
+                                    "bracketleft" => "[".to_string(),
+                                    "bracketright" => "]".to_string(),
+                                    "question" => "?".to_string(),
                                     c => c.to_uppercase(),
                                 };
                             }

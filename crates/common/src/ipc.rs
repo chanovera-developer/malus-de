@@ -114,6 +114,33 @@ pub enum GlassMaterial {
     Card,
 }
 
+/// Sitio al que mandar la ventana activa desde el menú Ventana de una app.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowPlace {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    /// Toda la zona útil.
+    Fill,
+    /// En el centro, con el tamaño que tiene.
+    Center,
+    /// Al tamaño y sitio que tenía antes de colocarla.
+    Restore,
+    /// La activa a la izquierda y la que está detrás a la derecha; y al revés.
+    LeftAndRight,
+    RightAndLeft,
+    TopAndBottom,
+    BottomAndTop,
+    /// Hasta cuatro ventanas, la activa arriba a la izquierda.
+    Quarters,
+}
+
 /// Geometría lógica de una ventana relativa a la salida (monitor) donde está.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WindowGeometry {
@@ -189,6 +216,8 @@ pub enum IpcMessage {
     HideOtherWindows,
     /// Cerrar la ventana activa actualmente (⌘Q)
     CloseActiveWindow,
+    /// Colocar la ventana activa (y, si `to` es de varias, también las que tiene detrás)
+    PlaceActiveWindow { to: WindowPlace },
     /// Ocultar y descartar el selector visual de aplicaciones
     HideAppSwitcher,
     /// Conmutar a una ventana específica por su identificador
@@ -1417,6 +1446,16 @@ mod tests {
     fn test_peer_matches_current_uid_on_unix_pair() {
         let (a, _b) = UnixStream::pair().expect("pair");
         assert!(peer_matches_current_uid(&a));
+    }
+
+    #[test]
+    fn test_place_active_window_ipc_round_trip() {
+        let json = serde_json::to_string(&IpcMessage::PlaceActiveWindow { to: WindowPlace::TopLeft }).expect("serializa");
+        assert!(json.contains("top_left"));
+        assert!(matches!(
+            serde_json::from_str::<IpcMessage>(&json),
+            Ok(IpcMessage::PlaceActiveWindow { to: WindowPlace::TopLeft })
+        ));
     }
 
     #[test]

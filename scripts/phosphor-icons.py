@@ -4,7 +4,7 @@
 Uso: scripts/phosphor-icons.py <carpeta «assets» de @phosphor-icons/core 2.1.1>
 
 `MAP` dice qué dibujo lleva cada icono `-symbolic`: `dibujo: icono icono…`. El dibujo es el de trazo
-`bold`; con `dibujo/fill`, el relleno, y con `dibujo/regular`, el fino. Se sustituye en todas las carpetas `symbolic` donde esté el icono;
+`bold`; con `dibujo/fill`, el relleno, con `dibujo/regular`, el fino, y con `dibujo/light`, el más fino. Se sustituye en todas las carpetas `symbolic` donde esté el icono;
 si no está en ninguna, se crea en la que indique `context`.
 
 Después quita de Colloid las copias de esos glifos fuera de `symbolic` (`22`, `scalable`…): GTK las prefiere,
@@ -318,7 +318,26 @@ scroll/fill: sharing-remote-scripts
 user/fill: sharing-user
 users/fill: sharing-group
 users-three/fill: sharing-everyone
+square-half/fill+x: menu-window-left
+square-half/fill: menu-window-right
+square-half-bottom/fill+y: menu-window-top
+square-half-bottom/fill: menu-window-bottom
+picture-in-picture+xy: menu-window-top-left
+picture-in-picture+y: menu-window-top-right
+picture-in-picture+x: menu-window-bottom-left
+picture-in-picture: menu-window-bottom-right
+square-split-horizontal: menu-window-columns
+square-split-vertical: menu-window-rows
+grid-four: menu-window-quarters
+frame-corners: menu-window-move
+app-window: menu-window
+textbox: menu-autofill
+lightbulb: menu-tips
+handshake: menu-privacy
 """
+
+# Un dibujo puede ir reflejado: `+x` (de izquierda a derecha), `+y` (de arriba abajo) o `+xy`.
+FLIPS = {"x": "matrix(-1 0 0 1 256 0)", "y": "matrix(1 0 0 -1 0 256)", "xy": "matrix(-1 0 0 -1 256 256)"}
 
 
 def table():
@@ -374,10 +393,13 @@ def main():
     themes = Path(__file__).resolve().parent.parent / "assets/icons"
     svg = {}
     for name, drawing in table().items():
+        drawing, _, flip = drawing.partition("+")
         drawing, _, weight = drawing.partition("/")
         weight = weight or "bold"
         file = drawing if weight == "regular" else f"{drawing}-{weight}"
         text = (source / weight / f"{file}.svg").read_text()
+        if flip:
+            text = re.sub(r"(<svg[^>]*>)(.*)(</svg>)", rf'\1<g transform="{FLIPS[flip]}">\2</g>\3', text, flags=re.S)
         svg[name] = re.sub(r"^<svg xmlns=\"[^\"]+\"", r'\g<0> width="16" height="16"', text).strip() + "\n"
     written = 0
     for theme in ("Malus", "Malus-Dark"):

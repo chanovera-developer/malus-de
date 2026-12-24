@@ -1735,6 +1735,8 @@ pub enum SnapMode {
     TopRightQuarter,
     BottomLeftQuarter,
     BottomRightQuarter,
+    TopHalf,
+    BottomHalf,
     LeftQuarter,
     CenterHalf,
     RightQuarter,
@@ -1899,6 +1901,16 @@ pub fn snap_target_geometry(
                 vec![XdgState::TiledRight, XdgState::TiledBottom],
             )
         }
+        SnapMode::TopHalf => (
+            Point::from((ux, top_row_y)),
+            Some(Size::from((uw, top_row_h))),
+            vec![XdgState::TiledTop],
+        ),
+        SnapMode::BottomHalf => (
+            Point::from((ux, bot_row_y)),
+            Some(Size::from((uw, bot_row_h))),
+            vec![XdgState::TiledBottom],
+        ),
         SnapMode::LeftQuarter => {
             let (x, w) = split_interval(ux, uw, 0, 1, 4);
             (
@@ -1932,7 +1944,95 @@ pub fn snap_target_geometry(
     }
 }
 
+/// A qué sitio va cada ventana, de la activa hacia atrás, en las órdenes del menú Ventana.
+/// `None`: no es de repartir (centrar).
+pub fn snap_modes_for_place(place: malus_de_common::ipc::WindowPlace) -> Option<&'static [SnapMode]> {
+    use malus_de_common::ipc::WindowPlace as P;
+    use SnapMode::*;
+    Some(match place {
+        P::Left => &[LeftHalf],
+        P::Right => &[RightHalf],
+        P::Top => &[TopHalf],
+        P::Bottom => &[BottomHalf],
+        P::TopLeft => &[TopLeftQuarter],
+        P::TopRight => &[TopRightQuarter],
+        P::BottomLeft => &[BottomLeftQuarter],
+        P::BottomRight => &[BottomRightQuarter],
+        P::Fill => &[Maximize],
+        P::Restore => &[CenterRestore],
+        P::LeftAndRight => &[LeftHalf, RightHalf],
+        P::RightAndLeft => &[RightHalf, LeftHalf],
+        P::TopAndBottom => &[TopHalf, BottomHalf],
+        P::BottomAndTop => &[BottomHalf, TopHalf],
+        P::Quarters => &[TopLeftQuarter, TopRightQuarter, BottomLeftQuarter, BottomRightQuarter],
+        P::Center => return None,
+    })
+}
+
+/// Esquina con la que una ventana de `size` queda centrada en la zona útil, sin salirse por
+/// arriba ni por la izquierda. `ssd_top` es el alto de la barra que le pone el compositor.
+fn centered_location(usable: Rectangle<i32, Logical>, size: Size<i32, Logical>, ssd_top: i32) -> Point<i32, Logical> {
+    let x = usable.loc.x + ((usable.size.w - size.w) / 2).max(0);
+    let y = usable.loc.y + ((usable.size.h - size.h - ssd_top) / 2).max(0) + ssd_top;
+    (x, y).into()
+}
+
 impl MalusState {
+    /// Coloca la ventana activa —y las que tiene detrás en su pantalla, si la orden es de
+    /// varias— donde pide el menú Ventana de una app.
+    pub fn place_active_window(&mut self, place: malus_de_common::ipc::WindowPlace) {
+        let Some(active) = self.get_active_window() else { return };
+        // En pantalla completa no hay nada que colocar, ni las hojas y diálogos se reparten.
+        if !is_window_tileable(self, &active) {
+            return;
+        }
+        // Sin acoplar no hay tamaño anterior al que volver (X11 no dice si lo está).
+        let saved = active.wl_surface().is_some_and(|s| self.window_restore_geometries.contains_key(s.as_ref()));
+        let snapped = is_window_snapped(&active) || active.x11_surface().is_some();
+        if place == malus_de_common::ipc::WindowPlace::Restore && !(saved && snapped) {
+            return;
+        }
+        let Some(output) = self.origin_output_for_window(&active) else { return };
+        let usable = self.usable_zone_for_output(&output);
+        let Some(modes) = snap_modes_for_place(place) else {
+            self.center_window(&active, usable);
+            return;
+        };
+        // `elements` va de la de más atrás a la de más adelante.
+        let behind: Vec<smithay::desktop::Window> = self
+            .space
+            .elements()
+            .rev()
+            .filter(|w| **w != active && is_window_tileable(self, w))
+            .filter(|w| self.origin_output_for_window(w).as_ref() == Some(&output))
+            .take(modes.len() - 1)
+            .cloned()
+            .collect();
+        let windows: Vec<_> = std::iter::once(active).chain(behind).collect();
+        // La activa, la última: `snap_window` levanta la que coloca.
+        for (window, mode) in windows.iter().zip(modes).rev() {
+            snap_window(self, window, *mode, usable);
+        }
+        self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+    }
+
+    /// Lleva la ventana al centro con el tamaño que tiene; si estaba acoplada, con el de antes.
+    fn center_window(&mut self, window: &smithay::desktop::Window, usable: Rectangle<i32, Logical>) {
+        let Some(surface) = window.wl_surface().map(|s| s.into_owned()) else { return };
+        let saved = self.window_restore_geometries.get(&surface).copied();
+        let size = saved.filter(|_| is_window_snapped(window)).map_or(window.geometry().size, |(_, size)| size);
+        let ssd_top = if window_uses_ssd(window) { crate::ssd::SSD_TITLEBAR_HEIGHT } else { 0 };
+        let target = centered_location(usable, size, ssd_top);
+        self.window_restore_geometries.insert(surface.clone(), (target, size));
+        snap_window(self, window, SnapMode::CenterRestore, usable);
+        // «Regresar al tamaño anterior» sigue llevando a donde estaba antes de acoplarla.
+        match saved {
+            Some(saved) => self.window_restore_geometries.insert(surface, saved),
+            None => self.window_restore_geometries.remove(&surface),
+        };
+        self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+    }
+
     pub fn spawn_lockscreen_process(&self) {
         let lock_executable = std::env::current_exe()
             .ok()
@@ -4151,6 +4251,10 @@ impl MalusState {
                 IpcMessage::CloseActiveWindow => {
                     tracing::info!("📥 IPC CloseActiveWindow recibido");
                     self.close_active_window();
+                }
+                IpcMessage::PlaceActiveWindow { to } => {
+                    tracing::info!("📥 IPC PlaceActiveWindow recibido: {:?}", to);
+                    self.place_active_window(to);
                 }
                 IpcMessage::ReloadDisplaysConfig => {
                     tracing::info!("📥 IPC ReloadDisplaysConfig recibido — marcando recarga inmediata de pantallas");
@@ -14232,6 +14336,29 @@ mod tests {
         assert_eq!(tl_loc.y - ssd_top, 32);
         assert_eq!(tl_loc.y + tl_sz.unwrap().h, bl_loc.y - ssd_top);
         assert_eq!(bl_loc.y + bl_sz.unwrap().h, 1032);
+
+        // Mitad superior e inferior
+        let (t_loc, t_sz, _) = super::snap_target_geometry(super::SnapMode::TopHalf, usable, ssd_top);
+        let (b_loc, b_sz, _) = super::snap_target_geometry(super::SnapMode::BottomHalf, usable, ssd_top);
+        assert_eq!((t_loc.x, t_sz.unwrap().w), (0, 1920));
+        assert_eq!(t_loc.y + t_sz.unwrap().h, b_loc.y - ssd_top);
+        assert_eq!(b_loc.y + b_sz.unwrap().h, 1032);
+    }
+
+    #[test]
+    fn window_menu_places_every_window_once_and_centers_inside_the_usable_zone() {
+        use malus_de_common::ipc::WindowPlace as P;
+        for (place, n) in [(P::Left, 1), (P::Restore, 1), (P::LeftAndRight, 2), (P::BottomAndTop, 2), (P::Quarters, 4)] {
+            let modes = super::snap_modes_for_place(place).unwrap();
+            assert_eq!(modes.len(), n);
+            assert!(modes.iter().enumerate().all(|(i, m)| !modes[..i].contains(m)));
+        }
+        assert!(super::snap_modes_for_place(P::Center).is_none());
+
+        let usable = smithay::utils::Rectangle::new((0, 32).into(), (1920, 1000).into());
+        assert_eq!(super::centered_location(usable, (920, 600).into(), 0), (500, 232).into());
+        // Más grande que la zona útil: pegada a su esquina, con su barra a la vista.
+        assert_eq!(super::centered_location(usable, (2400, 1200).into(), 28), (0, 60).into());
     }
 
     #[test]
