@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — GIMP: el semáforo de Malus en su barra de título
+
+La barra que GTK 3 dibuja en las apps sin cabecera propia tenía los colores de Malus, pero no sus botones: medían 18 px, iban cada 30 px y no enseñaban ×, − y +.
+
+### Cambios Clave
+- **Medidas del SSD** en [`gtk3.css`](../crates/common/src/styles/gtk3.css): botones de 13 px cada 20 px y barra de 38 px. El icono de GTK mide 16 px y agrandaba el botón, y la caja de los botones ya los separa 6 px.
+- **Glifos:** GTK 3 no carga imágenes `data:`, así que nunca se vieron. Ahora son degradados. Sale el del botón que tiene el puntero encima, no los tres como en el SSD.
+- **Sin foco**, el gris sale del color del texto de la barra: con el sistema en claro no se distinguía sobre una app oscura.
+- Las reglas nuevas llevan `box >`: Chromium y Electron leen las anteriores para colocar sus botones, y siguen igual.
+- El fondo de la barra sigue siendo el del tema de la app.
+
+### Verificación
+- GIMP 3.2.8 en un escritorio aislado con el compositor real: puntero sobre cada botón, sin foco y con los botones a la derecha.
+- Una ventana GTK 3 de prueba, en claro y a escala 2.
+- En una sesión real, la hoja nueva se escribe al entrar. **Sin confirmar** cómo se ve ahí GIMP, ni probado en otras apps GTK 3.
+
+---
+
 ## [2026-12-24] — Tienda: nuevo icono luminoso en gris claro
 
 Se sustituyó el icono oscuro anterior de la Tienda ([`store-logo.svg`](../data/icons/store-logo.svg)) por un diseño luminoso en el squircle oficial `512×512` de Malus DE: base azul cielo-eléctrico con bolsa de papel opaca en gris muy claro, fuelles en acordeón, pliegues suaves, asa blanca y tres iconos de apps asomando desde el interior.

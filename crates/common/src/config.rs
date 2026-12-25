@@ -8307,6 +8307,25 @@ mod tests {
     }
 
     #[test]
+    fn gtk3_titlebar_buttons_match_the_compositor_ones() {
+        // Medido con GTK 3: 11 px + 2 de borde = 13, y 13 + 1 de margen + 6 de la caja = 20.
+        for dark in [true, false] {
+            let css = get_malus_gtk3_css(dark);
+            let start = css.find("headerbar.default-decoration {").unwrap();
+            let end = css.find("/* Fondo plano sólido").unwrap();
+            let block = &css[start..end];
+            assert!(block.contains("min-width: 11px;\n    min-height: 11px;\n    margin: 0 0 0 1px;"));
+            // El icono de 16 px no puede agrandar el botón.
+            assert!(block.contains("margin: -2px -3px -3px -2px;"));
+            // GTK 3 no carga imágenes `data:`: los glifos no pueden depender de ellas.
+            for button in ["close", "minimize", "maximize"] {
+                assert!(block.contains(&format!("button.titlebutton.{button}:hover")));
+            }
+            assert!(!block.contains("url("));
+        }
+    }
+
+    #[test]
     fn liquid_glass_scale_and_alpha_clamp_cleanly() {
         assert!((liquid_glass_scale_for(0.55) - 1.0).abs() < 1e-6);
         assert!(liquid_glass_scale_for(0.20) < 1.0);
