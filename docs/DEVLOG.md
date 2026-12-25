@@ -4,6 +4,23 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Terminal: icono negro estilo macOS e iconos vivos en el Dock
+
+Primer paso hacia **iconos vivos / widgets** en el Dock de Malus DE, estrenado con el nuevo icono de la **Terminal**.
+
+### Cambios Clave
+- **Icono de la Terminal** ([`data/icons/terminal-logo.svg`](../data/icons/terminal-logo.svg)): renovado al estilo macOS con fondo negro puro (`#000000`), prompt blanco `>_` en la esquina superior izquierda y el filo fino diagonal en el borde squircle.
+- **Motor extensible de iconos vivos** ([`crates/dock/src/live_icons.rs`](../crates/dock/src/live_icons.rs), integrado en [`crates/dock/src/lib.rs`](../crates/dock/src/lib.rs)):
+  - Cuando `dev.malus.Terminal` está abierta, el Dock superpone un lienzo Cairo escalable con la lupa y compatible con posiciones Bottom/Left/Right y Docks secundarios.
+  - Anima el **parpadeo rítmico del cursor `_`** y una **franja gruesa uniforme de flickering / efecto muaré** (`46 %` de altura, `4,6 s` de descenso + `1,15 s` de pausa, apenas más clara que el negro puro con micro-líneas sutiles) que baja, desaparece y vuelve a entrar desde arriba.
+  - Cuando la Terminal está cerrada, el Dock está oculto o *Reducir movimiento* está activo, vuelve al SVG estático con **0 temporizadores y 0 % de CPU**.
+
+### Verificación
+- Pruebas unitarias `live_icons` en `malus-de-dock` (`4 passed; 0 failed`) y `canopy_loads_malus_terminal_and_clipboard_svg_icons` en `malus-de-compositor` (`1 passed; 0 failed`).
+- Compilación `--release` de `malus-de-shell` sin advertencias e instalación en `/usr/local/bin/malus-de-shell` y `hicolor` con caché regenerada.
+
+---
+
 ## [2026-12-25] — Branches: nuevo icono predeterminado con ramas reales
 
 Se renovó el icono de **Branches** dejando atrás el acabado de cristal y los nodos de circuito del diseño anterior por un enfoque táctil coherente con los nuevos iconos de **Tienda** y **Portapapeles**: azul cielo luminoso, copa botánica frondosa con hojas detalladas en una sola sombra y un árbol erguido de tronco recto y ramas orgánicas esculpidas en marfil mate 3D.

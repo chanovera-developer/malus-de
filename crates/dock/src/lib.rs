@@ -25,6 +25,7 @@ static DOCK_RESTARTING_FOR_LANG: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 mod folders;
+mod live_icons;
 mod progress;
 
 fn dock_headroom_height(config: &DockConfig) -> i32 {
@@ -443,6 +444,7 @@ fn sync_dock_item_child_alignment(widget: &gtk4::Widget, position: DockPosition)
         || widget.is::<Overlay>()
         || widget.is::<gtk4::Stack>()
         || widget.has_css_class("dock-icon-shadow")
+        || widget.has_css_class(live_icons::LIVE_ICON_CSS_CLASS)
         || widget.has_css_class("dock-folder-open-chevron")
         || widget.has_css_class("dock-folder-stack-front-icon")
         || widget.has_css_class("dock-progress-overlay")
@@ -1245,6 +1247,7 @@ fn sync_dock_indicators(
     running_apps: &[String],
     show_indicators: bool,
 ) {
+    live_icons::notify_running_apps_changed(running_apps);
     for (matchers, indicator) in indicators.borrow().iter() {
         let is_running = show_indicators
             && running_apps.iter().any(|running| {
@@ -8245,6 +8248,7 @@ fn update_icon_size_recursive(
         }
     }
     if (widget.has_css_class("dock-icon-shadow")
+        || widget.has_css_class(live_icons::LIVE_ICON_CSS_CLASS)
         || widget.has_css_class("dock-folder-open-chevron"))
         && (widget.width_request() != size || widget.height_request() != size)
     {
@@ -8601,6 +8605,7 @@ fn queue_dock_icon_backgrounds(widget: &gtk4::Widget) {
     }
     if let Ok(area) = widget.clone().downcast::<DrawingArea>() {
         if area.has_css_class("dock-icon-shadow")
+            || area.has_css_class(live_icons::LIVE_ICON_CSS_CLASS)
             || area.has_css_class("dock-progress-overlay")
             || area.has_css_class("dock-folder-stack-canvas")
         {
@@ -10918,6 +10923,14 @@ fn create_dock_item(
         icon.set_margin_bottom(5);
     }
     let icon_container = create_magnifiable_icon(&icon, icon_size, render_mode);
+    live_icons::attach_live_icon_overlay(
+        &icon_container,
+        &icon,
+        app_cfg,
+        icon_name,
+        icon_size,
+        is_running,
+    );
     progress::attach_download_progress_overlay(&icon_container, app_cfg, icon_size);
     btn.set_child(Some(&icon_container));
     icon_container.add_css_class("dock-bounce-target");
