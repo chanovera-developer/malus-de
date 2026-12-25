@@ -354,15 +354,28 @@ sync_bundled_icons_bg() {
         fi
 
         if [ "$needs_sync" -eq 1 ]; then
-            # Desde /nix/store todo es de solo lectura; la copia ha de poder sustituirse después.
-            [ -d "$dst_dir" ] && chmod -R u+w "$dst_dir" 2>/dev/null
-            rm -rf "$dst_dir"
-            cp -a "$src_dir" "$HOME/.local/share/icons/" 2>/dev/null || true
-            [ -w "$dst_dir" ] || chmod -R u+w "$dst_dir" 2>/dev/null || true
-            printf '%s\n' "$src_stamp" > "$stamp_file" 2>/dev/null || true
-            if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-                gtk-update-icon-cache -f -t "$dst_dir" 2>/dev/null || true
+            # Se prepara aparte y se cambia de golpe: GTK mapea `icon-theme.cache` en memoria, y
+            # una app que arrancase durante la copia leería la caché a medias y se cerraría.
+            local new_dir="$HOME/.local/share/icons/.$icon_theme.malus-new"
+            local old_dir="$HOME/.local/share/icons/.$icon_theme.malus-old"
+            chmod -R u+w "$new_dir" "$old_dir" 2>/dev/null || true
+            rm -rf "$new_dir" "$old_dir"
+            if ! cp -a "$src_dir" "$new_dir" 2>/dev/null; then
+                rm -rf "$new_dir"
+                continue
             fi
+            # Desde /nix/store todo es de solo lectura; la copia ha de poder sustituirse después.
+            [ -w "$new_dir" ] || chmod -R u+w "$new_dir" 2>/dev/null || true
+            if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+                gtk-update-icon-cache -f -t "$new_dir" 2>/dev/null || true
+            fi
+            printf '%s\n' "$src_stamp" > "$new_dir/.malus-sync-stamp" 2>/dev/null || true
+            if [ -d "$dst_dir" ]; then
+                [ -w "$dst_dir" ] || chmod -R u+w "$dst_dir" 2>/dev/null || true
+                mv -T "$dst_dir" "$old_dir"
+            fi
+            mv -T "$new_dir" "$dst_dir"
+            rm -rf "$old_dir"
         fi
     done
 }
