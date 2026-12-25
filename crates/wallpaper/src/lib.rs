@@ -2240,7 +2240,7 @@ fn show_desktop_inline_rename(
         .xalign(0.5)
         .halign(Align::Center)
         .valign(Align::Center)
-        .css_classes(["desktop-inline-rename-entry"])
+        .css_classes(["malus-inline-rename", "desktop-inline-rename-entry"])
         .build();
     entry.set_size_request(label_w, label_h);
 

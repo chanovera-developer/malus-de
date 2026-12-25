@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Radio squircle de los campos del editor.
-const FIELD_RADIUS: f64 = 8.0;
+const FIELD_RADIUS: f64 = malus_de_ui::tokens::radius::FIELD;
 
 pub fn open(ui: &UiRc, existing: Option<Item>) {
     if ui.locked.get() {

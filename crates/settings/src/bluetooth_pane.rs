@@ -965,7 +965,7 @@ fn show_bt_device_details_dialog(
     // Nombre (alias de BlueZ), editable como en macOS: texto gris alineado a la derecha.
     let name_entry = Entry::builder()
         .text(&dev.name)
-        .css_classes(["wifi-details-entry", "bt-details-name-entry"])
+        .css_classes(["malus-field-quiet", "wifi-details-entry", "bt-details-name-entry"])
         .xalign(1.0)
         .hexpand(true)
         .has_frame(false)

@@ -49,7 +49,7 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 - **Forma:** exponente squircle `4.2`.
 - **Radios:**
   - Botón: 9 px.
-  - Campo: 8 px.
+  - Campo: 14 px, como las filas (desde el 2026-12-24; antes 8). Los campos que no dibuja este crate toman la misma forma del `gtk.css` del sistema (`malus_de_common::field_css`).
   - Fila seleccionada: 10 px.
   - Tarjeta: 14 px.
   - Mosaico: 32 px.

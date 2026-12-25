@@ -704,7 +704,7 @@ fn show_get_info_impl(
     let tags_frame = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(4)
-        .css_classes(["branches-info-tags-box"])
+        .css_classes(["branches-info-tags-box", "malus-field"])
         .build();
 
     let chips_flow = FlowBox::builder()
@@ -1316,7 +1316,7 @@ fn show_get_info_impl(
         .max_content_height(110)
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
-        .css_classes(["branches-info-comments-scroll"])
+        .css_classes(["branches-info-comments-scroll", "malus-field"])
         .child(&comm_view)
         .build();
     comm_body.append(&comm_scroll);

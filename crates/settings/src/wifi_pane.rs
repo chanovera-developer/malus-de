@@ -1822,7 +1822,7 @@ fn show_hidden_network_dialog(
             .xalign(1.0)
             .hexpand(true)
             .visibility(!secret)
-            .css_classes(["wifi-details-entry", "wifi-details-entry-strong"])
+            .css_classes(["malus-field-quiet", "wifi-details-entry", "wifi-details-entry-strong"])
             .build();
         if secret {
             entry.set_input_purpose(gtk4::InputPurpose::Password);
@@ -2395,7 +2395,7 @@ impl DetailsEditableList {
         self.editing.set(true);
         let entry = Entry::builder()
             .hexpand(true)
-            .css_classes(["wifi-details-entry", "details-list-entry"])
+            .css_classes(["malus-field-quiet", "wifi-details-entry", "details-list-entry"])
             .build();
         let row = Self::row_box();
         row.append(&entry);
@@ -2757,7 +2757,7 @@ fn details_entry_row(title: &str, placeholder: &str, secret: bool) -> (GtkBox, E
         .xalign(1.0)
         .hexpand(true)
         .visibility(!secret)
-        .css_classes(["wifi-details-entry", "wifi-details-entry-strong"])
+        .css_classes(["malus-field-quiet", "wifi-details-entry", "wifi-details-entry-strong"])
         .build();
     if secret {
         entry.set_input_purpose(gtk4::InputPurpose::Password);
@@ -3353,7 +3353,7 @@ impl DetailsEditableRow {
         let entry = Entry::builder()
             .xalign(1.0)
             .width_chars(22)
-            .css_classes(["wifi-details-entry"])
+            .css_classes(["malus-field-quiet", "wifi-details-entry"])
             .visible(false)
             .build();
         entry.connect_changed(|e| e.remove_css_class("error"));
@@ -3504,7 +3504,7 @@ fn build_tcpip_page(
         .xalign(1.0)
         .width_chars(22)
         .sensitive(editable)
-        .css_classes(["wifi-details-entry"])
+        .css_classes(["malus-field-quiet", "wifi-details-entry"])
         .build();
     let dhcp_card = list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
         list::row(t("settings_wifi.dhcp_lease_title"), None, renew_wrap.upcast_ref::<gtk4::Widget>()),
@@ -4098,14 +4098,14 @@ fn show_network_details_dialog(
         .xalign(1.0)
         .width_chars(16)
         .max_length(NETBIOS_MAX_LEN as i32)
-        .css_classes(["wifi-details-entry", "wifi-details-entry-strong"])
+        .css_classes(["malus-field-quiet", "wifi-details-entry", "wifi-details-entry-strong"])
         .build();
     let workgroup_entry = Entry::builder()
         .text(&workgroup_in_use)
         .xalign(1.0)
         .width_chars(16)
         .max_length(NETBIOS_MAX_LEN as i32)
-        .css_classes(["wifi-details-entry", "wifi-details-entry-strong"])
+        .css_classes(["malus-field-quiet", "wifi-details-entry", "wifi-details-entry-strong"])
         .build();
     for e in [&netbios_entry, &workgroup_entry] {
         e.connect_changed(|e| e.remove_css_class("error"));

@@ -2200,6 +2200,7 @@ fn build_tags_editor_section(file_path: &Path, es: bool) -> GtkBox {
 
     let box_frame = GtkBox::new(Orientation::Vertical, 4);
     box_frame.add_css_class("branches-gallery-tags-box");
+    box_frame.add_css_class("malus-field");
 
     let chips_flow = FlowBox::builder()
         .selection_mode(SelectionMode::None)

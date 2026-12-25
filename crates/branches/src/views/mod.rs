@@ -1114,11 +1114,12 @@ pub(crate) fn show_rename_popover(
         .hexpand(!is_icon_label)
         .css_classes(if is_icon_label {
             vec![
+                "malus-inline-rename",
                 "branches-inline-rename-entry",
                 "branches-inline-rename-icon",
             ]
         } else {
-            vec!["branches-inline-rename-entry", "branches-inline-rename-row"]
+            vec!["malus-inline-rename", "branches-inline-rename-entry", "branches-inline-rename-row"]
         })
         .build();
     entry.set_size_request(if is_icon_label { label_w } else { -1 }, label_h);

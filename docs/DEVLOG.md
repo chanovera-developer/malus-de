@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — Todos los campos de texto, squircle
+
+Unos 55 campos, casi todos de Ajustes y Branches, y los de las apps ajenas seguían con el borde circular de GTK.
+
+### Cambios Clave
+- **Una regla en vez de 55 arreglos** ([`field_css.rs`](../crates/common/src/field_css.rs)): el `gtk.css` que Malus genera pone a todo `entry` y `spinbutton` un filo SVG con la superelipse (n = 4,2), que `border-image` reparte en nueve trozos. Vale para cualquier app GTK 3 o GTK 4. GTK 3 no admite imágenes `data:`, así que las suyas van en dos ficheros junto a `gtk.css`.
+- **Radio 14**, el de las filas, y no 8: con n = 4,2, un 8 se ve casi cuadrado. `radius::FIELD` cambia igual, para que los campos que dibuja `malus-de-ui` no desentonen.
+- **Foco:** filo de acento y halo de 3 px en todos. En `field::wrap` el campo ya no se vuelve opaco: en la Terminal, con el sistema en claro, quedaba letra clara sobre blanco.
+- **Clases nuevas:** `malus-field` (cajas con un campo dentro: etiquetas, comentarios, selector de escala), `malus-field-quiet` (sin marco hasta tener el foco: Detalles de Wi-Fi) y `malus-inline-rename` (cambiar el nombre en Branches y en el escritorio).
+- Los campos pegados a un botón (`.linked`) siguen siendo un tramo recto de su grupo.
+
+### Verificación
+- En un escritorio aislado: ventana de muestra en GTK 3 y GTK 4, en claro y en oscuro; Ajustes (Agregar usuario, Sustituciones de texto, Nuevo enfoque, Pantallas); Branches (renombrar, por lotes, etiquetas, Obtener información); renombrar en el escritorio, el buscador del menú Ayuda y GIMP.
+- Dos pruebas de Branches fallan, ninguna por esto: `grid_columns_adapt_to_window_and_pane_width` espera celdas de 116 px y las predeterminadas miden 122, y `multi_selection_helpers…` usa GTK desde un segundo hilo (sola, pasa).
+- **Sin probar:** una sesión real, el editor de capturas y los modales de Detalles de Wi-Fi.
+
+---
+
 ## [2026-12-24] — Portapapeles: nuevo icono luminoso
 
 El icono oscuro del Portapapeles ([`clipboard-logo.svg`](../data/icons/clipboard-logo.svg)) pasa a ser luminoso, en la línea del de la Tienda: un taco de hojas blancas con la esquina levantada y pinza metálica, sobre un squircle ámbar.

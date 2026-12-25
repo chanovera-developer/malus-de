@@ -844,14 +844,9 @@ text.branches-inline-rename-entry,
 entry.branches-inline-rename-entry {
     min-height: 0px;
     min-width: 0px;
-    padding: 0px 2px;
+    padding: 0px 4px;
     margin: 0px;
-    border-radius: 4px;
-    background-color: @view_bg_color;
     color: @view_fg_color;
-    border: none;
-    box-shadow: inset 0 0 0 1.25px @accent_bg_color;
-    outline: none;
     font-weight: inherit;
 }
 
@@ -1384,9 +1379,6 @@ button.branches-quicklook-open-pill:active {
 }
 
 .branches-gallery-tags-box {
-    background-color: @view_bg_color;
-    border: 1px solid alpha(@borders, 0.30);
-    border-radius: 6px;
     padding: 6px 8px;
     min-height: 36px;
 }
@@ -1909,9 +1901,6 @@ window.branches-info-window {
 }
 
 .branches-info-tags-box {
-    background-color: @view_bg_color;
-    border: 1px solid alpha(@borders, 0.34);
-    border-radius: 6px;
     padding: 4px 8px;
     min-height: 30px;
 }
@@ -2012,17 +2001,11 @@ button.branches-info-section-btn:hover {
 entry.branches-info-entry {
     min-height: 26px;
     font-size: 12px;
-    border-radius: 6px;
     padding: 2px 8px;
-    background-color: @view_bg_color;
-    border: 1px solid alpha(@borders, 0.36);
     color: @window_fg_color;
 }
 
 .branches-info-comments-scroll {
-    background-color: @view_bg_color;
-    border: 1px solid alpha(@borders, 0.36);
-    border-radius: 6px;
     padding: 4px 6px;
 }
 
@@ -2400,9 +2383,8 @@ button.branches-settings-tag-dot-btn:hover {
 
 entry.branches-settings-tag-entry {
     min-height: 20px;
-    padding: 0 4px;
+    padding: 0 7px;
     font-size: 13px;
-    border-radius: 4px;
 }
 
 .branches-settings-segmented {
@@ -2686,7 +2668,6 @@ window.branches-alert-fallback-window {
 entry.branches-batch-entry {
     min-height: 24px;
     padding: 2px 8px;
-    border-radius: 6px;
     font-size: 12.5px;
 }
 
@@ -3065,26 +3046,10 @@ separator.branches-finder-popover-separator {
     color: alpha(@window_fg_color, 0.70);
 }
 
-entry.branches-tags-popover-entry,
-entry.branches-tags-popover-entry:focus,
-entry.branches-tags-popover-entry:focus-within {
-    min-height: 23px;
-    padding: 0 7px;
-    border-radius: 7px;
+entry.branches-tags-popover-entry {
+    min-height: 25px;
+    padding: 0 8px;
     font-size: 13px;
-    background-color: rgba(255, 255, 255, 0.92);
-    border: 1px solid alpha(@window_fg_color, 0.12);
-    box-shadow: none;
-    outline: none;
-}
-
-@media (prefers-color-scheme: dark) {
-    entry.branches-tags-popover-entry,
-    entry.branches-tags-popover-entry:focus,
-    entry.branches-tags-popover-entry:focus-within {
-        background-color: rgba(255, 255, 255, 0.07);
-        border-color: rgba(255, 255, 255, 0.12);
-    }
 }
 
 button.branches-action-tag-dot-btn {

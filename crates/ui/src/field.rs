@@ -36,13 +36,19 @@ pub fn wrap(field: &impl IsA<gtk4::Widget>, radius: Option<f64>) -> Overlay {
         let accent = paint::theme_color(area, "accent_bg_color").unwrap_or(Rgba::new(0.04, 0.52, 1.0, 1.0));
         let dim = if field.is_sensitive() { 1.0 } else { 0.5 };
         if focused {
-            shape::squircle(cr, 0.0, 0.0, w, h, r + RING);
-            shape::fill(cr, accent.with_alpha(0.45));
-            // Sobre el halo, el campo tiene que ser opaco.
-            let view = paint::theme_color(area, "view_bg_color")
-                .unwrap_or(Rgba::new(1.0 - fg.r, 1.0 - fg.g, 1.0 - fg.b, 1.0));
+            // Solo el anillo: debajo del campo se vería su relleno teñido. Un fondo opaco tampoco
+            // vale: el del tema puede no contrastar con el texto (Terminal oscura en modo claro).
+            if cr.save().is_ok() {
+                shape::squircle(cr, RING, RING, iw, ih, r);
+                cr.rectangle(0.0, 0.0, w, h);
+                cr.set_fill_rule(gtk4::cairo::FillRule::EvenOdd);
+                cr.clip();
+                shape::squircle(cr, 0.0, 0.0, w, h, r + RING);
+                shape::fill(cr, accent.with_alpha(0.45));
+                let _ = cr.restore();
+            }
             shape::squircle(cr, RING, RING, iw, ih, r);
-            shape::fill(cr, view.with_alpha(1.0));
+            shape::fill(cr, fg.with_alpha(0.06));
             shape::hairline(cr, RING, RING, iw, ih, r, accent.with_alpha(1.0));
         } else {
             shape::squircle(cr, RING, RING, iw, ih, r);

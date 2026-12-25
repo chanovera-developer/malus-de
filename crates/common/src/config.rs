@@ -155,6 +155,13 @@ pub fn resolve_accent_color_rgb(index: usize) -> (f64, f64, f64) {
     }
 }
 
+/// Acento de Ajustes como `#rrggbb`.
+fn load_accent_color_hex() -> String {
+    let (r, g, b) = resolve_accent_color_rgb(load_accent_color_index());
+    let channel = |c: f64| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", channel(r), channel(g), channel(b))
+}
+
 /// Genera las definiciones CSS `@define-color accent_bg_color/accent_fg_color` a partir de un RGB.
 pub fn accent_color_css_from_rgb((red, green, blue): (f64, f64, f64)) -> String {
     let channels = [
@@ -772,9 +779,10 @@ pub fn get_malus_gtk_css(dark: bool) -> String {
         )
     };
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         accent_color_css(load_accent_color_index()),
         MALUS_GTK_CSS_SQUIRCLE_RULES,
+        crate::field_css::gtk4_field_css(&load_accent_color_hex(), if dark { "#1d1d20" } else { "#ffffff" }),
         MALUS_GTK_CSS_SIDEBAR_COMMON,
         malus_gtk_css_popup(dark),
         sidebar,
@@ -845,7 +853,8 @@ pub fn get_malus_gtk3_css(dark: bool) -> String {
         .trim_end_matches(';')
         .to_string();
 
-    include_str!("styles/gtk3.css")
+    let fields = crate::field_css::gtk3_field_css(&load_accent_color_hex());
+    format!("{}\n{fields}", include_str!("styles/gtk3.css"))
         .replace("__BG_COLOR__", bg_color)
         .replace("__FG_COLOR__", fg_color)
         .replace("__SIDEBAR_BG__", sidebar_bg)
@@ -857,6 +866,14 @@ pub fn get_malus_gtk3_css(dark: bool) -> String {
         .replace("__POPUP_SEP__", popup_sep)
         .replace("__BACKDROP_BG__", backdrop_bg)
         .replace("__BACKDROP_BORDER__", backdrop_border)
+}
+
+/// Escribe en `dir` la hoja de GTK 3 y las imágenes a las que se refiere.
+fn write_gtk3_css(dir: &Path, css: &str) {
+    for (name, svg) in crate::field_css::gtk3_field_files(&load_accent_color_hex()) {
+        let _ = write_file_atomic_if_changed(&dir.join(name), &svg);
+    }
+    let _ = write_file_atomic_if_changed(&dir.join("gtk.css"), css);
 }
 
 fn set_gtk_decoration_layout_for(config_dir: &Path, buttons_right: bool) -> std::io::Result<()> {
@@ -1561,7 +1578,7 @@ org.freedesktop.impl.portal.Secret=gnome-keyring;
     let active_css = get_malus_gtk_css(is_dark);
 
     // GTK 3
-    let _ = write_file_atomic_if_changed(&gtk3_dir.join("gtk.css"), &active_gtk3);
+    write_gtk3_css(&gtk3_dir, &active_gtk3);
 
     // GTK 4
     let _ = write_file_atomic_if_changed(&gtk4_dir.join("gtk.css"), &active_css);
@@ -2365,7 +2382,7 @@ pub fn sync_system_appearance(to_dark: bool) {
     let active_gtk3 = get_malus_gtk3_css(to_dark);
     let active_gtk4 = get_malus_gtk_css(to_dark);
 
-    let _ = write_file_atomic_if_changed(&malus_config_dir.join("gtk-3.0/gtk.css"), &active_gtk3);
+    write_gtk3_css(&malus_config_dir.join("gtk-3.0"), &active_gtk3);
     let _ = write_file_atomic_if_changed(&malus_config_dir.join("gtk-4.0/gtk.css"), &active_gtk4);
     let gtk4_dark_path = malus_config_dir.join("gtk-4.0/gtk-dark.css");
     if to_dark {

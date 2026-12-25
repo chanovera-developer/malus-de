@@ -246,8 +246,8 @@ pub fn open_preferences_window(
             cb_c();
         });
     }
-    custom_box.append(&field::wrap(&bg_entry, Some(8.0)));
-    custom_box.append(&field::wrap(&fg_entry, Some(8.0)));
+    custom_box.append(&field::wrap(&bg_entry, Some(malus_de_ui::tokens::radius::FIELD)));
+    custom_box.append(&field::wrap(&fg_entry, Some(malus_de_ui::tokens::radius::FIELD)));
     custom_box.append(&apply_colors_btn);
     app_card_box.append(&make_row(
         "Colores personalizados (fondo / texto)",

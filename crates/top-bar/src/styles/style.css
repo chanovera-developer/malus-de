@@ -574,14 +574,11 @@ button.popover-menu-item:disabled label.menu-shortcut-hint.menu-light-text,
 
 entry.help-menu-search,
 searchentry.help-menu-search {
-    min-height: 28px;
-    border-radius: 999px;
+    min-height: 30px;
     background-color: rgba(255, 255, 255, 0.14);
-    border: 1px solid rgba(255, 255, 255, 0.14);
     color: #f4f4f5;
     padding: 0 10px;
     font-size: 13px;
-    box-shadow: none;
 }
 
 popover.light-popover entry.help-menu-search,
@@ -589,7 +586,6 @@ popover.light-popover searchentry.help-menu-search,
 .light-mode entry.help-menu-search,
 .light-mode searchentry.help-menu-search {
     background-color: rgba(255, 255, 255, 0.72);
-    border: 1px solid rgba(0, 0, 0, 0.10);
     color: #1d1d1f;
 }
 
@@ -1091,16 +1087,13 @@ window.cc-floating-window.light-mode .cc-pill-btn:hover {
 
 entry.cc-editor-search {
     background-color: rgba(255, 255, 255, 0.12);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 999px;
-    min-height: 30px;
+    min-height: 32px;
     padding: 0 10px;
     color: #ffffff;
 }
 
 window.cc-editor-window.light-mode entry.cc-editor-search {
     background-color: rgba(255, 255, 255, 0.72);
-    border-color: rgba(0, 0, 0, 0.12);
     color: #1d1d1f;
 }
 

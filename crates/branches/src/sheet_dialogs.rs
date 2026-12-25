@@ -151,7 +151,7 @@ pub(crate) fn new_folder(parent: &Window, folder: &Path, on_create: impl Fn(Stri
         .hexpand(true)
         .build();
     entry.add_css_class("malus-sheet-dialog-entry");
-    let shell = squircle_entry(&entry, 30, 8.0);
+    let shell = squircle_entry(&entry, 30, malus_de_ui::tokens::radius::FIELD);
     shell.set_margin_top(10);
     content.append(&shell);
 
@@ -661,7 +661,7 @@ fn display_path(path: &Path) -> String {
 /// Campo grande de «Ir a la carpeta»: icono + entrada dentro de la cápsula squircle de cristal.
 fn squircle_entry_box(field: &GtkBox, entry: &Entry) -> gtk4::Overlay {
     entry.add_css_class("branches-search-entry");
-    let shell = malus_de_ui::glass::input_shell(field, 38, Some(10.0));
+    let shell = malus_de_ui::glass::input_shell(field, 38, Some(malus_de_ui::tokens::radius::FIELD));
     shell.set_hexpand(true);
     // El anillo de foco sigue al campo de texto, no a la caja.
     let _ = entry;

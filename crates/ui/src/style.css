@@ -138,6 +138,7 @@ entry.mui-field:disabled,
 scrolledwindow.mui-field {
     background: none;
     border: none;
+    border-image: none;
     box-shadow: none;
     outline: none;
 }
@@ -235,6 +236,7 @@ menubutton.mui-menu-pill > button > box {
 .mui-glass-input entry > text {
     background: none;
     border: none;
+    border-image: none;
     box-shadow: none;
     outline: none;
 }

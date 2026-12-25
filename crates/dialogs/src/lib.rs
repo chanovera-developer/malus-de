@@ -819,7 +819,7 @@ pub fn show_crash_report_dialog(
         .build();
     let (save_pill, save_btn) = dialog_button(t("crash_reporter.save_txt"), Pill::Soft);
     save_pill.set_halign(gtk4::Align::Start);
-    let scroll_card = malus_de_ui::surface::card(&scroll, malus_de_ui::tokens::radius::FIELD + 2.0, 0.05, 0.14);
+    let scroll_card = malus_de_ui::surface::card(&scroll, malus_de_ui::tokens::radius::FIELD, 0.05, 0.14);
     scroll_card.set_margin_top(8);
     details_box.append(&scroll_card);
     details_box.append(&save_pill);

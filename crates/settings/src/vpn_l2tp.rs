@@ -579,7 +579,7 @@ pub(crate) fn field_row(title: &str, placeholder: &str, text: &str, secret: bool
         .xalign(1.0)
         .hexpand(true)
         .visibility(!secret)
-        .css_classes(["wifi-details-entry", "wifi-details-entry-strong"])
+        .css_classes(["malus-field-quiet", "wifi-details-entry", "wifi-details-entry-strong"])
         .build();
     if secret {
         entry.set_input_purpose(gtk4::InputPurpose::Password);

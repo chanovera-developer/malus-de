@@ -10,8 +10,9 @@ pub const SQUIRCLE_EXPONENT: f64 = 4.2;
 pub mod radius {
     /// Botones pequeños: suave, icono, fila de menú.
     pub const BUTTON: f64 = 9.0;
-    /// Campos de texto.
-    pub const FIELD: f64 = 8.0;
+    /// Campos de texto: el de las filas (con n = 4.2, un radio menor se ve cuadrado). Es el mismo
+    /// que `malus_de_common::field_css` pone a los campos sin dibujar de cualquier app.
+    pub const FIELD: f64 = ROW;
     /// Fila seleccionada de una lista: el mismo que la tarjeta de una lista agrupada, para que
     /// las dos listas se vean iguales.
     pub const ROW: f64 = CARD;
@@ -28,7 +29,7 @@ pub mod radius {
     pub const WINDOW_DEFAULT: f64 = 32.0;
 
     // Los radios crecen con el tamaño de la cosa: se comprueba al compilar.
-    const _: () = assert!(FIELD < BUTTON && BUTTON < ROW && ROW <= CARD && CARD < POPOVER && POPOVER < PANEL && PANEL <= TILE);
+    const _: () = assert!(BUTTON < FIELD && FIELD <= ROW && ROW <= CARD && CARD < POPOVER && POPOVER < PANEL && PANEL <= TILE);
 }
 
 /// Radio de las ventanas, el configurado en el sistema. Los modales no tienen radio propio:

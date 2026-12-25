@@ -50,6 +50,7 @@ passwordentry.lock-password-entry,
     background: transparent;
     background-color: transparent;
     border: none;
+    border-image: none;
     box-shadow: none;
     outline: none;
     min-height: 34px;
@@ -258,6 +259,7 @@ entry.greeter-username-entry {
     background: transparent;
     background-color: transparent;
     border: none;
+    border-image: none;
     box-shadow: none;
     outline: none;
     min-height: 34px;

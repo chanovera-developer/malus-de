@@ -1636,7 +1636,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .spacing(0)
         .height_request(24)
         .overflow(gtk4::Overflow::Hidden)
-        .css_classes(["scale-stepper-shell"])
+        .css_classes(["scale-stepper-shell", "malus-field"])
         .valign(Align::Center)
         .build();
     stepper_box.append(&step_down_btn);
@@ -1871,7 +1871,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .spacing(0)
         .height_request(24)
         .overflow(gtk4::Overflow::Hidden)
-        .css_classes(["scale-stepper-shell"])
+        .css_classes(["scale-stepper-shell", "malus-field"])
         .valign(Align::Center)
         .build();
     bright_stepper_box.append(&bright_down_btn);

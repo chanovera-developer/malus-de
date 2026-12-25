@@ -3253,7 +3253,7 @@ fn show_rename_bookmark_popover(
         .valign(Align::Center)
         .width_chars(1)
         .max_width_chars(1)
-        .css_classes(["branches-inline-rename-entry", "branches-inline-rename-row"])
+        .css_classes(["malus-inline-rename", "branches-inline-rename-entry", "branches-inline-rename-row"])
         .build();
     entry.set_size_request(label_w, label_h);
 

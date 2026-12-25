@@ -32,7 +32,7 @@ const SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
 const SEARCH_HEIGHT: i32 = 28;
 /// Campo «Guardar como»: squircle de 28 px con el radio de los campos de texto de macOS.
 const NAME_FIELD_HEIGHT: i32 = 28;
-const NAME_FIELD_RADIUS: f64 = 9.0;
+const NAME_FIELD_RADIUS: f64 = malus_de_ui::tokens::radius::FIELD;
 const NAME_FIELD_WIDTH: i32 = 280;
 /// Tamaño del panel expandido (el compacto de Guardar toma el de su contenido).
 const EXPANDED_SIZE: (i32, i32) = (820, 560);

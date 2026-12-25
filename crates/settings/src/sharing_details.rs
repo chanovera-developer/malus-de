@@ -356,7 +356,7 @@ impl Pane {
         name_row.append(&title(t("settings_general.sharing_media_library")));
         let library = tf("settings_general.sharing_media_library_of", &[("name", &glib::real_name().to_string_lossy())]);
         let entry = Entry::builder().text(&library).hexpand(true).sensitive(false).css_classes(["sharing-entry"]).build();
-        name_row.append(&field::wrap(&entry, Some(8.0)));
+        name_row.append(&field::wrap(&entry, Some(malus_de_ui::tokens::radius::FIELD)));
         sheet.body.append(&name_row);
         let line = || {
             let line = separator();
@@ -700,7 +700,7 @@ fn show_media_options(window: &ApplicationWindow) {
     let password = GtkBox::builder().spacing(4).build();
     password.append(&inert_check(t("settings_general.sharing_media_ask_password"), false));
     let entry = Entry::builder().hexpand(true).sensitive(false).css_classes(["sharing-entry"]).build();
-    password.append(&field::wrap(&entry, Some(8.0)));
+    password.append(&field::wrap(&entry, Some(malus_de_ui::tokens::radius::FIELD)));
     sheet.body.append(&password);
 
     let radios = vertical(2);
@@ -763,7 +763,7 @@ fn show_cache_options(window: &ApplicationWindow) {
     attach(&grid, 0, t("settings_general.sharing_cache_used"), &title(t("settings_general.sharing_cache_used_none")));
     let size = GtkBox::builder().spacing(4).build();
     let entry = Entry::builder().text("245").width_chars(6).max_width_chars(6).sensitive(false).css_classes(["sharing-entry"]).build();
-    size.append(&field::wrap(&entry, Some(8.0)));
+    size.append(&field::wrap(&entry, Some(malus_de_ui::tokens::radius::FIELD)));
     let (unit, button) = popup_button(&["GB"], 0, 72, |_| {});
     button.set_sensitive(false);
     size.append(&unit);
