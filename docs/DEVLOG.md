@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Las imágenes del portapapeles se sueltan también como archivo
+
+### Cambios Clave
+- **Motivo:** algunas apps (ZapFast) y las carpetas de Branches solo aceptan archivos, así que rechazaban una imagen copiada.
+- **Arreglo ([`clipboard_drag.rs`](../crates/ui/src/clipboard_drag.rs)):** al arrastrar una imagen se guarda con su formato original en `$XDG_RUNTIME_DIR/malus-clipboard-drag` (solo del usuario) y se ofrece también como `text/uri-list`. Vale para el menú de la barra, el Centro de Control y la ventana del portapapeles.
+- Cada archivo caduca a la hora: se borra en el siguiente arrastre de una imagen, o al cerrar la sesión.
+- El texto sigue sin poder soltarse en ZapFast, que no lo admite; con un clic en el elemento se pega.
+
+### Verificación
+- Con el shell real y sin pantalla, desde el menú de la barra: un destino que solo acepta archivos recibe la imagen idéntica, y el texto sigue llegando.
+- `cargo test -p malus-de-ui`: 42 de 42.
+- **Sin probar:** ZapFast y Branches en una sesión real.
+
+---
+
 ## [2026-12-25] — Arrastrar desde el menú del portapapeles
 
 ### Cambios Clave
@@ -13,7 +28,7 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 ### Verificación
 - Prueba nueva con el shell real y sin pantalla ([`desktop_on_demand.rs`](../crates/compositor/src/desktop_on_demand.rs)): abre el menú, arrastra un texto a otra ventana, comprueba que llega y vuelve a abrir el menú. Sin el arreglo falla.
 - `cargo test -p malus-de-compositor`: 271 de 271, y las otras cuatro pruebas con el shell real.
-- **Sin probar:** una sesión real, y arrastrar imágenes o archivos.
+- Confirmado en una sesión real con texto. **Sin probar:** archivos.
 
 ---
 
