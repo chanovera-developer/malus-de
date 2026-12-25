@@ -209,8 +209,8 @@ fn is_flatpak(app: &App) -> bool {
     app.offers.iter().any(|o| matches!(o.package, Package::Flatpak { .. }))
 }
 
-fn is_rpm(app: &App) -> bool {
-    app.offers.iter().any(|o| matches!(o.package, Package::Rpm { .. }))
+fn is_system(app: &App) -> bool {
+    app.offers.iter().any(|o| matches!(o.package, Package::System { .. }))
 }
 
 /// Rellena la página y devuelve su título.
@@ -230,9 +230,9 @@ pub fn fill(ui: &UiRc, page: &GtkBox, query: &str) -> String {
 
     let bar = GtkBox::builder().margin_bottom(10).build();
     cards::margins(&bar);
-    if found.iter().any(|a| is_flatpak(a)) && found.iter().any(|a| is_rpm(a)) {
+    if found.iter().any(|a| is_flatpak(a)) && found.iter().any(|a| is_system(a)) {
         let weak = Rc::downgrade(ui);
-        let kinds = segmented::new(&[t("store.all_kinds"), "Flatpak", "RPM"], filters.kind, move |i| change(&weak, move |f| f.kind = i));
+        let kinds = segmented::new(&[t("store.all_kinds"), "Flatpak", store_core::system::format()], filters.kind, move |i| change(&weak, move |f| f.kind = i));
         kinds.set_width_request(240);
         kinds.set_valign(gtk4::Align::Center);
         bar.append(&kinds);
@@ -244,7 +244,7 @@ pub fn fill(ui: &UiRc, page: &GtkBox, query: &str) -> String {
 
     found.retain(|a| match filters.kind {
         1 => is_flatpak(a),
-        2 => is_rpm(a),
+        2 => is_system(a),
         _ => true,
     } && (!filters.verified || a.info.verified));
     sort(ui, &mut found, filters.sort);

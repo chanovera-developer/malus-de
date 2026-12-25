@@ -1,10 +1,12 @@
-//! Orígenes de apps: los remotos de Flatpak y los repositorios de DNF, y cómo añadir otros.
+//! Orígenes de apps: los remotos de Flatpak y los repositorios de la distribución, y cómo añadir
+//! otros. Los de APT y Pacman solo se enseñan: se configuran con sus archivos.
 //!
 //! Quien añade uno pega lo que tenga a mano —un `.flatpakrepo`, la dirección de un repositorio, un
 //! `.repo`, un proyecto de COPR— y aquí se averigua qué es antes de tocar nada.
 
 use crate::process::{self, Failure};
-use crate::{flatpak, http, rpm};
+use crate::system::{self, Manager};
+use crate::{apt, flatpak, http, pacman, rpm};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +14,8 @@ use std::path::{Path, PathBuf};
 pub enum Kind {
     Flatpak { system: bool },
     Rpm { file: String },
+    /// De APT o de Pacman.
+    Listed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +34,13 @@ impl Source {
         match &self.kind {
             Kind::Flatpak { .. } => true,
             Kind::Rpm { .. } => !is_distribution(&self.id),
+            Kind::Listed => false,
         }
+    }
+
+    /// Si se puede encender y apagar desde aquí.
+    pub fn switchable(&self) -> bool {
+        self.kind != Kind::Listed
     }
 
     /// Los que solo sirven a quien desarrolla o prueba paquetes.
@@ -84,10 +94,31 @@ pub fn list() -> Vec<Source> {
             signed: r.signed,
         })
         .collect();
-    let mut repos = process::output("/usr/bin/dnf5", &["-q", "repo", "info", "--all", "--json"]).map_or_else(|_| Vec::new(), |t| parse_repos(&t));
-    repos.sort_by_key(|r| (is_distribution(&r.id), !r.enabled, r.title.to_lowercase()));
-    all.extend(repos);
+    all.extend(system_repos());
     all
+}
+
+/// Los de la distribución, con los de terceros por delante.
+fn system_repos() -> Vec<Source> {
+    let listed = |id: String, title: String, url: String, signed| Source { id, title, url, kind: Kind::Listed, enabled: true, signed };
+    match system::manager() {
+        Some(Manager::Dnf) => {
+            let mut repos = process::output("/usr/bin/dnf5", &["-q", "repo", "info", "--all", "--json"]).map_or_else(|_| Vec::new(), |t| parse_repos(&t));
+            repos.sort_by_key(|r| (is_distribution(&r.id), !r.enabled, r.title.to_lowercase()));
+            repos
+        }
+        Some(Manager::Apt) => {
+            let mut repos = apt::repos();
+            repos.sort_by_key(|r| r.own);
+            repos.into_iter().map(|r| listed(format!("{} {}", r.url, r.suite), format!("{} · {}", r.title, r.suite), r.url, r.signed)).collect()
+        }
+        Some(Manager::Pacman) => {
+            let mut repos = pacman::repos();
+            repos.sort_by_key(|r| r.own);
+            repos.into_iter().map(|r| listed(r.id.clone(), r.id, r.url, r.signed)).collect()
+        }
+        None => Vec::new(),
+    }
 }
 
 /// Repositorios de DNF en marcha que no son de Fedora.
@@ -135,6 +166,8 @@ pub enum DetectError {
     NothingThere,
     /// El proyecto de COPR no compila para esta versión.
     CoprWithoutBuilds,
+    /// Es de Fedora, y este sistema es otro.
+    OtherSystem,
     /// Solo se admite HTTPS.
     Insecure,
     Damaged,
@@ -299,13 +332,20 @@ fn detect_copr(project: &str) -> Result<Found, DetectError> {
 
 /// Qué es lo que ha pegado el usuario. Consulta la red; no cambia nada.
 pub fn detect(input: &str) -> Result<Found, DetectError> {
+    let found = look(input)?;
+    let rpm = matches!(found.what, What::RpmRepo { .. } | What::RpmUrl { .. } | What::Copr { .. });
+    if rpm && system::manager() != Some(Manager::Dnf) { Err(DetectError::OtherSystem) } else { Ok(found) }
+}
+
+fn look(input: &str) -> Result<Found, DetectError> {
     let input = input.trim().trim_matches(['"', '\'', '<', '>']);
     let input = input.strip_prefix("flatpak+").unwrap_or(input);
     if input.starts_with("http://") {
         return Err(DetectError::Insecure);
     }
     if let Some(project) = copr_project(input) {
-        return detect_copr(&project);
+        // COPR solo compila para Fedora: no hace falta preguntarle.
+        return if system::manager() == Some(Manager::Dnf) { detect_copr(&project) } else { Err(DetectError::OtherSystem) };
     }
     let local = input.strip_prefix("file://").unwrap_or(input);
     if local.starts_with('/') {
@@ -402,16 +442,18 @@ fn remote_of(source: &Source) -> flatpak::Remote {
 pub fn set_enabled(source: &Source, enabled: bool) -> Result<(), Failure> {
     match source.kind {
         Kind::Flatpak { .. } => flatpak::set_remote_enabled(&remote_of(source), enabled).map_err(failed),
-        Kind::Rpm { .. } if rpm::is_safe(&source.id) => {
+        Kind::Rpm { .. } if system::is_safe(&source.id) => {
             rpm::configure(&["config-manager", "setopt", &format!("{}.enabled={}", source.id, u8::from(enabled))])
         }
         Kind::Rpm { .. } => Err(failed(format!("nombre no válido: {}", source.id))),
+        Kind::Listed => Err(failed("se configura con el gestor de paquetes".into())),
     }
 }
 
 /// Quita un origen. Las apps que vinieron de él se quedan, sin más actualizaciones.
 pub fn remove(source: &Source) -> Result<(), Failure> {
     match &source.kind {
+        Kind::Listed => Err(failed("se configura con el gestor de paquetes".into())),
         Kind::Flatpak { .. } => flatpak::remove_remote(&remote_of(source)).map_err(failed),
         Kind::Rpm { file } => {
             if let Some((owner, project)) = source.id.strip_prefix("copr:copr.fedorainfracloud.org:").and_then(|p| p.split_once(':')) {

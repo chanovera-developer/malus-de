@@ -1,25 +1,10 @@
-//! Paquetes del sistema, por DNF. Consultar no pide permisos; instalar, quitar y actualizar pasan
-//! por el diálogo de contraseña del escritorio (`pkexec`).
+//! Paquetes de Fedora, por DNF.
 
 use crate::process::{self, announced, plain, Cancel, Failure, Step};
+use crate::system::{is_safe, is_support, Installed, Package};
 use std::collections::HashMap;
 
-const DNF: &str = "/usr/bin/dnf5";
-
-pub fn available() -> bool {
-    std::path::Path::new(DNF).exists()
-}
-
-/// Nombre de paquete o de repositorio que puede ir en una orden.
-pub fn is_safe(name: &str) -> bool {
-    !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || "._-+:".contains(c))
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Installed {
-    pub version: String,
-    pub size: u64,
-}
+pub(crate) const DNF: &str = "/usr/bin/dnf5";
 
 /// Todo lo instalado, por nombre de paquete.
 pub fn installed() -> HashMap<String, Installed> {
@@ -32,19 +17,6 @@ pub fn installed() -> HashMap<String, Installed> {
             Some((name.to_string(), Installed { version: version.into(), size: size.parse().unwrap_or(0) }))
         })
         .collect()
-}
-
-/// Un paquete de un repositorio.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Package {
-    pub name: String,
-    pub version: String,
-    pub download: u64,
-    pub installed: u64,
-    pub repo: String,
-    pub url: String,
-    pub license: String,
-    pub summary: String,
 }
 
 const FORMAT: &str = "%{name}\t%{version}\t%{downloadsize}\t%{installsize}\t%{repoid}\t%{url}\t%{license}\t%{summary}\n";
@@ -91,9 +63,6 @@ pub fn updates() -> Vec<Package> {
 
 /// Datos de unos paquetes concretos.
 pub fn info(name: &str) -> Option<Package> {
-    if !is_safe(name) {
-        return None;
-    }
     repoquery(&["--available", name]).into_iter().next()
 }
 
@@ -110,13 +79,6 @@ pub fn repo_packages(repo: &str) -> Vec<Package> {
     }
     let all: Vec<Package> = repoquery(&[&only]).into_iter().filter(|p| !is_support(&p.name)).collect();
     if all.len() <= 60 { all } else { Vec::new() }
-}
-
-/// Paquetes que acompañan a otros y no se instalan por sí mismos.
-fn is_support(name: &str) -> bool {
-    ["-debuginfo", "-debugsource", "-devel", "-libs", "-doc", "-docs", "-common", "-keyring", "-release", "-selinux"]
-        .iter()
-        .any(|s| name.ends_with(s))
 }
 
 /// Avance de DNF: la descarga hasta el 70 % y la instalación, el resto.
@@ -162,9 +124,6 @@ fn dnf(args: &[&str], cancel: &Cancel, progress: &mut dyn FnMut(Step)) -> Result
 }
 
 fn packages(verb: &str, names: &[String], cancel: &Cancel, progress: &mut dyn FnMut(Step)) -> Result<(), Failure> {
-    if let Some(bad) = names.iter().find(|n| !is_safe(n)) {
-        return Err(Failure::Other(format!("nombre no válido: {bad}")));
-    }
     let mut args = vec!["-y", verb];
     args.extend(names.iter().map(String::as_str));
     dnf(&args, cancel, progress)
@@ -217,13 +176,5 @@ mod tests {
         assert_eq!(p.feed("[1/2] a 50%\x1b]9;4;1;50\x1b\\"), Step::Downloading(0.35));
         assert_eq!(p.feed("Running transaction\r\n[1/4] x\x1b]9;4;1;50\x1b\\"), Step::Installing(0.85));
         assert_eq!(p.feed("\x1b]9;4;1;100\x1b\\"), Step::Installing(1.0));
-    }
-
-    #[test]
-    fn options_are_not_names() {
-        assert!(is_safe("copr:copr.fedorainfracloud.org:zeno:x") && is_safe("gtk+"));
-        for bad in ["", "-y", "a b", "a;b", "../x"] {
-            assert!(!is_safe(bad), "{bad}");
-        }
     }
 }

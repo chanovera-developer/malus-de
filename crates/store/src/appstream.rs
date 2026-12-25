@@ -13,7 +13,7 @@ use std::path::Path;
 use crate::text::squash;
 
 /// Notas de versión que se guardan de cada app.
-const MAX_RELEASES: usize = 12;
+pub(crate) const MAX_RELEASES: usize = 12;
 
 /// Párrafo o punto de lista de una descripción.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,7 +142,7 @@ impl Languages {
     }
 
     /// Preferencia de un texto con `lang`, menor es mejor. `None`: no interesa.
-    fn rank(&self, lang: Option<&str>) -> Option<usize> {
+    pub(crate) fn rank(&self, lang: Option<&str>) -> Option<usize> {
         let Some(lang) = lang else { return Some(self.0.len()) };
         let lang = lang.replace('-', "_");
         self.0.iter().position(|l| *l == lang).or_else(|| (lang == "C").then_some(self.0.len()))
@@ -150,9 +150,9 @@ impl Languages {
 }
 
 /// Se queda con la mejor traducción de las que va viendo.
-struct Best<T> {
+pub(crate) struct Best<T> {
     rank: usize,
-    value: T,
+    pub value: T,
 }
 
 impl<T: Default> Default for Best<T> {
@@ -162,7 +162,7 @@ impl<T: Default> Default for Best<T> {
 }
 
 impl<T> Best<T> {
-    fn offer(&mut self, rank: usize, value: T) {
+    pub fn offer(&mut self, rank: usize, value: T) {
         if rank < self.rank {
             *self = Self { rank, value };
         }
@@ -554,23 +554,43 @@ pub fn parse(input: impl BufRead, langs: &Languages, mut each: impl FnMut(Compon
     Ok(())
 }
 
-/// [`parse`] de un archivo, comprimido o no.
-pub fn parse_file(path: &Path, langs: &Languages, each: impl FnMut(Component)) -> Result<(), String> {
+/// Un catálogo, comprimido o no.
+pub(crate) fn open(path: &Path) -> Result<Box<dyn BufRead>, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut raw = BufReader::with_capacity(128 << 10, file);
     let gzip = raw.fill_buf().map_err(|e| e.to_string())?.starts_with(&[0x1f, 0x8b]);
-    if gzip {
-        parse(BufReader::with_capacity(256 << 10, MultiGzDecoder::new(raw)), langs, each)
-    } else {
-        parse(raw, langs, each)
+    Ok(if gzip { Box::new(BufReader::with_capacity(256 << 10, MultiGzDecoder::new(raw))) } else { Box::new(raw) })
+}
+
+/// [`parse`] de un archivo.
+pub fn parse_file(path: &Path, langs: &Languages, each: impl FnMut(Component)) -> Result<(), String> {
+    parse(open(path)?, langs, each)
+}
+
+/// El origen que declara un catálogo, que es también el nombre de su carpeta de iconos.
+pub fn origin(path: &Path) -> Option<String> {
+    let langs = Languages(Vec::new());
+    let mut parser = Parser { reader: Reader::from_reader(open(path).ok()?), buf: Vec::new(), langs: &langs };
+    loop {
+        if let Node::Open(tag) = parser.next().ok()?? {
+            return tag.get("origin").filter(|o| !o.is_empty() && !o.contains('/') && *o != "..").map(String::from);
+        }
     }
+}
+
+/// Los párrafos y listas de un texto suelto en XML, como los que lleva DEP-11.
+pub(crate) fn parse_blocks(markup: &str) -> Vec<Block> {
+    let langs = Languages(Vec::new());
+    let xml = format!("<x>{markup}</x>");
+    let mut parser = Parser { reader: Reader::from_reader(xml.as_bytes()), buf: Vec::new(), langs: &langs };
+    parser.child().ok().flatten().and_then(|_| parser.blocks().ok()).unwrap_or_default()
 }
 
 pub fn strip_desktop(id: &str) -> String {
     id.strip_suffix(".desktop").unwrap_or(id).to_string()
 }
 
-fn parse_color(text: &str) -> Option<u32> {
+pub(crate) fn parse_color(text: &str) -> Option<u32> {
     let hex = text.trim().strip_prefix('#')?;
     match hex.len() {
         6 => u32::from_str_radix(hex, 16).ok(),
@@ -596,7 +616,7 @@ fn date_to_unix(date: &str) -> Option<i64> {
 }
 
 /// Edad mínima de una respuesta del cuestionario OARS, según la tabla de AppStream.
-fn oars_age(id: &str, value: &str) -> u8 {
+pub(crate) fn oars_age(id: &str, value: &str) -> u8 {
     let level = match value {
         "mild" => 0,
         "moderate" => 1,

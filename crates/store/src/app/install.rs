@@ -179,12 +179,12 @@ fn card(ui: &UiRc, app: &App, offer: &Offer) -> gtk4::Overlay {
 
     {
         // El tamaño se le pregunta al origen y llega después.
-        let package = matches!(offer.package, Package::Rpm { .. });
+        let package = matches!(offer.package, Package::System { .. });
         let (from, id, offer) = (from.downgrade(), app.id().to_string(), offer.clone());
         glib::spawn_future_local(async move {
             let facts = gio::spawn_blocking(move || Facts::read(&id, &offer)).await.unwrap_or_default();
             if let (Some(from), Some(bytes)) = (from.upgrade(), facts.download.filter(|b| *b > 0)) {
-                // El de un RPM no cuenta los paquetes que arrastra.
+                // El de un paquete del sistema no cuenta los paquetes que arrastra.
                 let size = if package { tf("store.install_at_least", &[("size", &size(bytes))]) } else { size(bytes) };
                 from.set_label(&format!("{origin} · {size}"));
             }
@@ -231,7 +231,7 @@ fn action(package: &Package) -> (Stack, Button) {
     let note = match package {
         Package::Flatpak { .. } if flatpak::available() => None,
         Package::Flatpak { .. } => Some("store.install_with_flatpak"),
-        Package::Rpm { .. } => Some("store.install_password"),
+        Package::System { .. } => Some("store.install_password"),
     };
     if let Some(note) = note {
         let l = lines(t(note), "store-install-note", 3);

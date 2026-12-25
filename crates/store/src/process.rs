@@ -1,5 +1,5 @@
 //! Órdenes externas: las cortas, con su salida entera; las largas, en una terminal virtual, que es
-//! donde Flatpak y DNF escriben su avance.
+//! donde Flatpak y los gestores de paquetes escriben su avance.
 
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -9,9 +9,15 @@ use std::sync::{Arc, Mutex};
 
 /// Salida de una orden corta, o lo que haya escrito como error.
 pub fn output(program: &str, args: &[&str]) -> Result<String, String> {
+    output_with(program, args, &[])
+}
+
+/// [`output`] con unas variables de entorno más.
+pub fn output_with(program: &str, args: &[&str], env: &[(&str, &str)]) -> Result<String, String> {
     let out = Command::new(program)
         .args(args)
         .env("LC_ALL", "C.UTF-8")
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("{program}: {e}"))?;
@@ -37,9 +43,10 @@ fn last_error(text: &str) -> String {
     lines
         .iter()
         .rev()
-        .find(|l| l.to_lowercase().starts_with("error"))
+        // «E:» es de APT.
+        .find(|l| l.to_lowercase().starts_with("error") || l.starts_with("E: "))
         .or(lines.last())
-        .map(|l| l.trim_start_matches("error: ").trim_start_matches("Error: ").to_string())
+        .map(|l| l.trim_start_matches("error: ").trim_start_matches("Error: ").trim_start_matches("E: ").to_string())
         .unwrap_or_default()
 }
 
@@ -51,6 +58,8 @@ pub enum Failure {
     Denied,
     NoNetwork,
     NoSpace,
+    /// Lo que se pide ya no está en el servidor: el sistema lleva tiempo sin actualizarse.
+    Outdated,
     Other(String),
 }
 
@@ -65,12 +74,15 @@ impl Failure {
             Failure::Denied
         } else if low.contains("could not resolve host")
             || low.contains("couldn't resolve host")
+            || low.contains("temporary failure resolving")
             || low.contains("network is unreachable")
             || low.contains("while fetching") && low.contains("resolve")
         {
             Failure::NoNetwork
-        } else if low.contains("no space left") || low.contains("not enough disk space") || low.contains("needs") && low.contains("more space") {
+        } else if low.contains("no space left") || low.contains("not enough disk space") || low.contains("enough free") || low.contains("needs") && low.contains("more space") {
             Failure::NoSpace
+        } else if low.contains("failed to retrieve some files") || low.contains("target not found") {
+            Failure::Outdated
         } else {
             Failure::Other(last_error(&text))
         }
@@ -288,6 +300,16 @@ mod tests {
         assert_eq!(Failure::from_exit("pkexec", 126, ""), Failure::Cancelled);
         assert_eq!(Failure::from_exit("pkexec", 127, ""), Failure::Denied);
         assert_eq!(Failure::from_exit("dnf5", 1, "Could not resolve host: x"), Failure::NoNetwork);
+        for (text, want) in [
+            ("W: Failed to fetch http://x  Temporary failure resolving 'x'\r\nE: Unable to fetch some archives", Failure::NoNetwork),
+            ("E: You don't have enough free space in /var/cache/apt/archives/.", Failure::NoSpace),
+            ("E: Unable to locate package x\r\n", Failure::Other("Unable to locate package x".into())),
+            ("error: failed retrieving file 'a' from b : The requested URL returned error: 404\r\nerror: failed to commit transaction (failed to retrieve some files)", Failure::Outdated),
+            ("error: failed retrieving file 'a' from b : Could not resolve host: b\r\nerror: failed to commit transaction (failed to retrieve some files)", Failure::NoNetwork),
+            ("error: target not found: x", Failure::Outdated),
+        ] {
+            assert_eq!(Failure::from_exit("pkexec", 1, text), want, "{text}");
+        }
     }
 
     #[test]

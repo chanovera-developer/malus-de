@@ -250,6 +250,12 @@ fn read(path: &Path, px: i32, fit: ThumbnailFit) -> Option<gdk_pixbuf::Pixbuf> {
     decode_untrusted_image_bytes(&std::fs::read(path).ok()?, px, fit).map(|(p, _, _)| p)
 }
 
+/// Arch reparte los iconos de su catálogo en JPEG XL, que el lector de imágenes ajenas no admite.
+/// Vienen en un paquete firmado por la distribución, así que se leen como los del tema de iconos.
+fn is_distribution_jxl(file: &Path) -> bool {
+    file.extension().is_some_and(|e| e == "jxl") && file.components().any(|c| c.as_os_str() == "swcatalog") && file.is_file()
+}
+
 fn decode(r: &Request) -> Option<gdk::Texture> {
     match r.shape {
         Shape::Tile { side, pad, dark } => {
@@ -263,7 +269,7 @@ fn decode(r: &Request) -> Option<gdk::Texture> {
                 .as_ref()
                 .filter(own)
                 .and_then(from_theme)
-                .or_else(|| r.files.iter().find_map(|f| read(f, px, ThumbnailFit::FitInside)))
+                .or_else(|| r.files.iter().find_map(|f| if is_distribution_jxl(f) { from_theme(f) } else { read(f, px, ThumbnailFit::FitInside) }))
                 .or_else(|| theme.as_ref().and_then(from_theme))
                 .or_else(|| read(&cached_path(r.url.as_deref()?), px, ThumbnailFit::FitInside))?;
             app_icon::tile(&pixbuf, side, pad, &Paper::current(dark), dark)

@@ -2,7 +2,7 @@
 
 use crate::catalog::Package;
 use crate::process::{Cancel, Failure, Step};
-use crate::{flatpak, rpm};
+use crate::{flatpak, system};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
@@ -15,8 +15,8 @@ pub enum Action {
     /// Varias a la vez; las de paquetes comparten una sola contraseña.
     Update(Vec<Package>),
     Remove { package: Package, delete_data: bool },
-    /// Descarga las del sistema, para instalarlas al reiniciar.
-    PrepareSystem,
+    /// Pone al día el sistema o, donde se hace al reiniciar, lo deja descargado.
+    UpdateSystem,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,7 +134,7 @@ impl Queue {
 
 fn perform(action: &Action, cancel: &Cancel, progress: &mut dyn FnMut(Step)) -> Result<(), Failure> {
     match action {
-        Action::Install(Package::Rpm { name }) => rpm::install(std::slice::from_ref(name), cancel, progress),
+        Action::Install(Package::System { name }) => system::install(std::slice::from_ref(name), cancel, progress),
         Action::Install(Package::Flatpak { remote, system, reference }) => {
             ensure_flatpak(cancel, progress)?;
             // La ficha pudo salir del catálogo de Flathub sin tener aún el remoto.
@@ -150,7 +150,7 @@ fn perform(action: &Action, cancel: &Cancel, progress: &mut dyn FnMut(Step)) -> 
             ensure_flatpak(cancel, progress)?;
             flatpak::install_from(file, cancel, progress)
         }
-        Action::Remove { package: Package::Rpm { name }, .. } => rpm::remove(std::slice::from_ref(name), cancel, progress),
+        Action::Remove { package: Package::System { name }, .. } => system::remove(std::slice::from_ref(name), cancel, progress),
         Action::Remove { package: Package::Flatpak { system, reference, .. }, delete_data } => {
             flatpak::uninstall(*system, reference, *delete_data, cancel, progress)
         }
@@ -159,19 +159,19 @@ fn perform(action: &Action, cancel: &Cancel, progress: &mut dyn FnMut(Step)) -> 
             let mut references = [Vec::new(), Vec::new()];
             for p in packages {
                 match p {
-                    Package::Rpm { name } => names.push(name.clone()),
+                    Package::System { name } => names.push(name.clone()),
                     Package::Flatpak { system, reference, .. } => references[usize::from(*system)].push(reference.clone()),
                 }
             }
             if !names.is_empty() {
-                rpm::upgrade(&names, cancel, progress)?;
+                system::upgrade(&names, cancel, progress)?;
             }
             for (i, list) in references.iter().enumerate().filter(|(_, l)| !l.is_empty()) {
                 flatpak::update(i == 1, list, cancel, progress)?;
             }
             Ok(())
         }
-        Action::PrepareSystem => rpm::prepare_system_update(cancel, progress),
+        Action::UpdateSystem => system::update_system(cancel, progress),
     }
 }
 
@@ -181,7 +181,7 @@ fn ensure_flatpak(cancel: &Cancel, progress: &mut dyn FnMut(Step)) -> Result<(),
         return Ok(());
     }
     // Su parte del avance no se cuenta: lo largo es la app.
-    rpm::install(&["flatpak".into()], cancel, &mut |step| progress(if step == Step::Asking { step } else { Step::Starting }))
+    system::install(&["flatpak".into()], cancel, &mut |step| progress(if step == Step::Asking { step } else { Step::Starting }))
 }
 
 #[cfg(test)]
@@ -190,7 +190,7 @@ mod tests {
 
     fn job(key: &str) -> Job {
         // Un nombre que se rechaza antes de ejecutar nada.
-        Job { keys: vec![key.into()], action: Action::Install(Package::Rpm { name: "--no".into() }) }
+        Job { keys: vec![key.into()], action: Action::Install(Package::System { name: "--no".into() }) }
     }
 
     #[test]
@@ -207,5 +207,63 @@ mod tests {
         }
         assert_eq!(ends, ["a", "b"]);
         assert!(!queue.busy());
+    }
+
+    /// Todo el recorrido con el gestor de paquetes de verdad, **en un contenedor**: instala, quita y
+    /// actualiza. `MALUS_STORE_TRY=<paquete>` dice con cuál (ver «Cómo se prueba» en el ADR 0028).
+    #[test]
+    #[ignore]
+    fn real_package_manager() {
+        use crate::appstream::Languages;
+        use crate::catalog::{loose_packages, refresh_system, Catalog, InstalledState};
+        let name = std::env::var("MALUS_STORE_TRY").expect("MALUS_STORE_TRY");
+        let package = Package::System { name: name.clone() };
+        println!("{} con {:?}", system::distribution(), system::manager());
+
+        assert!(refresh_system(false), "trae el catálogo");
+        assert!(!refresh_system(false), "y no lo repite el mismo día");
+        let mut c = Catalog::load(&Languages::new("es_ES.UTF-8"));
+        let icons = c.apps.iter().filter(|a| a.icon.url.is_some() || a.icon.files.iter().any(|f| f.exists())).count();
+        println!("{} apps, {icons} con icono", c.apps.len());
+        assert!(c.apps.len() > 1000 && icons * 10 > c.apps.len() * 7);
+        let gimp = c.get("org.gimp.GIMP").or(c.get("gimp")).expect("GIMP");
+        println!("  {} · {} · {:?}", gimp.info.name, gimp.info.summary, gimp.offers);
+        assert_eq!(gimp.offers.len(), 1);
+        let loose = loose_packages();
+        println!("  sin catálogo: {:?}", loose.iter().map(|(t, p)| (t, p.iter().map(|p| &p.package.name).collect::<Vec<_>>())).collect::<Vec<_>>());
+        c.add_packages(&loose);
+        for s in crate::sources::list() {
+            println!("  origen: {} | {} | firmado {}", s.title, s.url, s.signed);
+        }
+        println!("  ficha: {:?}", system::info("gimp").expect("ficha"));
+        let pending = system::updates();
+        println!("  {} actualizaciones: {:?}", pending.len(), pending.iter().take(4).map(|p| (&p.name, &p.version, p.download)).collect::<Vec<_>>());
+
+        let run = |action: Action| {
+            let (start, mut steps) = (std::time::Instant::now(), Vec::new());
+            let result = perform(&action, &Cancel::default(), &mut |s| {
+                if steps.last().is_none_or(|l: &Step| !s.same(*l)) {
+                    steps.push(s);
+                }
+            });
+            println!("{action:?}\n  {result:?} en {:?}, {} avisos; primeros {:?}, último {:?}", start.elapsed(), steps.len(), &steps[..steps.len().min(3)], steps.last());
+            assert!(steps.windows(2).all(|w| w[1].fraction().unwrap_or(1.0) >= w[0].fraction().unwrap_or(0.0)), "el avance no retrocede");
+            result
+        };
+        // En Arch, con el sistema atrasado, puede pedir que antes se actualice.
+        assert_eq!(run(Action::UpdateSystem), Ok(()));
+        if !system::updates_on_reboot() {
+            assert!(refresh_system(true) || system::updates_all_at_once());
+            assert_eq!(system::updates(), [], "queda al día");
+        }
+        assert_eq!(run(Action::Install(package.clone())), Ok(()));
+        let state = InstalledState::read();
+        println!("  instalado: {:?}", state.find(&package));
+        assert!(state.find(&package).is_some_and(|(v, size)| !v.is_empty() && size > 0));
+        assert!(system::files_of(&name).iter().any(|f| f.contains("/bin/") || f.contains("/games/")));
+        assert_eq!(run(Action::Update(vec![package.clone()])), Ok(()));
+        assert_eq!(run(Action::Remove { package: package.clone(), delete_data: false }), Ok(()));
+        assert!(InstalledState::read().find(&package).is_none());
+        assert!(matches!(run(Action::Install(Package::System { name: "no-existe-malus".into() })), Err(Failure::Other(_) | Failure::Outdated)));
     }
 }

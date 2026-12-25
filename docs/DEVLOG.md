@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — Tienda: apps de Debian, Ubuntu y Arch
+
+Fuera de Fedora, la Tienda solo servía para Flathub, y ni siquiera podía instalar Flatpak. Ahora enseña, instala, actualiza y quita también las apps de cada distribución. Cómo, en el [ADR 0028](decisiones/0028-tienda.md#según-la-distribución).
+
+### Cambios Clave
+- [`system.rs`](../crates/store/src/system.rs) elige entre DNF, [APT](../crates/store/src/apt.rs) y [Pacman](../crates/store/src/pacman.rs). `Package::Rpm` pasa a ser `Package::System`.
+- [`dep11.rs`](../crates/store/src/dep11.rs) lee los catálogos de Debian y Ubuntu: 2.500 fichas (23 MB) en 0,2 s. Dependencia nueva: `saphyr-parser`.
+- **Sin RPM donde no toca:** en Arch, con `archlinux-appstream-data` instalado, salían apps con «Obtener» que no se podían instalar.
+- **Avisos de contraseña** para las órdenes nuevas en [`describe.rs`](../crates/polkit-dialog/src/describe.rs). Solo se reconocen con las opciones exactas de la Tienda, y se rechaza `paquete-`, que para APT es quitarlo.
+- **Iconos de Arch:** su catálogo los trae en JPEG XL, que `image_decode` no admite. Al venir firmados por la distribución, se leen como los del tema de iconos.
+
+### Verificación
+- Pruebas unitarias, con la salida real de `apt-get` y `pacman`.
+- En contenedores de Debian 13, Ubuntu 26.04, Arch y Fedora 45: catálogo, repositorio de terceros, actualización, instalar y quitar. La interfaz, con capturas en Debian y Arch.
+- **Sin probar:** en una sesión real de esas distribuciones, con su diálogo de contraseña, ni en una derivada.
+
+---
+
 ## [2026-12-24] — GIMP: su menú en la barra, menús legibles y tamaño de la ventana
 
 ### Cambios Clave

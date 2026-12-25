@@ -19,7 +19,7 @@ use store_core::catalog::App;
 use store_core::jobs::{Action, Job};
 use store_core::process::Failure;
 use store_core::sources::{self, DetectError, Found, Kind, Source, What};
-use store_core::{flatpak, rpm};
+use store_core::{flatpak, system};
 use std::sync::Arc;
 
 const WIDTH: i32 = 520;
@@ -130,7 +130,12 @@ pub fn guide(ui: &UiRc, title: &str, parts: &[&str]) {
         let head = lines(t(&format!("store.{key}_title")), "store-guide-title", 2);
         head.set_margin_top(if i == 0 { 0 } else { 12 });
         body.append(&head);
-        let text = Label::builder().label(t(&format!("store.{key}"))).css_classes(["store-body"]).xalign(0.0).wrap(true).build();
+        let key = match *key {
+            "help_updates" if !system::updates_on_reboot() => "help_updates_now",
+            "help_sources" if system::manager() != Some(system::Manager::Dnf) => "help_sources_flatpak",
+            key => key,
+        };
+        let text = Label::builder().label(tf(&format!("store.{key}"), &[("distro", system::distribution())])).css_classes(["store-body"]).xalign(0.0).wrap(true).build();
         body.append(&text);
     }
     sheet(ui, title, &body);
@@ -189,7 +194,7 @@ pub fn restart_to_update(ui: &UiRc) {
     let weak = Rc::downgrade(ui);
     ask(ui, t("store.restart_title"), t("store.restart_body"), t("store.restart"), move || {
         glib::spawn_future_local(async move {
-            let result = gio::spawn_blocking(rpm::reboot_and_update).await.unwrap_or(Ok(()));
+            let result = gio::spawn_blocking(system::reboot_and_update).await.unwrap_or(Ok(()));
             if let (Some(ui), Err(e)) = (weak.upgrade(), result) {
                 if e != Failure::Cancelled {
                     alert(&ui, t("store.restart_failed"), &explain(&e));
@@ -442,7 +447,8 @@ impl Account {
             }
         }));
         let values = ["", "flatpak", "rpm"];
-        let names = [t("store.prefer_auto"), t("store.prefer_flatpak"), t("store.prefer_rpm")];
+        let own = format!("{} ({})", system::distribution(), system::format());
+        let names = [t("store.prefer_auto"), t("store.prefer_flatpak"), own.as_str()];
         let at = values.iter().position(|v| *v == self.ui.prefs.borrow().prefer).unwrap_or(0);
         let select = Select::new(&names, at as u32);
         let ui = Rc::downgrade(&self.ui);
@@ -517,7 +523,7 @@ impl Account {
 
         body.append(&group_title(t("store.system_repos")));
         let group = Grouped::section(radius::CARD);
-        for s in list.iter().filter(|s| matches!(s.kind, Kind::Rpm { .. }) && !s.is_technical()) {
+        for s in list.iter().filter(|s| !matches!(s.kind, Kind::Flatpak { .. }) && !s.is_technical()) {
             group.append(&self.source_row(s));
         }
         body.append(&group.root);
@@ -562,6 +568,9 @@ impl Account {
             b.set_valign(Align::Center);
             row.append(&b);
         }
+        if !source.switchable() {
+            return row;
+        }
         let switch = MacSwitch::new(source.enabled);
         switch.widget().set_valign(Align::Center);
         let (this, s) = (Rc::downgrade(self), source.clone());
@@ -600,7 +609,8 @@ impl Account {
         while let Some(c) = body.first_child() {
             body.remove(&c);
         }
-        body.append(&lines(t("store.add_note"), "store-note", 5));
+        let note = if system::manager() == Some(system::Manager::Dnf) { "store.add_note" } else { "store.add_note_flatpak" };
+        body.append(&lines(t(note), "store-note", 5));
         let entry = Entry::builder().placeholder_text(t("store.add_placeholder")).text(text).hexpand(true).build();
         let row = GtkBox::builder().spacing(6).margin_top(4).build();
         let shell = field::wrap(&entry, Some(radius::FIELD));
@@ -745,7 +755,7 @@ impl Account {
         glib::spawn_future_local(async move {
             let result = gio::spawn_blocking(move || {
                 if flatpak && !flatpak::available() {
-                    rpm::install(&["flatpak".into()], &Default::default(), &mut |_| {})?;
+                    system::install(&["flatpak".into()], &Default::default(), &mut |_| {})?;
                 }
                 sources::add(&found)
             });
@@ -784,6 +794,7 @@ fn detect_error(e: &DetectError) -> String {
         DetectError::NotASource => t("store.detect_not_a_source").into(),
         DetectError::NothingThere => t("store.detect_nothing").into(),
         DetectError::CoprWithoutBuilds => t("store.detect_copr").into(),
+        DetectError::OtherSystem => tf("store.detect_other_system", &[("distro", system::distribution())]),
         DetectError::Insecure => t("store.detect_insecure").into(),
         DetectError::Damaged => t("store.detect_damaged").into(),
         DetectError::Network(e) if ["resolve host", "connect", "timed out"].iter().any(|w| e.contains(w)) => t("store.fail_network").into(),

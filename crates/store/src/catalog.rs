@@ -3,7 +3,8 @@
 
 use crate::appstream::{self, Component, Icon, Languages, UrlKind};
 use crate::text::{fold, squash};
-use crate::{flatpak, http, process, rpm, sources};
+use crate::system::{self, Manager};
+use crate::{apt, dep11, flatpak, http, pacman, process};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,7 +17,8 @@ const DAY: u64 = 86_400;
 pub enum Package {
     /// `reference`: `id/arquitectura/rama`.
     Flatpak { remote: String, system: bool, reference: String },
-    Rpm { name: String },
+    /// Un paquete de la distribución.
+    System { name: String },
 }
 
 /// Una forma de conseguir la app.
@@ -228,7 +230,7 @@ struct Feed {
     file: PathBuf,
     icons: Vec<PathBuf>,
     origin: String,
-    /// Remoto de Flatpak y si es del sistema; `None` para paquetes RPM.
+    /// Remoto de Flatpak y si es del sistema; `None` para los paquetes de la distribución.
     remote: Option<(String, bool)>,
 }
 
@@ -249,25 +251,54 @@ fn feeds() -> Vec<Feed> {
     if !remotes.iter().any(|r| r.is_flathub()) && !flathub_disabled() && preview_file().exists() {
         out.push(Feed { file: preview_file(), icons: Vec::new(), origin: "Flathub".into(), remote: Some(("flathub".into(), false)) });
     }
+    out.extend(system_feeds());
+    out
+}
+
+/// Los catálogos de la distribución. Sin un gestor que se conozca no hay con qué instalar lo que
+/// ofrecen, así que no se enseñan.
+fn system_feeds() -> Vec<Feed> {
+    let Some(manager) = system::manager() else { return Vec::new() };
+    let mut out = Vec::new();
+    if manager == Manager::Apt {
+        let mut files = apt::catalogs();
+        if files.is_empty() {
+            files = ["/var/lib/swcatalog/yaml", "/var/cache/swcatalog/yaml", "/var/lib/app-info/yaml"].iter().flat_map(|d| files_in(Path::new(d))).collect();
+        }
+        // El origen lo dice el propio catálogo.
+        out.extend(files.into_iter().map(|file| Feed { file, icons: apt::icon_dirs(), origin: String::new(), remote: None }));
+    }
     let mut seen = HashSet::new();
     for root in swcatalog_roots() {
-        let Ok(dir) = std::fs::read_dir(root.join("xml")) else { continue };
-        for file in dir.flatten().map(|e| e.path()) {
+        for file in files_in(&root.join("xml")) {
             let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let Some(origin) = name.strip_suffix(".xml.gz").or(name.strip_suffix(".xml")) else { continue };
-            if !seen.insert(origin.to_string()) {
+            let Some(stem) = name.strip_suffix(".xml.gz").or(name.strip_suffix(".xml")) else { continue };
+            if !seen.insert(stem.to_string()) {
                 continue;
             }
-            let icons = root.join("icons").join(origin);
-            out.push(Feed {
-                icons: vec![icons.join("128x128"), icons.join("64x64")],
-                origin: if origin.starts_with("fedora") { "Fedora".into() } else { origin.to_string() },
-                remote: None,
-                file,
-            });
+            // En Fedora la carpeta de iconos se llama como el archivo; en Arch, como el origen.
+            let folders = [Some(stem.to_string()), appstream::origin(&file)];
+            let icons = folders.into_iter().flatten().flat_map(|f| ["128x128", "64x64"].map(|size| root.join("icons").join(&f).join(size))).collect();
+            out.push(Feed { icons, origin: origin_name(manager, stem), remote: None, file });
         }
     }
     out
+}
+
+fn files_in(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    files.sort();
+    files
+}
+
+/// Cómo se llama ante el usuario el origen de un catálogo.
+fn origin_name(manager: Manager, id: &str) -> String {
+    let own = match manager {
+        Manager::Dnf => id.starts_with("fedora"),
+        Manager::Apt => system::is_own_origin(id),
+        Manager::Pacman => ["core", "extra", "multilib", "community"].contains(&id),
+    };
+    if own { system::distribution().to_string() } else { id.to_string() }
 }
 
 /// Con Flatpak y el remoto de Flathub apagado, el usuario no quiere verlo.
@@ -279,43 +310,61 @@ fn preview_file() -> PathBuf {
     crate::cache_dir().join("flathub.xml.gz")
 }
 
-fn fedora_dir() -> PathBuf {
-    crate::cache_dir().join("fedora")
+/// El catálogo de la distribución que se descargó aquí.
+fn system_dir() -> PathBuf {
+    crate::cache_dir().join(if system::manager() == Some(Manager::Pacman) { "arch" } else { "fedora" })
 }
 
 /// Carpetas con catálogos de paquetes: los del sistema y, si no hay, el que se bajó aquí.
 fn swcatalog_roots() -> Vec<PathBuf> {
-    let system: Vec<PathBuf> = ["/usr/share/swcatalog", "/var/cache/swcatalog", "/var/lib/swcatalog"].map(PathBuf::from).into_iter().filter(|p| p.join("xml").is_dir()).collect();
-    let mut all = system;
-    all.push(fedora_dir().join("usr/share/swcatalog"));
-    all
+    let system = ["/usr/share/swcatalog", "/var/cache/swcatalog", "/var/lib/swcatalog"].map(PathBuf::from);
+    system.into_iter().filter(|p| p.join("xml").is_dir()).chain([system_dir().join("usr/share/swcatalog")]).collect()
 }
 
-fn read_feed(feed: &Feed, langs: &Languages) -> (Vec<App>, Vec<(Vec<String>, Addon)>) {
-    let (mut apps, mut addons) = (Vec::new(), Vec::new());
-    let result = appstream::parse_file(&feed.file, langs, |mut c| {
+#[derive(Default)]
+struct Read {
+    apps: Vec<App>,
+    /// Cada complemento, con las apps a las que acompaña.
+    addons: Vec<(Vec<String>, Addon)>,
+}
+
+impl Read {
+    fn component(&mut self, mut c: Component, feed: &Feed, origin: &str) {
         let package = match (&feed.remote, c.bundle.take(), c.package.take()) {
             (Some((remote, system)), Some(bundle), _) => {
                 let reference = bundle.trim_start_matches("app/").trim_start_matches("runtime/").to_string();
                 Package::Flatpak { remote: remote.clone(), system: *system, reference }
             }
-            (None, _, Some(name)) => Package::Rpm { name },
+            (None, _, Some(name)) => Package::System { name },
             _ => return,
         };
         let version = c.releases.first().map_or_else(String::new, |r| r.version.clone());
-        let offer = Offer { package, origin: feed.origin.clone(), version };
+        let offer = Offer { package, origin: origin.to_string(), version };
         if c.is_addon() {
-            addons.push((c.extends.clone(), Addon { id: c.id, name: c.name, summary: c.summary, offer }));
+            self.addons.push((c.extends.clone(), Addon { id: c.id, name: c.name, summary: c.summary, offer }));
         } else if c.is_app() {
             let icon = icon_source(&c.icons, &feed.icons, &c.id);
             c.icons = Vec::new();
-            apps.push(App::new(c, icon, vec![offer]));
+            self.apps.push(App::new(c, icon, vec![offer]));
         }
-    });
+    }
+}
+
+fn read_feed(feed: &Feed, langs: &Languages) -> Read {
+    let mut out = Read::default();
+    let name = feed.file.file_name().unwrap_or_default().to_string_lossy();
+    let result = if name.contains(".yml") {
+        dep11::parse_file(&feed.file, langs).map(|(origin, all)| {
+            let origin = origin_name(Manager::Apt, &origin);
+            all.into_iter().for_each(|c| out.component(c, feed, &origin));
+        })
+    } else {
+        appstream::parse_file(&feed.file, langs, |c| out.component(c, feed, &feed.origin))
+    };
     if let Err(e) = result {
         tracing::warn!("{}: {e}", feed.file.display());
     }
-    (apps, addons)
+    out
 }
 
 fn icon_source(icons: &[Icon], dirs: &[PathBuf], id: &str) -> IconSource {
@@ -369,7 +418,7 @@ impl Catalog {
             parts.into_iter().map(|p| p.join().unwrap_or_default()).collect()
         });
         let mut catalog = Self::default();
-        for (apps, addons) in read {
+        for Read { apps, addons } in read {
             for app in apps {
                 catalog.add(app);
             }
@@ -390,7 +439,12 @@ impl Catalog {
         let known = std::iter::once(app.id()).chain(app.info.aliases.iter().map(String::as_str)).find_map(|id| self.index.get(id).copied());
         if let Some(i) = known {
             let old = Arc::make_mut(&mut self.apps[i]);
-            old.offers.extend(app.offers);
+            // Debian y Ubuntu la repiten en sus catálogos de actualizaciones: es la misma oferta.
+            for offer in app.offers {
+                if old.offers.iter().all(|o| o.package != offer.package) {
+                    old.offers.push(offer);
+                }
+            }
             old.icon.files.extend(app.icon.files);
             if old.icon.url.is_none() {
                 old.icon.url = app.icon.url;
@@ -420,14 +474,14 @@ impl Catalog {
             .iter()
             .flat_map(|a| &a.offers)
             .filter_map(|o| match &o.package {
-                Package::Rpm { name } => Some(name.clone()),
+                Package::System { name } => Some(name.clone()),
                 _ => None,
             })
             .collect();
         for (origin, packages) in repos {
             for p in packages.iter().filter(|p| !known.contains(&p.package.name)) {
                 let offer = Offer {
-                    package: Package::Rpm { name: p.package.name.clone() },
+                    package: Package::System { name: p.package.name.clone() },
                     origin: origin.clone(),
                     version: p.package.version.clone(),
                 };
@@ -467,12 +521,12 @@ impl Catalog {
         self.index.get(id).map(|i| &self.apps[*i])
     }
 
-    /// La app de un paquete RPM.
+    /// La app de cada paquete del sistema.
     pub fn by_package(&self) -> HashMap<&str, &Arc<App>> {
         let mut out = HashMap::new();
         for app in &self.apps {
             for o in &app.offers {
-                if let Package::Rpm { name } = &o.package {
+                if let Package::System { name } = &o.package {
                     out.entry(name.as_str()).or_insert(app);
                 }
             }
@@ -574,7 +628,7 @@ pub enum Suggestion {
 /// Paquete de un repositorio sin catálogo; si está instalado, con lo que diga su `.desktop`.
 #[derive(Debug, Clone)]
 pub struct LoosePackage {
-    pub package: rpm::Package,
+    pub package: system::Package,
     pub desktop: Option<Desktop>,
 }
 
@@ -587,8 +641,8 @@ pub struct Desktop {
 }
 
 fn desktop_of(package: &str) -> Option<Desktop> {
-    let files = process::output("rpm", &["-ql", "--", package]).ok()?;
-    files.lines().filter(|f| f.starts_with("/usr/share/applications/") && f.ends_with(".desktop")).find_map(|f| {
+    let files = system::files_of(package);
+    files.iter().filter(|f| f.starts_with("/usr/share/applications/") && f.ends_with(".desktop")).find_map(|f| {
         let entry = malus_de_common::apps::parse_desktop_file(Path::new(f))?;
         Some(Desktop {
             id: Path::new(f).file_name()?.to_string_lossy().into_owned(),
@@ -599,22 +653,14 @@ fn desktop_of(package: &str) -> Option<Desktop> {
     })
 }
 
-/// Los programas de los repositorios de terceros. Tarda: consulta a DNF uno por uno.
+/// Los programas de los repositorios de terceros. Tarda: se consultan uno por uno.
 pub fn loose_packages() -> Vec<(String, Vec<LoosePackage>)> {
-    let installed = rpm::installed();
-    sources::third_party_repos()
-        .into_iter()
-        .map(|(id, title)| {
-            let packages = rpm::repo_packages(&id)
-                .into_iter()
-                .map(|package| {
-                    let desktop = installed.contains_key(&package.name).then(|| desktop_of(&package.name)).flatten();
-                    LoosePackage { package, desktop }
-                })
-                .collect();
-            (title, packages)
-        })
-        .collect()
+    let installed = system::installed();
+    let describe = |package: system::Package| {
+        let desktop = installed.contains_key(&package.name).then(|| desktop_of(&package.name)).flatten();
+        LoosePackage { package, desktop }
+    };
+    system::third_party().into_iter().map(|(title, packages)| (title, packages.into_iter().map(describe).collect())).collect()
 }
 
 fn older_than(path: &Path, seconds: u64) -> bool {
@@ -658,45 +704,65 @@ pub fn refresh_flatpak(force: bool) -> bool {
     changed
 }
 
-/// Lo mismo con el catálogo de Fedora, si el sistema no lo tiene. La primera vez puede tardar
-/// medio minuto: DNF baja antes la lista de paquetes de cada repositorio.
-pub fn refresh_fedora(force: bool) -> bool {
-    let system = ["/usr/share/swcatalog/xml", "/var/cache/swcatalog/xml"]
-        .iter()
-        .filter_map(|d| std::fs::read_dir(d).ok())
-        .flatten()
-        .flatten()
-        .any(|e| e.file_name().to_string_lossy().starts_with("fedora"));
-    let have = fedora_dir().join("usr/share/swcatalog/xml").exists();
-    !system && rpm::available() && due("fedora", 7 * DAY, force || !have) && download_fedora()
+/// Lo mismo con lo que ofrece la distribución. La primera vez puede tardar medio minuto: antes hay
+/// que bajar la lista de paquetes de cada repositorio.
+pub fn refresh_system(force: bool) -> bool {
+    let trouble = |what: &str, e: String| tracing::warn!("{what}: {e}");
+    match system::manager() {
+        Some(Manager::Dnf) => refresh_catalog(force, "fedora", download_fedora),
+        Some(Manager::Pacman) => {
+            // De aquí salen también las actualizaciones pendientes, y cambian a diario.
+            if due("pacman", DAY, force) {
+                pacman::refresh().unwrap_or_else(|e| trouble("Bases de datos de Pacman", e));
+            }
+            refresh_catalog(force, "extra", download_arch)
+        }
+        // Las listas y el catálogo vienen juntos.
+        Some(Manager::Apt) => due("apt", DAY, force || !apt::ready()) && apt::refresh().map_err(|e| trouble("Listas de APT", e)).is_ok(),
+        None => false,
+    }
 }
 
-/// El catálogo de Fedora viaja en el paquete `appstream-data`; se baja y se extrae sin instalarlo.
-fn download_fedora() -> bool {
-    let work = crate::cache_dir().join("fedora.new");
-    let _ = std::fs::remove_dir_all(&work);
-    if std::fs::create_dir_all(&work).is_err() {
+/// Trae el catálogo que la distribución reparte en un paquete, si el sistema no lo tiene puesto.
+/// `stem`: cómo empieza el nombre de su archivo.
+fn refresh_catalog(force: bool, stem: &str, download: fn(&Path) -> Result<(), String>) -> bool {
+    let installed = ["/usr/share/swcatalog/xml", "/var/cache/swcatalog/xml"].iter().flat_map(|d| files_in(Path::new(d)));
+    if installed.into_iter().any(|f| f.file_name().is_some_and(|n| n.to_string_lossy().starts_with(stem))) {
         return false;
     }
-    let dir = work.to_string_lossy().into_owned();
-    let result = process::output("/usr/bin/dnf5", &["-q", "download", "--destdir", &dir, "appstream-data"]).and_then(|_| {
-        let package = std::fs::read_dir(&work)
-            .map_err(|e| e.to_string())?
-            .flatten()
-            .map(|e| e.path())
-            .find(|p| p.extension().is_some_and(|e| e == "rpm"))
-            .ok_or("DNF no dejó el paquete")?;
-        extract_rpm(&package, &work)?;
-        let _ = std::fs::remove_file(&package);
-        Ok(())
-    });
+    let to = system_dir();
+    let have = to.join("usr/share/swcatalog/xml").exists();
+    // El sello lleva el nombre de la carpeta.
+    if !due(&to.file_name().unwrap_or_default().to_string_lossy(), 7 * DAY, force || !have) {
+        return false;
+    }
+    let work = to.with_extension("new");
+    let _ = std::fs::remove_dir_all(&work);
+    let result = std::fs::create_dir_all(&work).map_err(|e| e.to_string()).and_then(|()| download(&work));
     if let Err(e) = result {
-        tracing::warn!("Catálogo de Fedora: {e}");
+        tracing::warn!("Catálogo de {}: {e}", system::distribution());
         let _ = std::fs::remove_dir_all(&work);
         return false;
     }
-    let _ = std::fs::remove_dir_all(fedora_dir());
-    std::fs::rename(&work, fedora_dir()).is_ok()
+    let _ = std::fs::remove_dir_all(&to);
+    std::fs::rename(&work, &to).is_ok()
+}
+
+/// El catálogo de Fedora viaja en el paquete `appstream-data`; se baja y se extrae sin instalarlo.
+fn download_fedora(work: &Path) -> Result<(), String> {
+    process::output("/usr/bin/dnf5", &["-q", "download", "--destdir", &work.to_string_lossy(), "appstream-data"])?;
+    let package = files_in(work).into_iter().find(|p| p.extension().is_some_and(|e| e == "rpm")).ok_or("DNF no dejó el paquete")?;
+    extract_rpm(&package, work)?;
+    let _ = std::fs::remove_file(&package);
+    Ok(())
+}
+
+/// El de Arch, en `archlinux-appstream-data`.
+fn download_arch(work: &Path) -> Result<(), String> {
+    let package = pacman::download_catalog(work)?;
+    process::output("bsdtar", &["-xf", &package.to_string_lossy(), "-C", &work.to_string_lossy(), "usr/share/swcatalog"])?;
+    files_in(work).iter().filter(|p| p.is_file()).for_each(|p| drop(std::fs::remove_file(p)));
+    Ok(())
 }
 
 fn extract_rpm(package: &Path, to: &Path) -> Result<(), String> {
@@ -718,19 +784,19 @@ fn extract_rpm(package: &Path, to: &Path) -> Result<(), String> {
 #[derive(Debug, Clone, Default)]
 pub struct InstalledState {
     pub flatpak: Vec<flatpak::Installed>,
-    pub rpm: HashMap<String, rpm::Installed>,
+    pub system: HashMap<String, system::Installed>,
 }
 
 impl InstalledState {
     pub fn read() -> Self {
-        let rpm = std::thread::spawn(rpm::installed);
-        Self { flatpak: flatpak::installed(), rpm: rpm.join().unwrap_or_default() }
+        let system = std::thread::spawn(system::installed);
+        Self { flatpak: flatpak::installed(), system: system.join().unwrap_or_default() }
     }
 
     /// Versión y tamaño de lo instalado con `package`.
     pub fn find(&self, package: &Package) -> Option<(String, u64)> {
         match package {
-            Package::Rpm { name } => self.rpm.get(name).map(|i| (i.version.clone(), i.size)),
+            Package::System { name } => self.system.get(name).map(|i| (i.version.clone(), i.size)),
             // El remoto puede tener otro nombre: cuenta la referencia.
             Package::Flatpak { reference, .. } => {
                 self.flatpak.iter().find(|i| i.reference == *reference).map(|i| (i.version.clone(), i.size))
@@ -776,7 +842,7 @@ mod tests {
     }
 
     fn rpm(name: &str) -> Package {
-        Package::Rpm { name: name.into() }
+        Package::System { name: name.into() }
     }
 
     fn flatpak(id: &str) -> Package {
@@ -792,11 +858,13 @@ mod tests {
         c.add(app("firefox", "Firefox", &["Network"], rpm("firefox")));
         assert_eq!(c.apps.len(), 1);
         assert_eq!(c.get("firefox").unwrap().offers.len(), 2);
+        c.add(app("firefox", "Firefox", &["Network"], rpm("firefox")));
+        assert_eq!(c.apps[0].offers.len(), 2, "el mismo paquete en otro catálogo no es otra oferta");
         assert_eq!(c.by_package()["firefox"].id(), "org.mozilla.firefox");
 
         let mut state = InstalledState::default();
         assert!(state.offer(&c.apps[0]).is_none());
-        state.rpm.insert("firefox".into(), rpm::Installed { version: "9".into(), size: 1 });
+        state.system.insert("firefox".into(), system::Installed { version: "9".into(), size: 1 });
         assert_eq!(state.offer(&c.apps[0]).unwrap().package, rpm("firefox"));
     }
 
@@ -860,7 +928,7 @@ mod tests {
         code.info.urls = vec![(UrlKind::Homepage, "https://code.visualstudio.com/".into())];
         c.add(code);
         let p = |name: &str, url: &str, desktop: Option<&str>| LoosePackage {
-            package: rpm::Package {
+            package: system::Package {
                 name: name.into(), version: "1".into(), download: 1, installed: 1, repo: "r".into(),
                 url: url.into(), license: "MIT".into(), summary: "S".into(),
             },
@@ -879,7 +947,7 @@ mod tests {
     fn loads_real_catalogs() {
         let langs = Languages::new("es_MX.UTF-8");
         refresh_flatpak(false);
-        refresh_fedora(false);
+        refresh_system(false);
         let start = std::time::Instant::now();
         let c = Catalog::load(&langs);
         println!("{} apps en {:?}", c.apps.len(), start.elapsed());

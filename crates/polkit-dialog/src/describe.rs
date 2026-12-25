@@ -139,8 +139,12 @@ fn from_command(argv: &[String], from_malus: bool) -> Option<Deed> {
     }
     match (name, args.as_slice()) {
         ("dnf" | "dnf5", args) => dnf(args),
-        ("apt" | "apt-get", ["remove", "-y", "--", names @ ..]) => packages("remove", names),
-        ("pacman", ["-R", "--noconfirm", "--", names @ ..]) => packages("remove", names),
+        // La Tienda le pone a APT que no haga preguntas; con cualquier otra variable se enseña tal cual.
+        ("env", ["DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get", args @ ..]) => apt(args),
+        ("apt" | "apt-get", args) => apt(args),
+        ("pacman", ["-S", "--noconfirm", "--needed", "--", names @ ..]) => packages("install", names),
+        ("pacman", ["-R" | "-Rs", "--noconfirm", "--", names @ ..]) => packages("remove", names),
+        ("pacman", ["-Syu", "--noconfirm"]) => Some(deed("system_upgrade")?.button("confirm_update")),
         ("rm", ["-f", "--", file]) => {
             let repo = file.strip_prefix("/etc/yum.repos.d/")?.strip_suffix(".repo")?;
             (!repo.contains('/')).then(|| deed("source_remove"))?.map(|d| d.with("name", repo).button("confirm_remove"))
@@ -186,6 +190,28 @@ fn packages(verb: &str, names: &[&str]) -> Option<Deed> {
         [] => return None,
     }
     .button(confirm))
+}
+
+fn apt(args: &[&str]) -> Option<Deed> {
+    // Ni avisar del avance, ni esperar a que APT esté libre, ni conservar la configuración del
+    // usuario cambian lo que se cuenta. Cualquier otra opción sí podría.
+    const HARMLESS: [&str; 6] = [
+        "-y",
+        "--update",
+        "-oAPT::Status-Fd=1",
+        "-oDPkg::Lock::Timeout=120",
+        "-oDpkg::Options::=--force-confdef",
+        "-oDpkg::Options::=--force-confold",
+    ];
+    let args: Vec<&str> = args.iter().copied().filter(|a| !HARMLESS.contains(a)).collect();
+    match args.as_slice() {
+        ["upgrade", "--with-new-pkgs"] => Some(deed("system_upgrade")?.button("confirm_update")),
+        // Para APT, `paquete-` es quitarlo y `paquete+`, ponerlo, diga lo que diga la orden.
+        [verb, rest @ ..] if rest.iter().any(|n| n.ends_with('-') && *n != "--" || n.ends_with('+') && *verb == "remove") => None,
+        ["install", "--only-upgrade", "--", names @ ..] => packages("upgrade", names),
+        [verb @ ("install" | "remove"), "--", names @ ..] => packages(verb, names),
+        _ => None,
+    }
 }
 
 fn dnf(args: &[&str]) -> Option<Deed> {
@@ -400,6 +426,13 @@ mod tests {
             &["/usr/bin/dnf5", "config-manager", "addrepo", "--id=x", "--set=name=X", "--set=baseurl=https://x.org/r"],
             &["/usr/bin/dnf5", "config-manager", "setopt", "x.enabled=0"],
             &["/usr/bin/rm", "-f", "--", "/etc/yum.repos.d/code.repo"],
+            &["/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get", "-y", "-oAPT::Status-Fd=1", "-oDPkg::Lock::Timeout=120", "-oDpkg::Options::=--force-confdef", "-oDpkg::Options::=--force-confold", "--update", "install", "--", "gimp"],
+            &["/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get", "-y", "--update", "install", "--only-upgrade", "--", "gimp", "krita"],
+            &["/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get", "-y", "remove", "--", "gimp"],
+            &["/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get", "-y", "--update", "upgrade", "--with-new-pkgs"],
+            &["/usr/bin/pacman", "-S", "--noconfirm", "--needed", "--", "gimp"],
+            &["/usr/bin/pacman", "-Rs", "--noconfirm", "--", "gimp"],
+            &["/usr/bin/pacman", "-Syu", "--noconfirm"],
         ];
         let link: &[&[&str]] = &[
             &["sh", "-c", "x", "malus-de-link-firewall", "public"],
@@ -443,6 +476,11 @@ mod tests {
             &["dnf5", "-y", "install", "gimp"],
             &["/usr/bin/dnf5", "-y", "install", "/tmp/gimp.rpm"],
             &["/usr/bin/dnf5", "-y", "install", "--repofrompath=x,http://x", "gimp"],
+            &["/usr/bin/env", "LD_PRELOAD=/tmp/x.so", "/usr/bin/apt-get", "-y", "install", "--", "gimp"],
+            &["/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "/tmp/apt-get", "-y", "install", "--", "gimp"],
+            &["/usr/bin/apt-get", "-y", "-oDPkg::Pre-Invoke::=/tmp/x", "install", "--", "gimp"],
+            &["/usr/bin/apt-get", "-y", "install", "--", "sudo-"],
+            &["/usr/bin/pacman", "-S", "--noconfirm", "--needed", "--config=/tmp/x", "--", "gimp"],
             &["/usr/bin/sh", "-c", "rm -rf /", "malus-firewall-batch"],
             &["/usr/bin/tee", "/etc/passwd"],
             &["/usr/bin/rm", "-f", "--", "/etc/yum.repos.d/../passwd.repo"],

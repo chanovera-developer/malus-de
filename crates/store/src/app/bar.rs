@@ -154,7 +154,7 @@ mod tests {
     fn link_prefers_flathub() {
         let offer = |package| Offer { package, origin: "x".into(), version: String::new() };
         let mut app = App::default();
-        app.offers = vec![offer(Package::Rpm { name: "a".into() })];
+        app.offers = vec![offer(Package::System { name: "a".into() })];
         assert_eq!(link(&app), None);
         app.info.urls = vec![(UrlKind::Homepage, "https://a.org/".into())];
         assert_eq!(link(&app).as_deref(), Some("https://a.org/"));

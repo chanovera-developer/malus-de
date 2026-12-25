@@ -2,17 +2,21 @@
 //! orígenes de apps, y lo instalado con Flatpak y con el gestor de paquetes del sistema.
 
 pub mod appstream;
+pub mod apt;
 pub mod catalog;
 pub mod charts;
+pub mod dep11;
 pub mod flatpak;
 pub mod history;
 pub mod http;
 pub mod jobs;
+pub mod pacman;
 pub mod permissions;
 pub mod process;
 pub mod reviews;
 pub mod rpm;
 pub mod sources;
+pub mod system;
 pub mod text;
 
 use std::path::PathBuf;

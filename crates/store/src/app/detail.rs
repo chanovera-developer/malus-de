@@ -16,7 +16,7 @@ use std::sync::Arc;
 use store_core::appstream::{Block, UrlKind};
 use store_core::catalog::{App, Offer, Package};
 use store_core::permissions::{self, Permission, Risk};
-use store_core::{flatpak, rpm};
+use store_core::{flatpak, system};
 
 const ICON: i32 = 96;
 
@@ -148,7 +148,7 @@ pub struct Facts {
 impl Facts {
     pub fn read(id: &str, offer: &Offer) -> Self {
         match &offer.package {
-            Package::Rpm { name } => rpm::info(name).map_or_else(Self::default, |p| Self {
+            Package::System { name } => system::info(name).map_or_else(Self::default, |p| Self {
                 download: Some(p.download),
                 installed: Some(p.installed),
                 version: Some(p.version),
@@ -238,7 +238,7 @@ fn header(ui: &UiRc, app: &Arc<App>) -> GtkBox {
 fn offer_name(o: &Offer) -> String {
     match o.package {
         Package::Flatpak { .. } => format!("{} (Flatpak)", o.origin),
-        Package::Rpm { .. } => format!("{} (RPM)", o.origin),
+        Package::System { .. } => format!("{} ({})", o.origin, system::format()),
     }
 }
 
@@ -467,7 +467,7 @@ fn version_history(ui: &UiRc, app: &App) {
 /// Los permisos, en una tarjeta por gravedad.
 fn fill_privacy(ui: &UiRc, slot: &GtkBox, app: &App, offer: &Offer, permissions: Option<&[Permission]>) {
     const PACKAGE: [Permission; 1] = [Permission { key: "system_package", risk: Risk::Some }];
-    let package = matches!(offer.package, Package::Rpm { .. });
+    let package = matches!(offer.package, Package::System { .. });
     let list = match permissions {
         _ if package => &PACKAGE[..],
         Some(p) => p,
@@ -569,7 +569,7 @@ fn addons(ui: &UiRc, page: &GtkBox, app: &Arc<App>) {
         .into_iter()
         .filter(|a| {
             let mine = &ui.offer(app).package;
-            matches!((&a.offer.package, mine), (Package::Flatpak { .. }, Package::Flatpak { .. }) | (Package::Rpm { .. }, Package::Rpm { .. }))
+            matches!((&a.offer.package, mine), (Package::Flatpak { .. }, Package::Flatpak { .. }) | (Package::System { .. }, Package::System { .. }))
         })
         .take(30)
         .map(|a| Arc::new(App::from_addon(a)))
@@ -625,7 +625,7 @@ fn fill_info(ui: &UiRc, slot: &GtkBox, app: &Arc<App>, facts: &Facts) {
     add("version_label", facts.version.clone().unwrap_or_else(|| offer.version.clone()), none());
     add("license", license(&app.info.license), none());
     let id = match &offer.package {
-        Package::Rpm { name } => name.clone(),
+        Package::System { name } => name.clone(),
         _ => app.id().to_string(),
     };
     add("identifier", id, none());

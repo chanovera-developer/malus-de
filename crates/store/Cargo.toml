@@ -31,6 +31,7 @@ malus-de-common.workspace = true
 malus-de-dialogs.workspace = true
 malus-de-ui.workspace = true
 quick-xml = "0.41"
+saphyr-parser = "0.4"
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

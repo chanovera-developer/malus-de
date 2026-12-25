@@ -34,7 +34,7 @@ use store_core::charts::{self, Charts};
 use store_core::jobs::{Action, Event, Job, Queue, Status};
 use store_core::process::{Failure, Step};
 use store_core::reviews::{self, Ratings};
-use store_core::{flatpak, history, now_unix, rpm, text};
+use store_core::{flatpak, history, now_unix, system, text};
 
 pub const APP_ID: &str = "dev.malus.Store";
 const CSS: &str = include_str!("style.css");
@@ -271,13 +271,15 @@ pub fn explain(failure: &Failure) -> String {
         Failure::Denied => t("store.fail_denied").into(),
         Failure::NoNetwork => t("store.fail_network").into(),
         Failure::NoSpace => t("store.fail_space").into(),
+        Failure::Outdated => t("store.fail_outdated").into(),
         Failure::Other(text) => text.clone(),
     }
 }
 
 /// Las actualizaciones pendientes, agrupadas como se enseñan: cada app, y al final los
-/// componentes que comparten y el sistema.
-fn group_updates(catalog: &Catalog, installed: &InstalledState, flatpaks: Vec<flatpak::Update>, packages: Vec<rpm::Package>) -> Vec<Pending> {
+/// componentes que comparten y el sistema. `together`: los paquetes no se pueden actualizar por
+/// separado, así que van todos con el sistema.
+fn group_updates(catalog: &Catalog, installed: &InstalledState, flatpaks: Vec<flatpak::Update>, packages: Vec<system::Package>, together: bool) -> Vec<Pending> {
     let mut out: Vec<Pending> = Vec::new();
     let (mut runtimes, mut runtime_size) = (Vec::new(), 0);
     for u in flatpaks {
@@ -302,8 +304,8 @@ fn group_updates(catalog: &Catalog, installed: &InstalledState, flatpaks: Vec<fl
     let by_package = catalog.by_package();
     let (mut system, mut system_size) = (Vec::new(), 0);
     for p in packages {
-        let package = Package::Rpm { name: p.name.clone() };
-        match by_package.get(p.name.as_str()) {
+        let package = Package::System { name: p.name.clone() };
+        match by_package.get(p.name.as_str()).filter(|_| !together) {
             Some(app) => out.push(Pending {
                 key: app.id().to_string(),
                 app: Some((*app).clone()),
@@ -703,10 +705,10 @@ impl Ui {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             // Los dos a la vez, y se enseña el primero que llegue.
-            let fedora = gio::spawn_blocking(move || catalog::refresh_fedora(force));
+            let own = gio::spawn_blocking(move || catalog::refresh_system(force));
             let flatpak = gio::spawn_blocking(move || catalog::refresh_flatpak(force));
             // Con `force` puede haberse quitado un origen: se relee aunque no haya nada nuevo.
-            for (part, always) in [(flatpak, force), (fedora, false)] {
+            for (part, always) in [(flatpak, force), (own, false)] {
                 let changed = part.await.unwrap_or(false);
                 if !changed && !always && weak.upgrade().is_none_or(|ui| ui.ready.get()) {
                     continue;
@@ -768,11 +770,11 @@ impl Ui {
                 return;
             }
             let flatpaks = gio::spawn_blocking(flatpak::updates);
-            let packages = gio::spawn_blocking(rpm::updates);
+            let packages = gio::spawn_blocking(system::updates);
             let (flatpaks, packages) = (flatpaks.await.unwrap_or_default(), packages.await.unwrap_or_default());
             let Some(ui) = weak.upgrade() else { return };
             let catalog = ui.data.borrow().catalog.clone();
-            *ui.pending.borrow_mut() = Some(group_updates(&catalog, &installed, flatpaks, packages));
+            *ui.pending.borrow_mut() = Some(group_updates(&catalog, &installed, flatpaks, packages, system::updates_all_at_once()));
             ui.refresh_badge();
             ui.refresh_buttons(None);
             ui.rebuild_if_seen("updates");
@@ -1013,13 +1015,13 @@ impl Ui {
     /// Sin Flatpak no se puede instalar nada de Flathub: se pide permiso para ponerlo antes.
     pub fn offer_flatpak(self: &Rc<Self>, job: Job) {
         let queue = self.queue.clone();
-        account::ask(self, t("store.need_flatpak_title"), t("store.need_flatpak_body"), t("store.need_flatpak_ok"), move || queue.push(job));
+        account::ask(self, t("store.need_flatpak_title"), &tf("store.need_flatpak_body", &[("distro", system::distribution())]), t("store.need_flatpak_ok"), move || queue.push(job));
     }
 
     pub fn update(self: &Rc<Self>, key: &str) {
         let packages = self.pending.borrow().iter().flatten().find(|p| p.key == key).map(|p| p.packages.clone());
         if let Some(packages) = packages {
-            let action = if key == SYSTEM { Action::PrepareSystem } else { Action::Update(packages) };
+            let action = if key == SYSTEM { Action::UpdateSystem } else { Action::Update(packages) };
             self.queue.push(Job { keys: vec![key.into()], action });
         }
     }
@@ -1028,7 +1030,7 @@ impl Ui {
     /// los Flatpak de uno en uno. El sistema va aparte, porque se instala al reiniciar.
     pub fn update_all(self: &Rc<Self>) {
         let pending: Vec<Pending> = self.pending.borrow().iter().flatten().filter(|p| p.key != SYSTEM).cloned().collect();
-        let (packages, flatpaks): (Vec<_>, Vec<_>) = pending.into_iter().partition(|p| matches!(p.packages[0], Package::Rpm { .. }));
+        let (packages, flatpaks): (Vec<_>, Vec<_>) = pending.into_iter().partition(|p| matches!(p.packages[0], Package::System { .. }));
         for p in flatpaks {
             self.queue.push(Job { keys: vec![p.key], action: Action::Update(p.packages) });
         }
@@ -1044,7 +1046,8 @@ impl Ui {
         let key = app.id().to_string();
         let body = match package {
             Package::Flatpak { .. } => t("store.remove_body"),
-            Package::Rpm { .. } => t("store.remove_body_system"),
+            Package::System { .. } if system::manager() == Some(system::Manager::Apt) => t("store.remove_body_package"),
+            Package::System { .. } => t("store.remove_body_system"),
         };
         let queue = self.queue.clone();
         malus_de_dialogs::show_confirmation(
@@ -1142,7 +1145,13 @@ impl Ui {
                 }
                 self.toast.show(&tf("store.removed_toast", &[("app", &self.name_of(&job.keys[0]))]));
             }
-            Action::PrepareSystem => self.system_ready.set(true),
+            Action::UpdateSystem if system::updates_on_reboot() => self.system_ready.set(true),
+            Action::UpdateSystem => {
+                done(SYSTEM);
+                self.toast.show(t("store.system_updated"));
+                // Con el sistema se habrán actualizado también apps.
+                self.check_installed(true);
+            }
         }
         self.refresh_badge();
         self.refresh_buttons(None);
@@ -1220,11 +1229,11 @@ mod tests {
     #[test]
     fn updates_are_grouped() {
         let f = |id: &str, app| flatpak::Update { id: id.into(), reference: format!("{id}/x86_64/stable"), version: "2".into(), size: 10, system: false, app };
-        let p = |name: &str| rpm::Package {
+        let p = |name: &str| system::Package {
             name: name.into(), version: "3".into(), download: 5, installed: 9, repo: "updates".into(),
             url: String::new(), license: String::new(), summary: String::new(),
         };
-        let g = group_updates(&Catalog::default(), &InstalledState::default(), vec![f("org.z.App", true), f("org.x.Platform", false), f("org.x.Sdk", false)], vec![p("kernel"), p("glibc")]);
+        let g = group_updates(&Catalog::default(), &InstalledState::default(), vec![f("org.z.App", true), f("org.x.Platform", false), f("org.x.Sdk", false)], vec![p("kernel"), p("glibc")], false);
         assert_eq!(g.iter().map(|p| (p.key.as_str(), p.size, p.packages.len())).collect::<Vec<_>>(), [("org.z.App", 10, 1), (RUNTIMES, 20, 2), (SYSTEM, 10, 2)]);
     }
 }
