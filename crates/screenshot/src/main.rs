@@ -376,16 +376,12 @@ fn send_capture_notification(summary: &str, body: &str) {
 
 fn play_capture_sound() {
     std::thread::spawn(|| {
-        let sound_candidates = [
-            "/usr/share/sounds/freedesktop/stereo/screen-capture.oga",
-            "/usr/share/sounds/freedesktop/stereo/camera-shutter.oga",
-        ];
-        let sound_file = sound_candidates
-            .iter()
-            .find(|p| std::path::Path::new(p).exists());
+        let sound_file = ["screen-capture", "camera-shutter"].iter().find_map(|name| {
+            malus_de_common::paths::system_data_file(&format!("sounds/freedesktop/stereo/{name}.oga"))
+        });
 
         // 1. pw-play (PipeWire nativo - latencia casi cero)
-        if let Some(&file) = sound_file {
+        if let Some(file) = &sound_file {
             if let Ok(status) = Command::new("pw-play").arg(file).status() {
                 if status.success() {
                     return;
@@ -406,7 +402,7 @@ fn play_capture_sound() {
         }
 
         // 3. paplay (PulseAudio / PipeWire Pulse)
-        if let Some(&file) = sound_file {
+        if let Some(file) = &sound_file {
             if let Ok(status) = Command::new("paplay").arg(file).status() {
                 if status.success() {
                     return;

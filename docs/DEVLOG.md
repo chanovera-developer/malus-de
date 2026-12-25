@@ -36,6 +36,26 @@ Con el campo de contraseña oculto, GTK daba el foco al primer botón, «Suspend
 
 ---
 
+## [2026-12-25] — Paquete y módulo de NixOS (experimental)
+
+Segundo paso para NixOS: Malus se declara en la configuración como cualquier otro escritorio. Guía en [`NIXOS.md`](./NIXOS.md).
+
+### Cambios Clave
+- **Paquete** ([`package.nix`](../nix/package.nix)): compila el workspace y reúne lo que instala `scripts/install-session.sh`. Los binarios no se envuelven, porque el compositor los reconoce por su nombre; las bibliotecas que se abren en marcha (`libpam`, `libEGL`, `libwayland`…) van en su RUNPATH.
+- **Módulo** ([`module.nix`](../nix/module.nix)): `services.desktopManager.malus` y `services.displayManager.malus-greeter`. Activa `pkexec`, que NixOS 26.11 trae desactivado y que Ajustes y la Tienda necesitan.
+- **Código:** iconos, sonidos, cursores, sesiones y complementos de VPN se buscan también en `XDG_DATA_DIRS` o en las rutas de NixOS. El aislamiento con bwrap monta `/nix/store` en solo lectura. `malus-session` da permiso de escritura a lo que copia desde ahí.
+- **En otras distribuciones** solo se añaden sitios donde buscar.
+
+### Verificación
+- [`test.nix`](../nix/test.nix) en máquina virtual con NixOS 26.11, todo correcto: greeter, entrada con contraseña, sesión, app por D-Bus, Ajustes, Branches y Tienda, `pkexec` con el diálogo de Malus, y bloqueo que rechaza la contraseña incorrecta y acepta la buena.
+- Pruebas de todo el workspace en Fedora. Fallan las dos de Branches ya conocidas.
+- **Sin probar:** un equipo real, GPU real, Wi-Fi, Bluetooth, sonido e instalar apps desde la Tienda.
+
+### Encontrado, sin corregir (no es de NixOS)
+- **Sin GPU (llvmpipe):** el compositor encola el fotograma sin esperar a que termine de dibujarse (`queue_buffer(None, …)` en `drm.rs`) y en una máquina virtual se ven zonas a medias.
+
+---
+
 ## [2026-12-25] — Branches: nuevo icono predeterminado con ramas reales
 
 Se renovó el icono de **Branches** dejando atrás el acabado de cristal y los nodos de circuito del diseño anterior por un enfoque táctil coherente con los nuevos iconos de **Tienda** y **Portapapeles**: azul cielo luminoso, copa botánica frondosa con hojas detalladas en una sola sombra y un árbol erguido de tronco recto y ramas orgánicas esculpidas en marfil mate 3D.

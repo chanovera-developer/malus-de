@@ -1005,18 +1005,13 @@ fn resolve_alert_sound_file(alert_name: &str) -> Option<PathBuf> {
         .map(|(_, f)| *f)
         .unwrap_or("bell.oga");
 
-    let base_dirs = [
-        "/usr/share/sounds/freedesktop/stereo",
-        "/usr/share/sounds/gnome/default/alerts",
-    ];
-    for dir in base_dirs {
-        let candidate = PathBuf::from(dir).join(file_name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    let fallback = PathBuf::from("/usr/share/sounds/freedesktop/stereo/bell.oga");
-    fallback.is_file().then_some(fallback)
+    [
+        format!("sounds/freedesktop/stereo/{file_name}"),
+        format!("sounds/gnome/default/alerts/{file_name}"),
+        "sounds/freedesktop/stereo/bell.oga".to_string(),
+    ]
+    .iter()
+    .find_map(|file| malus_de_common::paths::system_data_file(file))
 }
 
 fn play_alert_preview(alert_name: String, volume_pct: f64, effects_device: String) {

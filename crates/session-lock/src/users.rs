@@ -268,13 +268,14 @@ pub fn malus_session_command() -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Descubre sesiones Wayland instaladas en `/usr/local/share/wayland-sessions` y
-/// `/usr/share/wayland-sessions`, dejando **Malus DE** siempre en primer lugar.
+/// Descubre sesiones Wayland instaladas en `/usr/local/share/wayland-sessions`,
+/// `/usr/share/wayland-sessions` y las demás carpetas de `XDG_DATA_DIRS`, dejando **Malus DE** siempre en primer lugar.
 pub fn discover_wayland_sessions() -> Vec<WaylandSessionEntry> {
-    let dirs = [
-        Path::new("/usr/local/share/wayland-sessions"),
-        Path::new("/usr/share/wayland-sessions"),
-    ];
+    let dirs = ["/usr/local/share", "/usr/share"]
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(malus_de_common::paths::other_data_dirs())
+        .map(|dir| dir.join("wayland-sessions"));
     let mut sessions = Vec::new();
     let mut seen_ids = HashSet::new();
 

@@ -13,6 +13,8 @@ const HELPER_PATHS: &[&str] = &[
     "/usr/lib/polkit-1/polkit-agent-helper-1",
     "/usr/libexec/polkit-agent-helper-1",
     "/usr/lib/policykit-1/polkit-agent-helper-1",
+    // NixOS: los programas con setuid no pueden estar en /nix/store.
+    "/run/wrappers/bin/polkit-agent-helper-1",
 ];
 /// Ayudante activado por socket de systemd (polkit ≥ 126), si está en uso.
 const HELPER_SOCKET: &str = "/run/polkit/agent-helper.socket";

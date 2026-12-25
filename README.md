@@ -44,6 +44,10 @@ La pantalla de arranque también se puede activar por separado con `sudo scripts
 
 </details>
 
+### NixOS (experimental)
+
+En NixOS no se usa el instalador: Malus se declara en la configuración del sistema con el módulo de este repositorio. La guía está en [docs/NIXOS.md](./docs/NIXOS.md). Solo se ha probado en una máquina virtual con NixOS 26.11, todavía no en un equipo real.
+
 ## Galería y demostraciones
 
 ### Explorador de archivos (Branches)
@@ -174,6 +178,7 @@ La documentación de instalación y soporte para Fedora está en:
 ## Documentación
 
 - [PRD.md](./PRD.md): visión del producto, arquitectura, componentes, hitos y trabajo pendiente.
+- [docs/NIXOS.md](./docs/NIXOS.md): instalación en NixOS (experimental).
 - [docs/DEVLOG.md](./docs/DEVLOG.md): registro de avances y soluciones técnicas.
 - [docs/THEME_DEVELOPMENT_GUIDE.md](./docs/THEME_DEVELOPMENT_GUIDE.md): guía para temas visuales y estilos.
 - Decisiones y checklists de pendientes en [docs/decisiones/](./docs/decisiones/):

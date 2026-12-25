@@ -64,6 +64,38 @@ pub fn binary(name: &str) -> PathBuf {
     binary_from(name, exe_dir().as_deref(), &bin_dir())
 }
 
+fn other_data_dirs_from(xdg_data_dirs: Option<OsString>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for dir in xdg_data_dirs.iter().flat_map(std::env::split_paths) {
+        let usual = [Path::new("/usr/share"), Path::new("/usr/local/share")].contains(&dir.as_path());
+        if dir.is_absolute() && !usual && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+/// Carpetas de datos del sistema (`XDG_DATA_DIRS`) aparte de `/usr/share` y `/usr/local/share`.
+/// En NixOS son las únicas que hay.
+pub fn other_data_dirs() -> Vec<PathBuf> {
+    other_data_dirs_from(std::env::var_os("XDG_DATA_DIRS"))
+}
+
+/// Archivo de datos del sistema, p. ej. `sounds/freedesktop/stereo/bell.oga`: el de `/usr/share`
+/// o, si no está, el de las demás carpetas de `XDG_DATA_DIRS`.
+pub fn system_data_file(relative: &str) -> Option<PathBuf> {
+    std::iter::once(PathBuf::from("/usr/share"))
+        .chain(other_data_dirs())
+        .map(|dir| dir.join(relative))
+        .find(|path| path.is_file())
+}
+
+/// El sistema es NixOS: los programas están en `/nix/store` y `/usr` está casi vacío.
+pub fn is_nixos() -> bool {
+    static NIXOS: OnceLock<bool> = OnceLock::new();
+    *NIXOS.get_or_init(|| Path::new("/etc/NIXOS").exists())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +137,16 @@ mod tests {
         assert_eq!(data_dir_from(Some("".into()), prefix), default);
         assert_eq!(data_dir_from(Some("datos".into()), prefix), default);
         assert_eq!(data_dir_from(Some("/opt/malus".into()), prefix), Path::new("/opt/malus"));
+    }
+
+    #[test]
+    fn other_data_dirs_skip_the_usual_relative_and_repeated_ones() {
+        let xdg = "/run/current-system/sw/share:/usr/share:datos::/usr/local/share:/run/current-system/sw/share:/x";
+        assert_eq!(
+            other_data_dirs_from(Some(xdg.into())),
+            [Path::new("/run/current-system/sw/share"), Path::new("/x")]
+        );
+        assert!(other_data_dirs_from(None).is_empty());
     }
 
     #[test]

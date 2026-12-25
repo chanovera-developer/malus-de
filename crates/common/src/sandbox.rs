@@ -8,6 +8,9 @@
 //! - lee solo el archivo de entrada y escribe solo un archivo de salida creado antes;
 //! - muere con su padre y tiene límites de memoria y, si se pide, de CPU.
 //!
+//! En NixOS los programas están en `/nix/store`, que se monta entero en solo lectura: es
+//! legible por cualquier usuario y no contiene datos de nadie.
+//!
 //! Sin `bwrap`, o si no funciona (espacios de nombres de usuario desactivados), se ejecuta
 //! sin aislar, con los mismos límites, y se avisa una vez en el registro.
 
@@ -22,6 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 const BWRAP: &str = "bwrap";
+const NIX_STORE: &str = "/nix/store";
 /// Límite de tamaño del `/tmp` aislado dentro de `bwrap` (128 MiB).
 const SANDBOX_TMPFS_BYTES: &str = "134217728";
 
@@ -129,7 +133,30 @@ fn root_args() -> Vec<OsString> {
     ] {
         args.extend(["--ro-bind-try".into(), file.into(), file.into()]);
     }
+    if crate::paths::is_nixos() {
+        // `/etc/fonts` son enlaces que pasan por `/etc/static`.
+        for dir in [NIX_STORE, "/etc/static/fonts"] {
+            args.extend(["--ro-bind-try".into(), dir.into(), dir.into()]);
+        }
+    }
     args
+}
+
+/// `PATH` dentro del aislamiento. En NixOS, las carpetas del `PATH` actual que llevan a
+/// `/nix/store`, ya resueltas: las rutas de los perfiles no existen ahí dentro.
+fn sandbox_path(nixos: bool, path: Option<OsString>) -> OsString {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if nixos {
+        for dir in path.iter().flat_map(std::env::split_paths) {
+            if let Ok(real) = fs::canonicalize(dir) {
+                if real.starts_with(NIX_STORE) && !dirs.contains(&real) {
+                    dirs.push(real);
+                }
+            }
+        }
+    }
+    dirs.extend(["/usr/bin", "/bin"].map(PathBuf::from));
+    std::env::join_paths(dirs).unwrap_or_else(|_| "/usr/bin:/bin".into())
 }
 
 /// Argumentos de `bwrap` para ejecutar `program` leyendo `input` y escribiendo `output`.
@@ -148,19 +175,15 @@ fn bwrap_args(
         "--clearenv",
         "--setenv",
         "PATH",
-        "/usr/bin:/bin",
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--size",
-        SANDBOX_TMPFS_BYTES,
-        "--tmpfs",
-        "/tmp",
     ]
     .into_iter()
     .map(OsString::from)
     .collect();
+    args.push(sandbox_path(crate::paths::is_nixos(), std::env::var_os("PATH")));
+    args.extend(
+        ["--proc", "/proc", "--dev", "/dev", "--size", SANDBOX_TMPFS_BYTES, "--tmpfs", "/tmp"]
+            .map(OsString::from),
+    );
     args.extend(root_args());
     if let Some(input) = input {
         // La fuente es la ruta real; el destino, la que recibe el decodificador.
@@ -527,6 +550,15 @@ mod tests {
         assert!(fs::read(&page).unwrap().starts_with(b"\x89PNG"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sandbox_path_only_changes_on_nixos() {
+        let path = || Some(OsString::from("/usr/bin:/home"));
+        assert_eq!(sandbox_path(false, path()), "/usr/bin:/bin");
+        // Nada del PATH que no lleve a /nix/store entra en el aislamiento.
+        assert_eq!(sandbox_path(true, path()), "/usr/bin:/bin");
+        assert_eq!(sandbox_path(true, None), "/usr/bin:/bin");
     }
 
     #[test]

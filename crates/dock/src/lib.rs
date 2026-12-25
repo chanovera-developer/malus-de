@@ -8458,6 +8458,9 @@ fn resolve_icon_file_path(
         std::path::PathBuf::from("/var/lib/flatpak/exports/share/icons/hicolor"),
         std::path::PathBuf::from("/usr/local/share/icons/hicolor"),
     ];
+    for dir in malus_de_common::paths::other_data_dirs() {
+        bases.extend(["icons/hicolor", "icons/Adwaita"].map(|theme| dir.join(theme)));
+    }
     if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
         bases.insert(0, home.join(".local/share/icons/hicolor"));
         bases.insert(
@@ -8485,8 +8488,9 @@ fn resolve_icon_file_path(
     }
 
     for ext in ["svg", "png"] {
-        let pixmap = std::path::PathBuf::from(format!("/usr/share/pixmaps/{icon_name}.{ext}"));
-        if pixmap.is_file() {
+        if let Some(pixmap) =
+            malus_de_common::paths::system_data_file(&format!("pixmaps/{icon_name}.{ext}"))
+        {
             return Some(pixmap);
         }
     }

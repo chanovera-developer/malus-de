@@ -428,6 +428,7 @@ fn resolve_standalone_glyph_svg_path(glyph_icon: &str) -> Option<PathBuf> {
         roots.push(home.join(".local/share/icons"));
     }
     roots.push(PathBuf::from("/usr/share/icons"));
+    roots.extend(malus_de_common::paths::other_data_dirs().into_iter().map(|dir| dir.join("icons")));
 
     let themes = ["Colloid-Light", "Colloid", "Colloid-Dark", "Adwaita"];
     let rel_candidates = [

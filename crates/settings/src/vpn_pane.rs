@@ -819,6 +819,7 @@ pub(crate) fn detect_installed_vpn_plugins() -> BTreeSet<String> {
         "/usr/lib/NetworkManager/VPN",
         "/usr/lib64/NetworkManager/VPN",
         "/etc/NetworkManager/VPN",
+        "/run/current-system/sw/lib/NetworkManager/VPN",
     ] {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {

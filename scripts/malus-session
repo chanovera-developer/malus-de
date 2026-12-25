@@ -185,7 +185,7 @@ cp -f "$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf" "$XDG_CONFIG_HOME/xdg-d
 if [ ! -d "$XDG_CONFIG_HOME/themes/default-dark" ] \
     && [ -d "$DATA_DIR/themes/default-dark" ]; then
     mkdir -p "$XDG_CONFIG_HOME/themes"
-    cp -R "$DATA_DIR/themes/default-dark" "$XDG_CONFIG_HOME/themes/"
+    cp -R --no-preserve=mode "$DATA_DIR/themes/default-dark" "$XDG_CONFIG_HOME/themes/"
 fi
 
 # Mantener disponibles en Nautilus las carpetas especiales XDG del usuario.
@@ -354,8 +354,11 @@ sync_bundled_icons_bg() {
         fi
 
         if [ "$needs_sync" -eq 1 ]; then
+            # Desde /nix/store todo es de solo lectura; la copia ha de poder sustituirse después.
+            [ -d "$dst_dir" ] && chmod -R u+w "$dst_dir" 2>/dev/null
             rm -rf "$dst_dir"
             cp -a "$src_dir" "$HOME/.local/share/icons/" 2>/dev/null || true
+            [ -w "$dst_dir" ] || chmod -R u+w "$dst_dir" 2>/dev/null || true
             printf '%s\n' "$src_stamp" > "$stamp_file" 2>/dev/null || true
             if command -v gtk-update-icon-cache >/dev/null 2>&1; then
                 gtk-update-icon-cache -f -t "$dst_dir" 2>/dev/null || true
@@ -373,7 +376,7 @@ for cursor_src_base in "${PROJECT_DIRS[@]/%//assets/cursors}" "$DATA_DIR/cursors
             if [ -d "$cursor_src_base/$variant/cursors" ]; then
                 for target_root in "$HOME/.local/share/icons" "$HOME/.icons"; do
                     if [ ! -d "$target_root/$variant/cursors" ]; then
-                        cp -Rf "$cursor_src_base/$variant" "$target_root/" 2>/dev/null || true
+                        cp -Rf --no-preserve=mode "$cursor_src_base/$variant" "$target_root/" 2>/dev/null || true
                     elif [ "$cursor_src_base/$variant/index.theme" -nt "$target_root/$variant/index.theme" ]; then
                         cp -f "$cursor_src_base/$variant/index.theme" "$cursor_src_base/$variant/cursor.theme" "$target_root/$variant/" 2>/dev/null || true
                     fi
@@ -614,6 +617,12 @@ if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
     done
 fi
 
+# Variables que añade el paquete (NixOS) y que necesitan también las apps que abre D-Bus.
+if [ -n "${MALUS_DE_IMPORT_ENV:-}" ]; then
+    read -r -a import_env <<< "$MALUS_DE_IMPORT_ENV"
+    dbus-update-activation-environment --systemd "${import_env[@]}" 2>/dev/null || true
+fi
+
 # Propagar el entorno Wayland y la configuración aislada antes de levantar el Shell
 dbus-update-activation-environment WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME WARP_ENABLE_WAYLAND XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND 2>/dev/null || true
 if command -v systemctl >/dev/null 2>&1; then
@@ -758,9 +767,17 @@ play_malus_startup_sound() {
     if [ "$play_startup" != "true" ]; then
         return 0
     fi
-    local chime="/usr/share/sounds/freedesktop/stereo/service-login.oga"
-    [ -f "$chime" ] || chime="/usr/share/sounds/freedesktop/stereo/complete.oga"
-    [ -f "$chime" ] || return 0
+    local chime="" data_dir name data_dirs
+    IFS=: read -r -a data_dirs <<< "/usr/share:${XDG_DATA_DIRS:-}"
+    for data_dir in "${data_dirs[@]}"; do
+        for name in service-login complete; do
+            if [ -n "$data_dir" ] && [ -f "$data_dir/sounds/freedesktop/stereo/$name.oga" ]; then
+                chime="$data_dir/sounds/freedesktop/stereo/$name.oga"
+                break 2
+            fi
+        done
+    done
+    [ -n "$chime" ] || return 0
     (
         sleep 0.6
         if command -v pw-play >/dev/null 2>&1; then

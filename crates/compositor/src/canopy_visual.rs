@@ -3558,6 +3558,9 @@ fn resolve_icon_candidates(icon_name: &str) -> Vec<PathBuf> {
         PathBuf::from("/var/lib/flatpak/exports/share/icons/hicolor"),
         PathBuf::from("/usr/local/share/icons/hicolor"),
     ];
+    for dir in malus_de_common::paths::other_data_dirs() {
+        bases.extend(["icons/hicolor", "icons/Adwaita"].map(|theme| dir.join(theme)));
+    }
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         bases.insert(0, home.join(".local/share/icons/hicolor"));
         bases.insert(
@@ -3585,10 +3588,8 @@ fn resolve_icon_candidates(icon_name: &str) -> Vec<PathBuf> {
     }
 
     for ext in ["svg", "png"] {
-        let pixmap = PathBuf::from(format!("/usr/share/pixmaps/{icon_name}.{ext}"));
-        if pixmap.is_file() && !found.contains(&pixmap) {
-            found.push(pixmap);
-        }
+        let pixmap = malus_de_common::paths::system_data_file(&format!("pixmaps/{icon_name}.{ext}"));
+        found.extend(pixmap.filter(|p| !found.contains(p)));
     }
     found
 }

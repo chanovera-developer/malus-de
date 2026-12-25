@@ -2221,13 +2221,18 @@ fn configure_right_pane_stack(stack: &Stack) {
 pub(crate) fn get_installed_cursor_themes() -> Vec<(String, String, &'static str)> {
     let mut themes: Vec<(String, String, &'static str)> = Vec::new();
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let dirs = [
+    let mut dirs = vec![
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cursors").to_string(),
         malus_de_common::paths::data_dir().join("cursors").to_string_lossy().into_owned(),
         format!("{}/.icons", home),
         format!("{}/.local/share/icons", home),
         "/usr/share/icons".to_string(),
     ];
+    dirs.extend(
+        malus_de_common::paths::other_data_dirs()
+            .into_iter()
+            .map(|dir| dir.join("icons").to_string_lossy().into_owned()),
+    );
 
     let mut found_names = std::collections::HashSet::new();
 

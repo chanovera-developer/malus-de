@@ -771,10 +771,12 @@ impl AudioService {
         }
         let alert_vol = (cfg.alert_volume.clamp(0.0, 100.0) / 100.0).max(0.25);
         std::thread::spawn(move || {
-            let path = "/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga";
-            if !std::path::Path::new(path).exists() {
+            let sound = malus_de_common::paths::system_data_file(
+                "sounds/freedesktop/stereo/audio-volume-change.oga",
+            );
+            let Some(path) = sound.as_deref().and_then(std::path::Path::to_str) else {
                 return;
-            }
+            };
             let pa_vol = (65536.0 * alert_vol).round() as u32;
             let status = Command::new("paplay")
                 .args(["--volume", &pa_vol.to_string(), path])
