@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Web: destacados y portada con una maqueta dibujada con código
+
+### Cambios Clave
+- **Destacados:** Genie, Black Hole, modo oscuro y Canopy dejan de ser imágenes animadas (8 archivos, 2,9 MB) y se dibujan en un `<canvas>` con las curvas del compositor ([`script.js`](../site/script.js)).
+- **Seis nuevos:** Mission Control, Organizador visual, Snap Layouts, auto-tiling, selector de apps y Mostrar escritorio. Sus duraciones van algo alargadas respecto al escritorio para que se entiendan sin puntero.
+- Fuera de foco, cada efecto vuelve a su estado de reposo.
+- **«La elegancia. Sin sus límites.»:** la tarjeta de Genie, Black Hole y modo oscuro repetía los destacados. En su lugar hay dos, Tienda y Contraseñas, animadas con CSS al pasar el puntero.
+- **Portada:** mismo fondo y mismo Dock que la maqueta, con los iconos de Malus y sin ventanas. La barra superior queda sin iconos.
+
+### Verificación
+- En Firefox, a 1440 y 390 px, en español y en inglés: los diez se animan y vuelven al reposo.
+- En Brave (Chromium), los nueve que dibujan sombra: sin restos en los bordes.
+- **Sin probar:** Safari.
+
+---
+
 ## [2026-12-25] — Máquinas virtuales sin aceleración 3D
 
 ### Cambios Clave

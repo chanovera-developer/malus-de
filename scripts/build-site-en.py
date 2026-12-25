@@ -307,6 +307,7 @@ def main() -> None:
 
     en_html = en_html.replace('src="assets/', 'src="../assets/')
     en_html = en_html.replace('data-animated-src="assets/', 'data-animated-src="../assets/')
+    en_html = en_html.replace('data-demo-trash="assets/', 'data-demo-trash="../assets/')
 
     # Conmutador de idioma apuntando de vuelta a la versión en español
     en_html = sub_once(
