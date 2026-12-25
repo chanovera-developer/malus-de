@@ -515,15 +515,19 @@ mod tests {
                         .set_keyboard_focus_with_sync(Some(s), SERIAL_COUNTER.next_serial());
                 }
             }
+            let serial = SERIAL_COUNTER.next_serial();
             pointer.button(
                 &mut self.state,
                 &ButtonEvent {
                     button,
                     state: if pressed { ButtonState::Pressed } else { ButtonState::Released },
-                    serial: SERIAL_COUNTER.next_serial(),
+                    serial,
                     time,
                 },
             );
+            if pressed {
+                self.state.rearm_popup_pointer_grab(serial);
+            }
             pointer.frame(&mut self.state);
             false
         }
@@ -690,6 +694,83 @@ mod tests {
             rig.run(Duration::from_secs(7));
             assert!(desktop_focused(&rig.state, "DP-1"));
         }
+    }
+
+    /// Sacar un elemento del menú del portapapeles de la barra: el menú se cierra al empezar y el
+    /// arrastre sigue. Necesita `clipboard = true` en `menubar.toml` y un historial con un texto.
+    /// Con `MALUS_TEST_DROP_TARGET` (cliente que guarda en `$MALUS_TEST_DROP_FILE` el texto que le
+    /// sueltan) prueba también a soltarlo.
+    #[test]
+    #[ignore = "necesita un entorno aislado y el binario del shell"]
+    fn dragging_out_of_the_clipboard_menu_survives_its_closing() {
+        let history = malus_de_common::clipboard::read_history(1);
+        let text = history.first().expect("falta el historial").preview.clone();
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let mut rig = Rig::new(&[("DP-1", 0)]);
+        let _shell = rig.spawn(&bin.join("malus-de-shell"));
+        rig.until("barra visible", 30, |s| !s.topbar_layer_surfaces.is_empty());
+        rig.run(Duration::from_secs(3));
+        let target = std::env::var_os("MALUS_TEST_DROP_TARGET").map(|p| rig.spawn(Path::new(&p)));
+        if target.is_some() {
+            rig.until("ventana de destino", 10, |s| {
+                s.space.elements().next().is_some_and(|w| w.geometry().size.w > 100)
+            });
+            let win = rig.state.space.elements().next().unwrap().clone();
+            rig.state.space.map_element(win, (400, 500), true);
+        }
+
+        println!("1. Abrir el menú");
+        let open_at = |rig: &mut Rig, x: f64| {
+            rig.move_to((x, 14.0));
+            rig.button(LEFT, true);
+            rig.run(Duration::from_millis(60));
+            rig.button(LEFT, false);
+            rig.run(Duration::from_millis(300));
+            popup_rect(&rig.state).filter(|r| (300..360).contains(&r.size.w))
+        };
+        let (icon, menu) = (0..24)
+            .map(|i| 2180.0 - 20.0 * i as f64)
+            .find_map(|x| open_at(&mut rig, x).map(|menu| (x, menu)))
+            .expect("no se abre el menú del portapapeles");
+        println!("  menú en {menu:?}");
+        assert!(rig.state.popup_grab_active());
+
+        println!("2. Arrastrar su primera fila");
+        let from = (menu.loc.x as f64 + 120.0, menu.loc.y as f64 + 72.0);
+        rig.move_to(from);
+        rig.run(Duration::from_millis(100));
+        assert!(!rig.button(LEFT, true));
+        for i in 1..=10 {
+            rig.move_to((from.0 - 4.0 * i as f64, from.1 + 4.0 * i as f64));
+            rig.run(Duration::from_millis(8));
+        }
+        rig.until("arrastre", 2, |s| s.dnd_icon.is_some());
+        rig.until("menú cerrado", 3, |s| popup_rect(s).is_none());
+        rig.run(Duration::from_millis(500));
+        let pointer = rig.state.seat.get_pointer().unwrap();
+        assert!(pointer.is_grabbed(), "cerrar el menú cortó el arrastre");
+        assert!(rig.state.dnd_icon.is_some());
+        assert!(!rig.state.popup_grab_active());
+
+        println!("3. Soltar");
+        for i in 0..=10 {
+            rig.move_to((600.0 + i as f64, 650.0));
+            rig.run(Duration::from_millis(16));
+        }
+        rig.button(LEFT, false);
+        assert!(!pointer.is_grabbed());
+        if target.is_some() {
+            let file = std::path::PathBuf::from(std::env::var("MALUS_TEST_DROP_FILE").unwrap());
+            rig.until("texto recibido", 5, |_| file.exists());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+        rig.until("sin icono", 2, |s| s.dnd_icon.is_none() || s.dnd_drop_hold.is_some());
+
+        println!("4. El menú se puede volver a abrir");
+        rig.run(Duration::from_millis(500));
+        assert!(popup_rect(&rig.state).is_none());
+        assert_eq!(open_at(&mut rig, icon), Some(menu));
+        assert!(rig.state.popup_grab_active());
     }
 
     /// Clic en el fondo: las ventanas se apartan y otro clic las devuelve. Necesita además

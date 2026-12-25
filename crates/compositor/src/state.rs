@@ -5462,7 +5462,7 @@ impl MalusState {
         let Some(current) = self.popup_pointer_serial else {
             return;
         };
-        if current == serial || !pointer.has_grab(current) {
+        if current == serial || !pointer.has_grab(current) || !self.popup_holds_pointer() {
             return;
         }
         let in_popup_client = pointer
@@ -5951,6 +5951,19 @@ impl MalusState {
             .is_some_and(|grab| !grab.has_ended())
     }
 
+    /// Indica si el puntero lo tiene el grab de un popup. El serial no basta para saberlo: un
+    /// arrastre que sale de un menú toma el puntero con el de la misma pulsación.
+    fn popup_holds_pointer(&self) -> bool {
+        self.seat
+            .get_pointer()
+            .and_then(|pointer| {
+                pointer.with_grab(|_, grab| {
+                    grab.downcast_ref::<crate::grabs::RearmablePopupPointerGrab>().is_some()
+                })
+            })
+            .unwrap_or(false)
+    }
+
     /// Si todos los popups de `malus-top-bar` se cerraron y el foco quedó en la barra superior,
     /// devuelve inmediatamente el foco de teclado a la ventana activa conservada.
     pub fn restore_focus_from_topbar_if_idle(&mut self) {
@@ -6021,7 +6034,7 @@ impl MalusState {
         }
         if let Some(pointer) = self.seat.get_pointer() {
             let previous = grab.previous_serial().unwrap_or(grab.serial());
-            if pointer.is_grabbed()
+            if self.popup_holds_pointer()
                 && (pointer.has_grab(grab.serial())
                     || pointer.has_grab(previous)
                     || self.popup_pointer_serial.is_some_and(|s| pointer.has_grab(s)))

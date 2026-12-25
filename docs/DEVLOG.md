@@ -4,6 +4,19 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Arrastrar desde el menú del portapapeles
+
+### Cambios Clave
+- **Causa:** el arrastre moría a los 120 ms, al cerrarse el menú. Toma el puntero con el serial de la pulsación, el mismo que el compositor guardaba como grab del menú, así que `refresh_popup_grab` lo soltaba creyendo que era el del menú.
+- **Arreglo ([`state.rs`](../crates/compositor/src/state.rs)):** `popup_holds_pointer` mira de qué tipo es el grab activo, no solo su serial. El menú se sigue cerrando al empezar, para dejar ver la ventana de destino.
+
+### Verificación
+- Prueba nueva con el shell real y sin pantalla ([`desktop_on_demand.rs`](../crates/compositor/src/desktop_on_demand.rs)): abre el menú, arrastra un texto a otra ventana, comprueba que llega y vuelve a abrir el menú. Sin el arreglo falla.
+- `cargo test -p malus-de-compositor`: 271 de 271, y las otras cuatro pruebas con el shell real.
+- **Sin probar:** una sesión real, y arrastrar imágenes o archivos.
+
+---
+
 ## [2026-12-25] — Web: destacados y portada con una maqueta dibujada con código
 
 ### Cambios Clave
