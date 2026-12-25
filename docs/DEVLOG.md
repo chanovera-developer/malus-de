@@ -4,6 +4,17 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Rediseño del icono predeterminado de Ajustes
+
+### Cambios Clave
+- **Nuevo icono ([`settings-logo.svg`](../data/icons/settings-logo.svg)):** se reemplazó el dial oscuro anterior por un dial rotativo luminoso estilo Braun en aluminio anodizado claro mate, con marcas grabadas de 270°, arco activo en esmalte azul Malus y botón indicador azul ampliado con bisel empotrado a las 11 en punto para mejorar la lectura a tamaños pequeños del Dock (`24px`–`64px`).
+- **Empaquetado e instalación:** recortado al squircle canónico `512×512` sin halo en los bordes sobre fondos claros y oscuros, instalado en `/usr/share/icons/hicolor/scalable/apps/dev.malus.Settings.svg` y `/usr/local/share/icons/hicolor/scalable/apps/dev.malus.Settings.svg` con cachés `hicolor` regeneradas.
+
+### Verificación
+- `cargo test --offline -p malus-de-compositor canopy_loads_malus_terminal_and_clipboard_svg_icons`: 1 de 1.
+
+---
+
 ## [2026-12-25] — PRD: una sola lista de lo pendiente
 
 - El [apartado 5](../PRD.md#5-trabajo-pendiente) reúne ahora lo que estaba repartido entre los ADR y este diario: módulos por terminar (5.9) y lo hecho sin probar (5.10).
