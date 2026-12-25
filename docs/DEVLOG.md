@@ -4,6 +4,14 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — PRD: una sola lista de lo pendiente
+
+- El [apartado 5](../PRD.md#5-trabajo-pendiente) reúne ahora lo que estaba repartido entre los ADR y este diario: módulos por terminar (5.9) y lo hecho sin probar (5.10).
+- **Ajustes sin efecto (5.5), comprobado otra vez contra el código:** Stage Manager sale de la lista, porque ya funciona. Lo demás se separa entre lo que lleva la etiqueta «por implementar» y lo que no avisa, que es lo que confunde.
+- La inactividad (M18) pasa a ser lo primero, por delante de compartir pantalla. La tapa se aplaza: no hay portátil para probarla.
+
+---
+
 ## [2026-12-25] — Las imágenes del portapapeles se sueltan también como archivo
 
 ### Cambios Clave

@@ -1,6 +1,6 @@
 # Malus DE: requisitos del producto (PRD)
 
-**Versión:** 3.0.0 (2026-12-24)  
+**Versión:** 3.0.1 (2026-12-25)  
 **Estado del proyecto:** prototipo funcional en desarrollo activo, con sesión Wayland propia sobre DRM/KMS  
 **Tecnología:** Rust (edición 2021), Smithay 0.7, GTK4 / Libadwaita con Layer Shell, OpenGL ES, PipeWire, NetworkManager, BlueZ, XWayland  
 **Licencia:** GPL-3.0-or-later
@@ -8,7 +8,7 @@
 Este es el único PRD del proyecto. Dice qué debe ser Malus DE, qué existe hoy y qué falta. Sustituye también a `prd_entorno_escritorio.md`, que se eliminó al fusionarlo aquí.
 
 - El **cómo y el porqué** de cada pieza están en los [ADR](docs/decisiones/), y el **historial** en el [DEVLOG](docs/DEVLOG.md). Si un ADR y este documento no coinciden en un detalle técnico, manda el ADR.
-- Los estados se comprobaron contra el código el 2026-12-23. «Hecho» significa que está implementado, no que se haya probado en todo tipo de hardware.
+- Los estados se comprobaron contra el código el 2026-12-23, y las opciones sin efecto de Ajustes ([5.5](#55-ajustes-que-se-guardan-pero-no-hacen-nada)), el 2026-12-25. «Hecho» significa que está implementado, no que se haya probado en todo tipo de hardware.
 - **Estados:** ✅ hecho · 🟡 en progreso · 📋 planificado · ⏸️ aplazado · ❌ descartado.
 
 **Contenido:** [1. Visión](#1-visión) · [2. Arquitectura](#2-arquitectura) · [3. Componentes](#3-componentes) · [4. Hitos](#4-hitos) · [5. Trabajo pendiente](#5-trabajo-pendiente) · [Anexo A. Navegador](#anexo-a-plan-del-navegador-m25)
@@ -307,13 +307,15 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 
 ## 5. Trabajo pendiente
 
+Esta es la lista única de lo que falta. Los ADR guardan el detalle, y el DEVLOG, lo que quedó sin probar en cada cambio. Al terminar o probar algo, se quita de aquí.
+
 El orden es una propuesta: primero lo que impide usar el escritorio a diario, al final lo más grande.
 
-1. **M20, compartir pantalla:** sin esto no se puede presentar en una videollamada.
-2. **M18, inactividad y tapa:** un portátil no se bloquea ni se suspende solo.
-3. **Probar lo ya hecho:** M26, M27, M29 y M31 dependen de pruebas en equipos reales.
+1. **M18, inactividad:** el equipo no se bloquea, no apaga la pantalla ni se suspende solo. Es más pequeño que M20 y afecta a la seguridad. La tapa queda para cuando haya un portátil con el que probarla.
+2. **M20, compartir pantalla:** sin esto no se puede presentar en una videollamada.
+3. **Probar lo ya hecho:** M26, M27, M29, M31 y M36 dependen de pruebas en equipos reales ([5.10](#510-hecho-pero-sin-probar)).
 4. **M19 y M21:** Night Shift, métodos de entrada, emojis y juegos.
-5. **M23, M24, M28 y M30:** terminar lo empezado.
+5. **M23, M24, M28 y M30:** terminar lo empezado ([5.9](#59-módulos-por-terminar)).
 6. **M35, M34 y M25:** aplicaciones y servicios nuevos. El navegador es, con diferencia, el mayor.
 
 ### 5.1. Compartir pantalla (M20)
@@ -326,7 +328,7 @@ El orden es una propuesta: primero lo que impide usar el escritorio a diario, al
 
 - **Protocolos:** `ext-idle-notify-v1` e `idle-inhibit-unstable-v1`, para no apagar la pantalla durante un vídeo o una llamada.
 - **Secuencia:** atenuar (3–5 min), bloquear (5–10 min), apagar las pantallas (10–15 min) y suspender. Los tiempos se configuran, y cualquier entrada restaura el brillo al instante.
-- **Tapa:** bloquear y suspender al cerrarla. Con monitor externo y corriente, apagar solo la pantalla interna.
+- **Tapa** (aplazada: no hay portátil para probarla)**:** bloquear y suspender al cerrarla. Con monitor externo y corriente, apagar solo la pantalla interna.
 - **Suspensión:** bloquear siempre antes de suspender.
 - **Perfiles:** pasar a ahorro con batería baja (20 % por defecto) o al desconectar el cargador y, si se quiere, reducir los efectos.
 - Pendientes propios del panel de Batería en el [ADR 0010](docs/decisiones/0010-bateria-pendiente.md).
@@ -346,16 +348,27 @@ El orden es una propuesta: primero lo que impide usar el escritorio a diario, al
 
 ### 5.5. Ajustes que se guardan pero no hacen nada
 
-Estas opciones aparecen en Ajustes y se guardan, pero ningún componente de Malus DE las aplica. Hay que conectarlas o marcarlas como «por implementar». La lista sale de buscar en el código qué preferencias no lee nadie, así que puede haber alguna más:
+**Sin ningún aviso.** El usuario las cambia y no pasa nada. Hay que conectarlas o ponerles la etiqueta «por implementar»:
 
-- **Pantalla bloqueada:** tiempo para apagar la pantalla y tiempo para pedir la contraseña. Dependen de M18.
+- **Night Shift**, en el Centro de Control y en Pantallas: solo escribe claves de GSettings (M19). En Pantallas, la etiqueta solo está en la temperatura.
+- **Concentración:** atenuar la pantalla bloqueada.
+- **Sonido:** el sonido de alerta elegido solo suena en la vista previa.
+- **Barra de menús:** sugerencias en la galería de controles y mostrar la batería en el Centro de Control.
+- **Privacidad:** pedir un administrador para los ajustes del sistema.
+
+**Con la etiqueta «por implementar».** Ya avisan; falta hacerlas:
+
+- **Pantalla bloqueada:** tiempo para apagar la pantalla y para pedir la contraseña (dependen de M18), pistas de contraseña, actividades en vivo y forma de la ventana de acceso.
 - **Tiempo de uso:** límites, horario, aplicaciones bloqueadas y restricciones de contenido.
-- **Escritorio y Dock:** Stage Manager, widgets en el escritorio, preferir pestañas y ajustar ventanas arrastrando con `Opción`.
+- **Escritorio y Dock:** widgets, preferir pestañas, preguntar al cerrar documentos, cerrar las ventanas al salir y ajustar ventanas arrastrando con `Opción`.
 - **Mission Control:** espacios separados por pantalla, reordenar espacios, cambiar al espacio de la aplicación y agrupar por aplicación.
-- **Teclado, ratón y trackpad:** sustituciones de texto, dictado, pasar páginas con el gesto y abrir el Centro de Notificaciones desde el borde.
-- **Centro de Control:** Night Shift, que solo escribe una clave de GSettings (M19).
+- **Teclado:** sustituciones de texto, dictado, tecla Globo, navegación con el teclado y retroiluminación automática.
+- **Ratón y trackpad:** zoom inteligente, pasar páginas, firmeza del clic y abrir el Centro de Notificaciones desde el borde.
+- **Fondo y sonido:** mostrar el fondo en todos los espacios y los sonidos de la interfaz.
 
-En la línea de comandos, `malus-ctl pip` y `malus-ctl ocr` solo escriben un mensaje.
+En la línea de comandos, `malus-ctl pip` y `malus-ctl ocr` solo escriben un mensaje. El compositor ya atiende la orden de reconocer texto (`TriggerOcrCapture`), así que a `ocr` solo le falta enviarla.
+
+La lista sale de buscar qué preferencias no lee ningún componente. Puede faltar alguna.
 
 ### 5.6. Ventanas y espacios
 
@@ -383,6 +396,54 @@ En la línea de comandos, `malus-ctl pip` y `malus-ctl ocr` solo escriben un men
 - **Captura:** elegir si la ventana sale con sombra y añadirle margen y fondo para publicarla.
 - **Graft:** clave de grupo para tres o más equipos.
 - **Teléfono:** SMS, pausar la música al recibir una llamada, y paquetes de `scrcpy` y `v4l2loopback`.
+
+### 5.9. Módulos por terminar
+
+| Módulo | Qué falta | Detalle |
+| :--- | :--- | :--- |
+| **Contraseñas (M28)** | Extensión para Firefox y Chromium, importar y exportar CSV y `.kdbx`, huella, iconos de sitios, ventana de configuración, menú en la barra y llaves de acceso. | [ADR 0020](docs/decisiones/0020-app-contrasenas.md) |
+| **Componentes de interfaz (M30)** | Botones y reloj de la barra, y el control deslizante del Centro de Control. | [ADR 0022](docs/decisiones/0022-framework-ui-malus.md) |
+| **Panel Abrir/Guardar (M31)** | Aplicaciones X11 (`x11:<xid>`), casillas y desplegables del portal (`choices`), animación de cierre y un fallo: los cambios de la carpeta no siempre se ven al momento. | [ADR 0016](docs/decisiones/0016-file-chooser-pendiente.md) |
+| **Dock (M2)** | Porcentaje de descarga de Brave y Chromium, y la animación de las pilas con el Dock a los lados. | [ADR 0013](docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md), [0014](docs/decisiones/0014-dock-beta-pendiente.md) |
+| **Escalado (M8)** | Apps X11 y clientes sin escala fraccionaria, desvíos de ±1 px, y grabar con pantallas de escalas distintas. | [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) |
+| **Batería (M18)** | Registrar el uso con Ajustes cerrado y aplicar las opciones de energía avanzadas. | [ADR 0010](docs/decisiones/0010-bateria-pendiente.md) |
+| **Branches (M11)** | Agrupar por secciones en iconos y lista, y resaltar el código en Quick Look. | [ADR 0006](docs/decisiones/0006-branches-pendiente.md) |
+| **Seguridad (M32)** | Aislar `ffplay`, la extracción de archivos y el fondo, y quitar al greeter los grupos `video` e `input`. | [ADR 0024](docs/decisiones/0024-auditoria-seguridad.md) |
+| **Portal** | `Background`, para que las apps Flatpak puedan abrirse al iniciar sesión. | [DEVLOG](docs/DEVLOG.md) |
+
+### 5.10. Hecho, pero sin probar
+
+Está implementado y con pruebas automáticas o capturas, pero no consta que se haya usado de verdad.
+
+**Hace falta otro equipo, un teléfono o un servidor**
+
+- [ ] **Malus Link:** con las aplicaciones oficiales de LocalSend en Android, iOS y Windows, en los dos sentidos y en «Sólo contactos».
+- [ ] **Graft:** emparejar dos equipos, y compartir control, pantalla y ventanas.
+- [ ] **Teléfono Android:** pantalla, audio, teclado, cámara y KDE Connect, por USB y por Wi-Fi.
+- [ ] **Compartir:** activar cada servicio y entrar desde otro equipo.
+- [ ] **VPN:** conectar a servidores IKEv2, L2TP y Cisco IPSec.
+
+**Hace falta otra distribución u otro hardware**
+
+- [ ] **Tienda:** en sesiones reales de Debian, Ubuntu y Arch.
+- [ ] **NixOS:** en un equipo físico, con Wi-Fi, Bluetooth y sonido.
+- [ ] **N5100:** cristal guardado, captura, Canopy y cursor por hardware. En general ya va fluido; falta medirlos.
+- [ ] **Varias pantallas:** apagar y encender una, y el cursor por hardware con dos.
+- [ ] **Web:** los destacados, en Safari.
+
+**Se puede probar en la sesión de siempre**
+
+- [ ] **Tienda:** Flatpak, los orígenes del sistema, la actualización al reiniciar y los menús.
+- [ ] **Panel Abrir/Guardar:** abrir, guardar y cancelar en Brave, en una app Electron y en una Qt.
+- [ ] **Terminal:** cristal, pestañas, menú global y atajos.
+- [ ] **Organizador visual:** uso normal, con varias aplicaciones.
+- [ ] **Portapapeles:** soltar una imagen y un archivo en ZapFast y en Branches.
+- [ ] **Modales:** en apps GTK 3, Qt, Electron y X11, y con «Reducir movimiento».
+- [ ] **Menú global:** en GIMP y en otras apps GTK y Qt.
+- [ ] **Permisos:** abrir un `.desktop` descargado, y el cuadro de contraseña con huella.
+- [ ] **Bloqueo:** la espera tras varios intentos fallidos y el acceso con varios usuarios.
+- [ ] **Almacenamiento:** desinstalar una aplicación.
+- [ ] **Aspecto:** repasar el cristal de menús, Canopy, captura, Quick Look, notificaciones y barras laterales, en claro y en oscuro.
 
 ---
 
