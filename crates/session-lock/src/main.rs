@@ -11,8 +11,9 @@ use glib::ControlFlow;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, ContentFit, CssProvider,
-    DrawingArea, Entry, EventControllerKey, EventControllerMotion, GestureClick, Image, Label,
-    MenuButton, Orientation, Overlay, PasswordEntry, Picture, Popover, Spinner,
+    DrawingArea, Entry, EventControllerFocus, EventControllerKey, EventControllerMotion,
+    GestureClick, Image, Label, MenuButton, Orientation, Overlay, PasswordEntry, Picture, Popover,
+    Spinner,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
@@ -1416,15 +1417,14 @@ fn build_lock_window(
         }
 
         // 2c. Botones Reposo, Reiniciar y Apagar (siempre visibles en greeter; en lock según show_power_buttons)
+        let power_bar = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .halign(Align::Center)
+            .valign(Align::End)
+            .spacing(28)
+            .css_classes(["lock-power-bar"])
+            .build();
         if is_greeter || lock_cfg.show_power_buttons {
-            let power_bar = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .halign(Align::Center)
-                .valign(Align::End)
-                .spacing(28)
-                .css_classes(["lock-power-bar"])
-                .build();
-
             let make_power_btn = |icon: &str, text: &str, action: &'static str| -> GtkBox {
                 let col = GtkBox::builder()
                     .orientation(Orientation::Vertical)
@@ -1472,6 +1472,13 @@ fn build_lock_window(
                 "poweroff",
             ));
             root_box.append(&power_bar);
+            // Con el campo de contraseña oculto o desactivado, GTK daría el foco a «Suspender» y un
+            // Intro suspendería el equipo. Solo se llega aquí con el teclado pulsando Tab.
+            power_bar.set_can_focus(false);
+            let pwd_focus = EventControllerFocus::new();
+            let bar_focus = power_bar.clone();
+            pwd_focus.connect_enter(move |_| bar_focus.set_can_focus(false));
+            password_entry.add_controller(pwd_focus);
         }
 
         // Animación estilo Sequoia al despertar: viñeta sutil + resorte orgánico en login y avatar
@@ -1496,6 +1503,8 @@ fn build_lock_window(
                 box_rev.set_opacity(0.0);
                 box_rev.set_margin_bottom(0);
                 scrim_rev.set_opacity(0.0);
+                // Ya, sin esperar a la animación: lo que se teclee mientras tanto va al campo.
+                pwd_rev.grab_focus();
                 avatar_prog.set(0.0);
                 let start_sz = AVATAR_START_SIZE.round() as i32;
                 avatar_rev.set_size_request(start_sz, start_sz);
@@ -1584,10 +1593,11 @@ fn build_lock_window(
         let box_key = bottom_login_box.clone();
         let scrim_key = bottom_scrim;
         let chips_key = user_chip_buttons.clone();
+        let bar_key = power_bar.clone();
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
             if !state_key.revealed.get() {
                 rev_key();
-                return glib::Propagation::Proceed;
+                return glib::Propagation::Stop;
             }
             // En modo greeter multi-usuario, Alt+Izquierda/Derecha cambia de usuario
             if state_key.mode.is_greeter()
@@ -1619,6 +1629,7 @@ fn build_lock_window(
                 }
                 if pwd_key.text().is_empty() {
                     state_key.revealed.set(false);
+                    bar_key.set_can_focus(false);
                     box_key.set_visible(false);
                     box_key.set_opacity(0.0);
                     scrim_key.set_opacity(0.0);
@@ -1628,6 +1639,19 @@ fn build_lock_window(
             glib::Propagation::Proceed
         });
         window.add_controller(key_ctrl);
+
+        let tab_ctrl = EventControllerKey::new();
+        tab_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let state_tab = state.clone();
+        tab_ctrl.connect_key_pressed(move |_, key, _, _| {
+            if state_tab.revealed.get()
+                && matches!(key, gtk4::gdk::Key::Tab | gtk4::gdk::Key::ISO_Left_Tab)
+            {
+                power_bar.set_can_focus(true);
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(tab_ctrl);
 
         // Limpiar el borde de error cuando el usuario vuelve a escribir
         let err_clear = is_error.clone();
@@ -2173,7 +2197,7 @@ fn build_lock_window(
         window.set_child(Some(&root_overlay));
         window.present();
         animate_lock_enter(&window, &root_overlay, Some(&ui_scale_box));
-        if is_greeter {
+        if state.revealed.get() {
             glib::idle_add_local_once(move || {
                 pwd_focus_initial.grab_focus();
             });

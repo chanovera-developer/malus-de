@@ -21,6 +21,21 @@ Primer paso hacia **iconos vivos / widgets** en el Dock de Malus DE, estrenado c
 
 ---
 
+## [2026-12-25] — Bloqueo: ninguna tecla suspende el equipo por accidente
+
+Con el campo de contraseña oculto, GTK daba el foco al primer botón, «Suspender». Un Intro antes de que acabara la animación (380 ms) suspendía el equipo. Salió en la prueba de NixOS, pero pasaba en cualquier distribución.
+
+### Cambios Clave
+- **[`session-lock`](../crates/session-lock/src/main.rs):** el campo recibe el foco en cuanto aparece, sin esperar a la animación.
+- Los botones de energía solo admiten foco de teclado tras pulsar Tab, y lo pierden cuando el campo lo recupera o se oculta.
+- La tecla que despierta la pantalla solo la despierta: no se escribe en el campo, igual que antes.
+
+### Verificación
+- En la máquina virtual de [`nix/test.nix`](../nix/test.nix): Intro y Espacio muestran el campo sin suspender; una contraseña tecleada de golpe llega al campo; con Tab se sigue pudiendo suspender.
+- **Sin probar:** la espera tras varios intentos fallidos y la pantalla de inicio con varios usuarios.
+
+---
+
 ## [2026-12-25] — Branches: nuevo icono predeterminado con ramas reales
 
 Se renovó el icono de **Branches** dejando atrás el acabado de cristal y los nodos de circuito del diseño anterior por un enfoque táctil coherente con los nuevos iconos de **Tienda** y **Portapapeles**: azul cielo luminoso, copa botánica frondosa con hojas detalladas en una sola sombra y un árbol erguido de tronco recto y ramas orgánicas esculpidas en marfil mate 3D.
