@@ -4,6 +4,16 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — Portapapeles: nuevo icono luminoso
+
+El icono oscuro del Portapapeles ([`clipboard-logo.svg`](../data/icons/clipboard-logo.svg)) pasa a ser luminoso, en la línea del de la Tienda: un taco de hojas blancas con la esquina levantada y pinza metálica, sobre un squircle ámbar.
+
+### Verificación
+- El SVG es válido y se dibuja bien. Pasa la prueba `canopy_loads_malus_terminal_and_clipboard_svg_icons`.
+- Instalado como `dev.malus.Clipboard.svg` en `/usr/share` y `/usr/local/share`, idéntico al del repositorio.
+
+---
+
 ## [2026-12-24] — GIMP: el semáforo de Malus en su barra de título
 
 La barra que GTK 3 dibuja en las apps sin cabecera propia tenía los colores de Malus, pero no sus botones: medían 18 px, iban cada 30 px y no enseñaban ×, − y +.
