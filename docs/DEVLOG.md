@@ -36,6 +36,13 @@ Con el campo de contraseña oculto, GTK daba el foco al primer botón, «Suspend
 
 ---
 
+## [2026-12-25] — Web: NixOS y generador de la página inglesa
+
+- El README y la web mencionan NixOS como experimental y enlazan la guía.
+- [`build-site-en.py`](../scripts/build-site-en.py) dejaba en español lo que no encontraba, sin avisar. Ahora admite saltos de línea en el HTML y se detiene sin escribir nada si falta una traducción.
+
+---
+
 ## [2026-12-25] — Paquete y módulo de NixOS (experimental)
 
 Segundo paso para NixOS: Malus se declara en la configuración como cualquier otro escritorio. Guía en [`NIXOS.md`](./NIXOS.md).

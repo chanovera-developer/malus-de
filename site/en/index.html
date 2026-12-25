@@ -5,8 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Malus DE — macOS-Style Linux Desktop on Wayland &amp; Rust</title>
-  <meta name="description"
-    content="Malus DE is a free (GPL-3.0) macOS-style Linux desktop built on Wayland and Rust, with GPU Liquid Glass, Branches file manager, Dock, and global menu.">
+  <meta name="description" content="Malus DE is a free (GPL-3.0) macOS-style Linux desktop built on Wayland and Rust, with GPU Liquid Glass, Branches file manager, Dock, and global menu.">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <link rel="icon" type="image/svg+xml" href="../favicon.svg">
   <link rel="icon" type="image/png" sizes="48x48" href="../favicon-48.png">
@@ -21,16 +20,14 @@
   <meta property="og:locale:alternate" content="es_ES">
   <meta property="og:url" content="https://chanovera-developer.github.io/malus-de/en/">
   <meta property="og:title" content="Malus DE — Free macOS-style Desktop Environment for Linux">
-  <meta property="og:description"
-    content="Free (GPL-3.0) reimplementation of the macOS desktop on Wayland and Rust: GPU Liquid Glass, Branches file manager, floating Dock, and global menu.">
+  <meta property="og:description" content="Free (GPL-3.0) reimplementation of the macOS desktop on Wayland and Rust: GPU Liquid Glass, Branches file manager, floating Dock, and global menu.">
   <meta property="og:image" content="https://chanovera-developer.github.io/malus-de/assets/og-cover.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Malus DE — Free macOS-style desktop environment for Linux on Wayland and Rust">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Malus DE — Free macOS-style Desktop Environment for Linux">
-  <meta name="twitter:description"
-    content="Free (GPL-3.0) reimplementation of the macOS desktop on Wayland and Rust: GPU Liquid Glass, Branches file manager, floating Dock, and global menu.">
+  <meta name="twitter:description" content="Free (GPL-3.0) reimplementation of the macOS desktop on Wayland and Rust: GPU Liquid Glass, Branches file manager, floating Dock, and global menu.">
   <meta name="twitter:image" content="https://chanovera-developer.github.io/malus-de/assets/og-cover.jpg">
   <meta name="twitter:image:alt" content="Malus DE — Free macOS-style desktop environment for Linux on Wayland and Rust">
   <meta name="theme-color" content="#000000">
@@ -98,7 +95,7 @@
             "name": "Which distributions does the installer support?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Primary validation runs on Fedora 45, and automate-install.sh automatically detects Fedora/RHEL, Arch Linux, Debian, Ubuntu and derivatives to install dependencies and build in Release mode."
+              "text": "Primary validation runs on Fedora 45, and automate-install.sh automatically detects Fedora/RHEL, Arch Linux, Debian, Ubuntu and derivatives to install dependencies and build in Release mode. NixOS support is experimental: you declare it in your system configuration instead of using this installer."
             }
           },
           {
@@ -175,7 +172,7 @@
   </nav>
 
   <!-- Barra local de producto -->
-  <nav class="localnav" id="localnav" aria-label="Product navigation">
+  <nav class="localnav" id="localnav" data-i18n-aria-label="nav.aria" aria-label="Product navigation">
     <div class="localnav-inner">
       <a class="ln-title" href="#top">Malus DE</a>
       <div class="ln-links">
@@ -225,13 +222,15 @@
               <svg class="hd-mb-ic" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M5 12.55a11 11 0 0 1 14.08 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" />
               </svg>
-              <button type="button" class="hd-mb-btn" id="hdQuickCanopy" data-i18n-aria-label="hd.app.canopy" aria-label="Canopy">
+              <button type="button" class="hd-mb-btn" id="hdQuickCanopy" data-i18n-aria-label="hd.app.canopy"
+                aria-label="Canopy">
                 <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
                   <circle cx="11" cy="11" r="6.5" />
                   <path d="m20 20-4.2-4.2" />
                 </svg>
               </button>
-              <button type="button" class="hd-mb-btn" id="hdQuickTheme" data-i18n-aria-label="hd.cc.theme" aria-label="Appearance mode">
+              <button type="button" class="hd-mb-btn" id="hdQuickTheme" data-i18n-aria-label="hd.cc.theme"
+                aria-label="Appearance mode">
                 <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
                   <circle cx="12" cy="12" r="8" />
                   <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" />
@@ -250,7 +249,8 @@
             </div>
           </div>
           <!-- Dock flotante fiel a escritorio.webp -->
-          <div class="hd-dock" role="toolbar" data-i18n-aria-label="hd.dock.aria" aria-label="Interactive Malus DE Dock">
+          <div class="hd-dock" role="toolbar" data-i18n-aria-label="hd.dock.aria"
+            aria-label="Interactive Malus DE Dock">
             <button type="button" class="hd-dock-item is-running" data-hd-app="branches"
               data-i18n-aria-label="hd.app.branches" aria-label="Branches">
               <span class="hd-dock-tip">Branches</span>
@@ -259,11 +259,13 @@
                   aria-hidden="true">
               </span>
             </button>
-            <button type="button" class="hd-dock-item" data-hd-app="terminal" data-i18n-aria-label="hd.app.terminal" aria-label="Terminal">
+            <button type="button" class="hd-dock-item" data-hd-app="terminal" data-i18n-aria-label="hd.app.terminal"
+              aria-label="Terminal">
               <span class="hd-dock-tip">Terminal</span>
               <span class="hd-dock-ico ic-term"><span>&gt;_</span></span>
             </button>
-            <button type="button" class="hd-dock-item" data-hd-app="canopy" data-i18n-aria-label="hd.app.canopy" aria-label="Canopy">
+            <button type="button" class="hd-dock-item" data-hd-app="canopy" data-i18n-aria-label="hd.app.canopy"
+              aria-label="Canopy">
               <span class="hd-dock-tip">Canopy</span>
               <span class="hd-dock-ico ic-canopy">
                 <svg viewBox="0 0 24 24">
@@ -283,7 +285,8 @@
                 </svg>
               </span>
             </button>
-            <button type="button" class="hd-dock-item" data-hd-app="link" data-i18n-aria-label="hd.app.link" aria-label="Malus Link">
+            <button type="button" class="hd-dock-item" data-hd-app="link" data-i18n-aria-label="hd.app.link"
+              aria-label="Malus Link">
               <span class="hd-dock-tip">Malus Link</span>
               <span class="hd-dock-ico ic-link">
                 <svg viewBox="0 0 24 24">
@@ -292,7 +295,8 @@
               </span>
             </button>
             <span class="hd-dock-sep" aria-hidden="true"></span>
-            <button type="button" class="hd-dock-item" data-hd-app="trash" data-i18n-aria-label="hd.app.trash" aria-label="Trash">
+            <button type="button" class="hd-dock-item" data-hd-app="trash" data-i18n-aria-label="hd.app.trash"
+              aria-label="Trash">
               <span class="hd-dock-tip" data-i18n="hd.app.trash">Trash</span>
               <span class="hd-dock-ico ic-trash">
                 <img class="hd-trash-img is-light-ico" src="../assets/user-trash-light.svg" width="48" height="48" alt=""
@@ -307,7 +311,7 @@
     </section>
 
     <!-- INTRO -->
-    <section class="intro" aria-label="Introduction to Malus DE">
+    <section class="intro" data-i18n-aria-label="intro.aria" aria-label="Introduction to Malus DE">
       <p class="intro-text reveal" data-i18n="intro.text">A Wayland compositor of its own, written in Rust. A top bar with a global menu. A Dock that feels like home. <span>Everything you love about the Mac, on an open, modular stack you control.</span></p>
     </section>
 
@@ -422,13 +426,14 @@
                 <p data-i18n="hl.genie.text">Windows warp toward the Dock with non-linear physics, just the way it was always meant to be.</p>
               </div>
               <figure class="highlight-media">
-                <img class="highlight-poster" src="../assets/genie-poster.webp" width="960" height="758"
-                  alt="Genie effect" data-i18n-alt="alt.genie" loading="lazy" decoding="async">
+                <img class="highlight-poster" src="../assets/genie-poster.webp" width="960" height="758" alt="Genie effect"
+                  data-i18n-alt="alt.genie" loading="lazy" decoding="async">
                 <img class="highlight-motion" data-animated-src="../assets/genie.webp" width="960" height="758" alt=""
                   aria-hidden="true" decoding="async">
               </figure>
             </div>
-            <div class="highlight-slide" tabindex="-1" role="group" aria-roledescription="slide" aria-hidden="true" inert data-carousel-slide>
+            <div class="highlight-slide" tabindex="-1" role="group" aria-roledescription="slide" aria-hidden="true"
+              inert data-carousel-slide>
               <div class="highlight-copy">
                 <p class="highlight-eyebrow" data-i18n="hl.bh.eyebrow">Black Hole</p>
                 <h3 data-i18n="hl.bh.title">Closing was never this dramatic.</h3>
@@ -437,11 +442,12 @@
               <figure class="highlight-media">
                 <img class="highlight-poster" src="../assets/black-hole-poster.webp" width="960" height="758"
                   alt="Black Hole effect" data-i18n-alt="alt.bh" loading="lazy" decoding="async">
-                <img class="highlight-motion" data-animated-src="../assets/black-hole.webp" width="960" height="758"
-                  alt="" aria-hidden="true" decoding="async">
+                <img class="highlight-motion" data-animated-src="../assets/black-hole.webp" width="960" height="758" alt=""
+                  aria-hidden="true" decoding="async">
               </figure>
             </div>
-            <div class="highlight-slide" tabindex="-1" role="group" aria-roledescription="slide" aria-hidden="true" inert data-carousel-slide>
+            <div class="highlight-slide" tabindex="-1" role="group" aria-roledescription="slide" aria-hidden="true"
+              inert data-carousel-slide>
               <div class="highlight-copy">
                 <p class="highlight-eyebrow" data-i18n="hl.dark.eyebrow">Dark Mode</p>
                 <h3 data-i18n="hl.dark.title">Day to night, without a flicker.</h3>
@@ -453,7 +459,8 @@
                   aria-hidden="true" decoding="async">
               </figure>
             </div>
-            <div class="highlight-slide" tabindex="-1" role="group" aria-roledescription="slide" aria-hidden="true" inert data-carousel-slide>
+            <div class="highlight-slide" tabindex="-1" role="group" aria-roledescription="slide" aria-hidden="true"
+              inert data-carousel-slide>
               <div class="highlight-copy">
                 <p class="highlight-eyebrow" data-i18n="hl.canopy.eyebrow">Canopy</p>
                 <h3 data-i18n="hl.canopy.title">Find anything. Instantly.</h3>
@@ -473,19 +480,23 @@
             <button type="button" class="carousel-dot" data-carousel-dot="0" data-i18n-aria-label="hl.carousel.go.genie"
               aria-current="true" aria-label="Go to Genie effect"></button>
             <button type="button" class="carousel-dot" data-carousel-dot="1"
-              data-i18n-aria-label="hl.carousel.go.black-hole" aria-current="false" aria-label="Go to Black Hole effect"></button>
+              data-i18n-aria-label="hl.carousel.go.black-hole" aria-current="false"
+              aria-label="Go to Black Hole effect"></button>
             <button type="button" class="carousel-dot" data-carousel-dot="2"
-              data-i18n-aria-label="hl.carousel.go.dark-mode" aria-current="false" aria-label="Go to Dark Mode"></button>
+              data-i18n-aria-label="hl.carousel.go.dark-mode" aria-current="false"
+              aria-label="Go to Dark Mode"></button>
             <button type="button" class="carousel-dot" data-carousel-dot="3"
               data-i18n-aria-label="hl.carousel.go.canopy" aria-current="false" aria-label="Go to Canopy"></button>
           </div>
           <div class="carousel-arrows">
-            <button type="button" class="carousel-arrow" data-carousel-prev data-i18n-aria-label="hl.carousel.previous" aria-label="Previous highlight">
+            <button type="button" class="carousel-arrow" data-carousel-prev data-i18n-aria-label="hl.carousel.previous"
+              aria-label="Previous highlight">
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <path d="m12.5 3.5-6.5 6.5 6.5 6.5" />
               </svg>
             </button>
-            <button type="button" class="carousel-arrow" data-carousel-next data-i18n-aria-label="hl.carousel.next" aria-label="Next highlight">
+            <button type="button" class="carousel-arrow" data-carousel-next data-i18n-aria-label="hl.carousel.next"
+              aria-label="Next highlight">
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <path d="m7.5 3.5 6.5 6.5-6.5 6.5" />
               </svg>
@@ -519,7 +530,8 @@
       <div class="branches-showcase reveal" role="region" data-branches-showcase
         data-i18n-aria-label="br.carousel.label" aria-label="Branches features">
         <div class="branches-tabs-wrap">
-          <div class="branches-tabs" role="tablist" data-i18n-aria-label="br.carousel.label" aria-label="Branches features">
+          <div class="branches-tabs" role="tablist" data-i18n-aria-label="br.carousel.label"
+            aria-label="Branches features">
             <button type="button" class="branches-tab" role="tab" id="br-tab-0" aria-controls="br-panel-0"
               aria-selected="true" tabindex="0" data-br-tab="0" data-title-key="br.slide.split.title"
               data-text-key="br.slide.split.text" data-i18n="br.slide.split.title">Split view</button>
@@ -588,7 +600,8 @@
             <img src="../assets/terminal.webp" width="1588" height="928" alt="Integrated terminal in Branches"
               data-i18n-alt="alt.br.terminal" data-zoomable loading="lazy" decoding="async">
           </div>
-          <button type="button" class="branches-zoom-btn" data-br-zoom data-i18n-aria-label="br.zoom" aria-label="Enlarge Branches screenshot">
+          <button type="button" class="branches-zoom-btn" data-br-zoom data-i18n-aria-label="br.zoom"
+            aria-label="Enlarge Branches screenshot">
             <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
               <path d="M12.5 3.5h4v4M7.5 16.5h-4v-4M16.5 3.5l-5 5M3.5 16.5l5-5" />
             </svg>
@@ -730,8 +743,10 @@
 
         <!-- 12. Mid-Right (cols 9-11, rows 3-4): Efectos por GPU (slideshow full-bleed) -->
         <article class="bw-tile bw-playground reveal" data-gpu-slideshow>
-          <div class="bw-gpu-stage" role="region" aria-roledescription="carousel" data-i18n-aria-label="why.gpu.aria" aria-label="GPU animations">
-            <figure class="bw-gpu-slide is-active" data-gpu-slide="0" data-label-key="why.gpu.genie" aria-current="true">
+          <div class="bw-gpu-stage" role="region" aria-roledescription="carousel" data-i18n-aria-label="why.gpu.aria"
+            aria-label="GPU animations">
+            <figure class="bw-gpu-slide is-active" data-gpu-slide="0" data-label-key="why.gpu.genie"
+              aria-current="true">
               <img class="bw-gpu-poster" src="../assets/genie-poster.webp" width="960" height="758" alt="Genie effect"
                 data-i18n-alt="alt.genie" data-zoomable loading="lazy" decoding="async">
               <img class="bw-gpu-motion" data-animated-src="../assets/genie.webp" width="960" height="758"
@@ -753,13 +768,14 @@
               <button type="button" class="bw-gpu-pill is-active" data-gpu-next>
                 <span class="bw-gpu-label" data-gpu-label data-i18n="why.gpu.genie">Genie</span>
               </button>
-              <div class="bw-gpu-dots" role="group" data-i18n-aria-label="why.gpu.aria" aria-label="GPU animations">
-                <button type="button" class="bw-gpu-dot is-active" aria-pressed="true"
-                  data-gpu-tab="0" data-i18n-aria-label="hl.carousel.go.genie" aria-label="Go to Genie effect"></button>
-                <button type="button" class="bw-gpu-dot" aria-pressed="false"
-                  data-gpu-tab="1" data-i18n-aria-label="hl.carousel.go.black-hole" aria-label="Go to Black Hole effect"></button>
-                <button type="button" class="bw-gpu-dot" aria-pressed="false"
-                  data-gpu-tab="2" data-i18n-aria-label="hl.carousel.go.dark-mode" aria-label="Go to Dark Mode"></button>
+              <div class="bw-gpu-dots" role="group" data-i18n-aria-label="why.gpu.aria"
+                aria-label="GPU animations">
+                <button type="button" class="bw-gpu-dot is-active" aria-pressed="true" data-gpu-tab="0"
+                  data-i18n-aria-label="hl.carousel.go.genie" aria-label="Go to Genie effect"></button>
+                <button type="button" class="bw-gpu-dot" aria-pressed="false" data-gpu-tab="1"
+                  data-i18n-aria-label="hl.carousel.go.black-hole" aria-label="Go to Black Hole effect"></button>
+                <button type="button" class="bw-gpu-dot" aria-pressed="false" data-gpu-tab="2"
+                  data-i18n-aria-label="hl.carousel.go.dark-mode" aria-label="Go to Dark Mode"></button>
               </div>
             </div>
           </div>
@@ -973,9 +989,9 @@
         <div class="term-bar"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span><span
             class="term-title">Terminal</span></div>
         <div class="term-body">
-          <code
-            id="cmd"><span class="prompt">$</span> curl -fsSL https://malus-de.site/install | bash</code>
-          <button id="copy" class="term-copy" type="button" data-i18n="in.copy" aria-describedby="copyStatus">Copy</button>
+          <code id="cmd"><span class="prompt">$</span> curl -fsSL https://malus-de.site/install | bash</code>
+          <button id="copy" class="term-copy" type="button" data-i18n="in.copy"
+            aria-describedby="copyStatus">Copy</button>
           <span id="copyStatus" class="sr-only" aria-live="polite"></span>
         </div>
       </div>
@@ -1009,7 +1025,7 @@ rm -rf ~/.config/malus-de</pre>
         <li>XWayland</li>
         <li>Polkit</li>
       </ul>
-      <p class="section-sub light small reveal" data-i18n="in.tested">Mainly tested on Fedora 45.</p>
+      <p class="section-sub light small reveal" data-i18n="in.tested">Mainly tested on Fedora 45. On NixOS? Support is experimental: <a href="https://github.com/chanovera-developer/malus-de/blob/main/docs/NIXOS.md" rel="noopener noreferrer">follow the guide</a>.</p>
 
       <!-- Guía rápida de atajos -->
       <div class="shortcuts-card reveal" aria-labelledby="shortcutsHeading">
@@ -1035,8 +1051,7 @@ rm -rf ~/.config/malus-de</pre>
               data-i18n="sc.br.t">Branches</strong><span data-i18n="sc.br.d">Split screen, Quick Look and Enter to rename</span></div>
           <div class="sc-item"><span class="sc-keys"><kbd>Ctrl</kbd><kbd>⌘</kbd><kbd>Q</kbd></span><strong
               data-i18n="sc.lock.t">Lock session</strong><span data-i18n="sc.lock.d">Instant lock (Ctrl+Alt+L in Linux mode)</span></div>
-          <div class="sc-item sc-safe"><span
-              class="sc-keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>⌫</kbd></span><strong
+          <div class="sc-item sc-safe"><span class="sc-keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>⌫</kbd></span><strong
               data-i18n="sc.rec.t">Safe DRM recovery</strong><span data-i18n="sc.rec.d">Cleanly exits compositor to login · Ctrl+Alt+F1–F12 TTY</span></div>
         </div>
       </div>
@@ -1051,7 +1066,8 @@ rm -rf ~/.config/malus-de</pre>
           <p class="section-sub" data-i18n="st.sub">Malus DE is a functional prototype in active maturation and stabilization. Its core infrastructure already runs daily in testing, though it is not yet intended as a drop-in stable production desktop on every machine.</p>
         </div>
 
-        <div class="status-meter reveal" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="64" data-i18n-aria-label="st.meter.aria" aria-label="Malus DE milestone progress">
+        <div class="status-meter reveal" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="64"
+          data-i18n-aria-label="st.meter.aria" aria-label="Malus DE milestone progress">
           <div class="status-meter-top">
             <span class="status-meter-title" data-i18n="st.meter.title">Technical progress across milestones (M1 – M25)</span>
             <div class="status-meter-counts">
@@ -1136,7 +1152,7 @@ rm -rf ~/.config/malus-de</pre>
           <details class="faq-item reveal">
             <summary data-i18n="faq.q3">Which distributions does the installer support?</summary>
             <div class="faq-body">
-              <p data-i18n="faq.a3">Primary validation runs on Fedora 45, and <code>automate-install.sh</code> automatically detects Fedora/RHEL, Arch Linux, Debian, Ubuntu and derivatives to install dependencies and build in Release mode.</p>
+              <p data-i18n="faq.a3">Primary validation runs on Fedora 45, and <code>automate-install.sh</code> automatically detects Fedora/RHEL, Arch Linux, Debian, Ubuntu and derivatives to install dependencies and build in Release mode. NixOS support is experimental: you declare it in your system configuration instead of using this installer.</p>
             </div>
           </details>
           <details class="faq-item reveal">
@@ -1175,8 +1191,7 @@ rm -rf ~/.config/malus-de</pre>
             <div class="sponsor-copy">
               <p class="sponsor-eyebrow">
                 <svg viewBox="0 0 20 20" aria-hidden="true">
-                  <path
-                    d="M10 17.2 3.4 11a4.4 4.4 0 0 1 6.2-6.2L10 5.2l.4-.4a4.4 4.4 0 0 1 6.2 6.2L10 17.2z" />
+                  <path d="M10 17.2 3.4 11a4.4 4.4 0 0 1 6.2-6.2L10 5.2l.4-.4a4.4 4.4 0 0 1 6.2 6.2L10 17.2z" />
                 </svg>
                 <span data-i18n="sp.eyebrow">Support the project</span>
               </p>
@@ -1186,8 +1201,7 @@ rm -rf ~/.config/malus-de</pre>
             <div class="sponsor-actions">
               <a class="sponsor-btn" href="https://github.com/sponsors/chanovera-developer" rel="noopener noreferrer">
                 <svg viewBox="0 0 20 20" aria-hidden="true">
-                  <path
-                    d="M10 17.2 3.4 11a4.4 4.4 0 0 1 6.2-6.2L10 5.2l.4-.4a4.4 4.4 0 0 1 6.2 6.2L10 17.2z" />
+                  <path d="M10 17.2 3.4 11a4.4 4.4 0 0 1 6.2-6.2L10 5.2l.4-.4a4.4 4.4 0 0 1 6.2 6.2L10 17.2z" />
                 </svg>
                 <span data-i18n="sp.cta">Sponsor on GitHub</span>
               </a>
@@ -1226,7 +1240,8 @@ rm -rf ~/.config/malus-de</pre>
 
   <!-- Lightbox de capturas -->
   <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightboxCaption" hidden>
-    <button id="lightboxClose" class="lightbox-close" type="button" data-i18n-aria-label="lb.close" aria-label="Close enlarged view">
+    <button id="lightboxClose" class="lightbox-close" type="button" data-i18n-aria-label="lb.close"
+      aria-label="Close enlarged view">
       <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
         <path d="M5 5l10 10M15 5L5 15" />
       </svg>

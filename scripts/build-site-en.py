@@ -211,6 +211,44 @@ def build_en_jsonld(en: dict[str, str]) -> str:
     return f'<script type="application/ld+json">\n{indented}\n  </script>'
 
 
+# aria-label/alt que no se traducen, o que main() cambia aparte (el conmutador de idioma)
+SAME_IN_BOTH = {"Global", "Malus DE", "Switch to English"}
+
+
+def check_translatable(src: str) -> None:
+    """Falla si un aria-label o alt no tiene clave: saldría en español en la página inglesa."""
+    missing: list[str] = []
+
+    class Checker(HTMLParser):
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            attr_dict = dict(attrs)
+            for attr in ("aria-label", "alt"):
+                value = attr_dict.get(attr)
+                if value and value not in SAME_IN_BOTH and f"data-i18n-{attr}" not in attr_dict:
+                    missing.append(f'línea {self.getpos()[0]}: <{tag} {attr}="{value}">')
+
+    Checker().feed(src)
+    if missing:
+        raise RuntimeError(f"Sin clave data-i18n en {SRC_HTML}:\n  " + "\n  ".join(missing))
+
+
+def sub_once(pattern: str, replacement: str, text: str) -> str:
+    """Sustituye la única aparición de `pattern`. Cada espacio admite saltos de línea, para que
+    reformatear el HTML no deje partes sin traducir sin avisar."""
+    out, count = re.subn(pattern.replace(" ", r"\s+"), lambda _: replacement, text, flags=re.S)
+    if count != 1:
+        raise RuntimeError(f"Se esperaba 1 coincidencia y hay {count}: {pattern}")
+    return out
+
+
+def set_meta(text: str, attr: str, name: str, value: str) -> str:
+    return sub_once(
+        rf'<meta {attr}="{re.escape(name)}" content="[^"]*">',
+        f'<meta {attr}="{name}" content="{html.escape(value, quote=True)}">',
+        text,
+    )
+
+
 def main() -> None:
     translations = extract_translations(SCRIPT_JS.read_text(encoding="utf-8"))
     es = translations["es"]
@@ -218,47 +256,19 @@ def main() -> None:
 
     # 1. Asegurar aria-label estáticos en site/index.html para cero-JS y accesibilidad
     es_src = SRC_HTML.read_text(encoding="utf-8")
+    check_translatable(es_src)
     es_synced = apply_i18n_to_html(es_src, es, translate_inner=False)
-    if es_synced != es_src:
-        SRC_HTML.write_text(es_synced, encoding="utf-8")
 
     # 2. Generar site/en/index.html completamente traducido
     en_html = apply_i18n_to_html(es_synced, en, translate_inner=True)
 
     # Idioma y metadatos SEO en inglés
-    en_html = en_html.replace('<html lang="es">', '<html lang="en">', 1)
-    en_html = re.sub(
-        r"<title>.*?</title>",
-        f"<title>{html.escape(en['meta.title'])}</title>",
-        en_html,
-        count=1,
-        flags=re.S,
-    )
-    en_html = re.sub(
-        r'<meta name="description"\s+content="[^"]*">',
-        f'<meta name="description"\n    content="{html.escape(en["meta.desc"], quote=True)}">',
-        en_html,
-        count=1,
-    )
-    en_html = en_html.replace(
-        f'<link rel="canonical" href="{BASE_URL}">',
+    en_html = sub_once('<html lang="es">', '<html lang="en">', en_html)
+    en_html = sub_once(r"<title>.*?</title>", f"<title>{html.escape(en['meta.title'])}</title>", en_html)
+    en_html = sub_once(
+        f'<link rel="canonical" href="{re.escape(BASE_URL)}">',
         f'<link rel="canonical" href="{EN_URL}">',
-        1,
-    )
-    en_html = en_html.replace(
-        '<meta property="og:locale" content="es_ES">',
-        '<meta property="og:locale" content="en_US">',
-        1,
-    )
-    en_html = en_html.replace(
-        '<meta property="og:locale:alternate" content="en_US">',
-        '<meta property="og:locale:alternate" content="es_ES">',
-        1,
-    )
-    en_html = en_html.replace(
-        f'<meta property="og:url" content="{BASE_URL}">',
-        f'<meta property="og:url" content="{EN_URL}">',
-        1,
+        en_html,
     )
     en_og_title = "Malus DE — Free macOS-style Desktop Environment for Linux"
     en_og_desc = (
@@ -266,50 +276,23 @@ def main() -> None:
         "GPU Liquid Glass, Branches file manager, floating Dock, and global menu."
     )
     en_og_alt = "Malus DE — Free macOS-style desktop environment for Linux on Wayland and Rust"
-    en_html = re.sub(
-        r'<meta property="og:title" content="[^"]*">',
-        f'<meta property="og:title" content="{en_og_title}">',
-        en_html,
-        count=1,
-    )
-    en_html = re.sub(
-        r'<meta property="og:description"\s+content="[^"]*">',
-        f'<meta property="og:description"\n    content="{en_og_desc}">',
-        en_html,
-        count=1,
-    )
-    en_html = re.sub(
-        r'<meta property="og:image:alt" content="[^"]*">',
-        f'<meta property="og:image:alt" content="{en_og_alt}">',
-        en_html,
-        count=1,
-    )
-    en_html = re.sub(
-        r'<meta name="twitter:title" content="[^"]*">',
-        f'<meta name="twitter:title" content="{en_og_title}">',
-        en_html,
-        count=1,
-    )
-    en_html = re.sub(
-        r'<meta name="twitter:description"\s+content="[^"]*">',
-        f'<meta name="twitter:description"\n    content="{en_og_desc}">',
-        en_html,
-        count=1,
-    )
-    en_html = re.sub(
-        r'<meta name="twitter:image:alt" content="[^"]*">',
-        f'<meta name="twitter:image:alt" content="{en_og_alt}">',
-        en_html,
-        count=1,
-    )
+    for attr, name, value in (
+        ("name", "description", en["meta.desc"]),
+        ("property", "og:locale", "en_US"),
+        ("property", "og:locale:alternate", "es_ES"),
+        ("property", "og:url", EN_URL),
+        ("property", "og:title", en_og_title),
+        ("property", "og:description", en_og_desc),
+        ("property", "og:image:alt", en_og_alt),
+        ("name", "twitter:title", en_og_title),
+        ("name", "twitter:description", en_og_desc),
+        ("name", "twitter:image:alt", en_og_alt),
+    ):
+        en_html = set_meta(en_html, attr, name, value)
 
     # JSON-LD en inglés
-    en_html = re.sub(
-        r'<script type="application/ld\+json">.*?</script>',
-        lambda _: build_en_jsonld(en),
-        en_html,
-        count=1,
-        flags=re.S,
+    en_html = sub_once(
+        r'<script type="application/ld\+json">.*?</script>', build_en_jsonld(en), en_html
     )
 
     # Rutas relativas para subdirectorio site/en/
@@ -326,12 +309,15 @@ def main() -> None:
     en_html = en_html.replace('data-animated-src="assets/', 'data-animated-src="../assets/')
 
     # Conmutador de idioma apuntando de vuelta a la versión en español
-    en_html = en_html.replace(
+    en_html = sub_once(
         '<a id="lang" class="gn-lang" href="en/" hreflang="en" lang="en" aria-label="Switch to English">EN</a>',
         '<a id="lang" class="gn-lang" href="../" hreflang="es" lang="es" aria-label="Cambiar a español">ES</a>',
-        1,
+        en_html,
     )
 
+    # Se escribe solo si todo ha ido bien
+    if es_synced != es_src:
+        SRC_HTML.write_text(es_synced, encoding="utf-8")
     OUT_EN.parent.mkdir(parents=True, exist_ok=True)
     OUT_EN.write_text(en_html, encoding="utf-8")
     print(f"OK: {SRC_HTML.relative_to(ROOT)} sincronizado y {OUT_EN.relative_to(ROOT)} generado ({len(en_html)} bytes).")

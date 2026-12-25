@@ -97,7 +97,7 @@
             "name": "¿En qué distribuciones puedo instalarlo?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "El entorno principal de validación es Fedora 45, pero automate-install.sh detecta automáticamente Fedora/RHEL, Arch Linux, Debian, Ubuntu y derivadas para instalar dependencias y compilar en Release."
+              "text": "El entorno principal de validación es Fedora 45, pero automate-install.sh detecta automáticamente Fedora/RHEL, Arch Linux, Debian, Ubuntu y derivadas para instalar dependencias y compilar en Release. En NixOS el soporte es experimental: se declara en la configuración del sistema, sin este instalador."
             }
           },
           {
@@ -174,7 +174,7 @@
   </nav>
 
   <!-- Barra local de producto -->
-  <nav class="localnav" id="localnav" aria-label="Navegación de producto">
+  <nav class="localnav" id="localnav" data-i18n-aria-label="nav.aria" aria-label="Navegación de producto">
     <div class="localnav-inner">
       <a class="ln-title" href="#top">Malus DE</a>
       <div class="ln-links">
@@ -314,7 +314,7 @@
     </section>
 
     <!-- INTRO -->
-    <section class="intro" aria-label="Introducción a Malus DE">
+    <section class="intro" data-i18n-aria-label="intro.aria" aria-label="Introducción a Malus DE">
       <p class="intro-text reveal" data-i18n="intro.text">Un compositor Wayland propio escrito en Rust. Una barra
         superior con menú global. Un Dock que se siente en casa. <span>Todo lo que amas del Mac, sobre un stack abierto,
           modular y controlado por ti.</span></p>
@@ -1052,7 +1052,7 @@ rm -rf ~/.config/malus-de</pre>
         <li>XWayland</li>
         <li>Polkit</li>
       </ul>
-      <p class="section-sub light small reveal" data-i18n="in.tested">Probado principalmente en Fedora 45.</p>
+      <p class="section-sub light small reveal" data-i18n="in.tested">Probado principalmente en Fedora 45. ¿Usas NixOS? Hay soporte experimental: <a href="https://github.com/chanovera-developer/malus-de/blob/main/docs/NIXOS.md" rel="noopener noreferrer">sigue la guía</a>.</p>
 
       <!-- Guía rápida de atajos -->
       <div class="shortcuts-card reveal" aria-labelledby="shortcutsHeading">
@@ -1206,7 +1206,7 @@ rm -rf ~/.config/malus-de</pre>
             <div class="faq-body">
               <p data-i18n="faq.a3">El entorno principal de validación es Fedora 45, pero
                 <code>automate-install.sh</code> detecta automáticamente Fedora/RHEL, Arch Linux, Debian, Ubuntu y
-                derivadas para instalar dependencias y compilar en Release.
+                derivadas para instalar dependencias y compilar en Release. En NixOS el soporte es experimental: se declara en la configuración del sistema, sin este instalador.
               </p>
             </div>
           </details>

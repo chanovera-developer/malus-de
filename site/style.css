@@ -1868,6 +1868,10 @@ main:focus {
   color: #a1a1a6
 }
 
+.section-sub.light a {
+  color: #2997ff
+}
+
 .section-sub.small {
   font-size: 14px;
   margin: 24px auto 0
