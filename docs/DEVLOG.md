@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — Tienda: nuevo icono luminoso en gris claro
+
+Se sustituyó el icono oscuro anterior de la Tienda ([`store-logo.svg`](../data/icons/store-logo.svg)) por un diseño luminoso en el squircle oficial `512×512` de Malus DE: base azul cielo-eléctrico con bolsa de papel opaca en gris muy claro, fuelles en acordeón, pliegues suaves, asa blanca y tres iconos de apps asomando desde el interior.
+
+### Cambios Clave
+- **Icono predeterminado:** actualizado [`data/icons/store-logo.svg`](../data/icons/store-logo.svg) (empaquetado en `malus-de-store` vía `include_str!` e instalado como `dev.malus.Store.svg` en `hicolor` por [`scripts/install-session.sh`](../scripts/install-session.sh)).
+- **PRD:** actualizado [`PRD.md`](../PRD.md) para reflejar los **26 crates** del workspace incluyendo `store` en la tabla de aplicaciones.
+
+### Verificación
+- Prueba unitaria `canopy_loads_malus_terminal_and_clipboard_svg_icons` en `malus-de-compositor` (`1 passed; 0 failed`).
+- Compilación `--release` de `malus-de-store` sin advertencias e instalación en `/usr/share/icons/hicolor/scalable/apps/dev.malus.Store.svg`, `/usr/local/share/icons/hicolor/scalable/apps/dev.malus.Store.svg` y `/usr/local/bin/malus-de-store`.
+
+---
+
 ## [2026-12-24] — Tienda: apps de Debian, Ubuntu y Arch
 
 Fuera de Fedora, la Tienda solo servía para Flathub, y ni siquiera podía instalar Flatpak. Ahora enseña, instala, actualiza y quita también las apps de cada distribución. Cómo, en el [ADR 0028](decisiones/0028-tienda.md#según-la-distribución).

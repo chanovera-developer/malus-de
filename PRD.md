@@ -1,6 +1,6 @@
 # Malus DE: requisitos del producto (PRD)
 
-**Versión:** 3.0.0 (2026-12-23)  
+**Versión:** 3.0.0 (2026-12-24)  
 **Estado del proyecto:** prototipo funcional en desarrollo activo, con sesión Wayland propia sobre DRM/KMS  
 **Tecnología:** Rust (edición 2021), Smithay 0.7, GTK4 / Libadwaita con Layer Shell, OpenGL ES, PipeWire, NetworkManager, BlueZ, XWayland  
 **Licencia:** GPL-3.0-or-later
@@ -84,7 +84,7 @@ El shell se unificó en un proceso para ahorrar memoria ([ADR 0026](docs/decisio
 
 ### 2.2. Crates
 
-Un workspace de Cargo con **25 crates**:
+Un workspace de Cargo con **26 crates**:
 
 | Grupo | Crates |
 | :--- | :--- |
@@ -92,7 +92,7 @@ Un workspace de Cargo con **25 crates**:
 | Shell | `shell` (binario), `top-bar`, `dock`, `notifications`, `wallpaper` (escritorio), `canopy` (lanza el Canopy del compositor) |
 | Interfaz | `ui` (componentes), `ui-gallery` (muestra), `dialogs` |
 | Servicios | `clipboard`, `clipboard-ui`, `polkit-agent`, `polkit-dialog`, `portal`, `session-lock`, `link`, `spatial-viewer`, `screenshot` |
-| Aplicaciones | `branches`, `settings`, `terminal`, `passwords` |
+| Aplicaciones | `branches`, `settings`, `terminal`, `passwords`, `store` |
 
 ### 2.3. Comunicación y configuración
 
