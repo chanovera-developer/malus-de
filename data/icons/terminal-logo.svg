@@ -2,71 +2,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
   <title>Terminal</title>
   <defs>
-    <!-- Squircle macOS Tahoe idéntico al de Contraseñas (n = 4.2) -->
     <clipPath id="squircle-clip">
       <path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z"/>
     </clipPath>
 
-    <!-- Fondo negro obsidiana con profundidad sutil -->
-    <linearGradient id="bg-grad" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#272b34"/>
-      <stop offset="35%" stop-color="#171a22"/>
-      <stop offset="72%" stop-color="#0d0f15"/>
-      <stop offset="100%" stop-color="#090b10"/>
-    </linearGradient>
-
-    <!-- Luz ambiental suave en domo (sin cortes diagonales duros) -->
-    <radialGradient id="top-sheen" cx="168" cy="92" r="360" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.105"/>
-      <stop offset="48%" stop-color="#dce8ff" stop-opacity="0.032"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Reflejo azul ambiental del cursor sobre la superficie obsidiana -->
-    <radialGradient id="cursor-ambient" cx="322" cy="348" r="172" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38aeff" stop-opacity="0.30"/>
-      <stop offset="46%" stop-color="#1e88ff" stop-opacity="0.095"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Borde luminoso de cristal esmerilado del chevrón '>' -->
-    <linearGradient id="chevron-outer" x1="108" y1="138" x2="236" y2="366" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="36%" stop-color="#e4ebf5"/>
-      <stop offset="70%" stop-color="#c3cedd"/>
-      <stop offset="100%" stop-color="#d8e1ee"/>
-    </linearGradient>
-
-    <!-- Cuerpo satinado interior del chevrón (ligeramente más suave que el borde para dar efecto vidrio) -->
-    <linearGradient id="chevron-core" x1="114" y1="142" x2="228" y2="358" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#eef3fa"/>
-      <stop offset="44%" stop-color="#c8d2e0"/>
-      <stop offset="82%" stop-color="#9aa6b8"/>
-      <stop offset="100%" stop-color="#b4bfce"/>
-    </linearGradient>
-
-    <!-- Cursor '_' azul cielo luminoso estilo Liquid Glass -->
-    <linearGradient id="cursor-fill" x1="322" y1="328" x2="322" y2="364" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#96e6ff"/>
-      <stop offset="34%" stop-color="#40b7ff"/>
-      <stop offset="80%" stop-color="#1982f0"/>
-      <stop offset="100%" stop-color="#2998ff"/>
-    </linearGradient>
-
-    <!-- Brillo especular superior dentro de la cápsula del cursor -->
-    <linearGradient id="cursor-top-glint" x1="322" y1="330" x2="322" y2="346" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
-    </linearGradient>
-
-    <!-- Borde luminoso del cursor -->
-    <linearGradient id="cursor-rim" x1="250" y1="328" x2="394" y2="364" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#dff8ff" stop-opacity="0.92"/>
-      <stop offset="50%" stop-color="#76d2ff" stop-opacity="0.68"/>
-      <stop offset="100%" stop-color="#bfefff" stop-opacity="0.86"/>
-    </linearGradient>
-
-    <!-- Filo fino de cristal Liquid Glass en el borde squircle -->
+    <!-- Filo fino diagonal característico de la Terminal en el borde squircle -->
     <linearGradient id="rim-main" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="0.74"/>
       <stop offset="22%" stop-color="#e4ecff" stop-opacity="0.22"/>
@@ -79,44 +19,17 @@
       <stop offset="50%" stop-color="#ffffff" stop-opacity="0"/>
       <stop offset="100%" stop-color="#ffffff" stop-opacity="0.13"/>
     </linearGradient>
-
-    <!-- Filtros ópticos -->
-    <filter id="chevron-shadow" x="-25%" y="-25%" width="150%" height="150%">
-      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.62"/>
-    </filter>
-    <filter id="cursor-glow" x="-50%" y="-100%" width="200%" height="300%">
-      <feGaussianBlur stdDeviation="16" result="blur1"/>
-      <feGaussianBlur stdDeviation="6" result="blur2"/>
-      <feMerge>
-        <feMergeNode in="blur1"/>
-        <feMergeNode in="blur2"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
   </defs>
 
   <g clip-path="url(#squircle-clip)">
-    <!-- 1. Base obsidiana y luz ambiental suave -->
-    <rect width="512" height="512" fill="url(#bg-grad)"/>
-    <rect width="512" height="512" fill="url(#top-sheen)"/>
-    <rect width="512" height="512" fill="url(#cursor-ambient)"/>
+    <!-- 1. Fondo totalmente negro -->
+    <rect width="512" height="512" fill="#000000"/>
 
-    <!-- 2. Chevrón '>' en cristal esmerilado satinado (sin arista central) -->
-    <g filter="url(#chevron-shadow)">
-      <!-- Sombra de asiento -->
-      <path d="M 118 152 L 222 252 L 118 352" stroke="#090c12" stroke-opacity="0.45" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
-      <!-- Borde exterior luminoso de cristal -->
-      <path d="M 118 152 L 222 252 L 118 352" stroke="url(#chevron-outer)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
-      <!-- Cuerpo satinado ligeramente rehundido para simular grosor de vidrio esmerilado -->
-      <path d="M 118 152 L 222 252 L 118 352" stroke="url(#chevron-core)" stroke-width="33" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
+    <!-- 2. Prompt clásico macOS en esquina superior izquierda: >_ -->
+    <path d="M 88 112 L 166 173 L 88 234" stroke="#F8FAFC" stroke-width="29" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="196" y="218" width="92" height="25" rx="5" fill="#F8FAFC"/>
 
-    <!-- 3. Cursor '_' en cristal azul luminoso -->
-    <rect x="250" y="328" width="144" height="36" rx="13" ry="13" fill="#2ea4ff" opacity="0.58" filter="url(#cursor-glow)"/>
-    <rect x="250" y="328" width="144" height="36" rx="13" ry="13" fill="url(#cursor-fill)" stroke="url(#cursor-rim)" stroke-width="2.0"/>
-    <rect x="256" y="331.5" width="132" height="13" rx="6.5" ry="6.5" fill="url(#cursor-top-glint)"/>
-
-    <!-- 4. Filo fino Liquid Glass en el borde squircle -->
+    <!-- 3. Filo fino en el borde squircle -->
     <path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z" stroke="url(#rim-main)" stroke-width="5.5"/>
     <path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z" stroke="url(#rim-soft)" stroke-width="3.0"/>
   </g>
