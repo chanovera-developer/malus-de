@@ -43,7 +43,6 @@ pub struct AccessibilityConfig {
     pub invert_colors: bool,
     pub invert_mode_smart: bool,
     pub increase_contrast: bool,
-    pub reduce_transparency: bool,
     pub show_borders: bool,
     pub differentiate_without_color: bool,
     pub dim_flashing_lights: bool,
@@ -130,7 +129,6 @@ impl Default for AccessibilityConfig {
             invert_colors: false,
             invert_mode_smart: true,
             increase_contrast: false,
-            reduce_transparency: false,
             show_borders: false,
             differentiate_without_color: false,
             dim_flashing_lights: false,
@@ -1050,19 +1048,16 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         },
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    c1.append(&a11y_switch_row(
+    // El mismo ajuste que en Aspecto.
+    let (row, sw) = switch_row(
         t("settings_accessibility.disp_reduce_transparency"),
         None,
-        cfg.borrow().reduce_transparency,
+        malus_de_common::config::load_reduce_transparency(),
         false,
-        {
-            let c = cfg.clone();
-            move |v| {
-                c.borrow_mut().reduce_transparency = v;
-                c.borrow().save();
-            }
-        },
-    ));
+        crate::appearance_pane::set_reduce_transparency,
+    );
+    crate::appearance_pane::on_reduce_transparency_changed(move |active| sw.set_active(active));
+    c1.append(&row);
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_switch_row(
         t("settings_accessibility.disp_show_borders"),
@@ -2565,6 +2560,17 @@ fn a11y_switch_row<F: Fn(bool) + 'static>(
     pending: bool,
     on_toggle: F,
 ) -> GtkBox {
+    switch_row(title, subtitle, initial, pending, on_toggle).0
+}
+
+/// Como [`a11y_switch_row`], con el interruptor para poder cambiarlo desde fuera.
+fn switch_row<F: Fn(bool) + 'static>(
+    title: &str,
+    subtitle: Option<&str>,
+    initial: bool,
+    pending: bool,
+    on_toggle: F,
+) -> (GtkBox, Switch) {
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(12)
@@ -2608,7 +2614,7 @@ fn a11y_switch_row<F: Fn(bool) + 'static>(
         glib::Propagation::Proceed
     });
     row.append(&*sw);
-    row
+    (row, sw)
 }
 
 fn a11y_selector_row<F: Fn(usize) + 'static>(

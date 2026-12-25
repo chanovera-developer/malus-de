@@ -4,6 +4,19 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Máquinas virtuales sin aceleración 3D
+
+### Cambios Clave
+- **[`drm.rs`](../crates/compositor/src/backend/drm.rs):** si dibuja el procesador (llvmpipe y similares), el compositor espera a que cada fotograma esté terminado antes de mostrarlo. Ya no se ven zonas a medias.
+- **Sin transparencias por defecto** en ese caso ([`software_rendering.rs`](../crates/common/src/software_rendering.rs)). Lo que se elija en Ajustes manda sobre el valor automático, y Accesibilidad muestra el estado real.
+- **[`malus-session`](../scripts/malus-session):** los temas de iconos se copian aparte y se cambian de golpe. Una app que arrancaba durante la copia leía a medias `icon-theme.cache` y se cerraba. Podía pasar en cualquier equipo.
+
+### Verificación
+- [`test.nix`](../nix/test.nix) completo, sin ningún cierre de los programas de Malus.
+- Fotogramas por segundo en la máquina virtual, con y sin transparencias: al arrastrar una ventana, de 41 a 73; en el Dock, de 24 a 35.
+
+---
+
 ## [2026-12-25] — Terminal: icono negro estilo macOS e iconos vivos en el Dock
 
 Primer paso hacia **iconos vivos / widgets** en el Dock de Malus DE, estrenado con el nuevo icono de la **Terminal**.
@@ -57,9 +70,6 @@ Segundo paso para NixOS: Malus se declara en la configuración como cualquier ot
 - [`test.nix`](../nix/test.nix) en máquina virtual con NixOS 26.11, todo correcto: greeter, entrada con contraseña, sesión, app por D-Bus, Ajustes, Branches y Tienda, `pkexec` con el diálogo de Malus, y bloqueo que rechaza la contraseña incorrecta y acepta la buena.
 - Pruebas de todo el workspace en Fedora. Fallan las dos de Branches ya conocidas.
 - **Sin probar:** un equipo real, GPU real, Wi-Fi, Bluetooth, sonido e instalar apps desde la Tienda.
-
-### Encontrado, sin corregir (no es de NixOS)
-- **Sin GPU (llvmpipe):** el compositor encola el fotograma sin esperar a que termine de dibujarse (`queue_buffer(None, …)` en `drm.rs`) y en una máquina virtual se ven zonas a medias.
 
 ---
 

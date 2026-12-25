@@ -485,6 +485,19 @@ fn prioritize_drm_gpu_candidates(
     indexed.into_iter().map(|(_, _, p)| p).collect()
 }
 
+fn gl_renderer_name(renderer: &mut GlesRenderer) -> Option<String> {
+    use smithay::backend::renderer::gles::ffi;
+    renderer
+        .with_context(|gl| unsafe {
+            let name = gl.GetString(ffi::RENDERER);
+            (!name.is_null()).then(|| {
+                std::ffi::CStr::from_ptr(name.cast()).to_string_lossy().into_owned()
+            })
+        })
+        .ok()
+        .flatten()
+}
+
 fn open_first_working_drm_gpu(
     session: &mut LibSeatSession,
     candidates: &[std::path::PathBuf],
@@ -2444,7 +2457,14 @@ pub fn run_drm() -> Result<()> {
             .context("Error al abrir nodo DRM mediante libseat")?;
     info!("🎮 GPU seleccionada y operativa: {:?}", chosen_gpu);
 
-    info!("🎨 Renderer OpenGL ES acelerado por hardware listo");
+    let software_rendering = gl_renderer_name(&mut renderer)
+        .is_some_and(|name| malus_de_common::software_rendering::is_software_renderer(&name));
+    malus_de_common::software_rendering::announce(software_rendering);
+    if software_rendering {
+        warn!("🎨 Sin aceleración 3D: dibuja el procesador, sin transparencias por defecto");
+    } else {
+        info!("🎨 Renderer OpenGL ES acelerado por hardware listo");
+    }
 
     // Obtener el dev_id del nodo DRM primario (/dev/dri/cardX) para filtrar eventos udev hotplug
     let primary_drm_dev_id =
@@ -9668,7 +9688,14 @@ pub fn run_drm() -> Result<()> {
                             }
                         }
 
-                        let _ = frame.finish();
+                        let finished = frame.finish();
+                        // Una GPU sincroniza el búfer con la pantalla por su cuenta. Cuando dibuja
+                        // el procesador nadie lo hace, y se vería el fotograma a medias.
+                        if software_rendering {
+                            if let Ok(sync) = finished {
+                                let _ = sync.wait();
+                            }
+                        }
                     }
                     if let Some(destination) = screenshot_request {
                         info!("Procesando solicitud de captura de pantalla DRM");

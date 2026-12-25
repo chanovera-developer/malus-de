@@ -45,7 +45,7 @@ in
         return "eval sudo -u alicia env -i " + env + " " + cmd
 
     def capture(name):
-        """Varias seguidas: sin GPU, una suelta puede pillar el fotograma a medio dibujar."""
+        """Varias seguidas, para ver a simple vista si algún fotograma sale a medio dibujar."""
         for i in range(5):
             machine.screenshot(f"{name}-{i}")
 
@@ -76,6 +76,10 @@ in
         machine.wait_until_succeeds("test -w /home/alicia/.local/share/icons/Malus/actions", timeout=60)
         machine.fail(f"grep -E 'bwrap no está disponible|No se pudo iniciar malus-session.target' {log}")
         machine.succeed("systemctl --user -M alicia@ is-active malus-session.target")
+
+    with subtest("Sin GPU, el compositor lo detecta y avisa a la sesión"):
+        machine.succeed("test -e /run/user/1000/malus-de-software-rendering")
+        machine.succeed(f"grep -a 'Sin aceleración 3D' {log}")
 
     with subtest("Una app abierta por D-Bus recibe el entorno de la sesión"):
         machine.succeed(in_session("gdbus call --session --dest org.freedesktop.impl.portal.desktop.malus --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Peer.Ping"))
@@ -139,6 +143,7 @@ in
         machine.send_key("ret")
         machine.wait_for_file("/run/suspendida", timeout=20)
 
-    machine.fail("coredumpctl list malus-de-compositor malus-de-shell")
+    # El nombre de proceso se corta a 15 letras, así que vale con el prefijo
+    machine.fail("coredumpctl --no-legend list | grep malus-de")
   '';
 }

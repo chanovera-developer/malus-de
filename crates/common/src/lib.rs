@@ -28,6 +28,7 @@ pub mod paths;
 pub mod sandbox;
 pub mod popup_arrow;
 pub mod session_restore;
+pub mod software_rendering;
 pub mod system_proxy;
 pub mod vpn_prefs;
 pub mod theme;

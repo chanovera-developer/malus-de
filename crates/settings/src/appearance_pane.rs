@@ -68,9 +68,10 @@ pub struct AppearancePreferences {
     /// 0 = Claro, 1 = Obscuro, 2 = Automático
     pub mode_idx: usize,
     pub liquid_glass_opacity: f64,
-    /// «Reducir transparencia»: superficies sólidas y sin blur.
-    #[serde(default)]
-    pub reduce_transparency: bool,
+    /// «Reducir transparencia»: superficies sólidas y sin blur. Sin valor mientras el usuario no
+    /// elija, para que decida `load_reduce_transparency` según haya GPU o no.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduce_transparency: Option<bool>,
     pub accent_color_idx: usize,
     /// Color hexadecimal personalizado (`#RRGGBB`) cuando `accent_color_idx == CUSTOM_ACCENT_COLOR_IDX`.
     #[serde(default = "default_custom_accent_hex")]
@@ -99,7 +100,7 @@ impl Default for AppearancePreferences {
         Self {
             mode_idx: if crate::is_dark_mode_active() { 1 } else { 0 },
             liquid_glass_opacity: 0.55,
-            reduce_transparency: false,
+            reduce_transparency: None,
             accent_color_idx: 0,
             custom_accent_hex: default_custom_accent_hex(),
             highlight_color_idx: 0,
@@ -141,6 +142,32 @@ impl AppearancePreferences {
             malus_de_common::config::invalidate_appearance_settings_cache();
         }
     }
+}
+
+thread_local! {
+    /// Interruptores de «Reducir transparencia» ya creados (Aspecto y Accesibilidad).
+    static REDUCE_TRANSPARENCY_VIEWS: RefCell<Vec<Rc<dyn Fn(bool)>>> = RefCell::new(Vec::new());
+}
+
+/// Llama a `f` cada vez que cambie «Reducir transparencia» desde cualquier panel.
+pub fn on_reduce_transparency_changed(f: impl Fn(bool) + 'static) {
+    REDUCE_TRANSPARENCY_VIEWS.with_borrow_mut(|views| views.push(Rc::new(f)));
+}
+
+/// Guarda «Reducir transparencia», lo aplica en todo el sistema y actualiza ambos paneles.
+pub fn set_reduce_transparency(active: bool) {
+    let mut prefs = AppearancePreferences::load();
+    prefs.reduce_transparency = Some(active);
+    prefs.save();
+    for view in REDUCE_TRANSPARENCY_VIEWS.with_borrow(Clone::clone) {
+        view(active);
+    }
+    let opacity = prefs.liquid_glass_opacity;
+    crate::apply_liquid_glass_opacity_css(opacity);
+    malus_de_common::config::sync_system_appearance(crate::is_dark_mode_active());
+    let _ = malus_de_common::ipc::IpcClient::send_command(
+        malus_de_common::ipc::IpcMessage::LiquidGlassOpacityChanged { opacity },
+    );
 }
 
 pub fn is_appearance_subpanel(id: &str) -> bool {
@@ -385,7 +412,7 @@ fn build_appearance_main_pane(
     glass_preview.set_content_width(246);
     glass_preview.set_content_height(160);
     glass_preview.set_tooltip_text(Some(t("settings_appearance.liquid_glass_tooltip")));
-    let glass_reduce = Rc::new(Cell::new(prefs.borrow().reduce_transparency));
+    let glass_reduce = Rc::new(Cell::new(malus_de_common::config::load_reduce_transparency()));
     let glass_op = Rc::new(Cell::new(if glass_reduce.get() {
         0.95
     } else {
@@ -477,32 +504,28 @@ fn build_appearance_main_pane(
 
     // Fila «Reducir transparencia»: todo sólido y sin blur (sin detener ningún servicio).
     top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    glass_slider.set_sensitive(!prefs.borrow().reduce_transparency);
+    glass_slider.set_sensitive(!glass_reduce.get());
     {
         let prefs_c = prefs.clone();
         let slider_c = glass_slider.clone();
         let preview_c = glass_preview_ref.clone();
         let op_c = glass_op.clone();
         let red_c = glass_reduce.clone();
-        top_card.append(&apple_switch_row(
+        let (row, sw) = switch_row(
             t("settings_appearance.reduce_transparency"),
             Some(t("settings_appearance.reduce_transparency_desc")),
-            prefs.borrow().reduce_transparency,
-            move |active| {
-                prefs_c.borrow_mut().reduce_transparency = active;
-                prefs_c.borrow().save();
-                slider_c.set_sensitive(!active);
-                red_c.set(active);
-                op_c.set(if active { 0.95 } else { prefs_c.borrow().liquid_glass_opacity });
-                preview_c.queue_draw();
-                let v = prefs_c.borrow().liquid_glass_opacity;
-                crate::apply_liquid_glass_opacity_css(v);
-                malus_de_common::config::sync_system_appearance(crate::is_dark_mode_active());
-                let _ = malus_de_common::ipc::IpcClient::send_command(
-                    malus_de_common::ipc::IpcMessage::LiquidGlassOpacityChanged { opacity: v },
-                );
-            },
-        ));
+            glass_reduce.get(),
+            set_reduce_transparency,
+        );
+        on_reduce_transparency_changed(move |active| {
+            sw.set_active(active);
+            prefs_c.borrow_mut().reduce_transparency = Some(active);
+            slider_c.set_sensitive(!active);
+            red_c.set(active);
+            op_c.set(if active { 0.95 } else { prefs_c.borrow().liquid_glass_opacity });
+            preview_c.queue_draw();
+        });
+        top_card.append(&row);
     }
     pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
@@ -2554,6 +2577,16 @@ fn apple_switch_row<F: Fn(bool) + 'static>(
     initial: bool,
     on_toggle: F,
 ) -> GtkBox {
+    switch_row(title, subtitle, initial, on_toggle).0
+}
+
+/// Como [`apple_switch_row`], con el interruptor para poder cambiarlo desde fuera.
+fn switch_row<F: Fn(bool) + 'static>(
+    title: &str,
+    subtitle: Option<&str>,
+    initial: bool,
+    on_toggle: F,
+) -> (GtkBox, Switch) {
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(12)
@@ -2594,7 +2627,7 @@ fn apple_switch_row<F: Fn(bool) + 'static>(
     });
     row.append(&col);
     row.append(&*sw);
-    row
+    (row, sw)
 }
 
 fn build_color_dot_selector_row<

@@ -192,7 +192,8 @@ struct ParsedAppearanceSettings {
     icon_widget_style_idx: usize,
     folder_color_idx: usize,
     liquid_glass_opacity: f64,
-    reduce_transparency: bool,
+    /// `None` si el usuario nunca lo ha elegido.
+    reduce_transparency: Option<bool>,
 }
 
 impl Default for ParsedAppearanceSettings {
@@ -207,7 +208,7 @@ impl Default for ParsedAppearanceSettings {
             icon_widget_style_idx: 0,
             folder_color_idx: 0,
             liquid_glass_opacity: DEFAULT_LIQUID_GLASS_OPACITY,
-            reduce_transparency: false,
+            reduce_transparency: None,
         }
     }
 }
@@ -289,7 +290,7 @@ impl ParsedAppearanceSettings {
                 .get("reduce_transparency")
                 .and_then(toml::Value::as_bool)
             {
-                parsed.reduce_transparency = v;
+                parsed.reduce_transparency = Some(v);
             }
             return parsed;
         }
@@ -305,7 +306,7 @@ impl ParsedAppearanceSettings {
                 }
             } else if let Some(rest) = trimmed.strip_prefix("reduce_transparency") {
                 if let Some(val) = rest.trim_start().strip_prefix('=') {
-                    parsed.reduce_transparency = val.trim() == "true";
+                    parsed.reduce_transparency = Some(val.trim() == "true");
                 }
             } else if let Some(rest) = trimmed.strip_prefix("window_buttons_right") {
                 if let Some(val) = rest.trim_start().strip_prefix('=') {
@@ -689,9 +690,12 @@ pub fn active_window_decoration_layout() -> &'static str {
     window_decoration_layout_for(load_window_buttons_right())
 }
 
-/// Indica si el usuario activó «Reducir transparencia» (todo sólido, sin blur) en `appearance-settings.toml`.
+/// «Reducir transparencia» (todo sólido, sin blur): lo que haya elegido el usuario en
+/// `appearance-settings.toml` y, si no ha elegido nada, activado solo donde no hay GPU.
 pub fn load_reduce_transparency() -> bool {
-    load_cached_appearance_settings().reduce_transparency
+    load_cached_appearance_settings()
+        .reduce_transparency
+        .unwrap_or_else(crate::software_rendering::active)
 }
 
 /// Factor de escala que fuerza opacidad total (modo «Reducir transparencia»).
@@ -724,7 +728,7 @@ pub fn glass_legibility_tint(dark: bool, backdrop_luma: f64) -> f64 {
 /// Factor multiplicativo actual de Liquid Glass leído desde `appearance-settings.toml`.
 pub fn current_liquid_glass_scale() -> f64 {
     let s = load_cached_appearance_settings();
-    if s.reduce_transparency {
+    if load_reduce_transparency() {
         return SOLID_GLASS_SCALE;
     }
     (s.liquid_glass_opacity.clamp(0.15, 0.95) / DEFAULT_LIQUID_GLASS_OPACITY).clamp(0.25, 1.85)
@@ -8389,6 +8393,11 @@ mod tests {
     fn test_content_pane_soft_tint_helpers_and_parsing() {
         let default_parsed = ParsedAppearanceSettings::parse("");
         assert!(!default_parsed.tint_content_pane);
+        assert_eq!(default_parsed.reduce_transparency, None);
+        for (raw, chosen) in [("true", true), ("false", false)] {
+            let parsed = ParsedAppearanceSettings::parse(&format!("reduce_transparency = {raw}\n"));
+            assert_eq!(parsed.reduce_transparency, Some(chosen));
+        }
 
         let enabled_parsed = ParsedAppearanceSettings::parse("tint_content_pane = true\n");
         assert!(enabled_parsed.tint_content_pane);

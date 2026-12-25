@@ -72,7 +72,7 @@ Malus se compila con el `nixpkgs` que elijas. Se prueba con `nixos-26.11`.
 
 - **Tienda:** solo ofrece Flathub, no los paquetes de Nix.
 - **Ajustes que cambian el sistema:** el inicio de sesión automático, las actualizaciones automáticas, compartir archivos y los usuarios se declaran en la configuración de NixOS. Lo que se cambie desde Ajustes puede fallar o perderse en el siguiente `nixos-rebuild`.
-- **Máquinas virtuales sin aceleración 3D:** pueden verse zonas de la pantalla a medio dibujar.
+- **Máquinas virtuales sin aceleración 3D:** dibuja el procesador, así que va menos fluido. Las transparencias vienen desactivadas; se pueden activar en Ajustes.
 - **Cámara del teléfono:** requiere `boot.extraModulePackages = [ config.boot.kernelPackages.v4l2loopback ];`.
 - **VPN:** los complementos se añaden con `networking.networkmanager.plugins`.
 - **Tras actualizar**, cierra la sesión y vuelve a entrar: el compositor en marcha solo reconoce a los componentes de su propia versión.
