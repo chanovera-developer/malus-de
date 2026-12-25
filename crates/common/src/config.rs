@@ -8284,6 +8284,29 @@ mod tests {
     }
 
     #[test]
+    fn gtk3_menu_text_is_readable_in_apps_with_their_own_theme() {
+        // GIMP pone `* { color }`: lo que no se nombre aquí conserva el color de la aplicación
+        // sobre el fondo de menú de Malus (letra clara sobre fondo claro).
+        for (dark, fg) in [(true, "#f4f4f5"), (false, "#1d1d1f")] {
+            let css = get_malus_gtk3_css(dark);
+            let color_of = |selector: &str| {
+                css.split('}')
+                    .filter_map(|rule| rule.split_once('{'))
+                    .filter(|(selectors, _)| selectors.split(',').any(|s| s.trim() == selector))
+                    .flat_map(|(_, body)| body.split(';'))
+                    .find_map(|line| line.trim().strip_prefix("color: ").map(str::to_owned))
+            };
+            for node in ["label", "cellview", "accelerator", "arrow", "check", "radio"] {
+                assert_eq!(color_of(&format!("menu menuitem {node}")).as_deref(), Some(fg));
+                assert_eq!(
+                    color_of(&format!("menu menuitem:disabled {node}")),
+                    Some(format!("alpha({fg}, 0.42)"))
+                );
+            }
+        }
+    }
+
+    #[test]
     fn liquid_glass_scale_and_alpha_clamp_cleanly() {
         assert!((liquid_glass_scale_for(0.55) - 1.0).abs() < 1e-6);
         assert!(liquid_glass_scale_for(0.20) < 1.0);

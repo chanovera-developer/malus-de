@@ -82,10 +82,48 @@ menu menuitem:selected:not(:disabled),
     color: @accent_fg_color;
 }
 
+/* Color explícito en cada nodo: las aplicaciones con tema propio (GIMP) ponen `* { color }`, y con
+   eso el texto no hereda el del menú. Con `>` para que un elemento resaltado no pinte su submenú. */
+popover modelbutton label,
+menu menuitem label,
+menu menuitem cellview,
+menu menuitem accelerator,
+menu menuitem arrow,
+menu menuitem check,
+menu menuitem radio {
+    color: __POPUP_FG__;
+}
+
+popover modelbutton:disabled label,
+menu menuitem:disabled label,
+menu menuitem:disabled cellview,
+menu menuitem:disabled accelerator,
+menu menuitem:disabled arrow,
+menu menuitem:disabled check,
+menu menuitem:disabled radio {
+    color: alpha(__POPUP_FG__, 0.42);
+}
+
 popover modelbutton:hover:not(:disabled) label,
-menu menuitem:hover:not(:disabled) label,
-.menu menuitem:hover:not(:disabled) label {
+menu menuitem:hover:not(:disabled) > label,
+menu menuitem:hover:not(:disabled) cellview,
+menu menuitem cellview:hover:not(:disabled),
+menu menuitem:hover:not(:disabled) > label > accelerator,
+menu menuitem:hover:not(:disabled) > box > label,
+menu menuitem:hover:not(:disabled) > box > label > accelerator,
+menu menuitem:hover:not(:disabled) > arrow,
+menu menuitem:hover:not(:disabled) > check,
+menu menuitem:hover:not(:disabled) > radio {
     color: @accent_fg_color;
+}
+
+/* Marcas de verificación: solo el contorno y la señal, legibles sobre el menú y sobre el realce. */
+menu menuitem check,
+menu menuitem radio {
+    background-color: transparent;
+    background-image: none;
+    border-color: alpha(currentColor, 0.38);
+    box-shadow: none;
 }
 
 menu separator,
@@ -274,6 +312,14 @@ dialog headerbar,
 filechooser headerbar {
     background-color: @theme_bg_color;
     color: @theme_fg_color;
+}
+
+/* El título va sobre la cabecera: sin fondo propio, aunque el tema de la aplicación se lo ponga. */
+dialog headerbar > box,
+dialog headerbar > label,
+dialog headerbar .title,
+filechooser headerbar .title {
+    background-color: transparent;
 }
 
 dialog actionbar,

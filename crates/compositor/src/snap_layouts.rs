@@ -1285,7 +1285,7 @@ fn is_window_fullscreen(window: &Window) -> bool {
 /// Ventanas no redimensionables (p. ej. «Acerca de este equipo»): el cliente fija
 /// `min_size == max_size`. Como en macOS, su botón de maximizar está deshabilitado y no deben
 /// mostrar el menú de distribuciones.
-fn window_is_fixed_size(window: &Window) -> bool {
+pub(crate) fn window_is_fixed_size(window: &Window) -> bool {
     let Some(surf) = window.wl_surface() else {
         return false;
     };

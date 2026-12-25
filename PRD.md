@@ -139,7 +139,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 
 ### 3.3. Barra superior y Centro de Control (`crates/top-bar`)
 
-- **Izquierda:** menú del sistema, nombre de la aplicación activa y su menú global (`com.canonical.dbusmenu`, con un menú estándar para las que no lo exportan).
+- **Izquierda:** menú del sistema, nombre de la aplicación activa y su menú global (`com.canonical.dbusmenu` u `org.gtk.Menus`, con un menú estándar para las que no lo exportan).
 - **Derecha:** bandeja de aplicaciones (StatusNotifierItem), indicadores de estado, Centro de Control y reloj, que abre el Centro de Notificaciones. Qué iconos se muestran se elige en Ajustes.
 - **Menús de estado:** Wi-Fi, Bluetooth, sonido con mezclador por aplicación, batería y perfil de energía, mosaico automático, Malus Link y grabación en curso.
 - **Centro de Control:** cuadrícula editable de controles (Wi-Fi, Bluetooth, Malus Link, reproducción, modo oscuro, Concentración, pantalla, sonido, portapapeles) con subvistas.

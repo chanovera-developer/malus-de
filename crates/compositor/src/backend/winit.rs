@@ -914,7 +914,7 @@ pub fn run_winit() -> Result<()> {
                             )
                         {
                             return;
-                        } else {
+                        } else if !clicked_on_popup {
                             info!("🖱️ Clic en espacio libre del escritorio: button={:#x}, pos={:?}", event.button_code(), point);
                             state.notify_active_app(None);
                         }

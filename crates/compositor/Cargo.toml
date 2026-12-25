@@ -10,6 +10,7 @@ publish.workspace = true
 malus-de-common.workspace = true
 smithay.workspace = true
 wayland-server.workspace = true
+wayland-scanner.workspace = true
 wayland-protocols.workspace = true
 glib.workspace = true
 gio.workspace = true

@@ -33,6 +33,7 @@ mod canopy_loader;
 pub mod canopy_motion;
 pub mod canopy_visual;
 pub mod client_trust;
+pub mod gtk_shell;
 pub mod ssd;
 pub mod state;
 pub mod theme_transition;

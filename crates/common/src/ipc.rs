@@ -198,6 +198,17 @@ fn default_reveal_lens() -> f32 {
     1.0
 }
 
+/// Dónde publica una aplicación GTK su barra de menús (`org.gtk.Menus` y `org.gtk.Actions`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GtkMenuAddress {
+    pub bus: String,
+    pub menubar: String,
+    /// Objeto con las acciones `app.*`.
+    pub application: Option<String>,
+    /// Objeto con las acciones `win.*`.
+    pub window: Option<String>,
+}
+
 /// Mensajes IPC transmitidos por Unix Domain Socket entre el compositor y los clientes shell
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -239,6 +250,9 @@ pub enum IpcMessage {
         /// pasan a `RegisterWindow`.
         #[serde(default)]
         x11_window: Option<u32>,
+        /// Menú que la aplicación GTK publica por D-Bus (`gtk_shell1`).
+        #[serde(default)]
+        gtk_menu: Option<GtkMenuAddress>,
     },
     /// Notificación de lista de aplicaciones en ejecución (app_ids o títulos)
     RunningAppsChanged { running_apps: Vec<String> },

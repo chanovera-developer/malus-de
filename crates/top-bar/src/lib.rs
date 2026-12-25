@@ -410,6 +410,7 @@ fn build_ui(app: &Application) {
                     window_id,
                     pid,
                     x11_window,
+                    gtk_menu,
                 } => {
                     let window_keys = crate::services::dbusmenu::ActiveWindowKeys {
                         window_id,
@@ -432,6 +433,7 @@ fn build_ui(app: &Application) {
                         title.as_deref(),
                         &display,
                     );
+                    ui::global_menu::set_gtk_menu(&handles_clone, gtk_menu);
                     ui::global_menu::update_global_menu(
                         &handles_clone,
                         app_id.as_deref(),
@@ -1524,6 +1526,9 @@ fn format_app_name(app_id: Option<&str>, title: Option<&str>) -> String {
             return t("top_bar.app_text_editor").to_string();
         } else if lower.contains("control-center") || lower.contains("settings") {
             return t("top_bar.app_settings").to_string();
+        } else if lower == "gimp" || lower.starts_with("org.gimp") {
+            // Su nombre completo no deja sitio a sus once menús.
+            return "GIMP".to_string();
         }
     }
 
@@ -1588,6 +1593,13 @@ mod tests {
             format_app_name(Some("dev.malus.Branches.Info"), Some("Foto.png")),
             "Branches"
         );
+    }
+
+    #[test]
+    fn format_app_name_is_short_for_gimp() {
+        for title in ["Programa de manipulación de imágenes de GNU", "[foto] (importada)-1.0 (Color RGB) 640x400 – GIMP"] {
+            assert_eq!(format_app_name(Some("gimp"), Some(title)), "GIMP");
+        }
     }
 
     #[test]

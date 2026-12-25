@@ -68,6 +68,7 @@ smithay = { version = "0.7", default-features = false, features = [
     "xwayland",
 ] }
 wayland-server = "0.31"
+wayland-scanner = "0.31"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "server"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client", "server"] }

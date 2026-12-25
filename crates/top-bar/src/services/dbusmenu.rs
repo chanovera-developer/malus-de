@@ -570,7 +570,7 @@ fn extract_i32_from_dict(dict_val: &Value<'_>, key: &str) -> Option<i32> {
 }
 
 /// Convierte mnemonicos de tipo `_Archivo` a `Archivo` y `__` a `_`
-fn clean_menu_label(label: &str) -> String {
+pub(super) fn clean_menu_label(label: &str) -> String {
     let mut out = String::with_capacity(label.len());
     let mut chars = label.chars().peekable();
     while let Some(c) = chars.next() {
@@ -589,61 +589,63 @@ fn clean_menu_label(label: &str) -> String {
 
 /// Parsea la propiedad `shortcut` de dbusmenu (Array of Arrays of Strings) en atajos macOS
 fn parse_shortcut_value(val: &Value<'_>) -> Option<String> {
-    let val = unwrap_val(val);
-    if let Value::Array(outer) = val {
-        if let Some(first_combo) = outer.first() {
-            let combo = unwrap_val(first_combo);
-            if let Value::Array(keys) = combo {
-                let mut modifiers = Vec::new();
-                let mut key_str = String::new();
+    let Value::Array(outer) = unwrap_val(val) else {
+        return None;
+    };
+    let first = outer.first()?;
+    let Value::Array(keys) = unwrap_val(first) else {
+        return None;
+    };
+    let keys: Vec<&str> = keys
+        .iter()
+        .filter_map(|k| match unwrap_val(k) {
+            Value::Str(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    shortcut_symbols(&keys)
+}
 
-                // Con Super en la combinación, Control es ⌃ (como Ctrl+⌘ en macOS); si no, ⌘.
-                let has_super = keys.iter().any(|k| {
-                    matches!(unwrap_val(k), Value::Str(s) if s.as_str().eq_ignore_ascii_case("super"))
-                });
-                for k in keys.iter() {
-                    let k = unwrap_val(k);
-                    if let Value::Str(s) = k {
-                        let name = s.as_str();
-                        match name.to_lowercase().as_str() {
-                            "control" | "ctrl" if has_super => modifiers.push("⌃"),
-                            "control" | "ctrl" => modifiers.push("⌘"),
-                            "shift" => modifiers.push("⇧"),
-                            "alt" => modifiers.push("⌥"),
-                            "super" => modifiers.push("⌘"),
-                            other => {
-                                key_str = match other {
-                                    "return" | "enter" => "↩".to_string(),
-                                    "backspace" => "⌫".to_string(),
-                                    "tab" => "⇥".to_string(),
-                                    "space" => malus_de_common::i18n::t("top_bar.key_space").to_string(),
-                                    "escape" | "esc" => "⎋".to_string(),
-                                    "delete" => "⌦".to_string(),
-                                    "up" => "↑".to_string(),
-                                    "down" => "↓".to_string(),
-                                    "left" => "←".to_string(),
-                                    "right" => "→".to_string(),
-                                    "comma" => ",".to_string(),
-                                    "period" => ".".to_string(),
-                                    "minus" => "-".to_string(),
-                                    "plus" => "+".to_string(),
-                                    "bracketleft" => "[".to_string(),
-                                    "bracketright" => "]".to_string(),
-                                    "question" => "?".to_string(),
-                                    c => c.to_uppercase(),
-                                };
-                            }
-                        }
-                    }
-                }
+/// Una combinación (modificadores y tecla, por su nombre) con los símbolos de macOS.
+pub(super) fn shortcut_symbols(keys: &[&str]) -> Option<String> {
+    let mut modifiers = Vec::new();
+    let mut key_str = String::new();
 
-                if !key_str.is_empty() || !modifiers.is_empty() {
-                    return Some(format!("{}{}", modifiers.join(""), key_str));
-                }
+    // Con Super en la combinación, Control es ⌃ (como Ctrl+⌘ en macOS); si no, ⌘.
+    let has_super = keys.iter().any(|k| k.eq_ignore_ascii_case("super"));
+    for name in keys {
+        match name.to_lowercase().as_str() {
+            "control" | "ctrl" if has_super => modifiers.push("⌃"),
+            "control" | "ctrl" => modifiers.push("⌘"),
+            "shift" => modifiers.push("⇧"),
+            "alt" => modifiers.push("⌥"),
+            "super" => modifiers.push("⌘"),
+            other => {
+                key_str = match other {
+                    "return" | "enter" => "↩".to_string(),
+                    "backspace" => "⌫".to_string(),
+                    "tab" => "⇥".to_string(),
+                    "space" => malus_de_common::i18n::t("top_bar.key_space").to_string(),
+                    "escape" | "esc" => "⎋".to_string(),
+                    "delete" => "⌦".to_string(),
+                    "up" => "↑".to_string(),
+                    "down" => "↓".to_string(),
+                    "left" => "←".to_string(),
+                    "right" => "→".to_string(),
+                    "comma" => ",".to_string(),
+                    "period" => ".".to_string(),
+                    "minus" => "-".to_string(),
+                    "plus" => "+".to_string(),
+                    "bracketleft" => "[".to_string(),
+                    "bracketright" => "]".to_string(),
+                    "question" => "?".to_string(),
+                    c => c.to_uppercase(),
+                };
             }
         }
     }
-    None
+
+    (!key_str.is_empty() || !modifiers.is_empty()).then(|| format!("{}{}", modifiers.join(""), key_str))
 }
 
 #[cfg(test)]

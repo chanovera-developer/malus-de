@@ -10,7 +10,9 @@ use tracing::{info, warn};
 use crate::services::dbusmenu::{
     ActiveWindowKeys, DbusMenuCategory, DbusMenuService,
 };
-use crate::ui::dbus_rows;
+use crate::services::gtk_menu::GtkMenu;
+use crate::ui::dbus_rows::{self, Target};
+use malus_de_common::ipc::GtkMenuAddress;
 
 #[derive(Clone)]
 pub struct GlobalMenuHandles {
@@ -27,6 +29,20 @@ pub struct GlobalMenuHandles {
     pub menus_container: GtkBox,
     pub dbus_menu_service: Arc<DbusMenuService>,
     pub current_active: Rc<RefCell<(Option<String>, Option<String>, ActiveWindowKeys)>>,
+    /// Menú que publica por D-Bus la app GTK activa.
+    pub gtk_menu: Rc<RefCell<GtkMenuState>>,
+}
+
+/// Lo que se sabe del menú GTK de la ventana activa.
+#[derive(Default)]
+pub struct GtkMenuState {
+    address: Option<GtkMenuAddress>,
+    /// Ya leído (o leyéndose, si `menu` está vacío). Se conserva al cambiar de app para no volver
+    /// a leerlo si se regresa a la misma.
+    opened: Option<GtkMenuAddress>,
+    menu: Option<Rc<GtkMenu>>,
+    /// Los títulos de la barra son los de `menu`.
+    shown: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -699,6 +715,7 @@ pub fn create_global_menu_widget(dbus_menu_service: Arc<DbusMenuService>) -> Glo
         menus_container,
         dbus_menu_service,
         current_active,
+        gtk_menu: Rc::default(),
     };
 
     populate_generic_app_menu(&handles, "Malus DE");
@@ -859,7 +876,159 @@ pub fn update_global_menu(
         return;
     }
 
+    let gtk_address = handles.gtk_menu.borrow().address.clone();
+    if let Some(address) = gtk_address {
+        show_gtk_menu(handles, address);
+        return;
+    }
+
     render_static_or_clear(handles, app_id, title);
+}
+
+/// Menú GTK de la ventana que pasa a estar activa. Se llama antes de [`update_global_menu`].
+pub fn set_gtk_menu(handles: &GlobalMenuHandles, address: Option<GtkMenuAddress>) {
+    handles.gtk_menu.borrow_mut().address = address;
+}
+
+fn show_gtk_menu(handles: &GlobalMenuHandles, address: GtkMenuAddress) {
+    let menu = {
+        let mut state = handles.gtk_menu.borrow_mut();
+        if state.opened.as_ref() == Some(&address) {
+            // GIMP cambia el título con cada edición: no hay que rehacer la barra.
+            if state.shown {
+                return;
+            }
+            state.menu.clone()
+        } else {
+            state.opened = Some(address.clone());
+            state.menu = None;
+            state.shown = false;
+            None
+        }
+    };
+    if let Some(menu) = menu {
+        render_gtk_titles(handles, &menu);
+        return;
+    }
+    // Mientras se lee no se dejan a la vista los menús de la app anterior.
+    clear_app_menus(handles);
+    let handles = handles.clone();
+    glib::spawn_future_local(async move {
+        let for_titles = handles.clone();
+        let opened = GtkMenu::open(address.clone(), move |menu| {
+            let shown = for_titles.gtk_menu.borrow().shown;
+            if shown {
+                render_gtk_titles(&for_titles, menu);
+            }
+        })
+        .await;
+        if handles.gtk_menu.borrow().opened.as_ref() != Some(&address) {
+            return;
+        }
+        match opened {
+            Ok(menu) => {
+                info!("✨ Menú GTK de {} leído ({} menús)", address.bus, menu.titles().len());
+                let active = handles.gtk_menu.borrow().address.as_ref() == Some(&address);
+                handles.gtk_menu.borrow_mut().menu = Some(menu.clone());
+                if active {
+                    render_gtk_titles(&handles, &menu);
+                }
+            }
+            Err(err) => {
+                warn!("No se pudo leer el menú GTK de {}: {err}", address.bus);
+                handles.gtk_menu.borrow_mut().opened = None;
+            }
+        }
+    });
+}
+
+/// Pone en la barra los menús de una app GTK. Cada uno se llena al abrirlo.
+fn render_gtk_titles(handles: &GlobalMenuHandles, menu: &Rc<GtkMenu>) {
+    clear_app_menus(handles);
+    if handles.app_menu_dbus_app.borrow().is_some() {
+        let name = handles.app_title_label.label().to_string();
+        populate_generic_app_menu(handles, &name);
+    }
+    let target = Rc::new(Target::Gtk(menu.clone()));
+    for (title, entries) in menu.titles() {
+        let menu_btn = append_title(handles, &title);
+        let (menu, target) = (menu.clone(), target.clone());
+        let filled = Cell::new(None);
+        menu_btn.set_create_popup_func(move |button| {
+            if filled.replace(Some(menu.generation())) == Some(menu.generation()) {
+                return;
+            }
+            if let Some(old) = button.popover() {
+                unparent_submenus(old.upcast_ref());
+            }
+            let menu_box = new_menu_box();
+            let popover = new_menu(&menu_box);
+            dbus_rows::append_items(&menu_box, &menu.items(entries), &target, &popover);
+            button.set_popover(Some(&popover));
+            crate::ui::theme::apply_theme_to_popover(&popover, crate::ui::theme::is_dark_mode_enabled());
+        });
+    }
+    handles.gtk_menu.borrow_mut().shown = true;
+}
+
+/// Los submenús cuelgan de la caja de su menú con `set_parent`, y GTK no los suelta solo.
+fn unparent_submenus(widget: &gtk4::Widget) {
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        child = current.next_sibling();
+        unparent_submenus(&current);
+        if current.is::<Popover>() {
+            current.unparent();
+        }
+    }
+}
+
+fn new_menu_box() -> GtkBox {
+    GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(1)
+        .margin_top(0)
+        .margin_bottom(0)
+        .margin_start(0)
+        .margin_end(0)
+        .build()
+}
+
+/// Un título de la barra con su menú, aún vacío.
+fn append_menu_button(handles: &GlobalMenuHandles, title: &str) -> (Popover, GtkBox) {
+    let menu_box = new_menu_box();
+    let popover = new_menu(&menu_box);
+    append_title(handles, title).set_popover(Some(&popover));
+    (popover, menu_box)
+}
+
+fn append_title(handles: &GlobalMenuHandles, title: &str) -> MenuButton {
+    let label = Label::builder()
+        .label(title)
+        .css_classes(["global-menu-item"])
+        .build();
+    let menu_btn = MenuButton::builder()
+        .css_classes(["topbar-btn"])
+        .has_frame(false)
+        .always_show_arrow(false)
+        .child(&label)
+        .build();
+    handles.menus_container.append(&menu_btn);
+    menu_btn
+}
+
+fn new_menu(menu_box: &GtkBox) -> Popover {
+    let popover = Popover::builder()
+        .css_classes(["malus-popover-menu"])
+        .has_arrow(false)
+        .position(gtk4::PositionType::Bottom)
+        .halign(gtk4::Align::Start)
+        .build();
+    popover.set_offset(0, 4);
+    crate::ui::theme::register_popover(&popover);
+    malus_de_ui::popover::set_content(&popover, menu_box);
+    popover.set_offset(0, 4);
+    popover
 }
 
 fn is_current_menu(
@@ -890,6 +1059,12 @@ thread_local! {
 
 fn clear_app_menus(handles: &GlobalMenuHandles) {
     LAST_STATIC_MENU_PTR.with(|c| c.set(0));
+    remove_titles(handles);
+}
+
+/// Quita los títulos de la barra, sean de quien sean.
+fn remove_titles(handles: &GlobalMenuHandles) {
+    handles.gtk_menu.borrow_mut().shown = false;
     while let Some(child) = handles.menus_container.first_child() {
         handles.menus_container.remove(&child);
     }
@@ -903,16 +1078,15 @@ fn render_dbus_categories(
 ) {
     LAST_STATIC_MENU_PTR.with(|c| c.set(0));
     // Limpiar menús previos
-    while let Some(child) = handles.menus_container.first_child() {
-        handles.menus_container.remove(&child);
-    }
+    remove_titles(handles);
 
+    let target = Target::dbusmenu(service, path);
     // El buscador de Ayuda mira en todos.
     let all = Rc::new(categories.clone());
     let mut categories = categories;
     if let Some(pos) = categories.iter().position(|c| c.is_app_menu) {
         let cat = categories.remove(pos);
-        render_dbus_app_menu(handles, &cat, service, path);
+        render_dbus_app_menu(handles, &cat, &target);
     } else if handles.app_menu_dbus_app.borrow().is_some() {
         // Ya no lo manda: volver al menú genérico.
         let name = handles.app_title_label.label().to_string();
@@ -920,68 +1094,23 @@ fn render_dbus_categories(
     }
 
     for cat in categories {
-        let label = Label::builder()
-            .label(&cat.title)
-            .css_classes(["global-menu-item"])
-            .build();
-
-        let menu_btn = MenuButton::builder()
-            .css_classes(["topbar-btn"])
-            .has_frame(false)
-            .always_show_arrow(false)
-            .child(&label)
-            .build();
-
-        let popover = Popover::builder()
-            .css_classes(["malus-popover-menu"])
-            .has_arrow(false)
-            .position(gtk4::PositionType::Bottom)
-            .halign(gtk4::Align::Start)
-            .build();
-        popover.set_offset(0, 4);
-        crate::ui::theme::register_popover(&popover);
-
-        let menu_box = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(1)
-            .margin_top(0)
-            .margin_bottom(0)
-            .margin_start(0)
-            .margin_end(0)
-            .build();
-
+        let (popover, menu_box) = append_menu_button(handles, &cat.title);
         if cat.is_help_menu {
-            dbus_rows::append_help(&menu_box, &cat.items, all.clone(), service, path, &popover);
+            dbus_rows::append_help(&menu_box, &cat.items, all.clone(), &target, &popover);
         } else {
-            dbus_rows::append_items(&menu_box, &cat.items, service, path, &popover);
+            dbus_rows::append_items(&menu_box, &cat.items, &target, &popover);
         }
 
-        let cat_id = cat.id;
-        let srv = service.to_string();
-        let pth = path.to_string();
-        popover.connect_show(move |_| {
-            let srv_c = srv.clone();
-            let pth_c = pth.clone();
-            glib::MainContext::default().spawn_local(async move {
-                if let Err(err) = DbusMenuService::about_to_show(&srv_c, &pth_c, cat_id).await {
-                    warn!("No se pudo actualizar la categoría D-Bus {cat_id}: {err}");
-                }
-            });
-        });
-
-        malus_de_ui::popover::set_content(&popover, &menu_box);
-
-        popover.set_offset(0, 4);
-        menu_btn.set_popover(Some(&popover));
-        handles.menus_container.append(&menu_btn);
+        let (cat_id, target) = (cat.id, target.clone());
+        popover.connect_show(move |_| target.about_to_show(cat_id));
     }
 }
 
 /// Pone en el menú con el nombre de la app las entradas que la app marcó con `x-malus-app-menu`.
-fn render_dbus_app_menu(handles: &GlobalMenuHandles, cat: &DbusMenuCategory, service: &str, path: &str) {
+fn render_dbus_app_menu(handles: &GlobalMenuHandles, cat: &DbusMenuCategory, target: &Rc<Target>) {
     clear_app_menu_contents(handles);
     handles.app_menu_content.set_width_request(-1);
-    dbus_rows::append_items(&handles.app_menu_content, &cat.items, service, path, &handles.app_menu_popover);
+    dbus_rows::append_items(&handles.app_menu_content, &cat.items, target, &handles.app_menu_popover);
     handles.app_menu_is_branches.set(false);
     *handles.app_menu_dbus_app.borrow_mut() = handles.current_active.borrow().0.clone();
     crate::ui::theme::apply_theme_to_popover(
@@ -1059,9 +1188,7 @@ fn render_static_or_clear(handles: &GlobalMenuHandles, app_id: Option<&str>, tit
             return;
         }
         LAST_STATIC_MENU_PTR.with(|c| c.set(BRANCHES_MENU_SENTINEL));
-        while let Some(child) = handles.menus_container.first_child() {
-            handles.menus_container.remove(&child);
-        }
+        remove_titles(handles);
         crate::ui::branches_menu::render_branches_category_menus(&handles.menus_container);
     } else if let Some(categories) = get_static_categories(app_id, title) {
         render_static_categories(handles, categories);
@@ -1082,9 +1209,7 @@ fn render_static_categories(handles: &GlobalMenuHandles, categories: &[MenuCateg
     LAST_STATIC_MENU_PTR.with(|c| c.set(ptr));
 
     // Limpiar menús previos
-    while let Some(child) = handles.menus_container.first_child() {
-        handles.menus_container.remove(&child);
-    }
+    remove_titles(handles);
 
     // Construir menús dinámicos correspondientes a la app activa
     for cat in categories {

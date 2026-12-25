@@ -26,6 +26,8 @@ export GSETTINGS_BACKEND="keyfile"
 export FREETYPE_PROPERTIES="${FREETYPE_PROPERTIES:-truetype:interpreter-version=40 cff:no-stem-darkening=0 autofitter:no-stem-darkening=0}"
 export UBUNTU_MENUPROXY=1
 export GTK_MODULES="${GTK_MODULES:+$GTK_MODULES:}appmenu-gtk-module"
+# GIMP publica su menú para la barra superior, como en macOS (ver `gtk_shell.rs`).
+export GIMP_GTK_MENUBAR=1
 mkdir -p "$XDG_CONFIG_HOME/glib-2.0/settings" "$XDG_CONFIG_HOME/gtk-3.0" "$XDG_CONFIG_HOME/gtk-4.0"
 
 # Limpiar configuraciones que versiones anteriores pudieron haber filtrado al host GNOME

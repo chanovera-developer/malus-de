@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — GIMP: su menú en la barra, menús legibles y tamaño de la ventana
+
+### Cambios Clave
+- **Menú en la barra superior.** GIMP lo publica por `org.gtk.Menus` si se define `GIMP_GTK_MENUBAR` (lo hace `malus-session`), pero GTK solo lo quita de la ventana si el compositor dice que hay una barra global:
+  - [`gtk_shell.rs`](../crates/compositor/src/gtk_shell.rs) anuncia `gtk_shell1` con `global_menu_bar`, guarda la dirección D-Bus de cada ventana y la manda en `ActiveAppChanged` (`gtk_menu`). Solo la **versión 1**: con las siguientes GTK deja al compositor los gestos de la barra de título y el foco.
+  - [`gtk_menu.rs`](../crates/top-bar/src/services/gtk_menu.rs) lee el menú y sus acciones y aplica los avisos de cambio. Cada menú se llena al abrirlo.
+  - Vale para cualquier app GTK 3 o 4 con `gtk_application_set_menubar`. No hace falta `appmenu-gtk-module`, que Fedora no empaqueta.
+  - **Atajos:** GTK no los publica. Los de GIMP se leen de su `shortcutsrc`, que lista también los de fábrica; aparece tras cerrar GIMP por primera vez.
+  - Con un diálogo delante, la barra conserva el menú de la ventana principal de esa app.
+- **Menús GTK 3 ilegibles:** el tema de GIMP pone `* { color }`, así que el texto claro no heredaba el color del menú de Malus sobre su fondo claro. [`gtk3.css`](../crates/common/src/styles/gtk3.css) lo fija en cada nodo, con las marcas de verificación y los desplegables.
+- **Ventana aplastada al abrir:** la pantalla de inicio comparte `app_id` con la ventana principal y le dejaba su tamaño. Las ventanas de tamaño fijo ya no guardan su geometría al cerrarse.
+
+### Verificación
+- Pruebas unitarias del lector de menús, de los atajos y de los colores del menú.
+- GIMP 3.2.8 con el compositor y la barra reales, en un escritorio aislado y con puntero y teclado virtuales.
+- **Sin probar:** en una sesión real, y con otras apps GTK que publiquen su menú.
+
+---
+
 ## [2026-12-24] — El cuadro de contraseña
 
 Al instalar una app desde la Tienda no se pedía la contraseña y no se instalaba nada. Afectaba a todo lo que pide permiso de administrador.

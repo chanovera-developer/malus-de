@@ -1,4 +1,4 @@
-//! Filas de los menús que exportan las apps por `com.canonical.dbusmenu`: iconos, casillas,
+//! Filas de los menús que exportan las apps por D-Bus (`com.canonical.dbusmenu` u `org.gtk.Menus`): iconos, casillas,
 //! encabezados de grupo, submenús que se abren al pasar por encima y el buscador de Ayuda.
 //!
 //! Además de las propiedades del protocolo se entienden tres nuestras, que las apps de Malus
@@ -6,6 +6,7 @@
 //! (lleva el buscador de entradas) y `x-malus-header` (encabezado de grupo).
 
 use crate::services::dbusmenu::{DbusMenuCategory, DbusMenuItem, DbusMenuService};
+use crate::services::gtk_menu::GtkMenu;
 use crate::ui::branches_menu::{attach_cascading_submenu, close_submenus_on_hover, create_divider};
 use crate::ui::system_menu::create_menu_item_widget;
 use gtk4::prelude::*;
@@ -19,15 +20,21 @@ use tracing::warn;
 const HELP_WIDTH: i32 = 286;
 const MAX_RESULTS: usize = 12;
 
-/// De qué app son las entradas.
-struct Target {
-    service: String,
-    path: String,
+/// De qué app son las entradas y cómo se le habla.
+pub(crate) enum Target {
+    Dbusmenu { service: String, path: String },
+    Gtk(Rc<GtkMenu>),
 }
 
 impl Target {
-    fn about_to_show(&self, id: i32) {
-        let (service, path) = (self.service.clone(), self.path.clone());
+    pub(crate) fn dbusmenu(service: &str, path: &str) -> Rc<Self> {
+        Rc::new(Self::Dbusmenu { service: service.into(), path: path.into() })
+    }
+
+    pub(crate) fn about_to_show(&self, id: i32) {
+        // Los de GTK se mantienen al día solos.
+        let Self::Dbusmenu { service, path } = self else { return };
+        let (service, path) = (service.clone(), path.clone());
         glib::spawn_future_local(async move {
             if let Err(err) = DbusMenuService::about_to_show(&service, &path, id).await {
                 warn!("No se pudo actualizar el submenú D-Bus {id}: {err}");
@@ -44,19 +51,30 @@ impl Target {
                 popover.popdown();
             }
         }
-        let (service, path) = (self.service.clone(), self.path.clone());
-        glib::spawn_future_local(async move {
-            if let Err(err) = DbusMenuService::trigger_event(&service, &path, id).await {
-                warn!("No se pudo activar el elemento de menú D-Bus {id}: {err}");
+        match self {
+            Self::Dbusmenu { service, path } => {
+                let (service, path) = (service.clone(), path.clone());
+                glib::spawn_future_local(async move {
+                    if let Err(err) = DbusMenuService::trigger_event(&service, &path, id).await {
+                        warn!("No se pudo activar el elemento de menú D-Bus {id}: {err}");
+                    }
+                });
             }
-        });
+            Self::Gtk(menu) => {
+                let menu = menu.clone();
+                glib::spawn_future_local(async move {
+                    if let Err(err) = menu.activate(id).await {
+                        warn!("No se pudo activar el elemento de menú GTK {id}: {err}");
+                    }
+                });
+            }
+        }
     }
 }
 
 /// Pone en `menu_box` las entradas de un menú. `root` es el menú que las contiene.
-pub(crate) fn append_items(menu_box: &GtkBox, items: &[DbusMenuItem], service: &str, path: &str, root: &Popover) {
-    let target = Rc::new(Target { service: service.into(), path: path.into() });
-    append_level(menu_box, items, &target, root);
+pub(crate) fn append_items(menu_box: &GtkBox, items: &[DbusMenuItem], target: &Rc<Target>, root: &Popover) {
+    append_level(menu_box, items, target, root);
 }
 
 fn append_level(menu_box: &GtkBox, items: &[DbusMenuItem], target: &Rc<Target>, level: &Popover) {
@@ -116,8 +134,7 @@ pub(crate) fn append_help(
     menu_box: &GtkBox,
     items: &[DbusMenuItem],
     all: Rc<Vec<DbusMenuCategory>>,
-    service: &str,
-    path: &str,
+    target: &Rc<Target>,
     root: &Popover,
 ) {
     menu_box.set_width_request(HELP_WIDTH);
@@ -133,12 +150,12 @@ pub(crate) fn append_help(
         .build();
     menu_box.append(&entry);
     let own = GtkBox::builder().orientation(Orientation::Vertical).spacing(1).build();
-    append_items(&own, items, service, path, root);
+    append_items(&own, items, target, root);
     menu_box.append(&own);
     let results = GtkBox::builder().orientation(Orientation::Vertical).spacing(1).visible(false).build();
     menu_box.append(&results);
 
-    let target = Rc::new(Target { service: service.into(), path: path.into() });
+    let target = target.clone();
     {
         let (target, all) = (target.clone(), all.clone());
         entry.connect_search_changed(move |entry| {

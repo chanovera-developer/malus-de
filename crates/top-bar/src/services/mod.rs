@@ -2,6 +2,7 @@ pub mod audio;
 pub mod bluetooth;
 pub mod brightness;
 pub mod dbusmenu;
+pub mod gtk_menu;
 pub mod network;
 pub mod status_notifier;
 pub mod vpn_proxy;

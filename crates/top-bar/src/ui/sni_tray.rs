@@ -413,7 +413,12 @@ fn show_menu(item: SniItem, anchor: Button) {
                     .orientation(Orientation::Vertical)
                     .spacing(1)
                     .build();
-                crate::ui::dbus_rows::append_items(&menu_box, &entries, &service, &menu_path, &popover);
+                crate::ui::dbus_rows::append_items(
+                    &menu_box,
+                    &entries,
+                    &crate::ui::dbus_rows::Target::dbusmenu(&service, &menu_path),
+                    &popover,
+                );
                 malus_de_ui::popover::set_content(&popover, &menu_box);
                 popover.set_offset(0, 4);
                 popover.connect_closed(|p| {

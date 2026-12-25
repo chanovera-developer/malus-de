@@ -2632,6 +2632,7 @@ impl MalusState {
             smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<Self>(&dh);
         let xdg_dialog_state =
             smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<Self>(&dh);
+        crate::gtk_shell::create_global(&dh);
         let xwayland_shell_state =
             smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(&dh);
         // Los clientes aislados no ven las capas, el bloqueo ni el portapapeles en segundo
@@ -3389,6 +3390,7 @@ impl MalusState {
         let x11_window = window
             .as_ref()
             .and_then(|w| w.x11_surface().map(|x11| x11.window_id()));
+        let gtk_menu = surface.and_then(|surf| self.gtk_menu_for(surf));
         self.ipc_broadcaster
             .broadcast(&IpcMessage::ActiveAppChanged {
                 app_id,
@@ -3396,7 +3398,22 @@ impl MalusState {
                 window_id,
                 pid,
                 x11_window,
+                gtk_menu,
             });
+    }
+
+    /// Menú GTK de la ventana o, si no tiene (diálogos), el de otra ventana de su aplicación:
+    /// como en macOS, la barra no se vacía al abrir un diálogo.
+    fn gtk_menu_for(&self, surface: &WlSurface) -> Option<malus_de_common::ipc::GtkMenuAddress> {
+        crate::gtk_shell::menu_of(surface).or_else(|| {
+            let client = surface.client()?;
+            self.space
+                .elements()
+                .rev()
+                .filter_map(|window| window.wl_surface())
+                .filter(|other| other.client().as_ref() == Some(&client))
+                .find_map(|other| crate::gtk_shell::menu_of(&other))
+        })
     }
 
     pub fn window_for_surface(&self, surface: &WlSurface) -> Option<smithay::desktop::Window> {
@@ -12581,7 +12598,15 @@ impl XdgShellHandler for MalusState {
         // Guardar el tamaño final no maximizado/no tiled de la aplicación.
         // Las ventanas secundarias no sobrescriben la geometría de la principal.
         // Las hojas (panel Abrir/Guardar) tampoco: su tamaño lo decide el panel.
-        if surface.parent().is_none() && !self.has_other_window_for_same_app(surf) {
+        // Ni las de tamaño fijo: la pantalla de inicio de GIMP comparte `app_id` con su ventana
+        // principal, se cierra justo antes de que esta se abra y le dejaba su tamaño.
+        let is_fixed_size = window
+            .as_ref()
+            .is_some_and(crate::snap_layouts::window_is_fixed_size);
+        if surface.parent().is_none()
+            && !is_fixed_size
+            && !self.has_other_window_for_same_app(surf)
+        {
             if let Some(id) = app_id_for_surface(surf)
                 .filter(|id| !is_sheet_identifier(&id.to_lowercase()))
             {
