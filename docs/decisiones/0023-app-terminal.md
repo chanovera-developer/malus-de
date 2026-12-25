@@ -49,6 +49,7 @@ Malus DE utiliza hoy `ptyxis` como emulador de terminal externo y cuenta con un 
 - **Resaltado de sintaxis en tiempo real:** analiza el texto entre `OSC 133;B` y el cursor coloreando comandos válidos (en `$PATH` o *builtins*) en verde, desconocidos en rojo, flags en azul/cian, cadenas en ámbar, variables en violeta, operadores en magenta/gris y rutas existentes con subrayado sutil.
 
 ### 5. Pestañas inteligentes con marquesina
+- **Cabecera mínima (2026-12-24):** con una sola pestaña solo se ve el semáforo; la barra y su «+» salen a partir de la segunda. No hay más botones: dividir, cerrar panel y Configuración van por el menú global y los atajos. La búsqueda (`⌘F`) se abre dentro de la cabecera, a la derecha.
 - Modos configurables: `FolderName`, `ShortPath`, `FolderAndProcess` (predeterminado) y `ProcessOnly`.
 - `MarqueeLabel` mide el texto con Pango: si cabe, permanece estático (`0` ticks); si desborda, solo se anima en la **pestaña activa o en *hover*** cuando la ventana tiene foco (pausa inicial `1.5 s`, desplazamiento suave con desvanecido alfa en los bordes y pausa al completar), deteniendo su `tick_callback` al perder el foco (`0 % GPU en reposo`).
 

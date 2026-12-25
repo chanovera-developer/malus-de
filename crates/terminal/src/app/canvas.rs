@@ -7,9 +7,9 @@ use gtk4::glib;
 use gtk4::pango;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, DrawingArea, DropTarget, EventControllerFocus,
+    Box as GtkBox, Button, DrawingArea, DropTarget, EventControllerFocus,
     EventControllerKey, EventControllerMotion, EventControllerScroll, EventControllerScrollFlags,
-    GestureClick, GestureDrag, Image, Label, Orientation, Overlay, Popover, PositionType,
+    GestureClick, GestureDrag, Label, Orientation, Overlay, Popover, PositionType,
     Separator,
 };
 use malus_de_ui::button::{self, Look};
@@ -25,7 +25,8 @@ use terminal_core::pty::{paste_payload, shell_escape_path, PtyReadStatus, PtySes
 use terminal_core::syntax::{highlight_command_line, SystemCommandResolver, TokenKind};
 
 const PAD_X: f64 = 12.0;
-const PAD_Y: f64 = 8.0;
+/// Solo abajo: arriba ya separa la cabecera, que comparte fondo con el texto.
+const PAD_BOTTOM: f64 = 8.0;
 /// Ritmo de lectura del PTY mientras siguen llegando datos.
 const PTY_BURST_INTERVAL: std::time::Duration = std::time::Duration::from_millis(12);
 /// Cada cuánto se revisan la carpeta y el proceso activo aunque no lleguen datos.
@@ -105,7 +106,6 @@ impl PaneState {
 pub struct TerminalPane {
     root: Overlay,
     canvas: DrawingArea,
-    split_close_btn: Button,
     state: Rc<RefCell<PaneState>>,
     config: Rc<RefCell<TerminalConfig>>,
     theme: Rc<RefCell<ResolvedTheme>>,
@@ -116,7 +116,6 @@ pub struct TerminalPane {
     on_command_finished: Rc<RefCell<Option<Rc<dyn Fn(CommandCompletion)>>>>,
     on_exited: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     on_focused: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
-    on_close_requested: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 impl TerminalPane {
@@ -166,42 +165,15 @@ impl TerminalPane {
             meta_source: None,
         }));
 
-        let close_icon = Image::from_icon_name("window-close-symbolic");
-        close_icon.set_pixel_size(12);
-        let split_close_btn = Button::builder()
-            .child(&close_icon)
-            .has_frame(false)
-            .can_focus(false)
-            .halign(Align::End)
-            .valign(Align::Start)
-            .margin_top(6)
-            .margin_end(8)
-            .tooltip_text("Cerrar panel dividido (⌘W)")
-            .visible(false)
-            .build();
-        button::style(&split_close_btn, Look::Soft, 4, 4);
-
         let root = Overlay::builder()
             .child(&canvas)
             .hexpand(true)
             .vexpand(true)
             .build();
-        root.add_overlay(&split_close_btn);
-
-        let on_close_requested: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-        {
-            let cb_ref = on_close_requested.clone();
-            split_close_btn.connect_clicked(move |_| {
-                if let Some(cb) = cb_ref.borrow().clone() {
-                    cb();
-                }
-            });
-        }
 
         let pane = Rc::new(Self {
             root,
             canvas,
-            split_close_btn,
             state,
             config,
             theme,
@@ -212,7 +184,6 @@ impl TerminalPane {
             on_command_finished: Rc::new(RefCell::new(None)),
             on_exited: Rc::new(RefCell::new(None)),
             on_focused: Rc::new(RefCell::new(None)),
-            on_close_requested,
         });
 
         pane.measure_font();
@@ -225,14 +196,6 @@ impl TerminalPane {
 
     pub fn widget(&self) -> &Overlay {
         &self.root
-    }
-
-    pub fn set_split_close_visible(&self, visible: bool) {
-        self.split_close_btn.set_visible(visible);
-    }
-
-    pub fn set_on_close_requested(&self, cb: impl Fn() + 'static) {
-        *self.on_close_requested.borrow_mut() = Some(Rc::new(cb));
     }
 
     pub fn focus(&self) {
@@ -451,7 +414,7 @@ impl TerminalPane {
         }
         let mut st = self.state.borrow_mut();
         let cols = (((w - PAD_X * 2.0) / st.char_w).floor() as usize).max(10);
-        let rows = (((h - PAD_Y * 2.0) / st.line_h).floor() as usize).max(2);
+        let rows = (((h - PAD_BOTTOM) / st.line_h).floor() as usize).max(2);
         if cols != st.emu.cols() || rows != st.emu.rows() {
             st.emu.resize(cols, rows);
             if let Some(ref pty) = st.pty {
@@ -740,7 +703,7 @@ impl TerminalPane {
             let cur_offset = st.emu.display_offset();
 
             for (r, row_cells) in snap.iter().enumerate() {
-                let y = PAD_Y + r as f64 * line_h;
+                let y = r as f64 * line_h;
 
                 // Resaltado de coincidencias de búsqueda (⌘F)
                 for (hit_i, &(hit_off, hit_r, hit_c, hit_len)) in st.search_hits.iter().enumerate()
@@ -858,7 +821,7 @@ impl TerminalPane {
                 if let Some(full) = st.suggestions.get(st.suggestion_idx) {
                     if let Some(suffix) = HistoryStore::ghost_suffix(&inp.text_before_cursor, full) {
                         let gx = PAD_X + inp.cursor_col as f64 * char_w;
-                        let gy = PAD_Y + inp.viewport_row as f64 * line_h;
+                        let gy = inp.viewport_row as f64 * line_h;
                         let max_chars = st.emu.cols().saturating_sub(inp.cursor_col);
                         let clipped: String = suffix.chars().take(max_chars).collect();
                         if !clipped.is_empty() {
@@ -877,7 +840,7 @@ impl TerminalPane {
             if let Some((cr_row, cr_col)) = cursor_pos {
                 if !st.focused || st.cursor_blink_on {
                     let cx = PAD_X + cr_col as f64 * char_w;
-                    let cy = PAD_Y + cr_row as f64 * line_h;
+                    let cy = cr_row as f64 * line_h;
                     let (kr, kg, kb) = pal.cursor.as_f64();
                     if !st.focused {
                         cr.set_source_rgba(kr, kg, kb, 0.65);
@@ -1282,7 +1245,7 @@ impl TerminalPane {
         let st = self.state.borrow();
         let col = (((x - PAD_X).max(0.0) / st.char_w).floor() as usize)
             .min(st.emu.cols().saturating_sub(1));
-        let row = (((y - PAD_Y).max(0.0) / st.line_h).floor() as usize)
+        let row = ((y.max(0.0) / st.line_h).floor() as usize)
             .min(st.emu.rows().saturating_sub(1));
         (row, col)
     }

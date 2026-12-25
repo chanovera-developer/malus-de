@@ -22,6 +22,20 @@ Unos 55 campos, casi todos de Ajustes y Branches, y los de las apps ajenas segu�
 
 ---
 
+## [2026-12-24] — Terminal: cabecera sin botones
+
+### Cambios Clave
+- **Pestañas a partir de la segunda:** con una sola, la cabecera muestra solo el semáforo. La barra y su «+» aparecen con la segunda y se van al volver a una ([`window.rs`](../crates/terminal/src/app/window.rs)). La cabecera no cambia de alto, para que el texto no salte.
+- **Fuera los botones** de dividir y de Configuración, y la × flotante de cada panel dividido. Siguen en el menú global y en los atajos: `⌘T`, `⌘D`, `⇧⌘D`, `⌘W` y `⌘,`.
+- **La búsqueda va en la cabecera** (`⌘F`), a la derecha, con su contador. `Intro` y `⇧Intro` recorren los resultados y `Esc` la cierra; se van los botones ↑, ↓ y ✕. Si las pestañas no caben, se desplazan y la activa queda a la vista.
+- **Sin margen encima del texto:** sobraban 8 px entre la cabecera y la primera línea, que ya comparten fondo. Los de abajo y los lados siguen ([`canvas.rs`](../crates/terminal/src/app/canvas.rs)).
+
+### Verificación
+- En un escritorio aislado, con teclado virtual: una pestaña, dos, vuelta a una, panel dividido y cerrarlo; buscar con una pestaña y con cinco.
+- **Sin probar:** en una sesión real.
+
+---
+
 ## [2026-12-24] — Portapapeles: nuevo icono luminoso
 
 El icono oscuro del Portapapeles ([`clipboard-logo.svg`](../data/icons/clipboard-logo.svg)) pasa a ser luminoso, en la línea del de la Tienda: un taco de hojas blancas con la esquina levantada y pinza metálica, sobre un squircle ámbar.

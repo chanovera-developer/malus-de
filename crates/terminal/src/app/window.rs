@@ -1,5 +1,5 @@
 //! Ventana principal de Malus Terminal: cabecera Liquid Glass con semáforos y pestañas con
-//! marquesina, paneles divididos (`⌘D` / `⇧⌘D`), barra de búsqueda `⌘F`, monitor de tema del
+//! marquesina, paneles divididos (`⌘D` / `⇧⌘D`), búsqueda `⌘F` en la propia cabecera, monitor de tema del
 //! sistema, notificaciones de comandos largos y aviso modal al cerrar procesos activos.
 
 use crate::app::canvas::{PaneMetadata, TerminalPane};
@@ -12,11 +12,13 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Entry,
-    EventControllerKey, Image, Label, Orientation, Overlay, PackType, Paned, PropagationPhase,
-    Revealer, RevealerTransitionType, Stack, WindowControls, WindowHandle,
+    EventControllerKey, Image, Label, Orientation, Overlay, PackType, Paned, PolicyType,
+    PropagationPhase, Revealer, RevealerTransitionType, ScrolledWindow, Stack, WindowControls,
+    WindowHandle,
 };
 use malus_de_ui::button::{self, Look};
-use malus_de_ui::field;
+use malus_de_ui::glass;
+use malus_de_ui::tokens::radius;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -40,6 +42,8 @@ pub struct TerminalWindow {
     window: ApplicationWindow,
     app: Application,
     tabs_box: GtkBox,
+    tabs_scroll: ScrolledWindow,
+    new_tab_btn: Button,
     stack: Stack,
     backdrop: DrawingArea,
     header_bg: GtkBox,
@@ -97,7 +101,8 @@ impl TerminalWindow {
             .css_classes(["malus-terminal-root"])
             .build();
 
-        // Cabecera semitransparente con semáforos + barra de pestañas + botones de acción
+        // Cabecera: solo el semáforo. Las pestañas y su «+» salen a partir de la segunda; lo demás
+        // está en el menú global y en los atajos.
         let header_bg = GtkBox::builder()
             .orientation(Orientation::Horizontal)
             .spacing(8)
@@ -118,7 +123,15 @@ impl TerminalWindow {
             .valign(Align::Center)
             .css_classes(["malus-terminal-tabs"])
             .build();
-        header_bg.append(&tabs_box);
+        // Si no caben todas (o la búsqueda les quita sitio), se desplazan en vez de ensanchar la ventana.
+        let tabs_scroll = ScrolledWindow::builder()
+            .hscrollbar_policy(PolicyType::External)
+            .vscrollbar_policy(PolicyType::Never)
+            .propagate_natural_width(true)
+            .valign(Align::Center)
+            .child(&tabs_box)
+            .build();
+        header_bg.append(&tabs_scroll);
 
         let new_tab_icon = Image::from_icon_name("list-add-symbolic");
         new_tab_icon.set_pixel_size(14);
@@ -138,29 +151,37 @@ impl TerminalWindow {
             .build();
         header_bg.append(&drag_spacer);
 
-        let split_icon = Image::from_icon_name("view-dual-symbolic");
-        split_icon.set_pixel_size(14);
-        let split_btn = Button::builder()
-            .child(&split_icon)
-            .has_frame(false)
-            .can_focus(false)
-            .tooltip_text("Dividir panel (⌘D · cerrar panel con ⌘W o ×)")
-            .valign(Align::Center)
+        // Búsqueda (⌘F): Intro y ⇧Intro recorren los resultados; Esc la cierra.
+        let search_icon = Image::from_icon_name("system-search-symbolic");
+        search_icon.set_pixel_size(14);
+        let search_entry = Entry::builder()
+            .placeholder_text("Buscar")
+            .hexpand(true)
+            .css_classes(["malus-terminal-search-entry"])
             .build();
-        button::style(&split_btn, Look::Icon, 6, 5);
-        header_bg.append(&split_btn);
-
-        let prefs_icon = Image::from_icon_name("emblem-system-symbolic");
-        prefs_icon.set_pixel_size(14);
-        let prefs_btn = Button::builder()
-            .child(&prefs_icon)
-            .has_frame(false)
-            .can_focus(false)
-            .tooltip_text("Configuración (⌘,)")
-            .valign(Align::Center)
+        let search_count_label = Label::builder()
+            .css_classes(["malus-terminal-search-count"])
             .build();
-        button::style(&prefs_btn, Look::Icon, 6, 5);
-        header_bg.append(&prefs_btn);
+        let search_row = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(7)
+            .margin_start(10)
+            .margin_end(11)
+            .build();
+        search_row.append(&search_icon);
+        search_row.append(&search_entry);
+        search_row.append(&search_count_label);
+        let search_field = glass::input_shell(&search_row, 30, Some(radius::FIELD));
+        search_field.set_width_request(230);
+        let search_revealer = Revealer::builder()
+            .transition_type(RevealerTransitionType::SlideLeft)
+            .transition_duration(150)
+            .reveal_child(false)
+            .hexpand(false)
+            .valign(Align::Center)
+            .child(&search_field)
+            .build();
+        header_bg.append(&search_revealer);
 
         let controls_end = WindowControls::builder()
             .side(PackType::End)
@@ -172,40 +193,6 @@ impl TerminalWindow {
 
         let handle = WindowHandle::builder().child(&header_bg).build();
         root.append(&handle);
-
-        // Barra flotante de búsqueda (⌘F)
-        let search_revealer = Revealer::builder()
-            .transition_type(RevealerTransitionType::SlideDown)
-            .transition_duration(150)
-            .reveal_child(false)
-            .build();
-        let search_row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(6)
-            .halign(Align::End)
-            .css_classes(["malus-terminal-search-bar"])
-            .build();
-        let search_entry = Entry::builder()
-            .placeholder_text("Buscar en terminal…")
-            .css_classes(["malus-terminal-search-entry"])
-            .build();
-        let search_count_label = Label::builder()
-            .label("0/0")
-            .css_classes(["malus-terminal-search-count"])
-            .build();
-        let prev_btn = Button::with_label("↑");
-        button::style(&prev_btn, Look::Soft, 8, 3);
-        let next_btn = Button::with_label("↓");
-        button::style(&next_btn, Look::Soft, 8, 3);
-        let close_search_btn = Button::with_label("✕");
-        button::style(&close_search_btn, Look::Icon, 6, 3);
-        search_row.append(&field::wrap(&search_entry, Some(8.0)));
-        search_row.append(&search_count_label);
-        search_row.append(&prev_btn);
-        search_row.append(&next_btn);
-        search_row.append(&close_search_btn);
-        search_revealer.set_child(Some(&search_row));
-        root.append(&search_revealer);
 
         let stack = Stack::builder()
             .hexpand(true)
@@ -274,6 +261,8 @@ impl TerminalWindow {
             window: window.clone(),
             app: app.clone(),
             tabs_box,
+            tabs_scroll,
+            new_tab_btn: new_tab_btn.clone(),
             stack,
             backdrop,
             header_bg,
@@ -294,7 +283,6 @@ impl TerminalWindow {
             force_close: Rc::new(Cell::new(false)),
         });
 
-        // Botones de cabecera
         {
             let tw_c = tw.clone();
             new_tab_btn.connect_clicked(move |_| {
@@ -302,56 +290,40 @@ impl TerminalWindow {
                 tw_c.add_tab(dir);
             });
         }
+
         {
-            let tw_c = tw.clone();
-            split_btn.connect_clicked(move |_| tw_c.split_active_pane(Orientation::Horizontal));
-        }
-        {
-            let tw_c = tw.clone();
-            prefs_btn.connect_clicked(move |_| tw_c.open_prefs());
+            let weak = Rc::downgrade(&tw);
+            tw.tabs_scroll.hadjustment().connect_changed(move |_| {
+                // Una pestaña recién creada aún no tiene sitio asignado: después de colocarla.
+                let weak = weak.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(tw) = weak.upgrade() {
+                        tw.scroll_to_active_tab();
+                    }
+                });
+            });
         }
 
         // Búsqueda ⌘F
         {
             let tw_c = tw.clone();
-            search_entry.connect_changed(move |e| {
-                let q = e.text().to_string();
-                if let Some(pane) = tw_c.active_pane() {
-                    let (idx, total) = pane.set_search_query(&q);
-                    tw_c.search_count_label.set_label(&format!("{idx}/{total}"));
-                }
-            });
+            search_entry.connect_changed(move |_| tw_c.run_search());
         }
         {
             let tw_c = tw.clone();
-            search_entry.connect_activate(move |_| {
-                if let Some(pane) = tw_c.active_pane() {
-                    let (idx, total) = pane.step_search(1);
-                    tw_c.search_count_label.set_label(&format!("{idx}/{total}"));
+            let keys = EventControllerKey::new();
+            keys.set_propagation_phase(PropagationPhase::Capture);
+            keys.connect_key_pressed(move |_, key, _, mods| {
+                if !matches!(key, Key::Return | Key::KP_Enter | Key::ISO_Enter) {
+                    return glib::Propagation::Proceed;
                 }
-            });
-        }
-        {
-            let tw_c = tw.clone();
-            prev_btn.connect_clicked(move |_| {
+                let back = mods.contains(ModifierType::SHIFT_MASK);
                 if let Some(pane) = tw_c.active_pane() {
-                    let (idx, total) = pane.step_search(-1);
-                    tw_c.search_count_label.set_label(&format!("{idx}/{total}"));
+                    tw_c.show_search_count(pane.step_search(if back { -1 } else { 1 }));
                 }
+                glib::Propagation::Stop
             });
-        }
-        {
-            let tw_c = tw.clone();
-            next_btn.connect_clicked(move |_| {
-                if let Some(pane) = tw_c.active_pane() {
-                    let (idx, total) = pane.step_search(1);
-                    tw_c.search_count_label.set_label(&format!("{idx}/{total}"));
-                }
-            });
-        }
-        {
-            let tw_c = tw.clone();
-            close_search_btn.connect_clicked(move |_| tw_c.close_search());
+            search_entry.add_controller(keys);
         }
 
         // Atajos de ventana
@@ -726,18 +698,7 @@ impl TerminalWindow {
                 background-color: transparent; \
                 color: rgb({}, {}, {}); \
                 border-bottom: none; \
-             }} \
-             .malus-terminal-search-bar {{ \
-                background-color: transparent; \
-                color: rgb({}, {}, {}); \
-                border-bottom: 1px solid rgba({}, {}, {}, 0.08); \
              }}",
-            (fr * 255.0) as u8,
-            (fg * 255.0) as u8,
-            (fb * 255.0) as u8,
-            (fr * 255.0) as u8,
-            (fg * 255.0) as u8,
-            (fb * 255.0) as u8,
             (fr * 255.0) as u8,
             (fg * 255.0) as u8,
             (fb * 255.0) as u8,
@@ -812,9 +773,20 @@ impl TerminalWindow {
         self.search_revealer.set_reveal_child(false);
         self.search_entry.set_text("");
         if let Some(pane) = self.active_pane() {
-            pane.set_search_query("");
             pane.focus();
         }
+    }
+
+    /// Busca lo escrito en el panel activo.
+    fn run_search(&self) {
+        if let Some(pane) = self.active_pane() {
+            self.show_search_count(pane.set_search_query(&self.search_entry.text()));
+        }
+    }
+
+    fn show_search_count(&self, (index, total): (usize, usize)) {
+        let text = if self.search_entry.text().is_empty() { String::new() } else { format!("{index}/{total}") };
+        self.search_count_label.set_label(&text);
     }
 
     fn open_prefs(self: &Rc<Self>) {
@@ -909,7 +881,15 @@ impl TerminalWindow {
             last_meta: init_meta,
         });
 
+        self.sync_tab_bar();
         self.select_tab(id);
+    }
+
+    /// Con una sola pestaña no hay barra. La cabecera conserva su alto para que el texto no salte.
+    fn sync_tab_bar(&self) {
+        let several = self.tabs.borrow().len() > 1;
+        self.tabs_box.set_visible(several);
+        self.new_tab_btn.set_visible(several);
     }
 
     fn wire_pane_callbacks(self: &Rc<Self>, tab_id: u64, pane: &Rc<TerminalPane>) {
@@ -1008,14 +988,6 @@ impl TerminalWindow {
             };
             tw.remove_pane(tab_id, pane_ptr);
         });
-
-        let tw_cl = Rc::downgrade(self);
-        pane.set_on_close_requested(move || {
-            let Some(tw) = tw_cl.upgrade() else {
-                return;
-            };
-            tw.remove_pane(tab_id, pane_ptr);
-        });
     }
 
     fn select_tab(&self, tab_id: u64) {
@@ -1062,6 +1034,17 @@ impl TerminalWindow {
         if let Some(p) = focus_pane {
             publish_terminal_graft_cwd(&p.cwd());
             p.focus();
+        }
+        self.scroll_to_active_tab();
+    }
+
+    /// Deja a la vista la pestaña activa cuando no caben todas.
+    fn scroll_to_active_tab(&self) {
+        let id = self.active_tab_id.get();
+        let widget = self.tabs.borrow().iter().find(|t| t.id == id).map(|t| t.tab_widget.clone());
+        if let Some(bounds) = widget.and_then(|w| w.widget().compute_bounds(&self.tabs_box)) {
+            let start = f64::from(bounds.x());
+            self.tabs_scroll.hadjustment().clamp_page(start, start + f64::from(bounds.width()));
         }
     }
 
@@ -1116,8 +1099,15 @@ impl TerminalWindow {
             .wide_handle(false)
             .hexpand(true)
             .vexpand(true)
-            .css_classes(["malus-terminal-paned"])
             .build();
+        // Con `css_classes` se perdería la clase de orientación que pone GTK.
+        paned.add_css_class("malus-terminal-paned");
+        // A la mitad: GTK repartiría según el tamaño natural, que aquí es solo el margen.
+        let extent = match orientation {
+            Orientation::Vertical => cur_widget.height(),
+            _ => cur_widget.width(),
+        };
+        paned.set_position(extent / 2);
 
         if let Some(parent) = parent_opt {
             if let Ok(parent_box) = parent.clone().downcast::<GtkBox>() {
@@ -1143,19 +1133,13 @@ impl TerminalWindow {
             }
         }
 
-        let (panes_to_update, show_close) = {
+        {
             let mut tabs = self.tabs.borrow_mut();
             let Some(tab) = tabs.iter_mut().find(|t| t.id == tab_id) else {
                 return;
             };
             tab.panes.push(new_pane.clone());
             tab.active_pane_idx = tab.panes.len() - 1;
-            let show = tab.panes.len() > 1;
-            (tab.panes.clone(), show)
-        };
-
-        for p in panes_to_update {
-            p.set_split_close_visible(show_close);
         }
         new_pane.focus();
     }
@@ -1163,7 +1147,6 @@ impl TerminalWindow {
     fn remove_pane(&self, tab_id: u64, pane_ptr: usize) {
         let mut close_whole_tab = false;
         let mut removed_pane: Option<Rc<TerminalPane>> = None;
-        let mut remaining_panes: Vec<Rc<TerminalPane>> = Vec::new();
         let mut focus_after: Option<Rc<TerminalPane>> = None;
 
         {
@@ -1178,7 +1161,6 @@ impl TerminalWindow {
                 {
                     removed_pane = Some(tab.panes.remove(pos));
                     tab.active_pane_idx = tab.active_pane_idx.min(tab.panes.len().saturating_sub(1));
-                    remaining_panes = tab.panes.clone();
                     focus_after = tab.panes.get(tab.active_pane_idx).cloned();
                 }
             }
@@ -1214,10 +1196,6 @@ impl TerminalWindow {
                         }
                     }
                 }
-            }
-            let show_close = remaining_panes.len() > 1;
-            for p in remaining_panes {
-                p.set_split_close_visible(show_close);
             }
         }
 
@@ -1259,6 +1237,7 @@ impl TerminalWindow {
             }
             self.tabs_box.remove(removed.tab_widget.widget());
             self.stack.remove(&removed.root_box);
+            self.sync_tab_bar();
         }
 
         if is_empty {

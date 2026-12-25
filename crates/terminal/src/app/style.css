@@ -65,25 +65,29 @@ button.malus-terminal-tab-close image {
     min-height: 14px;
 }
 
-.malus-terminal-search-bar {
-    padding: 6px 10px;
-}
-
 .malus-terminal-search-entry {
-    min-width: 210px;
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
     font-size: 13px;
+    color: inherit;
 }
 
 .malus-terminal-search-count {
     font-size: 12px;
-    opacity: 0.72;
-    min-width: 44px;
+    font-feature-settings: "tnum";
+    opacity: 0.6;
 }
 
 .malus-terminal-paned > separator {
     min-width: 1px;
     min-height: 1px;
     background-color: alpha(currentColor, 0.14);
+}
+
+/* El texto no lleva margen por arriba: sin esto, el panel de abajo se pega a la línea. */
+.malus-terminal-paned.vertical > separator + * {
+    margin-top: 8px;
 }
 
 /* Ventana de Preferencias y diálogos auxiliares */
@@ -156,6 +160,6 @@ window.malus-terminal-prefs .malus-terminal-prefs-row-sub {
 .malus-terminal-ctx-shortcut {
     font-size: 11.5px;
     opacity: 0.56;
-    margin-start: 18px;
+    margin-left: 18px;
 }
 
