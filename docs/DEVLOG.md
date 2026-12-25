@@ -4,6 +4,19 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Branches: nuevo icono predeterminado con ramas reales
+
+Se renovó el icono de **Branches** dejando atrás el acabado de cristal y los nodos de circuito del diseño anterior por un enfoque táctil coherente con los nuevos iconos de **Tienda** y **Portapapeles**: azul cielo luminoso, copa botánica frondosa con hojas detalladas en una sola sombra y un árbol erguido de tronco recto y ramas orgánicas esculpidas en marfil mate 3D.
+
+### Cambios Clave
+- **Icono predeterminado:** actualizados [`data/icons/branches-logo.svg`](../data/icons/branches-logo.svg) y las copias de tema en [`assets/icons/Colloid-Light/apps/scalable/file-manager.svg`](../assets/icons/Colloid-Light/apps/scalable/file-manager.svg), [`assets/icons/Colloid-Light/apps/22/system-file-manager.svg`](../assets/icons/Colloid-Light/apps/22/system-file-manager.svg) y [`assets/icons/Colloid-Dark/apps/22/system-file-manager.svg`](../assets/icons/Colloid-Dark/apps/22/system-file-manager.svg).
+
+### Verificación
+- Prueba `canopy_loads_malus_terminal_and_clipboard_svg_icons` en `malus-de-compositor` (`1 passed; 0 failed`).
+- Compilación `--release` de `malus-de-shell` (para el logo incrustado en *Acerca de Branches*) e instalación en `hicolor`, `Colloid-Light`/`Colloid-Dark` y `/usr/local/bin/malus-de-shell` con cachés regeneradas.
+
+---
+
 ## [2026-12-25] — Rutas de instalación sin fijar a `/usr/local`
 
 Primer paso para poder empaquetar Malus (NixOS, RPM, DEB, AUR): los binarios y datos propios se buscaban siempre en `/usr/local`.
