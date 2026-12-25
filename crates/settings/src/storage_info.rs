@@ -1199,7 +1199,7 @@ pub(crate) fn collect_system() -> SystemComponents {
     if runtimes > 0 {
         components.push((t("settings_general.storage_info_sys_flatpak_runtimes").to_string(), runtimes));
     }
-    let malus: u64 = fs::read_dir("/usr/local/bin")
+    let malus: u64 = fs::read_dir(malus_de_common::paths::bin_dir())
         .map(|rd| {
             rd.flatten()
                 .filter(|e| e.file_name().to_string_lossy().starts_with("malus-de"))

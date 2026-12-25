@@ -256,24 +256,12 @@ pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
     Some(PathBuf::from(OsString::from_vec(out)))
 }
 
-/// Binario de Branches: `MALUS_BRANCHES_BIN`, junto al ejecutable actual (desarrollo desde
-/// `target/`), `/usr/local/bin` o el `PATH`.
+/// Binario de Branches: `MALUS_BRANCHES_BIN` o el que dé [`crate::paths::binary`].
 pub fn branches_binary() -> OsString {
     if let Some(bin) = std::env::var_os("MALUS_BRANCHES_BIN").filter(|b| !b.is_empty()) {
         return bin;
     }
-    if let Some(sibling) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|d| d.join("malus-de-branches")))
-        .filter(|p| p.is_file())
-    {
-        return sibling.into_os_string();
-    }
-    let local = PathBuf::from("/usr/local/bin/malus-de-branches");
-    if local.is_file() {
-        return local.into_os_string();
-    }
-    "malus-de-branches".into()
+    crate::paths::binary("malus-de-branches").into_os_string()
 }
 
 /// Variable con la ventana padre para el panel (`wayland:<handle>` como en el portal).

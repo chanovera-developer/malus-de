@@ -1888,8 +1888,12 @@ fn draw_mode_thumbnail(cr: &gtk4::cairo::Context, w: f64, h: f64, mode_idx: usiz
 }
 
 fn load_malus_symbolic_pixbuf(icon_name: &str, px_size: i32) -> Option<gtk4::gdk_pixbuf::Pixbuf> {
-    let path = format!("/usr/share/icons/Malus/actions/symbolic/{icon_name}.svg");
-    let raw = std::fs::read_to_string(path).ok()?;
+    let file = format!("Malus/actions/symbolic/{icon_name}.svg");
+    let raw = std::fs::read_to_string(std::path::Path::new("/usr/share/icons").join(&file))
+        .or_else(|_| {
+            std::fs::read_to_string(malus_de_common::paths::data_dir().join("icons").join(&file))
+        })
+        .ok()?;
     let tinted = raw
         .replace("currentColor", "#1f2128")
         .replace("#363636", "#1f2128");

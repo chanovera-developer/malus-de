@@ -1498,9 +1498,10 @@ pub fn setup_isolated_session_environment() -> std::io::Result<PathBuf> {
             let user_icons_dir = PathBuf::from(&home).join(".local/share/icons");
             let dot_icons_dir = PathBuf::from(&home).join(".icons");
             let xcursor_path = format!(
-                "{}:{}:/usr/local/share/malus-de/cursors:{}:/usr/share/icons",
+                "{}:{}:{}:{}:/usr/share/icons",
                 user_icons_dir.display(),
                 dot_icons_dir.display(),
+                crate::paths::data_dir().join("cursors").display(),
                 concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cursors")
             );
             std::env::set_var("XCURSOR_PATH", xcursor_path);
@@ -1632,7 +1633,7 @@ org.freedesktop.impl.portal.Secret=gnome-keyring;
     // 9. Asegurar que el tema de cursores macOS integrado esté disponible en el entorno del usuario
     let bundled_cursor_dirs = [
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cursors")),
-        PathBuf::from("/usr/local/share/malus-de/cursors"),
+        crate::paths::data_dir().join("cursors"),
     ];
     let user_icons_dir = PathBuf::from(&home).join(".local/share/icons");
     let dot_icons_dir = PathBuf::from(&home).join(".icons");
@@ -1656,9 +1657,10 @@ org.freedesktop.impl.portal.Secret=gnome-keyring;
 
     // Exportar variables de cursor para los procesos iniciados desde Malus DE
     let xcursor_path = format!(
-        "{}:{}:/usr/local/share/malus-de/cursors:{}:/usr/share/icons",
+        "{}:{}:{}:{}:/usr/share/icons",
         user_icons_dir.display(),
         dot_icons_dir.display(),
+        crate::paths::data_dir().join("cursors").display(),
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cursors")
     );
     std::env::set_var("XCURSOR_PATH", xcursor_path);
@@ -1709,7 +1711,7 @@ pub fn default_bundled_wallpaper_path() -> Option<PathBuf> {
             env!("CARGO_MANIFEST_DIR"),
             "/../../assets/wallpapers/pexels-jbarbozameca-41027443.webp"
         )),
-        PathBuf::from("/usr/local/share/malus-de/wallpapers/pexels-jbarbozameca-41027443.webp"),
+        crate::paths::data_dir().join("wallpapers").join(DEFAULT_WALLPAPER_FILENAME),
     ];
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -1810,27 +1812,28 @@ pub fn resolve_electron_ide_wrapper(exe: &str) -> Option<PathBuf> {
     }
 
     let home = std::env::var("HOME").ok().map(PathBuf::from);
+    let bin_dir = crate::paths::bin_dir();
     let mut candidate_paths = Vec::new();
 
     if is_antigravity {
         if let Some(h) = &home {
             candidate_paths.push(h.join(".local/bin/antigravity-ide-wrapper"));
         }
-        candidate_paths.push(PathBuf::from("/usr/local/bin/antigravity-ide-wrapper"));
+        candidate_paths.push(bin_dir.join("antigravity-ide-wrapper"));
     }
 
     if is_vscode {
         if let Some(h) = &home {
             candidate_paths.push(h.join(".local/bin/code-wrapper"));
         }
-        candidate_paths.push(PathBuf::from("/usr/local/bin/code-wrapper"));
+        candidate_paths.push(bin_dir.join("code-wrapper"));
     }
 
     // Wrappers unificados de Malus DE
     if let Some(h) = &home {
         candidate_paths.push(h.join(".local/bin/malus-ide-wrapper"));
     }
-    candidate_paths.push(PathBuf::from("/usr/local/bin/malus-ide-wrapper"));
+    candidate_paths.push(bin_dir.join("malus-ide-wrapper"));
 
     for path in candidate_paths {
         if path.is_file() {

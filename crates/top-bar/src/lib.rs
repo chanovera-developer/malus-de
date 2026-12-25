@@ -145,7 +145,7 @@ fn load_css() {
                 icon_theme.add_search_path(&icon_dir);
             }
         }
-        icon_theme.add_search_path("/usr/local/share/malus-de/icons");
+        icon_theme.add_search_path(malus_de_common::paths::data_dir().join("icons"));
         icon_theme.add_search_path("/usr/share/malus-de/icons");
         if let Ok(home) = std::env::var("HOME") {
             let config_icons = std::path::PathBuf::from(&home).join(".config/malus-de/icons");

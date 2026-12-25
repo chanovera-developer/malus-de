@@ -83,8 +83,14 @@ for project_dir in "${PROJECT_DIRS[@]}"; do
     fi
 done
 
-if [ -z "$BIN_DIR" ] && [ -x "/usr/local/bin/malus-de-compositor" ]; then
-    BIN_DIR="/usr/local/bin"
+# Instalación: los binarios junto a este script (/usr/local, /usr, /nix/store/…) o los del instalador.
+if [ -z "$BIN_DIR" ]; then
+    for dir in "$(dirname "$SELF_REAL")" "/usr/local/bin"; do
+        if [ -x "$dir/malus-de-compositor" ]; then
+            BIN_DIR="$dir"
+            break
+        fi
+    done
 fi
 
 if [ -z "$BIN_DIR" ]; then
@@ -103,6 +109,14 @@ fi
 echo "📍 Utilizando binarios desde: $BIN_DIR"
 export PATH="$BIN_DIR:$PATH"
 export MALUS_DE_BIN_DIR="$BIN_DIR"
+
+# Datos instalados (iconos, cursores, temas), con el mismo criterio que `malus_de_common::paths`.
+DATA_DIR="/usr/local/share/malus-de"
+if [[ "${MALUS_DE_DATA_DIR:-}" == /* ]]; then
+    DATA_DIR="$MALUS_DE_DATA_DIR"
+elif [[ "$BIN_DIR" == */bin ]] && [ -d "${BIN_DIR%/bin}/share/malus-de" ]; then
+    DATA_DIR="${BIN_DIR%/bin}/share/malus-de"
+fi
 
 # ------------------------------------------------------------------------------
 # Configuración del entorno de sesión aislado (macOS UX sin afectar GNOME)
@@ -169,9 +183,9 @@ cp -f "$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf" "$XDG_CONFIG_HOME/xdg-d
 
 # Mantener disponible el tema declarativo instalado para componentes que lo consuman.
 if [ ! -d "$XDG_CONFIG_HOME/themes/default-dark" ] \
-    && [ -d "/usr/local/share/malus-de/themes/default-dark" ]; then
+    && [ -d "$DATA_DIR/themes/default-dark" ]; then
     mkdir -p "$XDG_CONFIG_HOME/themes"
-    cp -R "/usr/local/share/malus-de/themes/default-dark" "$XDG_CONFIG_HOME/themes/"
+    cp -R "$DATA_DIR/themes/default-dark" "$XDG_CONFIG_HOME/themes/"
 fi
 
 # Mantener disponibles en Nautilus las carpetas especiales XDG del usuario.
@@ -315,7 +329,7 @@ fi
 sync_bundled_icons_bg() {
     mkdir -p "$HOME/.local/share/icons"
     local icon_src_base=""
-    for candidate in "${PROJECT_DIRS[@]/%//assets/icons}" "/usr/local/share/malus-de/icons"; do
+    for candidate in "${PROJECT_DIRS[@]/%//assets/icons}" "$DATA_DIR/icons"; do
         if [ -f "$candidate/Malus/index.theme" ]; then
             icon_src_base="$candidate"
             break
@@ -353,7 +367,7 @@ sync_bundled_icons_bg &
 
 # Asegurar que el tema de cursores macOS integrado en el proyecto esté instalado en el entorno del usuario
 mkdir -p "$HOME/.local/share/icons" "$HOME/.icons"
-for cursor_src_base in "${PROJECT_DIRS[@]/%//assets/cursors}" "/usr/local/share/malus-de/cursors"; do
+for cursor_src_base in "${PROJECT_DIRS[@]/%//assets/cursors}" "$DATA_DIR/cursors"; do
     if [ -d "$cursor_src_base/macOS/cursors" ]; then
         for variant in "macOS" "macOS-White"; do
             if [ -d "$cursor_src_base/$variant/cursors" ]; then
@@ -384,7 +398,7 @@ if [ -z "$CURSOR_THEME" ] || [ "$CURSOR_THEME" = "Adwaita" ] || [ "$CURSOR_THEME
 fi
 if [ ! -d "$HOME/.icons/$CURSOR_THEME/cursors" ] \
     && [ ! -d "$HOME/.local/share/icons/$CURSOR_THEME/cursors" ] \
-    && [ ! -d "/usr/local/share/malus-de/cursors/$CURSOR_THEME/cursors" ] \
+    && [ ! -d "$DATA_DIR/cursors/$CURSOR_THEME/cursors" ] \
     && [ ! -d "/usr/share/icons/$CURSOR_THEME/cursors" ]; then
     CURSOR_THEME="macOS"
     gsettings set org.gnome.desktop.interface cursor-theme "macOS" 2>/dev/null || true
@@ -392,7 +406,7 @@ fi
 case "$CURSOR_SIZE" in
     ''|*[!0-9]*) CURSOR_SIZE=24 ;;
 esac
-export XCURSOR_PATH="$HOME/.local/share/icons:$HOME/.icons:/usr/local/share/malus-de/cursors:/usr/share/icons${XCURSOR_PATH:+:$XCURSOR_PATH}"
+export XCURSOR_PATH="$HOME/.local/share/icons:$HOME/.icons:$DATA_DIR/cursors:/usr/share/icons${XCURSOR_PATH:+:$XCURSOR_PATH}"
 export XCURSOR_THEME="$CURSOR_THEME"
 export XCURSOR_SIZE="$CURSOR_SIZE"
 

@@ -1863,7 +1863,7 @@ fn build_lock_window(
                             let session = selected_session.unwrap_or(users::WaylandSessionEntry {
                                 id: "malus".to_string(),
                                 name: "Malus DE".to_string(),
-                                exec_cmd: vec!["/usr/local/bin/malus-session".to_string()],
+                                exec_cmd: vec![users::malus_session_command()],
                                 desktop_names: Some("Malus;GNOME;".to_string()),
                             });
                             let env = users::build_session_env(&session);

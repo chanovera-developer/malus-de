@@ -316,19 +316,7 @@ fn send_to_manager(command: ClipboardCommand) -> Result<()> {
 }
 
 fn resolve_ui_binary() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join("malus-de-clipboard-ui");
-            if sibling.is_file() {
-                return sibling;
-            }
-        }
-    }
-    let system = PathBuf::from("/usr/local/bin/malus-de-clipboard-ui");
-    if system.is_file() {
-        return system;
-    }
-    PathBuf::from("malus-de-clipboard-ui")
+    malus_de_common::paths::binary("malus-de-clipboard-ui")
 }
 
 fn reap_ui(slot: &mut Option<Child>) -> bool {

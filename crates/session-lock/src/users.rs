@@ -262,6 +262,12 @@ pub fn parse_wayland_session_desktop(id: &str, raw: &str) -> Option<WaylandSessi
     })
 }
 
+/// Lanzador de la sesión de Malus instalada.
+pub fn malus_session_command() -> String {
+    let path = malus_de_common::paths::bin_dir().join("malus-session");
+    path.to_string_lossy().into_owned()
+}
+
 /// Descubre sesiones Wayland instaladas en `/usr/local/share/wayland-sessions` y
 /// `/usr/share/wayland-sessions`, dejando **Malus DE** siempre en primer lugar.
 pub fn discover_wayland_sessions() -> Vec<WaylandSessionEntry> {
@@ -299,7 +305,7 @@ pub fn discover_wayland_sessions() -> Vec<WaylandSessionEntry> {
         sessions.push(WaylandSessionEntry {
             id: "malus".to_string(),
             name: "Malus DE".to_string(),
-            exec_cmd: vec!["/usr/local/bin/malus-session".to_string()],
+            exec_cmd: vec![malus_session_command()],
             desktop_names: Some("Malus;GNOME;".to_string()),
         });
     }

@@ -24,6 +24,7 @@ pub mod ipc;
 pub mod logging;
 pub mod memory;
 pub mod pam_auth;
+pub mod paths;
 pub mod sandbox;
 pub mod popup_arrow;
 pub mod session_restore;

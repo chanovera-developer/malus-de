@@ -138,10 +138,14 @@ fn percent_decode_uri_path(raw: &str) -> Option<PathBuf> {
 /// (p. ej. al elegir «Añadir al Dock» sobre una carpeta en la barra lateral de Branches).
 pub(crate) fn extract_branches_folder_path(command: &str) -> Option<PathBuf> {
     let trimmed = command.trim();
-    let rest = trimmed
-        .strip_prefix("malus-de-branches ")
-        .or_else(|| trimmed.strip_prefix("/usr/local/bin/malus-de-branches "))?
-        .trim();
+    // Por su nombre o por la ruta completa de donde esté instalado.
+    let (program, rest) = trimmed.split_once(' ')?;
+    if program != "malus-de-branches"
+        && !(program.starts_with('/') && program.ends_with("/malus-de-branches"))
+    {
+        return None;
+    }
+    let rest = rest.trim();
     if rest.is_empty() || rest.starts_with("--") {
         return None;
     }
@@ -4739,6 +4743,12 @@ mod tests {
         assert_eq!(extract_branches_folder_path(&uri), Some(tmp.clone()));
         let plain = format!("malus-de-branches \"{}\"", tmp.to_string_lossy());
         assert_eq!(extract_branches_folder_path(&plain), Some(tmp.clone()));
+        for prefix in ["/usr/local", "/usr", "/nix/store/abc-malus-de"] {
+            let installed = format!("{prefix}/bin/{plain}");
+            assert_eq!(extract_branches_folder_path(&installed), Some(tmp.clone()));
+        }
+        assert_eq!(extract_branches_folder_path(&format!("bin/{plain}")), None);
+        assert_eq!(extract_branches_folder_path(&format!("/usr/bin/otro-{plain}")), None);
         let _ = fs::remove_dir_all(&tmp);
     }
 

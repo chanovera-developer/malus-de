@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Rutas de instalación sin fijar a `/usr/local`
+
+Primer paso para poder empaquetar Malus (NixOS, RPM, DEB, AUR): los binarios y datos propios se buscaban siempre en `/usr/local`.
+
+### Cambios Clave
+- **Un solo sitio** ([`paths.rs`](../crates/common/src/paths.rs)): el prefijo se deduce del ejecutable. Si está en `<prefijo>/bin` y existe `<prefijo>/share/malus-de`, ese es; si no, `/usr/local`, como hasta ahora. De ahí salen iconos, cursores, fondos, los lanzadores de los IDE, la sesión que arranca el greeter y el script de la cámara del teléfono.
+- **`MALUS_DE_DATA_DIR`** (ruta absoluta) cambia solo la carpeta de datos.
+- `malus-session` y `malus-greeter` buscan primero los binarios que tienen al lado y siguen el mismo criterio.
+- **La confianza no cambia:** el compositor y el agente de polkit ya aceptaban su propia carpeta, y sus listas siguen igual.
+- El instalador no cambia, y con él las rutas resultantes son las mismas.
+
+### Verificación
+- Pruebas de todo el workspace. Fallan las dos de Branches ya conocidas (ver la entrada siguiente).
+- Los bloques que localizan rutas en los dos scripts, con un prefijo simulado, con `/usr/local` y con la variable.
+- **Sin probar:** una sesión real y un paquete de verdad.
+- **Pendiente para NixOS:** `libpam`, las rutas del sistema (`/usr/share/icons`, `/usr/share/applications`, `wayland-sessions`), los `Exec=` de `data/` y los temas que `malus-session` copia al usuario, que desde `/nix/store` quedarían de solo lectura.
+
+---
+
 ## [2026-12-24] — Todos los campos de texto, squircle
 
 Unos 55 campos, casi todos de Ajustes y Branches, y los de las apps ajenas seguían con el borde circular de GTK.

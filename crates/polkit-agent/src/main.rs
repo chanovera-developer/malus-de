@@ -27,19 +27,7 @@ struct ActiveDialog {
 }
 
 fn resolve_dialog_binary() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join("malus-de-polkit-dialog");
-            if sibling.is_file() {
-                return sibling;
-            }
-        }
-    }
-    let system = PathBuf::from("/usr/local/bin/malus-de-polkit-dialog");
-    if system.is_file() {
-        return system;
-    }
-    PathBuf::from("malus-de-polkit-dialog")
+    malus_de_common::paths::binary("malus-de-polkit-dialog")
 }
 
 fn spawn_dialog(

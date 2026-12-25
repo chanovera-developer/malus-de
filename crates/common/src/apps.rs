@@ -673,7 +673,7 @@ pub fn extra_icon_search_paths() -> Vec<PathBuf> {
     if let Some(ref home) = home {
         push_unique_path(&mut dirs, home.join(".config/malus-de/icons"));
     }
-    push_unique_path(&mut dirs, PathBuf::from("/usr/local/share/malus-de/icons"));
+    push_unique_path(&mut dirs, crate::paths::data_dir().join("icons"));
     push_unique_path(&mut dirs, PathBuf::from("/usr/share/malus-de/icons"));
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {

@@ -451,8 +451,8 @@ fn reap_exited_camera(slot: &mut Option<ActiveCameraSession>) {
 
 fn resolve_setup_script() -> Option<PathBuf> {
     let candidates = [
-        PathBuf::from("/usr/local/libexec/malus-de-phone-camera-setup.sh"),
-        PathBuf::from("/usr/local/bin/malus-de-phone-camera-setup.sh"),
+        malus_de_common::paths::prefix().join("libexec/malus-de-phone-camera-setup.sh"),
+        malus_de_common::paths::bin_dir().join("malus-de-phone-camera-setup.sh"),
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../scripts/malus-de-phone-camera-setup.sh"),
     ];

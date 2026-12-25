@@ -1877,7 +1877,7 @@ fn load_cursor_texture_by_names(
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     let mut icon_dirs = vec![
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cursors").to_string(),
-        "/usr/local/share/malus-de/cursors".to_string(),
+        malus_de_common::paths::data_dir().join("cursors").to_string_lossy().into_owned(),
         format!("{}/.icons", home),
         format!("{}/.local/share/icons", home),
         "/usr/share/icons".to_string(),
