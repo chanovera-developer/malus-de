@@ -70,6 +70,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Bloqueo antes de suspender (M18)
+
+### Cambios Clave
+- **Al suspender ([`sleep.rs`](../crates/compositor/src/sleep.rs)):** el compositor tiene un inhibidor `delay` de `sleep` en logind. Al llegar `PrepareForSleep` bloquea la sesión, y lo suelta cuando la pantalla de bloqueo está lista y ningún monitor muestra el escritorio. Vale para el menú, `systemctl suspend`, la tapa o el botón de encendido. A los 4 s lo suelta en cualquier caso; logind corta a los 5.
+- **Sin depender del programa de bloqueo:** el escritorio deja de dibujarse y de recibir el teclado al llegar el aviso. Si el programa falla, el equipo despierta en negro y se relanza.
+- **Último fotograma ([`drm.rs`](../crates/compositor/src/backend/drm.rs)):** al despertar o encenderse, la gráfica vuelve con lo último que mostraba. Cada pantalla recuerda si es el escritorio, y solo cuenta el fotograma ya presentado (VBlank).
+- **También al apagarse por inactividad:** la pantalla se deja en negro antes de apagarla. Antes, si la sesión se bloqueaba con ella apagada, al encenderla podía verse el escritorio un instante.
+- **Monitores que se desconectan al volver:** el margen de 3 s que había al encender las pantallas vale también al volver de una suspensión.
+- **`CLOEXEC`:** zbus entrega el inhibidor sin él. La pantalla de bloqueo lo heredaría y cada suspensión esperaría los 5 s.
+
+### Verificación
+- `cargo test -p malus-de-compositor`: 280 de 280.
+- `sleep_waits_until_the_desktop_is_hidden` (`--ignored`), con un logind simulado y el programa de bloqueo real: no suelta el inhibidor hasta que toca, el escritorio pierde el teclado en el acto, pide otro al despertar y no retiene la suspensión si el programa de bloqueo se cae.
+- `real_logind_grants_and_releases_the_inhibitor` (`--ignored`): el logind del equipo lo concede y lo retira, sin suspender.
+- **Sin probar en pantallas reales:** suspender y despertar, y el fotograma en negro antes de apagar.
+
+---
+
 ## [2026-12-25] — Inactividad: atenuar, apagar la pantalla y bloquear (M18)
 
 ### Cambios Clave

@@ -1,6 +1,6 @@
 # Malus DE: requisitos del producto (PRD)
 
-**Versión:** 3.0.2 (2026-12-25)  
+**Versión:** 3.0.3 (2026-12-25)  
 **Estado del proyecto:** prototipo funcional en desarrollo activo, con sesión Wayland propia sobre DRM/KMS  
 **Tecnología:** Rust (edición 2021), Smithay 0.7, GTK4 / Libadwaita con Layer Shell, OpenGL ES, PipeWire, NetworkManager, BlueZ, XWayland  
 **Licencia:** GPL-3.0-or-later
@@ -193,7 +193,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - El mismo programa sirve de pantalla de acceso para greetd.
 - Diálogo de autorización propio para polkit, con contraseña o huella. Dice qué se va a hacer y quién lo pide, en el idioma de Malus.
 - Se bloquea solo tras un tiempo sin uso, según Ajustes → Pantalla bloqueada.
-- **Pendiente:** bloquear al suspender (M18).
+- Se bloquea siempre antes de suspender: el equipo no se duerme hasta que ninguna pantalla muestra el escritorio.
 
 ### 3.11. Branches (`crates/branches`)
 
@@ -285,7 +285,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M15** | Índice reactivo de Canopy | ✅ | |
 | **M16** | Teclas multimedia y OSD | ✅ | |
 | **M17** | Gestos y esquinas activas | ✅ | |
-| **M18** | Energía e inactividad | 🟡 | Hay batería, perfiles e inactividad (atenuar, apagar la pantalla y bloquear); faltan la suspensión y la tapa. |
+| **M18** | Energía e inactividad | 🟡 | Hay batería, perfiles, inactividad (atenuar, apagar la pantalla y bloquear) y bloqueo al suspender; faltan la tapa y suspender solo tras un tiempo. |
 | **M19** | Night Shift y pantalla | 🟡 | Hay brillo por pantalla; el botón de Night Shift no tiene efecto. |
 | **M20** | Compartir pantalla | 📋 | Sin empezar. |
 | **M21** | Métodos de entrada, emojis y juegos | 📋 | Sin empezar. |
@@ -313,8 +313,8 @@ Esta es la lista única de lo que falta. Los ADR guardan el detalle, y el DEVLOG
 
 El orden es una propuesta: primero lo que impide usar el escritorio a diario, al final lo más grande.
 
-1. **M18, suspensión:** el equipo no se bloquea al suspenderse, y eso afecta a la seguridad. La tapa queda para cuando haya un portátil con el que probarla.
-2. **M20, compartir pantalla:** sin esto no se puede presentar en una videollamada.
+1. **M20, compartir pantalla:** sin esto no se puede presentar en una videollamada.
+2. **M18:** suspender solo tras un tiempo sin uso. La tapa queda para cuando haya un portátil con el que probarla.
 3. **Probar lo ya hecho:** M26, M27, M29, M31 y M36 dependen de pruebas en equipos reales ([5.10](#510-hecho-pero-sin-probar)).
 4. **M19 y M21:** Night Shift, métodos de entrada, emojis y juegos.
 5. **M23, M24, M28 y M30:** terminar lo empezado ([5.9](#59-módulos-por-terminar)).
@@ -330,10 +330,12 @@ El orden es una propuesta: primero lo que impide usar el escritorio a diario, al
 
 **Hecho:** atenuar, apagar las pantallas y bloquear con los tiempos de Ajustes → Pantalla bloqueada. Cualquier entrada lo deshace al momento. No se apaga durante un vídeo, una llamada, una grabación o al compartir pantalla con otro equipo. Atenuar, apagar, encender, bloquear y desbloquear ya están probados con dos pantallas reales; falta probar que un vídeo lo evite ([5.10](#510-hecho-pero-sin-probar)).
 
+También se bloquea siempre antes de suspender, se pida desde donde se pida y aunque la contraseña por inactividad esté en «Nunca». Falta probarlo suspendiendo un equipo de verdad ([5.10](#510-hecho-pero-sin-probar)).
+
 **Falta:**
 
 - **Tapa** (aplazada: no hay portátil para probarla)**:** bloquear y suspender al cerrarla. Con monitor externo y corriente, apagar solo la pantalla interna.
-- **Suspensión:** bloquear siempre antes de suspender, y suspender solo tras un tiempo sin uso si el usuario lo elige.
+- **Suspensión:** suspender solo tras un tiempo sin uso, si el usuario lo elige.
 - **Pantalla de acceso:** no se apaga sola; ahí un fallo al encender dejaría sin entrar.
 - **Perfiles:** pasar a ahorro con batería baja (20 % por defecto) o al desconectar el cargador y, si se quiere, reducir los efectos.
 - Pendientes propios del panel de Batería en el [ADR 0010](docs/decisiones/0010-bateria-pendiente.md).
@@ -442,6 +444,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Terminal:** cristal, pestañas, menú global y atajos.
 - [ ] **Organizador visual:** uso normal, con varias aplicaciones.
 - [ ] **Cámara y micrófono en uso:** una videollamada con una cámara real, en un navegador y en una app de Flatpak.
+- [ ] **Bloqueo al suspender:** suspender desde el menú, con las pantallas encendidas y con ellas apagadas por inactividad. Al despertar no se ve el escritorio ni un instante, y se puede desbloquear.
 - [ ] **Inactividad:** que un vídeo o una llamada eviten el apagado, y que las ventanas sigan en su sitio al despertar.
 - [ ] **Portapapeles:** soltar una imagen y un archivo en ZapFast y en Branches.
 - [ ] **Modales:** en apps GTK 3, Qt, Electron y X11, y con «Reducir movimiento».

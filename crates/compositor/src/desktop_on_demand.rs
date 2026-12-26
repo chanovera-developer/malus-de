@@ -874,6 +874,113 @@ mod tests {
         drop(app);
     }
 
+    /// logind de mentira: cada inhibidor es un extremo de un socket y aquí queda el otro, que da
+    /// fin de archivo cuando se cierran todas las copias.
+    struct FakeLogind(std::sync::Arc<std::sync::Mutex<Vec<std::os::unix::net::UnixStream>>>);
+
+    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
+    impl FakeLogind {
+        fn inhibit(&self, what: &str, _who: &str, _why: &str, mode: &str) -> zbus::zvariant::OwnedFd {
+            assert_eq!((what, mode), ("sleep", "delay"));
+            let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+            ours.set_nonblocking(true).unwrap();
+            self.0.lock().unwrap().push(ours);
+            std::os::fd::OwnedFd::from(theirs).into()
+        }
+    }
+
+    /// Suspender con un logind de mentira y la pantalla de bloqueo real. Necesita
+    /// `DBUS_SYSTEM_BUS_ADDRESS` en un bus de pruebas, y `MALUS_TEST_WINDOW` (cliente con una
+    /// ventana).
+    #[test]
+    #[ignore = "necesita un entorno aislado y el binario de la pantalla de bloqueo"]
+    fn sleep_waits_until_the_desktop_is_hidden() {
+        let bus = std::env::var("DBUS_SYSTEM_BUS_ADDRESS").expect("usaría el logind real");
+        assert_eq!(bus, std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap(), "bus de pruebas");
+        let held = std::sync::Arc::<std::sync::Mutex<Vec<_>>>::default();
+        let logind = zbus::blocking::connection::Builder::system()
+            .unwrap()
+            .serve_at("/org/freedesktop/login1", FakeLogind(held.clone()))
+            .unwrap()
+            .name("org.freedesktop.login1")
+            .unwrap()
+            .build()
+            .unwrap();
+        let prepare_for_sleep = |going: bool| {
+            let path = "/org/freedesktop/login1";
+            let interface = "org.freedesktop.login1.Manager";
+            logind.emit_signal(None::<&str>, path, interface, "PrepareForSleep", &going).unwrap();
+        };
+        // Si logind ya puede suspender: nadie conserva el último inhibidor.
+        let released = || {
+            let mut byte = [0];
+            let mut held = held.lock().unwrap();
+            std::io::Read::read(held.last_mut().unwrap(), &mut byte).is_ok_and(|n| n == 0)
+        };
+        let inhibitors = || held.lock().unwrap().len();
+        let has_keyboard = |s: &MalusState| {
+            let focus = s.seat.get_keyboard().and_then(|k| k.current_focus());
+            focus.is_some_and(|f| s.window_for_surface(&f).is_some())
+        };
+
+        let mut rig = Rig::new(&[("DP-1", 0), ("HDMI-A-1", 2194)]);
+        let mut events = smithay::reexports::calloop::EventLoop::try_new().unwrap();
+        rig.state.enable_lock_on_sleep(&events.handle());
+        let _app = rig.spawn(Path::new(&std::env::var_os("MALUS_TEST_WINDOW").unwrap()));
+        rig.until("ventana", 10, |s| s.space.elements().next().is_some());
+        rig.until("inhibidor", 5, |_| inhibitors() == 1);
+        let window = rig.state.space.elements().next().unwrap().toplevel().unwrap().wl_surface().clone();
+        rig.state.set_keyboard_focus_with_sync(Some(window), SERIAL_COUNTER.next_serial());
+        assert!(has_keyboard(&rig.state) && !released());
+
+        println!("1. Va a suspenderse: el escritorio se oculta sin esperar al programa de bloqueo");
+        prepare_for_sleep(true);
+        let t = Instant::now();
+        while !rig.state.sleep.is_waiting() {
+            assert!(t.elapsed() < Duration::from_secs(3), "no llegó el aviso");
+            events.dispatch(Duration::from_millis(5), &mut rig.state).unwrap();
+        }
+        assert!(rig.state.is_session_locked() && rig.state.lock_focus_surface().is_none());
+        assert!(!has_keyboard(&rig.state), "el escritorio recibe el teclado");
+        rig.state.tick_sleep(Instant::now(), true);
+        assert!(!released(), "se suspendería sin la pantalla de bloqueo");
+
+        println!("2. Espera a que ninguna pantalla muestre el escritorio");
+        rig.until("pantallas de bloqueo", 10, |s| {
+            s.malus_lock_layers.len() == 2 && s.lock_focus_surface().is_some()
+        });
+        rig.state.tick_sleep(Instant::now(), false);
+        rig.run(Duration::from_millis(100));
+        assert!(!released(), "se suspendería con el escritorio a la vista");
+        rig.state.tick_sleep(Instant::now(), true);
+        // Con el programa de bloqueo vivo: comprueba también que no heredó el inhibidor.
+        rig.until("puede suspenderse", 1, |_| released());
+
+        println!("3. Despierta bloqueado y vuelve a estar listo");
+        prepare_for_sleep(false);
+        rig.until("inhibidor nuevo", 3, |_| inhibitors() == 2);
+        rig.run(Duration::from_millis(300));
+        rig.state.check_session_lock_liveness();
+        assert!(rig.state.is_session_locked() && !released());
+        events.dispatch(Duration::from_millis(50), &mut rig.state).unwrap();
+
+        println!("4. Ya bloqueada, y el programa de bloqueo no responde");
+        let pid = rig.state.ext_lock_client_pid.unwrap();
+        assert!(Command::new("kill").args(["-9", &pid.to_string()]).status().unwrap().success());
+        rig.until("sin pantallas de bloqueo", 5, |s| s.malus_lock_layers.is_empty());
+        prepare_for_sleep(true);
+        let t = Instant::now();
+        while !rig.state.sleep.is_waiting() {
+            assert!(t.elapsed() < Duration::from_secs(3), "no llegó el aviso");
+            events.dispatch(Duration::from_millis(5), &mut rig.state).unwrap();
+        }
+        rig.state.tick_sleep(Instant::now() + Duration::from_secs(3), true);
+        assert!(!released());
+        rig.state.tick_sleep(Instant::now() + Duration::from_secs(5), true);
+        rig.until("no retiene la suspensión para siempre", 1, |_| released());
+        assert!(rig.state.is_session_locked() && !has_keyboard(&rig.state));
+    }
+
     /// Sacar un elemento del menú del portapapeles de la barra: el menú se cierra al empezar y el
     /// arrastre sigue. Necesita `clipboard = true` en `menubar.toml` y un historial con un texto.
     /// Con `MALUS_TEST_DROP_TARGET` (cliente que guarda en `$MALUS_TEST_DROP_FILE` el texto que le

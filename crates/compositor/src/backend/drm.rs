@@ -388,6 +388,9 @@ fn spawn_emergency_zap_watchdog(session_active: Arc<AtomicBool>, session_locked:
 
 const ENABLE_DAMAGE_TRACKING: bool = false;
 
+/// Espera al fotograma en negro antes de apagar una pantalla. Si no llega, se apaga igualmente.
+const BLANK_MAX_WAIT: Duration = Duration::from_secs(1);
+
 /// Espera máxima del bucle principal en reposo. Todo lo que exige respuesta inmediata despierta
 /// el bucle por su propia fuente de calloop; este límite solo cubre el estado que aún se sondea.
 const IDLE_DISPATCH_TIMEOUT: Duration = Duration::from_millis(250);
@@ -653,6 +656,10 @@ struct DrmOutputSurface {
     powered_off: bool,
     /// El monitor o el controlador no admite apagarla: se queda atenuada.
     power_off_failed: bool,
+    /// El último fotograma entregado muestra el escritorio, no el bloqueo ni negro.
+    frame_shows_desktop: bool,
+    /// Lo mismo del que está en pantalla, y con el que vuelve si se apaga o el equipo se suspende.
+    screen_shows_desktop: bool,
     /// Próximo intento de encenderla, si el anterior no pudo ser.
     power_on_retry_at: Option<Instant>,
 }
@@ -707,7 +714,22 @@ impl DrmOutputSurface {
 
     /// Apagada por inactividad, o a punto de apagarse cuando termine el fotograma en curso.
     fn is_asleep(&self, idle: &crate::idle::IdleState) -> bool {
-        self.powered_off || (idle.displays_off() && !self.power_off_failed)
+        self.powered_off
+            || (idle.displays_off() && !self.power_off_failed && !self.frame_shows_desktop)
+    }
+
+    /// Lo que toca dibujar es el bloqueo o negro. Antes de apagarse se deja en negro: al
+    /// encenderse vuelve el último fotograma, y para entonces puede estar bloqueada.
+    fn hides_desktop(&self, locked: bool, idle: &crate::idle::IdleState) -> bool {
+        locked || (idle.displays_off() && !self.power_off_failed)
+    }
+
+    fn redraw_if_desktop_visibility_changed(&mut self, locked: bool, idle: &crate::idle::IdleState) {
+        if !self.powered_off && self.frame_shows_desktop == self.hides_desktop(locked, idle) {
+            self.full_damage_buffers =
+                self.full_damage_buffers.max(if ENABLE_DAMAGE_TRACKING { 3 } else { 1 });
+            self.pending_damage_buffers = self.pending_damage_buffers.max(1);
+        }
     }
 
     fn is_flip_pending(&self) -> bool {
@@ -1462,6 +1484,8 @@ fn create_drm_output_surface_for_connector(
         idle_dim: 1.0,
         powered_off: false,
         power_off_failed: false,
+        frame_shows_desktop: true,
+        screen_shows_desktop: true,
         power_on_retry_at: None,
     })
 }
@@ -1577,6 +1601,7 @@ fn sync_display_power(
     surfaces: &mut [DrmOutputSurface],
     cfg: &DisplaysConfig,
     idle: &crate::idle::IdleState,
+    locked: bool,
     now: Instant,
 ) {
     let full_bufs = if ENABLE_DAMAGE_TRACKING { 3 } else { 1 };
@@ -1585,8 +1610,10 @@ fn sync_display_power(
     for s in surfaces.iter_mut() {
         if off && !s.powered_off && !s.power_off_failed {
             s.recover_expired_flip();
-            // El fotograma en curso termina antes.
-            if s.is_flip_pending() {
+            // El fotograma en curso termina antes, y el último es negro (o el del bloqueo).
+            let blanked = !s.frame_shows_desktop || idle.displays_off_for(now) >= BLANK_MAX_WAIT;
+            if s.is_flip_pending() || !blanked {
+                s.redraw_if_desktop_visibility_changed(locked, idle);
                 continue;
             }
             if let Some(hw_cursor) = s.hw_cursor.as_mut() {
@@ -1638,6 +1665,8 @@ fn sync_display_power(
                 s.pending_damage_buffers = s.pending_damage_buffers.max(1);
             }
         }
+        // P. ej. si hubo entrada después de dejarla en negro y antes de apagarla.
+        s.redraw_if_desktop_visibility_changed(locked, idle);
         if !s.powered_off && (s.idle_dim - dim).abs() > 0.001 {
             s.idle_dim = dim;
             if !apply_drm_crtc_brightness_to_surface(drm_device, s, cfg) {
@@ -2849,6 +2878,7 @@ pub fn run_drm() -> Result<()> {
     state.enable_idle_notify(loop_handle.clone());
     if !state.greeter_mode {
         state.start_idle_dbus();
+        state.enable_lock_on_sleep(&loop_handle);
     }
 
     if !state.greeter_mode {
@@ -2915,6 +2945,7 @@ pub fn run_drm() -> Result<()> {
                             if s.crtc == crtc {
                                 let _ = s.surface.frame_submitted();
                                 if let Some(submitted_at) = s.flip_pending.take() {
+                                    s.screen_shows_desktop = s.frame_shows_desktop;
                                     if let Some(hw_cursor) = s.hw_cursor.as_mut() {
                                         hw_cursor.output_presented();
                                     }
@@ -4038,6 +4069,14 @@ pub fn run_drm() -> Result<()> {
         let frame_start = Instant::now();
         state.check_session_lock_liveness();
         state.tick_idle(frame_start);
+        if state.sleep.is_waiting() {
+            // Desde otra terminal virtual las pantallas no son nuestras.
+            let desktop_hidden = !session.is_active()
+                || shared_surfaces
+                    .lock()
+                    .is_ok_and(|surfs| surfs.iter().all(|s| !s.screen_shows_desktop));
+            state.tick_sleep(frame_start, desktop_hidden);
+        }
         let session_locked_now = state.is_session_locked();
         if session_locked_now != was_session_locked {
             was_session_locked = session_locked_now;
@@ -4114,6 +4153,7 @@ pub fn run_drm() -> Result<()> {
                 &mut surfs,
                 &current_displays_cfg,
                 &state.idle,
+                session_locked_now,
                 frame_start,
             );
         }
@@ -4390,6 +4430,7 @@ pub fn run_drm() -> Result<()> {
             || state.pending_brightness_reload
             || state.idle.is_fading(Instant::now())
             || state.snap_refit_pending()
+            || state.sleep.is_waiting()
             || displays_waking && !state.idle.displays_off();
         let dispatch_timeout = if has_ready_output {
             Duration::ZERO
@@ -4770,7 +4811,8 @@ pub fn run_drm() -> Result<()> {
                     None
                 };
 
-                let session_locked = state.is_session_locked();
+                let hide_desktop =
+                    out_surface.hides_desktop(state.is_session_locked(), &state.idle);
                 let layer_map = smithay::desktop::layer_map_for_output(&out_surface.output);
                 let has_fullscreen_window =
                     state.has_fullscreen_window_on_output(&out_surface.output);
@@ -6966,7 +7008,7 @@ pub fn run_drm() -> Result<()> {
                     || workspace_switch_pending;
 
                 // Cristal ya dibujado: solo con las ventanas quietas y sin nada pasajero entre medias.
-                let glass_is_cacheable = !session_locked
+                let glass_is_cacheable = !hide_desktop
                     && !force_full_bg_capture
                     && active_genies.is_empty()
                     && !black_hole_active_on_output
@@ -7051,13 +7093,13 @@ pub fn run_drm() -> Result<()> {
                     {
                         frame_rendered = true;
 
-                        let clear_color = if session_locked {
+                        let clear_color = if hide_desktop {
                             Color32F::new(0.0, 0.0, 0.0, 1.0)
                         } else {
                             dark_acrylic
                         };
                         let _ = frame.clear(clear_color, damage);
-                        if session_locked {
+                        if hide_desktop {
                             if !lock_elements.is_empty() {
                                 let _ =
                                     draw_render_elements(&mut frame, scale, &lock_elements, damage);
@@ -9939,7 +9981,7 @@ pub fn run_drm() -> Result<()> {
                         }
                     }
 
-                    if !session_locked {
+                    if !hide_desktop {
                         let out_name_rec = out_surface.output.name();
                         if let Some(ref mut session) = state.active_screen_recording {
                             if session.matches_output(&out_name_rec) && session.frame_due(now) {
@@ -9973,6 +10015,7 @@ pub fn run_drm() -> Result<()> {
                     out_surface.pending_damage_buffers = out_surface.pending_damage_buffers.max(1);
                 } else if frame_rendered {
                     out_surface.flip_pending = Some(Instant::now());
+                    out_surface.frame_shows_desktop = !hide_desktop;
                     state.frame_stats.frame_presented();
                     state.frame_stats.glass(out_surface.glass_cache.take_counts());
                     out_surface.popup_motion.presented(popup_now);

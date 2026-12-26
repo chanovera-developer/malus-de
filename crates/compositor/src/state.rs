@@ -883,6 +883,7 @@ pub struct MalusState {
     pub loop_last_activity: Instant,
     /// Atenuar, apagar las pantallas y bloquear sin entrada del usuario (M18).
     pub idle: crate::idle::IdleState,
+    pub sleep: crate::sleep::SleepState,
     pub dock_auto_hide_edge_active: bool,
     /// Estado de ocultación automática enviado a cada Dock secundario (por conector).
     pub dock_auto_hide_secondary: HashMap<String, bool>,
@@ -2068,6 +2069,39 @@ impl MalusState {
         self.spawn_lockscreen_process();
     }
 
+    /// Bloquea sin esperar al programa de bloqueo: el escritorio se oculta ya, y si el programa no
+    /// llega a arrancar, `check_session_lock_liveness` lo relanza sobre una pantalla en negro.
+    pub fn lock_before_sleep(&mut self) {
+        if self.is_session_locked() {
+            return;
+        }
+        tracing::info!("🔒 Solicitando bloqueo de sesión (origen=sleep)");
+        self.hide_desktop_for_lock();
+        // Margen para que arranque antes de darlo por perdido.
+        self.lockscreen_respawn_at = Some(Instant::now() + Duration::from_secs(2));
+        self.spawn_lockscreen_process();
+    }
+
+    /// Desde aquí no se dibuja el escritorio ni recibe el teclado.
+    fn hide_desktop_for_lock(&mut self) {
+        self.ext_session_locked = true;
+        self.session_locked_flag.store(true, Ordering::SeqCst);
+
+        self.snap_layouts.close();
+        self.dismiss_app_switcher_immediately();
+        self.canopy.close();
+        if self.expose.active {
+            self.expose.active = false;
+        }
+        self.clear_dnd_icon();
+        let serial = SERIAL_COUNTER.next_serial();
+        self.set_keyboard_focus_with_sync(None, serial);
+
+        self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+        self.ipc_broadcaster
+            .broadcast(&IpcMessage::SessionLockChanged { locked: true });
+    }
+
     pub fn lock_session(&self) {
         self.lock_session_with_reason("unspecified");
     }
@@ -2833,6 +2867,7 @@ impl MalusState {
             hot_corner_hover: None,
             loop_last_activity: Instant::now(),
             idle: crate::idle::IdleState::new(),
+            sleep: Default::default(),
             dock_auto_hide_edge_active: false,
             dock_auto_hide_secondary: HashMap::new(),
             secondary_dock_cache: HashMap::new(),
@@ -13320,26 +13355,11 @@ impl SessionLockHandler for MalusState {
             .and_then(|client| client.get_credentials(&self.display_handle).ok())
             .map(|cred| cred.pid);
 
-        self.ext_session_locked = true;
         self.ext_lock_handle = Some(lock_res);
         self.ext_lock_client_pid = client_pid;
         self.lockscreen_respawn_at = None;
-        self.session_locked_flag.store(true, Ordering::SeqCst);
-
-        self.snap_layouts.close();
-        self.dismiss_app_switcher_immediately();
-        self.canopy.close();
-        if self.expose.active {
-            self.expose.active = false;
-        }
-        self.clear_dnd_icon();
-        let serial = SERIAL_COUNTER.next_serial();
-        self.set_keyboard_focus_with_sync(None, serial);
-
+        self.hide_desktop_for_lock();
         confirmation.lock();
-        self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
-        self.ipc_broadcaster
-            .broadcast(&IpcMessage::SessionLockChanged { locked: true });
         tracing::info!(
             "🔒 Sesión bloqueada mediante protocolo ext-session-lock-v1 (pid={:?})",
             client_pid

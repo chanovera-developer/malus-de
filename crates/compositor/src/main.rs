@@ -28,6 +28,7 @@ pub mod recording;
 pub mod screenshot_ui;
 pub mod shadow;
 pub mod shortcuts;
+pub mod sleep;
 pub mod snap_layouts;
 pub mod snap_refit;
 pub mod spatial;

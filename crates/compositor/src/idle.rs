@@ -272,6 +272,15 @@ impl IdleState {
         self.machine.phase() == IdlePhase::DisplayOff
     }
 
+    /// Tiempo desde que toca tenerlas apagadas (cero si no toca).
+    pub fn displays_off_for(&self, now: Instant) -> Duration {
+        if self.displays_off() {
+            now.saturating_duration_since(self.machine.phase_since)
+        } else {
+            Duration::ZERO
+        }
+    }
+
     pub fn brightness(&self, now: Instant) -> f64 {
         self.machine.brightness(now)
     }
@@ -280,7 +289,7 @@ impl IdleState {
         self.machine.is_fading(now)
     }
 
-    /// Tiempo desde la última vez que la entrada encendió las pantallas.
+    /// Tiempo desde que la entrada, o volver de una suspensión, encendió las pantallas.
     pub fn since_wake(&self, now: Instant) -> Option<Duration> {
         self.woke_at.map(|at| now.saturating_duration_since(at))
     }
@@ -446,6 +455,9 @@ impl MalusState {
         let slept = time_suspended();
         if slept > self.idle.slept + Duration::from_secs(1) {
             self.note_user_activity();
+            // También con las pantallas encendidas al suspender: hay DisplayPort que se
+            // desconectan un momento al volver.
+            self.idle.woke_at = Some(now);
         }
         self.idle.slept = slept;
         if self.idle.dbus.simulated_activity.swap(false, Ordering::Relaxed)
