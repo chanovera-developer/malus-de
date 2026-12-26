@@ -4,6 +4,18 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Rediseño del icono predeterminado de Contraseñas
+
+### Cambios Clave
+- **Nuevo icono ([`passwords-logo.svg`](../data/icons/passwords-logo.svg)):** se reemplazó la cerradura oscura anterior por una bóveda luminosa estilo Braun en aluminio anodizado claro mate (hermana del nuevo icono de **Ajustes**), con aro de muescas grabadas, punto indicador superior y huella biométrica concéntrica mecanizada en esmalte azul Malus.
+- **Instalación y binario embebido:** recortado al squircle canónico `512×512`, instalado en `/usr/share/icons/hicolor/scalable/apps/dev.malus.Passwords.svg`, `/usr/local/share/icons/hicolor/scalable/apps/dev.malus.Passwords.svg` y `~/.local/share/icons/hicolor/scalable/apps/dev.malus.Passwords.svg` con cachés `hicolor` regeneradas, y recompilado `/usr/local/bin/malus-de-passwords` (`--release`) para actualizar el SVG embebido vía `include_str!` en [`crates/passwords/src/app/mod.rs`](../crates/passwords/src/app/mod.rs).
+
+### Verificación
+- `cargo test --offline -p malus-de-compositor canopy_loads_malus_terminal_and_clipboard_svg_icons`: 1 de 1.
+- `cargo build --offline --release -p malus-de-passwords`: compilado sin advertencias.
+
+---
+
 ## [2026-12-26] — Web: el mismo squircle en Firefox y Safari
 
 - **Antes**, sin `corner-shape` las esquinas eran arcos algo más cerrados que en Chrome. Ahora cada radio se escribe una sola vez, en `--sq`, y el navegador que no lo tiene usa el arco que más se le parece.
