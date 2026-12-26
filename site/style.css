@@ -2322,27 +2322,27 @@ main:focus {
 }
 
 .bw-term {
-  grid-column: 9 / span 2;
+  grid-column: 9 / span 4;
   grid-row: 5 / span 1;
-  background: radial-gradient(circle at 18% 92%, rgba(52, 211, 153, .16), transparent 58%), #121318;
-  color: #f5f5f7;
+  flex-direction: row;
   align-items: stretch;
-  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 10px 10px 20px;
   text-align: left;
-  padding: 10px 12px;
-  gap: 6px;
+  background: radial-gradient(circle at 12% 100%, rgba(52, 211, 153, .16), transparent 52%), #121318;
+  color: #f5f5f7;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08);
 }
 
 .bw-capture {
-  grid-column: 11 / span 2;
-  grid-row: 5 / span 1;
+  grid-column: 9 / span 2;
+  grid-row: 6 / span 1;
   padding: 10px 12px;
   gap: 4px;
 }
 
 .bw-session {
-  grid-column: 9 / span 4;
+  grid-column: 11 / span 2;
   grid-row: 6 / span 1;
   justify-content: center;
   padding: 14px;
@@ -3577,17 +3577,75 @@ main:focus {
   box-shadow: 0 3px 0 rgba(79, 70, 229, .18), 0 6px 14px rgba(79, 70, 229, .16);
 }
 
-/* 13. Lower-Right-Left: Terminal sincronizada (mini ventana oscura) */
-.bw-term-head {
+/* 13. Lower-Right: Terminal. Al pasar el puntero se acepta la sugerencia, el comando se ejecuta y avisa */
+.bw-term-copy {
+  flex: none;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+}
+
+.bw-term .bw-title-md {
+  color: #f5f5f7;
+}
+
+.bw-term-points {
+  list-style: none;
+  display: grid;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: -.01em;
+  line-height: 1.35;
+  color: #a9a9b0;
+  white-space: nowrap;
+}
+
+.bw-term-points li::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 7px 1.5px 0;
+  border-radius: 50%;
+  background: #4ade80;
+}
+
+.bw-term-points li:nth-child(2)::before {
+  background: #67d4f5;
+}
+
+.bw-term-points li:nth-child(3)::before {
+  background: #fbbf24;
+}
+
+.bw-term-win {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  max-width: 440px;
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  padding: 16px 12px 4px;
+  overflow: hidden;
+  border-radius: calc(var(--tile-border-radius) - 10px);
+  corner-shape: squircle;
+  background: rgba(255, 255, 255, .055);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08);
+  font: 500 10.5px/1.45 "SF Mono", ui-monospace, Menlo, monospace;
+  letter-spacing: 0;
+  color: #e5e5ea;
 }
 
 .bw-term-dots {
-  display: inline-flex;
-  align-items: center;
+  position: absolute;
+  top: 10px;
+  left: 14px;
+  display: flex;
   gap: 4px;
 }
 
@@ -3595,7 +3653,6 @@ main:focus {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  display: block;
 }
 
 .bw-term-dots .r {
@@ -3610,78 +3667,153 @@ main:focus {
   background: #28c840;
 }
 
-.bw-term-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  letter-spacing: -.015em;
-  line-height: 1;
-  color: #f5f5f7;
-}
-
-.bw-term-screen {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  padding: 6px 8px;
-  border-radius: var(--control-border-radius);
-  corner-shape: squircle;
-  background: rgba(0, 0, 0, .42);
-  border: 1px solid rgba(255, 255, 255, .07);
-  font: 600 10.5px/1.25 "SF Mono", ui-monospace, Menlo, monospace;
-  overflow: hidden;
-}
-
 .bw-term-line {
-  display: flex;
-  align-items: center;
-  gap: 5px;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: #e5e5ea;
 }
 
-.bw-term-path {
-  color: #38bdf8;
-  font-size: 9.5px;
+.bw-term-line b {
+  font-weight: 500;
+  color: #7c7c85;
 }
 
-.bw-term-p {
+.bw-term-line .cmd {
   color: #4ade80;
 }
 
-.bw-term-cur {
-  width: 5px;
-  height: 10px;
-  border-radius: 1.5px;
-  background: #4ade80;
-  box-shadow: 0 0 8px rgba(74, 222, 128, .65);
-  display: inline-block;
-  flex: none;
+.bw-term-line .flag {
+  color: #67d4f5;
 }
 
-.bw-term-foot {
+.bw-term-line kbd {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: var(--minibadge-border-radius);
+  corner-shape: squircle;
+  background: rgba(255, 255, 255, .13);
+  box-shadow: 0 1.5px 0 rgba(255, 255, 255, .1);
+  font: 600 10px/1.45 var(--font);
+  color: #f5f5f7;
+}
+
+/* Lo que falta del comando, en gris hasta aceptarlo */
+.bw-term-ghost {
+  color: #7c7c85;
+}
+
+/* Sin ocupar sitio: el texto no se mueve cuando el cursor pasa al final */
+.bw-term-cur {
+  display: inline-block;
+  width: 1.5px;
+  height: 12px;
+  margin-right: -1.5px;
+  vertical-align: -2px;
+  background: #4ade80;
+}
+
+.bw-term-cur.end,
+.bw-term-out {
+  opacity: 0;
+}
+
+.bw-term-toast {
+  position: absolute;
+  top: 8px;
+  right: 8px;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 7px;
+  padding: 6px 12px 6px 8px;
+  border-radius: var(--control-border-radius);
+  corner-shape: squircle;
+  background: rgba(246, 246, 249, .96);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+  font: 500 9.5px/1.3 var(--font);
+  color: var(--gray-2);
+  opacity: 0;
+  transform: translateX(24px);
 }
 
-.bw-term-sync {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #34d399;
-  box-shadow: 0 0 6px rgba(52, 211, 153, .7);
-  flex: none;
+.bw-term-toast img {
+  width: 22px;
+  height: 22px;
 }
 
-.bw-term-sub {
+.bw-term-toast strong {
+  display: block;
   font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1.18;
-  color: #a1a1a6;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bw-term:hover .bw-term-line kbd { animation: bwTermKey 6s ease infinite; }
+  .bw-term:hover .bw-term-cur { animation: bwTermCurStart 6s infinite; }
+  .bw-term:hover .bw-term-cur.end { animation-name: bwTermCurEnd; }
+  .bw-term:hover .bw-term-ghost { animation: bwTermArg 6s ease infinite; }
+  .bw-term:hover .bw-term-ghost span { animation: bwTermFlag 6s ease infinite; }
+  .bw-term:hover .bw-term-out { animation: bwTermOut 6s ease infinite; }
+  .bw-term:hover .bw-term-toast { animation: bwTermToast 6s ease infinite; }
+}
+
+/* Tarjeta estrecha: el comando sin su opción, para que quepa la tecla */
+@media (min-width: 1101px) and (max-width: 1320px), (max-width: 860px) {
+  .bw-term {
+    gap: 8px;
+    padding-left: 16px;
+  }
+
+  .bw-term-win {
+    padding: 16px 8px 4px 11px;
+  }
+
+  .bw-term-ghost span {
+    display: none;
+  }
+
+  .bw-term-toast {
+    gap: 5px;
+    padding: 5px 9px 5px 6px;
+  }
+}
+
+@keyframes bwTermKey {
+  0%, 10%, 97%, 100% { opacity: 1; transform: none; }
+  14% { opacity: 1; transform: translateY(1.5px); background: rgba(255, 255, 255, .3); }
+  20%, 92% { opacity: 0; transform: none; }
+}
+
+@keyframes bwTermCurStart {
+  0%, 13%, 97%, 100% { opacity: 1; }
+  14%, 92% { opacity: 0; }
+}
+
+@keyframes bwTermCurEnd {
+  0%, 13% { opacity: 0; }
+  14%, 24% { opacity: 1; }
+  25%, 100% { opacity: 0; }
+}
+
+@keyframes bwTermArg {
+  0%, 13%, 97%, 100% { color: #7c7c85; }
+  16%, 92% { color: #e5e5ea; }
+}
+
+@keyframes bwTermFlag {
+  0%, 13%, 97%, 100% { color: #7c7c85; }
+  16%, 92% { color: #67d4f5; }
+}
+
+@keyframes bwTermOut {
+  0%, 26% { opacity: 0; }
+  30%, 90% { opacity: 1; }
+  95%, 100% { opacity: 0; }
+}
+
+@keyframes bwTermToast {
+  0%, 48% { opacity: 0; transform: translateX(24px); }
+  55%, 88% { opacity: 1; transform: none; }
+  94%, 100% { opacity: 0; transform: translateX(24px); }
 }
 
 /* 14. Lower-Right-Right: Captura y OCR (iconos gemelos como Audio recording) */
@@ -3747,11 +3879,22 @@ main:focus {
 }
 
 .bw-session-dot {
+  flex: none;
   width: 9px;
   height: 9px;
   border-radius: 50%;
   background: #28c840;
   box-shadow: 0 0 0 3px rgba(40, 200, 64, .22);
+}
+
+/* Dos líneas en la tarjeta de dos columnas */
+@media (min-width: 1101px) {
+  .bw-session-pill {
+    gap: 7px;
+    padding: 8px 11px;
+    font-size: clamp(10.5px, .95vw, 13px);
+    white-space: nowrap;
+  }
 }
 
 /* Responsive Bento Wall */

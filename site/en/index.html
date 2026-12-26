@@ -931,24 +931,30 @@
           <h3 class="bw-title-sm" data-i18n="why.notifs.title">Notifications & Dock</h3>
         </article>
 
-        <!-- 13. Lower-Right-Left (cols 9-10, row 5): Terminal sincronizada -->
+        <!-- 13. Lower-Right (cols 9-12, row 5): Terminal y sus ventajas -->
         <article class="bw-tile bw-term reveal">
-          <div class="bw-term-head">
-            <span class="bw-term-dots" aria-hidden="true"><i class="r"></i><i class="y"></i><i class="g"></i></span>
-            <h3 class="bw-term-title" data-i18n="why.term.title">Terminal</h3>
+          <div class="bw-term-copy">
+            <h3 class="bw-title-md">Terminal</h3>
+            <ul class="bw-term-points">
+              <li data-i18n="why.term.p1">Colors as you type</li>
+              <li data-i18n="why.term.p2">Completes from history</li>
+              <li data-i18n="why.term.p3">Tells you when it’s done</li>
+            </ul>
           </div>
-          <div class="bw-term-screen" aria-hidden="true">
-            <div class="bw-term-line"><span class="bw-term-path">~/malus-de</span></div>
-            <div class="bw-term-line"><span class="bw-term-p">$</span><span>git status</span><i class="bw-term-cur"></i>
+          <div class="bw-term-win" aria-hidden="true">
+            <span class="bw-term-dots"><i class="r"></i><i class="y"></i><i class="g"></i></span>
+            <p class="bw-term-line"><b>$</b> <span class="cmd">ls</span> <span class="flag">-la</span></p>
+            <p class="bw-term-line"><b>$</b> <span class="cmd">cargo</span> b<i class="bw-term-cur"></i><span
+                class="bw-term-ghost">uild <span>--release</span></span><i class="bw-term-cur end"></i><kbd>→</kbd></p>
+            <p class="bw-term-line bw-term-out"><span class="cmd">Compiling</span> malus-de</p>
+            <div class="bw-term-toast">
+              <img src="../assets/terminal-icon.webp" width="144" height="144" alt="" loading="lazy" decoding="async">
+              <span><strong data-i18n="why.term.done">Command finished</strong>cargo build · 42 s</span>
             </div>
-          </div>
-          <div class="bw-term-foot">
-            <span class="bw-term-sync" aria-hidden="true"></span>
-            <p class="bw-term-sub" data-i18n="why.term.sub">Embedded terminal, folder tracking</p>
           </div>
         </article>
 
-        <!-- 14. Lower-Right-Right (cols 11-12, row 5): Captura MP4 + OCR -->
+        <!-- 14. Lower-Right-Right (cols 9-10, row 6): Captura MP4 + OCR -->
         <article class="bw-tile bw-capture reveal">
           <h3 class="bw-title-xs" data-i18n="why.capture.title">Capture & OCR</h3>
           <div class="bw-twin-icons" aria-hidden="true">
@@ -969,11 +975,11 @@
           <p class="bw-micro" data-i18n="why.capture.sub">MP4 · Live Text</p>
         </article>
 
-        <!-- 15. Bottom-Right (cols 9-12, row 6): Sesión aislada y reanudable -->
+        <!-- 15. Bottom-Right (cols 11-12, row 6): Sesión aislada y reanudable -->
         <article class="bw-tile bw-session reveal">
           <div class="bw-session-pill">
             <span class="bw-session-dot" aria-hidden="true"></span>
-            <span data-i18n="why.session.pill">Isolated session · Reopen your windows</span>
+            <span data-i18n="why.session.pill">Isolated session<br>Reopen your windows</span>
           </div>
         </article>
       </div>

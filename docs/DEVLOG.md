@@ -4,6 +4,14 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Web: ficha de Terminal con sus ventajas
+
+- Pasa de 2 a 4 columnas y explica tres ventajas: colorea lo que escribes, completa con tu historial y avisa cuando termina. Al pasar el puntero, una terminal dibujada con CSS las muestra en orden: acepta la sugerencia con `→`, ejecuta el comando y llega el aviso ([`style.css`](../site/style.css)). Con «Reducir movimiento» queda quieta.
+- Captura y Sesión comparten la fila de abajo.
+- En Brave, a 1440, 900, 700 y 390 px, y en inglés a 1110; la animación, a 1440, 1110 y 390. En Firefox, a 1440 px y en reposo. **Sin probar:** Safari, y la animación en Firefox.
+
+---
+
 ## [2026-12-25] — Web: ficha de Branches con vista dividida
 
 - La captura reducida, ilegible a ese tamaño y repetida del carrusel, se sustituye por dos paneles dibujados con CSS ([`style.css`](../site/style.css)). Al pasar el puntero, una foto pasa de Descargas a Imágenes y el panel activo cambia con ella. Con «Reducir movimiento» queda quieta.
