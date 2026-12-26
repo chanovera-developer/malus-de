@@ -8,7 +8,6 @@
       "hero.h1sr": " — Entorno de escritorio estilo macOS para Linux en Wayland y Rust",
       "a11y.skip": "Saltar al contenido",
       "nav.menu": "Abrir menú de navegación",
-      "lb.close": "Cerrar vista ampliada",
       "alt.hero": "Escritorio de Malus DE",
       "alt.genie": "Efecto Genie",
       "alt.bh": "Efecto Black Hole",
@@ -172,7 +171,7 @@
       "hl.show-desktop.eyebrow": "Mostrar escritorio", "hl.show-desktop.title": "El escritorio, a un gesto.",
       "hl.show-desktop.text": "Las ventanas se apartan hacia los bordes y dejan asomar una tira. Nada se minimiza.",
       "br.carousel.label": "Funciones de Branches",
-      "br.zoom": "Ampliar captura de Branches",
+      "br.pause": "Pausar la animación",
       "br.slide.split.title": "Vista dividida",
       "br.slide.split.text": "Trabaja con dos ubicaciones lado a lado en una misma ventana.",
       "br.slide.list.title": "Vista de lista",
@@ -325,7 +324,6 @@
       "hero.h1sr": " — Free macOS-style Desktop Environment for Linux on Wayland and Rust",
       "a11y.skip": "Skip to content",
       "nav.menu": "Toggle navigation menu",
-      "lb.close": "Close enlarged view",
       "alt.hero": "Malus DE desktop",
       "alt.genie": "Genie effect",
       "alt.bh": "Black Hole effect",
@@ -489,7 +487,7 @@
       "hl.show-desktop.eyebrow": "Show Desktop", "hl.show-desktop.title": "The desktop, one gesture away.",
       "hl.show-desktop.text": "Windows slide to the edges and leave a sliver in view. Nothing gets minimized.",
       "br.carousel.label": "Branches features",
-      "br.zoom": "Enlarge Branches screenshot",
+      "br.pause": "Pause the animation",
       "br.slide.split.title": "Split view",
       "br.slide.split.text": "Work with two locations side by side in one window.",
       "br.slide.list.title": "List view",
@@ -2397,11 +2395,7 @@
     });
     slides.forEach(function (slide, i) {
       slide.addEventListener("focusin", function () { scrollToSlide(i); });
-      slide.addEventListener("click", function (event) {
-        if (i === activeIndex && event.target && event.target.matches && event.target.matches("img[data-zoomable]")) {
-          openLightbox(event.target, slide);
-          return;
-        }
+      slide.addEventListener("click", function () {
         scrollToSlide(i);
       });
     });
@@ -2425,8 +2419,8 @@
     if (!rootEl) { return; }
     var tabsBar = rootEl.querySelector(".branches-tabs");
     var tabs = Array.prototype.slice.call(rootEl.querySelectorAll("[data-br-tab]"));
-    var panels = Array.prototype.slice.call(rootEl.querySelectorAll("[data-br-panel]"));
-    var zoomBtn = rootEl.querySelector("[data-br-zoom]");
+    var panel = document.getElementById("br-panel");
+    var stage = rootEl.querySelector(".branches-stage");
     var capTitle = document.getElementById("branchesCapTitle");
     var capText = document.getElementById("branchesCapText");
     var activeIndex = 0;
@@ -2439,17 +2433,15 @@
         tab.setAttribute("aria-selected", active ? "true" : "false");
         tab.setAttribute("tabindex", active ? "0" : "-1");
       });
-      panels.forEach(function (panel, i) {
-        var active = i === activeIndex;
-        panel.classList.toggle("is-active", active);
-        panel.setAttribute("aria-hidden", active ? "false" : "true");
-        panel.toggleAttribute("inert", !active);
-        panel.toggleAttribute("hidden", !active);
-      });
       var activeTab = tabs[activeIndex];
       if (activeTab) {
         var titleKey = activeTab.getAttribute("data-title-key");
         var textKey = activeTab.getAttribute("data-text-key");
+        var altKey = "alt.br." + titleKey.split(".")[2];
+        panel.setAttribute("aria-labelledby", activeTab.id);
+        stage.setAttribute("data-i18n-aria-label", altKey);
+        stage.setAttribute("aria-label", T[lang][altKey]);
+        rootEl.dispatchEvent(new CustomEvent("branches-tab", { detail: activeIndex }));
         if (capTitle && titleKey) {
           capTitle.setAttribute("data-i18n", titleKey);
           if (T[lang][titleKey] !== undefined) { capTitle.innerHTML = T[lang][titleKey]; }
@@ -2464,13 +2456,6 @@
           tabsBar.scrollTo({ left: Math.max(0, targetLeft), behavior: reduce ? "auto" : "smooth" });
         }
       }
-    }
-
-    function openActiveInLightbox() {
-      var activePanel = panels[activeIndex];
-      var img = activePanel ? activePanel.querySelector("img") : null;
-      if (!img) { return; }
-      openLightbox(img, { querySelector: function () { return capTitle; } });
     }
 
     tabs.forEach(function (tab, i) {
@@ -2491,17 +2476,6 @@
         }
       });
     });
-
-    panels.forEach(function (panel) {
-      var img = panel.querySelector("img[data-zoomable]");
-      if (img) {
-        img.addEventListener("click", openActiveInLightbox);
-      }
-    });
-
-    if (zoomBtn) {
-      zoomBtn.addEventListener("click", openActiveInLightbox);
-    }
   }
 
   // Barra local adaptativa (oscura sobre secciones negras) y escala del hero
@@ -2577,63 +2551,10 @@
     });
   }
 
-  // Lightbox para ampliar capturas activas
-  var lightbox = document.getElementById("lightbox");
-  var lightboxImg = document.getElementById("lightboxImg");
-  var lightboxCaption = document.getElementById("lightboxCaption");
-  var lightboxClose = document.getElementById("lightboxClose");
-  var lightboxOpener = null;
-  function openLightbox(img, slide) {
-    if (!lightbox || !lightboxImg) { return; }
-    lightboxOpener = document.activeElement;
-    lightboxImg.src = img.currentSrc || img.src;
-    lightboxImg.alt = img.alt || "";
-    var titleEl = slide ? slide.querySelector("h3") : null;
-    if (lightboxCaption) {
-      lightboxCaption.textContent = titleEl ? titleEl.textContent : (img.alt || "");
-    }
-    lightbox.hidden = false;
-    document.body.style.overflow = "hidden";
-    if (lightboxClose) { lightboxClose.focus(); }
-  }
-  function closeLightbox() {
-    if (!lightbox || lightbox.hidden) { return; }
-    lightbox.hidden = true;
-    document.body.style.overflow = "";
-    if (lightboxOpener && typeof lightboxOpener.focus === "function") {
-      lightboxOpener.focus();
-    }
-    lightboxOpener = null;
-  }
-  if (lightbox) {
-    lightbox.addEventListener("click", function (e) {
-      if (e.target === lightbox) { closeLightbox(); }
-    });
-  }
-  if (lightboxClose) {
-    lightboxClose.addEventListener("click", closeLightbox);
-  }
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") {
-      if (lightbox && !lightbox.hidden) {
-        closeLightbox();
-      } else if (mobileNav && !mobileNav.hidden) {
-        setMobileMenu(false);
-        if (menuToggle) { menuToggle.focus(); }
-      }
-    }
-    if (e.key === "Tab" && lightbox && !lightbox.hidden) {
-      var focusable = Array.prototype.slice.call(lightbox.querySelectorAll("button, [href], [tabindex]:not([tabindex='-1'])"));
-      if (!focusable.length) { return; }
-      var first = focusable[0];
-      var last = focusable[focusable.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
+    if (e.key === "Escape" && mobileNav && !mobileNav.hidden) {
+      setMobileMenu(false);
+      if (menuToggle) { menuToggle.focus(); }
     }
   });
 

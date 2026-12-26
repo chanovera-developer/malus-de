@@ -302,6 +302,7 @@ def main() -> None:
         'href="apple-touch-icon.png"',
         'href="style.css"',
         'src="script.js"',
+        'src="branches.js"',
     ):
         en_html = en_html.replace(attr, attr.replace('="', '="../'))
 
