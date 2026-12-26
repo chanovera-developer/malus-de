@@ -4,6 +4,14 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Web: iconos de Tienda y Portapapeles, imagen para compartir y distribuciones
+
+- **Tienda y Portapapeles** ([`store-icon.webp`](../site/assets/store-icon.webp), [`clipboard-icon.webp`](../site/assets/clipboard-icon.webp)): el icono transparente actual sobre la baldosa azul que le pone el Dock en modo claro. Los demás iconos, el logo y los favicons ya estaban al día.
+- **Imagen para compartir** ([`og-cover.jpg`](../site/assets/og-cover.jpg)): rehecha con la barra superior y el Dock reales, que mostraban el logo y los iconos antiguos. Mismo tamaño y nombre.
+- **Distribuciones compatibles:** fila nueva bajo el comando de instalación (Fedora, Arch, Debian, Ubuntu y derivadas; NixOS, experimental, con enlace a su guía). Antes solo se decía dentro del texto.
+
+---
+
 ## [2026-12-26] — Vaciar el basurero: la alerta de macOS
 
 - **Un solo aviso** ([`empty_trash.rs`](../crates/dialogs/src/empty_trash.rs)) para el Dock, la barra superior y Branches, medido sobre un vídeo de macOS: tarjeta de cristal de 304×218, icono del basurero lleno arriba a la izquierda, título, texto y dos botones iguales.

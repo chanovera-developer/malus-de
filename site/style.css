@@ -4866,6 +4866,32 @@ main:focus {
   border: 1px solid #333;
 }
 
+/* Distribuciones que acepta el instalador */
+.distros {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 26px;
+  margin: 26px auto 0;
+  color: #f5f5f7;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.distros .is-soft {
+  color: #a1a1a6;
+  font-weight: 500;
+}
+
+.distros a {
+  color: var(--blue-dark);
+}
+
+.distros small {
+  font-size: 14px;
+}
+
 /* Guía rápida de atajos dentro de #install */
 .shortcuts-card {
   max-width: 980px;

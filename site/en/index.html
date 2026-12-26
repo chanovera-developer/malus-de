@@ -1017,7 +1017,7 @@
     <!-- INSTALAR -->
     <section class="install" id="install" aria-labelledby="installTitle">
       <h2 id="installTitle" class="section-head light reveal" data-i18n="in.title">One line.<br>That's it.</h2>
-      <p class="section-sub light reveal" data-i18n="in.sub">Installs dependencies, builds in Release and registers the session on Fedora, Arch, Debian, Ubuntu and derivatives.</p>
+      <p class="section-sub light reveal" data-i18n="in.sub">Installs dependencies, builds in Release and registers the session.</p>
       <div class="terminal reveal">
         <div class="term-bar"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span><span
             class="term-title">Terminal</span></div>
@@ -1028,6 +1028,14 @@
           <span id="copyStatus" class="sr-only" aria-live="polite"></span>
         </div>
       </div>
+      <ul class="distros reveal" data-i18n-aria-label="in.distros" aria-label="Supported distributions">
+        <li>Fedora</li>
+        <li>Arch</li>
+        <li>Debian</li>
+        <li>Ubuntu</li>
+        <li class="is-soft" data-i18n="in.derived">and derivatives</li>
+        <li class="is-soft"><a href="https://github.com/chanovera-developer/malus-de/blob/main/docs/NIXOS.md" rel="noopener noreferrer">NixOS</a> <small data-i18n="in.experimental">experimental</small></li>
+      </ul>
       <p class="section-sub light small reveal" data-i18n="in.after">Then log out and choose Malus DE in your login manager, or run /usr/local/bin/malus-session from a TTY.</p>
       <div class="install-details reveal">
         <details class="opts">
