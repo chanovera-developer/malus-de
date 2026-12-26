@@ -4,6 +4,17 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Rediseño del icono del lanzador de Aplicaciones
+
+### Cambios Clave
+- **Nuevo icono ([`apps-logo.svg`](../data/icons/apps-logo.svg)):** se reemplazó la cuadrícula plana 3×3 anterior por un mosaico `2×2` sobre fondo transparente `full-bleed` compuesto con cuatro mini-iconos reales de Malus DE (**Branches**, **Vista Previa**, **Terminal** y **Ajustes**) con sombras suaves, verificado con `solid_tile = false` para que el Dock y `Cmd+Tab` apliquen automáticamente la baldosa adaptable (clara, oscura, cristal o teñida).
+- **Instalación:** copiado en `/usr/share/icons/hicolor/scalable/apps/dev.malus.Apps.svg`, `/usr/local/share/icons/hicolor/scalable/apps/dev.malus.Apps.svg` y `~/.local/share/icons/hicolor/scalable/apps/dev.malus.Apps.svg` con las tres cachés de `hicolor` regeneradas (sin necesidad de recompilar binarios).
+
+### Verificación
+- `cargo test --offline -p malus-de-compositor canopy_loads_malus_terminal_and_clipboard_svg_icons`: 1 de 1.
+
+---
+
 ## [2026-12-26] — Lanzador de la lista de aplicaciones
 
 - **«Aplicaciones»** ([`dev.malus.Apps.desktop`](../data/dev.malus.Apps.desktop), icono [`apps-logo.svg`](../data/icons/apps-logo.svg)) abre Canopy directamente en la cuadrícula de apps, con `malus-de-canopy --apps` y el mensaje `ToggleCanopyApps`. También `malus-de-ctl canopy --apps`.
