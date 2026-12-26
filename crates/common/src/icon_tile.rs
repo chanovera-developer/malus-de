@@ -121,7 +121,9 @@ pub fn solid_tile(
         }
     }
 
-    // 5. Las 4 bandas rectas cardinales (arriba, abajo, izquierda, derecha, a 6% del borde entre 28%..72%) deben ser opacas
+    // 5. Cada una de las 4 bandas rectas cardinales (arriba, abajo, izquierda, derecha, a 6% del borde
+    // entre 28%..72%) debe ser opaca por separado (>= 95%), para que siluetas con muescas en un solo
+    // lado (como una bolsa con tarjetas asomando o un portapapeles) no se confundan con una baldosa.
     let edge_inset_x = (bw * 6 / 100).max(1);
     let edge_inset_y = (bh * 6 / 100).max(1);
     let span_x0 = min_x + bw * 28 / 100;
@@ -129,27 +131,37 @@ pub fn solid_tile(
     let span_y0 = min_y + bh * 28 / 100;
     let span_y1 = min_y + bh * 72 / 100;
 
-    let mut cardinal_total = 0usize;
-    let mut cardinal_opaque = 0usize;
+    let mut top_opaque = 0usize;
+    let mut bottom_opaque = 0usize;
+    let horiz_total = span_x1.saturating_sub(span_x0) + 1;
     for x in span_x0..=span_x1 {
-        cardinal_total += 2;
         if sample_rgba(x, min_y + edge_inset_y).3 >= 225 {
-            cardinal_opaque += 1;
+            top_opaque += 1;
         }
         if sample_rgba(x, max_y - edge_inset_y).3 >= 225 {
-            cardinal_opaque += 1;
+            bottom_opaque += 1;
         }
     }
+
+    let mut left_opaque = 0usize;
+    let mut right_opaque = 0usize;
+    let vert_total = span_y1.saturating_sub(span_y0) + 1;
     for y in span_y0..=span_y1 {
-        cardinal_total += 2;
         if sample_rgba(min_x + edge_inset_x, y).3 >= 225 {
-            cardinal_opaque += 1;
+            left_opaque += 1;
         }
         if sample_rgba(max_x - edge_inset_x, y).3 >= 225 {
-            cardinal_opaque += 1;
+            right_opaque += 1;
         }
     }
-    if cardinal_total == 0 || (cardinal_opaque as f64 / cardinal_total as f64) < 0.95 {
+
+    if horiz_total == 0
+        || vert_total == 0
+        || (top_opaque as f64 / horiz_total as f64) < 0.95
+        || (bottom_opaque as f64 / horiz_total as f64) < 0.95
+        || (left_opaque as f64 / vert_total as f64) < 0.95
+        || (right_opaque as f64 / vert_total as f64) < 0.95
+    {
         return None;
     }
 
@@ -358,5 +370,21 @@ mod tests {
 
         let saturated_orange = make_rgba_block(32, 32, [240, 120, 30, 255]);
         assert!(!is_predominantly_light(&saturated_orange, 32, 32, 4, 32 * 4, true));
+    }
+
+    #[test]
+    fn notched_top_silhouette_is_not_treated_as_solid_tile() {
+        let mut buf = vec![0u8; 64 * 64 * 4];
+        for y in 4..60 {
+            for x in 4..60 {
+                // Muesca transparente en el centro del borde superior (similar a una bolsa con tarjetas).
+                if y < 12 && (28..36).contains(&x) {
+                    continue;
+                }
+                let idx = (y * 64 + x) * 4;
+                buf[idx..idx + 4].copy_from_slice(&[235, 238, 242, 255]);
+            }
+        }
+        assert!(solid_tile(&buf, 64, 64, 4, 64 * 4, true).is_none());
     }
 }

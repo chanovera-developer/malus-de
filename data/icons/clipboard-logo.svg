@@ -2,22 +2,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
   <title>Portapapeles</title>
   <defs>
-    <clipPath id="squircle-clip"><path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z"/></clipPath>
     <clipPath id="pad-block-clip"><rect x="96" y="114" width="320" height="314" rx="28"/></clipPath>
     <clipPath id="under-corner-clip"><rect x="96" y="114" width="320" height="284" rx="28"/></clipPath>
-
-    <!-- Fondo ámbar dorado luminoso -->
-    <linearGradient id="bg" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFD966"/>
-      <stop offset="38%" stop-color="#FFB838"/>
-      <stop offset="78%" stop-color="#F6921E"/>
-      <stop offset="100%" stop-color="#E57A10"/>
-    </linearGradient>
-    <radialGradient id="top-light" cx="256" cy="30" r="320" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.36"/>
-      <stop offset="55%" stop-color="#fff4c4" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#e57a10" stop-opacity="0"/>
-    </radialGradient>
 
     <!-- Papel superior blanco puro satinado -->
     <linearGradient id="top-sheet" x1="256" y1="114" x2="256" y2="398" gradientUnits="userSpaceOnUse">
@@ -33,7 +19,7 @@
       <stop offset="100%" stop-color="#F7F9FC"/>
     </linearGradient>
 
-    <!-- Canto 3D de la pila de hojas (mitad de grosor: 30px) -->
+    <!-- Canto 3D de la pila de hojas -->
     <linearGradient id="block-edge-v" x1="256" y1="390" x2="256" y2="430" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#E4EAF2"/>
       <stop offset="52%" stop-color="#D5DEE9"/>
@@ -84,20 +70,13 @@
       <stop offset="100%" stop-color="#F58616"/>
     </linearGradient>
 
-    <linearGradient id="rim" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.68"/>
-      <stop offset="22%" stop-color="#fff0c0" stop-opacity="0.22"/>
-      <stop offset="78%" stop-color="#ffffff" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#ffe29c" stop-opacity="0.34"/>
-    </linearGradient>
-
-    <filter id="block-shadow" x="-20%" y="-14%" width="140%" height="142%">
-      <feDropShadow dx="0" dy="16" stdDeviation="15" flood-color="#703100" flood-opacity="0.36"/>
-      <feDropShadow dx="0" dy="5" stdDeviation="4.5" flood-color="#542200" flood-opacity="0.22"/>
+    <filter id="block-shadow" x="-14%" y="-10%" width="128%" height="126%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#0E1C30" flood-opacity="0.24"/>
+      <feDropShadow dx="0" dy="2.5" stdDeviation="2.5" flood-color="#0A1424" flood-opacity="0.16"/>
     </filter>
     <filter id="clip-shadow" x="-26%" y="-20%" width="152%" height="156%">
-      <feDropShadow dx="0" dy="10" stdDeviation="7" flood-color="#3E2000" flood-opacity="0.32"/>
-      <feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-color="#291400" flood-opacity="0.20"/>
+      <feDropShadow dx="0" dy="9" stdDeviation="6" flood-color="#1A2738" flood-opacity="0.26"/>
+      <feDropShadow dx="0" dy="2.5" stdDeviation="2" flood-color="#101A28" flood-opacity="0.18"/>
     </filter>
     <filter id="curl-shadow" x="-40%" y="-40%" width="180%" height="180%">
       <feDropShadow dx="-4" dy="-2" stdDeviation="5.5" flood-color="#2B3D56" flood-opacity="0.26"/>
@@ -107,20 +86,17 @@
     </filter>
   </defs>
 
-  <g clip-path="url(#squircle-clip)">
-    <rect width="512" height="512" fill="url(#bg)"/>
-    <rect width="512" height="512" fill="url(#top-light)"/>
-
-    <!-- Pila 3D con la mitad de grosor (equilibrada y nítida) -->
+  <!-- Full-bleed centered paper stack + 3D clamp (fills 406x481 inside 512x512; Dock applies dock-icon-inset) -->
+  <g transform="translate(256 254) scale(1.265) translate(-256 -246)">
     <g filter="url(#block-shadow)">
-      <!-- Respaldo rígido inferior (asoma 6px en la base) -->
+      <!-- Respaldo rígido inferior -->
       <rect x="96" y="146" width="320" height="289" rx="28" fill="url(#backing-board)"/>
       <rect x="97" y="147" width="318" height="287" rx="27" stroke="#FFE6C2" stroke-opacity="0.35" stroke-width="1.5"/>
 
-      <!-- Bloque de hojas apiladas (30px de grosor visible bajo la primera hoja) -->
+      <!-- Bloque de hojas apiladas -->
       <rect x="96" y="114" width="320" height="314" rx="28" fill="url(#block-edge-v)"/>
 
-      <!-- Estratos individuales de las hojas apiladas -->
+      <!-- Estratos individuales -->
       <g clip-path="url(#pad-block-clip)">
         <rect x="96" y="388" width="320" height="42" fill="url(#block-edge-h)"/>
         <path d="M 96 392.8 Q 96 406.0 120.0 406.0 L 392.0 406.0 Q 416 406.0 416 392.8" stroke="#73859E" stroke-opacity="0.36" stroke-width="1.7" fill="none"/>
@@ -129,7 +105,6 @@
         <path d="M 97 402.2 Q 97 415.4 120.0 415.4 L 392.0 415.4 Q 415 415.4 415 402.2" stroke="#FFFFFF" stroke-opacity="0.62" stroke-width="1.35" fill="none"/>
         <path d="M 96 407.8 Q 96 421.0 120.0 421.0 L 392.0 421.0 Q 416 421.0 416 407.8" stroke="#73859E" stroke-opacity="0.36" stroke-width="1.7" fill="none"/>
         <path d="M 97 409.7 Q 97 422.9 120.0 422.9 L 392.0 422.9 Q 415 422.9 415 409.7" stroke="#FFFFFF" stroke-opacity="0.78" stroke-width="1.35" fill="none"/>
-        <!-- Sombra justo debajo del borde inferior de la hoja superior -->
         <path d="M 96 382 Q 96 402 122 402 L 390 402 Q 416 402 416 382" stroke="#5A6E8A" stroke-opacity="0.36" stroke-width="4.2" fill="none" filter="url(#soft-blur)"/>
       </g>
 
@@ -161,7 +136,7 @@
       </g>
     </g>
 
-    <!-- Pisapapeles / Pinza metálica 3D sujetando el bloque arriba -->
+    <!-- Pisapapeles / Pinza metálica 3D -->
     <g filter="url(#clip-shadow)">
       <rect x="168" y="122" width="176" height="44" rx="15" fill="url(#clip-lip-3d)"/>
       <path d="M 186 104 C 175 104, 168 112, 168 123 L 168 144 C 168 154, 176 161, 187 161 L 325 161 C 336 161, 344 154, 344 144 L 344 123 C 344 112, 337 104, 326 104 L 295 104 C 293 77, 277 56, 256 56 C 235 56, 219 77, 217 104 Z M 256 79 A 13.5 13.5 0 1 0 256 106 A 13.5 13.5 0 1 0 256 79 Z"
@@ -171,7 +146,5 @@
       <path d="M 186 104 C 175 104, 168 112, 168 123 L 168 144 C 168 154, 176 161, 187 161 L 325 161 C 336 161, 344 154, 344 144 L 344 123 C 344 112, 337 104, 326 104 L 295 104 C 293 77, 277 56, 256 56 C 235 56, 219 77, 217 104 Z M 256 79 A 13.5 13.5 0 1 0 256 106 A 13.5 13.5 0 1 0 256 79 Z"
             fill-rule="evenodd" stroke="#FFFFFF" stroke-opacity="0.86" stroke-width="2"/>
     </g>
-
-    <path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z" stroke="url(#rim)" stroke-width="5.5"/>
   </g>
 </svg>

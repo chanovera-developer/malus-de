@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Iconos transparentes `full-bleed` para Tienda y Portapapeles
+
+### Cambios Clave
+- **Tienda y Portapapeles ([`store-logo.svg`](../data/icons/store-logo.svg), [`clipboard-logo.svg`](../data/icons/clipboard-logo.svg)):** se eliminaron los fondos squircle fijos (azul y ámbar) y se reempaquetaron ambos iconos sobre fondo 100 % transparente a tamaño completo (`full-bleed`: bolsa con pliegues + tarjetas en Tienda y vector puro de la pila de hojas con pinza metálica en Portapapeles) para que el Dock y `Cmd+Tab` apliquen automáticamente la baldosa adaptable (azul Malus automático en modo claro y oscura en modo oscuro).
+- **Detección por borde en [`icon_tile.rs`](../crates/common/src/icon_tile.rs):** `solid_tile` exige ahora que cada una de las cuatro bandas cardinales (`arriba`, `abajo`, `izquierda`, `derecha`) alcance al menos un 95 % de opacidad de forma independiente, evitando falsos positivos en siluetas con muescas superiores como la bolsa de Tienda.
+
+### Verificación
+- `cargo test --offline -p malus-de-common icon_tile`: 2 de 2 (`notched_top_silhouette_is_not_treated_as_solid_tile` añadida).
+- `cargo test --offline -p malus-de-dock container_backdrop`: 2 de 2.
+- `cargo test --offline -p malus-de-compositor canopy_loads_malus_terminal_and_clipboard_svg_icons`: 1 de 1.
+- Compilación release sin advertencias e instalación en `/usr/local/bin` de `malus-de-store`, `malus-de-shell` y `malus-de-compositor`, más los iconos y cachés de `hicolor`.
+
+---
+
 ## [2026-12-26] — Logo del menú principal, icono de Vista Previa y fondo azul automático en modo claro
 
 ### Cambios Clave
