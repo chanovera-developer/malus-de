@@ -9,7 +9,10 @@ use malus_de_common::i18n::{t, t_for, tf, tf_for, Language};
 use tracing::info;
 
 const MENU_LOGO_SVG: &str = include_str!("../../../../data/icons/menu-logo.svg");
-const PREVIOUS_DEFAULT_LOGO_MARK: &str = "M11.182.008C11.148-.03";
+const PREVIOUS_DEFAULT_LOGO_MARKS: &[&str] = &[
+    "M11.182.008C11.148-.03",
+    "M4.393 3.131",
+];
 
 thread_local! {
     /// Logo del menú del sistema de cada barra de menús.
@@ -211,7 +214,9 @@ pub fn create_system_menu() -> MenuButton {
 
     let update_default_logo = if svg_path.exists() {
         match std::fs::read_to_string(&svg_path) {
-            Ok(content) => content.contains(PREVIOUS_DEFAULT_LOGO_MARK),
+            Ok(content) => PREVIOUS_DEFAULT_LOGO_MARKS
+                .iter()
+                .any(|mark| content.contains(mark)),
             Err(error) => {
                 tracing::warn!("No se pudo leer el logotipo del menú: {error}");
                 false
