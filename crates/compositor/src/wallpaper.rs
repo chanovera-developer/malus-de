@@ -380,7 +380,7 @@ fn build_preview(kind: &DecodedKind, output: (i32, i32)) -> Option<WallpaperPrev
     Some(WallpaperPreview { output, width, height, argb })
 }
 
-fn malus_config_dir() -> PathBuf {
+pub(crate) fn malus_config_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home).join(".config/malus-de")
 }

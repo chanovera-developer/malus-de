@@ -336,11 +336,23 @@ pub enum IpcMessage {
         error: Option<String>,
     },
     /// Solicita al compositor guardar el siguiente fotograma de pantalla como PNG.
-    CaptureScreenshot { destination: String },
+    CaptureScreenshot {
+        destination: String,
+        #[serde(default)]
+        show_pointer: bool,
+    },
     /// Solicita una captura en una salida concreta del compositor.
     CaptureScreenshotForOutput {
         destination: String,
         output_name: String,
+        #[serde(default)]
+        show_pointer: bool,
+    },
+    /// Solicita una captura del fondo de pantalla, sin ventanas ni barras.
+    CaptureDesktopScreenshot {
+        destination: String,
+        #[serde(default)]
+        output_name: Option<String>,
     },
     /// Solicita al compositor capturar una ventana aislada en PNG RGBA con fondo transparente (sin fondo ni ventanas traseras).
     CaptureWindowScreenshot {
@@ -1374,12 +1386,13 @@ mod tests {
     fn test_screenshot_request_serialization() {
         let msg = IpcMessage::CaptureScreenshot {
             destination: "/run/user/1000/malus-screenshot-test.png".to_string(),
+            show_pointer: true,
         };
         let json = serde_json::to_string(&msg).expect("Serialización falló");
         let parsed: IpcMessage = serde_json::from_str(&json).expect("Deserialización falló");
         assert!(matches!(
             parsed,
-            IpcMessage::CaptureScreenshot { destination }
+            IpcMessage::CaptureScreenshot { destination, show_pointer: true }
                 if destination == "/run/user/1000/malus-screenshot-test.png"
         ));
     }
@@ -1389,12 +1402,14 @@ mod tests {
         let msg = IpcMessage::CaptureScreenshotForOutput {
             destination: "/run/user/1000/malus-screenshot-area.png".to_string(),
             output_name: "DP-1".to_string(),
+            show_pointer: false,
         };
         let json = serde_json::to_string(&msg).expect("Serialización falló");
         let parsed: IpcMessage = serde_json::from_str(&json).expect("Deserialización falló");
         assert!(matches!(
             parsed,
             IpcMessage::CaptureScreenshotForOutput {
+                show_pointer: false,
                 destination,
                 output_name
             } if destination == "/run/user/1000/malus-screenshot-area.png"

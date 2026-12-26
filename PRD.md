@@ -182,7 +182,10 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 
 ### 3.9. Captura y grabación (`crates/screenshot`)
 
-- Captura de pantalla, área o ventana aislada con fondo transparente, y miniatura flotante con editor.
+- Barra de captura como la de macOS: pantalla entera, ventana, área y grabación, con destino, temporizador y última selección recordados. Se arrastra desde cualquier hueco.
+- La ventana sale sola, sobre fondo transparente, con el cristal ya mezclado con lo de detrás, su sombra y su margen. Con `Alt` al pulsar, sin sombra. También se pueden capturar el Dock, la barra superior o el fondo solo.
+- Destinos: Escritorio, Documentos, carpeta de capturas, portapapeles, correo, Vista Previa u otra carpeta.
+- Miniatura flotante que abre un editor.
 - Grabación MP4 (H.264 por hardware con VA-API, o por CPU) con temporizador y audio opcional.
 - Extracción de texto (OCR) de cualquier zona, en local con Tesseract.
 - **Pendiente:** ver [5.8](#58-captura-y-continuidad).
@@ -404,7 +407,7 @@ La lista sale de buscar qué preferencias no lee ningún componente. Puede falta
 
 ### 5.8. Captura y continuidad
 
-- **Captura:** elegir si la ventana sale con sombra y añadirle margen y fondo para publicarla.
+- **Captura:** ponerle un fondo a la ventana para publicarla. `Super + Mayús + 4` y `Mayús + Impr Pant` siguen con el selector de área antiguo.
 - **Graft:** clave de grupo para tres o más equipos.
 - **Teléfono:** SMS, pausar la música al recibir una llamada, y paquetes de `scrcpy` y `v4l2loopback`.
 

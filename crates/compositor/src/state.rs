@@ -819,9 +819,9 @@ pub struct MalusState {
     /// y el clic fuera debe cerrarla con la animación inversa en lugar de descartarla de golpe.
     pub dock_folder_popup_lost_at: Option<(Instant, bool)>,
     pub pending_screenshot_requests:
-        std::collections::VecDeque<(std::path::PathBuf, Option<String>)>,
+        std::collections::VecDeque<crate::screenshot_session::PendingScreenCapture>,
     pub pending_window_screenshot_requests:
-        std::collections::VecDeque<(std::path::PathBuf, u64, Option<String>)>,
+        std::collections::VecDeque<crate::screenshot_session::PendingWindowCapture>,
     pub pending_theme_transition_capture: Option<ThemeTransitionCapture>,
     pub theme_transition_started_at: Option<Instant>,
     pub pending_workspace_switch: Option<crate::workspace_transition::PendingWorkspaceSwitch>,
@@ -2147,430 +2147,6 @@ impl MalusState {
         self.lock_session_with_reason("unspecified");
     }
 
-    pub fn start_full_screenshot(&self) {
-        if self.is_session_locked() {
-            return;
-        }
-        let screenshot_executable = std::env::current_exe()
-            .ok()
-            .and_then(|path| {
-                path.parent()
-                    .map(|parent| parent.join("malus-de-screenshot"))
-            })
-            .filter(|path| path.is_file())
-            .unwrap_or_else(|| std::path::PathBuf::from("malus-de-screenshot"));
-        let result = std::process::Command::new(screenshot_executable)
-            .args(["--mode", "full"])
-            .env("WAYLAND_DISPLAY", &self.socket_name)
-            .env("GDK_BACKEND", "wayland")
-            .spawn();
-        if let Err(error) = result {
-            tracing::error!("No se pudo iniciar la captura de pantalla completa: {error}");
-        }
-    }
-
-    pub fn start_area_screenshot(&self) {
-        if self.is_session_locked() {
-            return;
-        }
-        let screenshot_executable = std::env::current_exe()
-            .ok()
-            .and_then(|path| {
-                path.parent()
-                    .map(|parent| parent.join("malus-de-screenshot"))
-            })
-            .filter(|path| path.is_file())
-            .unwrap_or_else(|| std::path::PathBuf::from("malus-de-screenshot"));
-        let result = std::process::Command::new(screenshot_executable)
-            .args(["--mode", "area"])
-            .env("WAYLAND_DISPLAY", &self.socket_name)
-            .env("GDK_BACKEND", "wayland")
-            .spawn();
-        if let Err(error) = result {
-            tracing::error!("No se pudo iniciar la captura de pantalla de área: {error}");
-        }
-    }
-
-    pub fn screenshot_ui_output_geometry(&self) -> Rectangle<i32, Logical> {
-        self.screenshot_ui
-            .target_output
-            .as_deref()
-            .and_then(|name| {
-                self.space
-                    .outputs()
-                    .find(|o| o.name() == name)
-                    .and_then(|o| self.space.output_geometry(o))
-            })
-            .or_else(|| {
-                self.primary_output()
-                    .and_then(|o| self.space.output_geometry(&o))
-            })
-            .or_else(|| {
-                self.space
-                    .outputs()
-                    .next()
-                    .and_then(|o| self.space.output_geometry(o))
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn window_rect_under_point_in_output(
-        &self,
-        output_geo: Rectangle<i32, Logical>,
-        point: Point<f64, Logical>,
-    ) -> Option<Rectangle<i32, Logical>> {
-        if output_geo.size.w <= 0 || output_geo.size.h <= 0 {
-            return None;
-        }
-        let win = self
-            .space
-            .elements()
-            .rev()
-            .find(|w| {
-                let Some(loc) = self.space.element_location(w) else {
-                    return false;
-                };
-                let geo = w.geometry();
-                let top_pad = if window_uses_ssd(w) {
-                    crate::ssd::SSD_TITLEBAR_HEIGHT
-                } else {
-                    0
-                };
-                let rect = Rectangle::new(
-                    (loc.x, loc.y - top_pad).into(),
-                    (geo.size.w, geo.size.h + top_pad).into(),
-                );
-                rect.to_f64().contains(point)
-            })
-            .cloned()
-            .or_else(|| self.get_active_window())?;
-
-        let loc = self.space.element_location(&win)?;
-        let geo = win.geometry();
-        let top_pad = if window_uses_ssd(&win) {
-            crate::ssd::SSD_TITLEBAR_HEIGHT
-        } else {
-            0
-        };
-        let win_rect = Rectangle::new(
-            (loc.x, loc.y - top_pad).into(),
-            (geo.size.w.max(1), (geo.size.h + top_pad).max(1)).into(),
-        );
-        let overlap = win_rect.intersection(output_geo)?;
-        if overlap.size.w <= 0 || overlap.size.h <= 0 {
-            return None;
-        }
-        let rel_x = (overlap.loc.x - output_geo.loc.x).max(0);
-        let rel_y = (overlap.loc.y - output_geo.loc.y).max(0);
-        let rel_w = overlap.size.w.min(output_geo.size.w - rel_x).max(1);
-        let rel_h = overlap.size.h.min(output_geo.size.h - rel_y).max(1);
-        Some(Rectangle::new((rel_x, rel_y).into(), (rel_w, rel_h).into()))
-    }
-
-    pub fn window_id_under_point_in_output(
-        &self,
-        output_geo: Rectangle<i32, Logical>,
-        point: Point<f64, Logical>,
-    ) -> Option<u64> {
-        if output_geo.size.w <= 0 || output_geo.size.h <= 0 {
-            return None;
-        }
-        let win = self
-            .space
-            .elements()
-            .rev()
-            .find(|w| {
-                let Some(loc) = self.space.element_location(w) else {
-                    return false;
-                };
-                let geo = w.geometry();
-                let top_pad = if window_uses_ssd(w) {
-                    crate::ssd::SSD_TITLEBAR_HEIGHT
-                } else {
-                    0
-                };
-                let rect = Rectangle::new(
-                    (loc.x, loc.y - top_pad).into(),
-                    (geo.size.w, geo.size.h + top_pad).into(),
-                );
-                rect.to_f64().contains(point)
-            })
-            .cloned()
-            .or_else(|| self.get_active_window())?;
-        let surf = win.wl_surface()?;
-        self.window_ids.get(surf.as_ref()).copied()
-    }
-
-    pub fn window_by_id(&self, window_id: u64) -> Option<smithay::desktop::Window> {
-        self.space
-            .elements()
-            .find(|w| {
-                w.wl_surface()
-                    .and_then(|s| self.window_ids.get(s.as_ref()).copied())
-                    == Some(window_id)
-            })
-            .cloned()
-    }
-
-    pub fn start_ocr_screenshot(&mut self) {
-        if self.is_session_locked() {
-            return;
-        }
-        self.snap_layouts.close();
-        let pointer_loc = self.seat.get_pointer().map(|p| p.current_location());
-        let chosen_output = pointer_loc
-            .and_then(|pt| {
-                self.space
-                    .outputs()
-                    .find(|o| {
-                        self.space
-                            .output_geometry(o)
-                            .is_some_and(|g| g.to_f64().contains(pt))
-                    })
-                    .cloned()
-            })
-            .or_else(|| self.primary_output())
-            .or_else(|| self.space.outputs().next().cloned());
-
-        let (output_geo, output_name) = chosen_output
-            .map(|o| (self.space.output_geometry(&o).unwrap_or_default(), o.name()))
-            .unwrap_or_else(|| {
-                (
-                    Rectangle::new((0, 0).into(), (1920, 1080).into()),
-                    "default".to_string(),
-                )
-            });
-        self.screenshot_ui.open_with_mode(
-            output_geo,
-            output_name,
-            crate::screenshot_ui::ScreenshotUiMode::OcrArea,
-        );
-    }
-
-    pub fn start_interactive_screenshot(&mut self) {
-        if self.is_session_locked() {
-            return;
-        }
-        self.snap_layouts.close();
-        if self.screenshot_ui.is_open() {
-            self.screenshot_ui.close();
-            return;
-        }
-        let pointer_loc = self.seat.get_pointer().map(|p| p.current_location());
-        let chosen_output = pointer_loc
-            .and_then(|pt| {
-                self.space
-                    .outputs()
-                    .find(|o| {
-                        self.space
-                            .output_geometry(o)
-                            .is_some_and(|g| g.to_f64().contains(pt))
-                    })
-                    .cloned()
-            })
-            .or_else(|| self.primary_output())
-            .or_else(|| self.space.outputs().next().cloned());
-
-        let (output_geo, output_name) = chosen_output
-            .map(|o| (self.space.output_geometry(&o).unwrap_or_default(), o.name()))
-            .unwrap_or_else(|| {
-                (
-                    Rectangle::new((0, 0).into(), (1920, 1080).into()),
-                    "default".to_string(),
-                )
-            });
-        self.screenshot_ui.open(output_geo, output_name);
-    }
-
-    pub fn execute_screenshot_ui_action(&mut self) {
-        if !self.screenshot_ui.is_open {
-            return;
-        }
-
-        let target_output_name = self.screenshot_ui.target_output.clone();
-        let target_output_geo = target_output_name
-            .as_deref()
-            .and_then(|name| {
-                self.space
-                    .outputs()
-                    .find(|o| o.name() == name)
-                    .and_then(|o| self.space.output_geometry(o))
-            })
-            .or_else(|| {
-                self.space
-                    .outputs()
-                    .next()
-                    .and_then(|o| self.space.output_geometry(o))
-            })
-            .unwrap_or_else(|| Rectangle::from_size((1920, 1080).into()));
-
-        let home = std::env::var_os("HOME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::PathBuf::from("."));
-
-        if self.screenshot_ui.mode.is_video() {
-            let options = self.screenshot_ui.options.clone();
-            let is_area = self.screenshot_ui.mode.is_area();
-            let sel = self.screenshot_ui.clamped_selection(target_output_geo);
-            self.screenshot_ui.close();
-
-            let dest_dir = match options.save_to {
-                crate::screenshot_ui::SaveTarget::Desktop => {
-                    let es = home.join("Escritorio");
-                    if es.exists() { es } else { home.join("Desktop") }
-                }
-                crate::screenshot_ui::SaveTarget::Documents => {
-                    let es = home.join("Documentos");
-                    if es.exists() { es } else { home.join("Documents") }
-                }
-                _ => {
-                    let videos = home.join("Vídeos");
-                    if videos.exists() {
-                        videos.join("Grabaciones de pantalla")
-                    } else {
-                        home.join("Videos/Screen Recordings")
-                    }
-                }
-            };
-            let _ = std::fs::create_dir_all(&dest_dir);
-            let timestamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            let dest = dest_dir.join(malus_de_common::i18n::tf(
-                "compositor.recording.filename_template",
-                &[("timestamp", &timestamp.to_string())],
-            ));
-
-            let crop = if is_area {
-                Some((
-                    sel.x.round() as i32,
-                    sel.y.round() as i32,
-                    sel.width.round() as i32,
-                    sel.height.round() as i32,
-                ))
-            } else {
-                None
-            };
-
-            self.start_screen_recording_on_output(
-                dest,
-                target_output_name,
-                crop,
-                options.include_audio,
-                0,
-                options.lossless,
-            );
-        } else {
-            let options = self.screenshot_ui.options.clone();
-            let mode = self.screenshot_ui.mode;
-            let sel = self.screenshot_ui.clamped_selection(target_output_geo);
-            let pt = self
-                .seat
-                .get_pointer()
-                .map(|p| p.current_location())
-                .unwrap_or_else(|| Point::from((0.0, 0.0)));
-            let win_rect = self
-                .screenshot_ui
-                .hovered_window_rect
-                .or_else(|| self.window_rect_under_point_in_output(target_output_geo, pt));
-            let win_id = self.window_id_under_point_in_output(target_output_geo, pt);
-            self.screenshot_ui.close();
-
-            let sw = target_output_geo.size.w as f64;
-            let sh = target_output_geo.size.h as f64;
-
-            let mut cmd = std::process::Command::new(
-                std::env::current_exe()
-                    .ok()
-                    .and_then(|p| p.parent().map(|d| d.join("malus-de-screenshot")))
-                    .filter(|p| p.is_file())
-                    .unwrap_or_else(|| std::path::PathBuf::from("malus-de-screenshot")),
-            );
-
-            if mode == crate::screenshot_ui::ScreenshotUiMode::OcrArea {
-                let crop_arg = format!(
-                    "{},{},{},{},{},{}",
-                    sel.x.max(0.0),
-                    sel.y.max(0.0),
-                    sel.width.max(10.0),
-                    sel.height.max(10.0),
-                    sw,
-                    sh
-                );
-                cmd.args(["--mode", "ocr", "--crop", &crop_arg]);
-            } else if mode == crate::screenshot_ui::ScreenshotUiMode::CaptureArea {
-                let crop_arg = format!(
-                    "{},{},{},{},{},{}",
-                    sel.x.max(0.0),
-                    sel.y.max(0.0),
-                    sel.width.max(10.0),
-                    sel.height.max(10.0),
-                    sw,
-                    sh
-                );
-                cmd.args(["--mode", "area", "--crop", &crop_arg]);
-            } else if mode == crate::screenshot_ui::ScreenshotUiMode::CaptureWindow {
-                cmd.args(["--mode", "window"]);
-                if options.transparent_window_bg {
-                    if let Some(wid) = win_id {
-                        cmd.args(["--window-id", &wid.to_string()]);
-                    }
-                }
-                if let Some(wr) = win_rect {
-                    let crop_arg = format!(
-                        "{},{},{},{},{},{}",
-                        wr.loc.x.max(0),
-                        wr.loc.y.max(0),
-                        wr.size.w.max(16),
-                        wr.size.h.max(16),
-                        sw,
-                        sh
-                    );
-                    cmd.args(["--crop", &crop_arg]);
-                }
-            } else {
-                cmd.args(["--mode", "full"]);
-            }
-
-            if let Some(ref out_name) = target_output_name {
-                cmd.args(["--output", out_name]);
-            }
-
-            if options.save_to == crate::screenshot_ui::SaveTarget::Clipboard {
-                cmd.arg("--clipboard-only");
-            } else {
-                let dest_dir = match options.save_to {
-                    crate::screenshot_ui::SaveTarget::Desktop => {
-                        let es = home.join("Escritorio");
-                        if es.exists() { es } else { home.join("Desktop") }
-                    }
-                    crate::screenshot_ui::SaveTarget::Documents => {
-                        let es = home.join("Documentos");
-                        if es.exists() { es } else { home.join("Documents") }
-                    }
-                    _ => {
-                        let pics = home.join("Imágenes");
-                        if pics.exists() {
-                            pics.join("Capturas de pantalla")
-                        } else {
-                            home.join("Pictures/Screenshots")
-                        }
-                    }
-                };
-                cmd.args(["--save-dir", dest_dir.to_str().unwrap_or(".")]);
-            }
-
-            if options.timer_seconds > 0 {
-                cmd.args(["--delay", &options.timer_seconds.to_string()]);
-            }
-
-            cmd.env("WAYLAND_DISPLAY", &self.socket_name);
-            cmd.env("GDK_BACKEND", "wayland");
-            let _ = cmd.spawn();
-        }
-    }
-
     pub fn start_screen_recording(
         &mut self,
         destination: std::path::PathBuf,
@@ -2664,8 +2240,6 @@ impl MalusState {
         ) {
             Ok(session) => {
                 self.screenshot_ui.is_recording = true;
-                self.screenshot_ui.recording_start = Some(session.start_time);
-                self.screenshot_ui.recording_dest = Some(session.destination.clone());
                 self.active_screen_recording = Some(session);
                 self.ipc_broadcaster
                     .broadcast(&IpcMessage::ScreenRecordingStatus {
@@ -2676,8 +2250,6 @@ impl MalusState {
             Err(e) => {
                 tracing::error!("No se pudo iniciar la grabación de pantalla: {e}");
                 self.screenshot_ui.is_recording = false;
-                self.screenshot_ui.recording_start = None;
-                self.screenshot_ui.recording_dest = None;
                 self.ipc_broadcaster
                     .broadcast(&IpcMessage::ScreenRecordingStatus {
                         is_recording: false,
@@ -2689,8 +2261,6 @@ impl MalusState {
 
     pub fn stop_screen_recording(&mut self) {
         self.screenshot_ui.is_recording = false;
-        self.screenshot_ui.recording_start = None;
-        self.screenshot_ui.recording_dest = None;
         if let Some(session) = self.active_screen_recording.take() {
             tracing::info!(
                 "⏹ Deteniendo grabación de pantalla en: {}",
@@ -4051,10 +3621,15 @@ impl MalusState {
                     tracing::info!("📥 IPC ActivateApp recibido para: {}", app_id);
                     self.activate_or_restore_app(&app_id);
                 }
-                IpcMessage::CaptureScreenshot { destination } => {
+                IpcMessage::CaptureScreenshot { destination, show_pointer } => {
                     tracing::info!("Solicitud IPC de captura recibida");
-                    self.pending_screenshot_requests
-                        .push_back((std::path::PathBuf::from(destination), None));
+                    self.pending_screenshot_requests.push_back(
+                        crate::screenshot_session::PendingScreenCapture {
+                            destination: std::path::PathBuf::from(destination),
+                            output_name: None,
+                            show_pointer,
+                        },
+                    );
                 }
                 IpcMessage::StartScreenRecording {
                     destination,
@@ -4106,19 +3681,27 @@ impl MalusState {
                     interactive: _,
                     record_video,
                 } => {
-                    self.start_interactive_screenshot();
-                    if record_video {
-                        self.screenshot_ui.mode =
-                            crate::screenshot_ui::ScreenshotUiMode::RecordArea;
+                    if record_video && !self.screenshot_ui.is_open() {
+                        self.open_screenshot_ui(Some(
+                            crate::screenshot_ui::ScreenshotUiMode::RecordArea,
+                        ));
+                    } else {
+                        self.start_interactive_screenshot();
                     }
                 }
                 IpcMessage::CaptureScreenshotForOutput {
                     destination,
                     output_name,
+                    show_pointer,
                 } => {
                     tracing::info!("Solicitud IPC de captura recibida para {output_name}");
-                    self.pending_screenshot_requests
-                        .push_back((std::path::PathBuf::from(destination), Some(output_name)));
+                    self.pending_screenshot_requests.push_back(
+                        crate::screenshot_session::PendingScreenCapture {
+                            destination: std::path::PathBuf::from(destination),
+                            output_name: Some(output_name),
+                            show_pointer,
+                        },
+                    );
                 }
                 IpcMessage::CaptureWindowScreenshot {
                     destination,
@@ -4128,11 +3711,23 @@ impl MalusState {
                     tracing::info!(
                         "Solicitud IPC de captura aislada de ventana recibida (id={window_id})"
                     );
-                    self.pending_window_screenshot_requests.push_back((
-                        std::path::PathBuf::from(destination),
-                        window_id,
-                        output_name,
-                    ));
+                    self.pending_window_screenshot_requests.push_back(
+                        crate::screenshot_session::PendingWindowCapture {
+                            destination: std::path::PathBuf::from(destination),
+                            window_id: Some(window_id),
+                            output_name,
+                        },
+                    );
+                }
+                IpcMessage::CaptureDesktopScreenshot { destination, output_name } => {
+                    tracing::info!("Solicitud IPC de captura del fondo de pantalla recibida");
+                    self.pending_window_screenshot_requests.push_back(
+                        crate::screenshot_session::PendingWindowCapture {
+                            destination: std::path::PathBuf::from(destination),
+                            window_id: None,
+                            output_name,
+                        },
+                    );
                 }
                 IpcMessage::TriggerOcrCapture => {
                     tracing::info!("📥 IPC TriggerOcrCapture recibido");
@@ -12055,7 +11650,7 @@ impl SeatHandler for MalusState {
         // IMPORTANTE: Nunca invocar métodos de `PointerHandle` (`is_grabbed`, `current_location`, etc.)
         // aquí porque Smithay llama a `SeatHandler::cursor_image` desde `PointerInternal::motion` /
         // `PointerTarget::replace` mientras el `Mutex<PointerInternal>` ya está bloqueado en el mismo hilo.
-        if self.ssd.grab_active || self.ssd.cursor_override {
+        if self.ssd.grab_active || self.ssd.cursor_override || self.screenshot_ui.is_open() {
             return;
         }
         self.cursor_status = image;

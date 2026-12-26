@@ -343,13 +343,13 @@ pub fn run_winit() -> Result<()> {
                     if state.canopy.is_open() {
                         state.canopy.update_pointer_motion(output_geo, point);
                     }
-                    if state.screenshot_ui.is_open() {
-                        state.screenshot_ui.update_pointer_motion(output_geo, point);
-                    }
                     state.update_canopy_drag_dock_hover(point);
                     let _ = state.handle_app_switcher_pointer_motion(point);
 
-                    if state.handle_expose_pointer_motion(point) || state.handle_stage_motion(point) {
+                    if state.handle_screenshot_pointer_motion(point)
+                        || state.handle_expose_pointer_motion(point)
+                        || state.handle_stage_motion(point)
+                    {
                         let serial = SERIAL_COUNTER.next_serial();
                         pointer.motion(
                             &mut state,
@@ -605,26 +605,10 @@ pub fn run_winit() -> Result<()> {
                     };
 
                     let btn_serial = SERIAL_COUNTER.next_serial();
+                    if state.handle_screenshot_pointer_button(point, event.button_code(), event.state()) {
+                        return;
+                    }
                     if is_pressed {
-                        if state.screenshot_ui.is_open() {
-                            let output_geo = state.space.output_geometry(&output).unwrap_or_default();
-                            match state.screenshot_ui.handle_pointer_button(
-                                output_geo,
-                                point,
-                                event.button_code(),
-                                event.state(),
-                            ) {
-                                crate::screenshot_ui::ScreenshotPointerResult::TriggerAction => {
-                                    state.execute_screenshot_ui_action();
-                                    return;
-                                }
-                                crate::screenshot_ui::ScreenshotPointerResult::Consumed => {
-                                    return;
-                                }
-                                crate::screenshot_ui::ScreenshotPointerResult::Ignored => {}
-                            }
-                        }
-
                         if state.canopy.is_open() {
                             let output_geo = state.space.output_geometry(&output).unwrap_or_default();
                             if state.canopy.handle_pointer_button(
@@ -933,25 +917,6 @@ pub fn run_winit() -> Result<()> {
                                 time: event.time_msec(),
                             },
                         );
-                        if state.screenshot_ui.is_open() {
-                            let output_geo = state.space.output_geometry(&output).unwrap_or_default();
-                            match state.screenshot_ui.handle_pointer_button(
-                                output_geo,
-                                point,
-                                event.button_code(),
-                                event.state(),
-                            ) {
-                                crate::screenshot_ui::ScreenshotPointerResult::TriggerAction => {
-                                    state.execute_screenshot_ui_action();
-                                    return;
-                                }
-                                crate::screenshot_ui::ScreenshotPointerResult::Consumed => {
-                                    return;
-                                }
-                                crate::screenshot_ui::ScreenshotPointerResult::Ignored => {}
-                            }
-                        }
-
                         if state.canopy.is_open() {
                             let output_geo = state.space.output_geometry(&output).unwrap_or_default();
                             let dock_geo = state.dock_surface_geometry().map(|(geo, _)| geo);
@@ -1705,35 +1670,20 @@ pub fn run_winit() -> Result<()> {
                     is_dark_theme,
                     now,
                 );
-                while let Some((destination, window_id, _)) =
-                    state.pending_window_screenshot_requests.pop_front()
-                {
-                    if let Some(window) = state.window_by_id(window_id) {
-                        let win_loc = state.space.element_location(&window).unwrap_or_default();
-                        if let Err(error) = crate::capture::capture_isolated_window_to_png(
-                            renderer,
-                            &mut state.ssd,
-                            window_squircle_shader.as_ref(),
-                            &window,
-                            win_loc,
-                            output_geo.loc,
-                            size,
-                            1.0,
-                            win_phys_r,
-                            is_dark_theme,
-                            &destination,
-                        ) {
-                            warn!(
-                                "Error al capturar ventana aislada {window_id} en Winit: {error:#}"
-                            );
-                            crate::capture::write_capture_error(&destination, &error);
-                        }
-                    } else {
-                        let error = anyhow::anyhow!(
-                            "No se encontró la ventana {window_id} para captura aislada"
-                        );
-                        crate::capture::write_capture_error(&destination, &error);
-                    }
+                if !state.pending_window_screenshot_requests.is_empty() {
+                    crate::capture::process_window_captures(
+                        &mut state,
+                        renderer,
+                        window_squircle_shader.as_ref(),
+                        blur_pipeline.as_mut(),
+                        &wallpaper_gpu,
+                        &output.name(),
+                        output_geo,
+                        size,
+                        1.0,
+                        win_phys_r,
+                        is_dark_theme,
+                    );
                 }
                 state.tick_spatial_captures(
                     renderer,
@@ -1862,7 +1812,7 @@ pub fn run_winit() -> Result<()> {
                 let screenshot_request = state
                     .pending_screenshot_requests
                     .pop_front()
-                    .map(|(destination, _)| destination);
+                    .map(|request| request.destination);
                 let theme_capture_request = state.pending_theme_transition_capture.clone();
                 let workspace_switch_pending = state.pending_workspace_switch.is_some();
                 let mut frame_rendered = false;
@@ -3446,10 +3396,14 @@ pub fn run_winit() -> Result<()> {
 
                         // Renderizar Screenshot UI nativa con curvas squircle y Dual-Kawase blur
                         if let Some(ui) = &screenshot_ui_frame {
-                            if let Some(blur) = blur_pipeline.as_mut() {
-                                super::draw_capture_glass(&mut frame, blur, &projection, size, ui);
-                            }
-                            ui.draw(&mut frame, &[damage]);
+                            super::draw_capture_ui(
+                                &mut frame,
+                                blur_pipeline.as_mut(),
+                                &projection,
+                                size,
+                                ui,
+                                &[damage],
+                            );
                         }
 
                         // Renderizar menú flotante Snap Layouts (hover sobre maximizar estilo Windows 11)

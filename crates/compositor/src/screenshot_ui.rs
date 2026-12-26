@@ -1,87 +1,74 @@
-use cairo::{Context, Format, ImageSurface, LinearGradient, Operator};
-use malus_de_common::i18n::{current_language, t, tf};
-use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{
-            element::{
-                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
-                Kind,
-            },
-            gles::{GlesFrame, GlesRenderer},
-            utils::draw_render_elements,
-            Color32F,
-        },
-    },
-    input::keyboard::{keysyms, Keysym, ModifiersState},
-    utils::{Logical, Physical, Point, Rectangle, Size},
+//! Interfaz de captura de pantalla: la barra flotante, su menú de opciones, la selección y la ventana
+//! señalada. Aquí están el estado y la entrada; el dibujo, en [`paint`].
+
+use cairo::{Context, Format, ImageSurface};
+use malus_de_common::{
+    i18n::{t, tf},
+    screenshot::{ScreenshotConfig, ScreenshotDestination},
 };
-use std::f64::consts::{FRAC_PI_2, TAU};
-use std::path::PathBuf;
-use std::time::Instant;
+use smithay::{
+    backend::input::ButtonState,
+    input::{
+        keyboard::{keysyms, Keysym, ModifiersState},
+        pointer::CursorIcon,
+    },
+    utils::{Logical, Physical, Point, Rectangle},
+};
+use std::time::{Duration, Instant};
 use tracing::info;
 
-use crate::cc_glass::{CanopyGlass, CanopyLook, CanopyShape, Glass, MenuGlass};
+mod paint;
+#[cfg(test)]
+mod tests;
 
-pub const SQUIRCLE_EXPONENT: f64 = 4.2;
-pub const TOOLBAR_WIDTH: f64 = 544.0;
-pub const TOOLBAR_HEIGHT: f64 = 44.0;
-pub const TOOLBAR_RADIUS: f64 = 22.0; // Cápsula squircle a altura de 44 px (44 / 2 = 22 px)
-pub const TOOLBAR_PADDING: f64 = 6.0;
-pub const ACTION_BTN_RADIUS: f64 = TOOLBAR_RADIUS - TOOLBAR_PADDING; // 16.0 px concéntrico al contorno de 22 px
-const OPTIONS_MENU_RADIUS: f64 = 12.0;
-const TOOLBAR_GRIP_WIDTH: f64 = 20.0;
+pub use paint::{path_squircle_rect, CaptureFrame};
+
+/// El puntero de cámara no existe en los temas de cursores: usa un nombre que ningún programa pide y el
+/// backend pone en su lugar [`paint::camera_cursor`].
+pub const CAMERA_CURSOR: CursorIcon = CursorIcon::DndAsk;
+pub use paint::camera_cursor;
+
+const TOOLBAR_HEIGHT: f64 = 50.0;
+/// Squircle con la misma curva visible que el radio de 20 px de macOS.
+const TOOLBAR_RADIUS: f64 = 24.0;
+const TOOLBAR_PADDING: f64 = 7.0;
+/// De un icono de modo al siguiente.
+const MODE_PITCH: f64 = 48.0;
+const MODE_PLATE: (f64, f64) = (44.0, 36.0);
+const ACTION_WIDTH: f64 = 83.5;
+const TOOLBAR_BOTTOM_MARGIN: f64 = 80.0;
+/// La barra no puede quedar debajo de la barra superior.
+const TOOLBAR_MIN_Y: f64 = 40.0;
+const SCREEN_MARGIN: f64 = 10.0;
+
+const TOOLTIP_HEIGHT: f64 = 18.0;
+const TOOLTIP_GAP: f64 = 12.0;
+const TOOLTIP_PAD: f64 = 12.0;
+const TOOLTIP_FONT: f64 = 11.0;
+const TOOLTIP_DELAY: Duration = Duration::from_millis(350);
+
+const MENU_RADIUS: f64 = 17.0;
+const MENU_PAD: f64 = 4.5;
+const MENU_ROW: f64 = 24.0;
+const MENU_HEADER: f64 = 25.0;
+const MENU_SEPARATOR: f64 = 10.0;
+const MENU_TEXT_X: f64 = 30.0;
+const MENU_TEXT_RIGHT: f64 = 16.5;
+const MENU_FONT: f64 = 13.0;
+const MENU_HEADER_FONT: f64 = 11.0;
+
 const MIN_SELECTION_SIZE: f64 = 10.0;
 const MIN_RESIZE_HANDLE_SIZE: f64 = 24.0;
-const WINDOW_HIGHLIGHT_RADIUS: f64 = 14.0;
-const WINDOW_FILL_ALPHA: f64 = 0.14;
-const BADGE_PAD_X: f64 = 8.0;
-const BADGE_PAD_Y: f64 = 4.0;
-/// Hasta dónde llega [`draw_soft_shadow`] fuera de la pieza.
-const SOFT_SHADOW_EXTENT: f64 = 24.0;
+/// Alcance de los tiradores y de los bordes de la selección.
+const HANDLE_REACH: f64 = 12.0;
+const EDGE_REACH: f64 = 5.0;
+const BADGE_HEIGHT: f64 = 20.0;
+const BADGE_PAD: f64 = 13.0;
+const BADGE_GAP: f64 = 20.0;
+const BADGE_FONT: f64 = 11.0;
 
-const FNV_OFFSET: u64 = 1469598103934665603;
-
-fn mix(signature: &mut u64, value: u64) {
-    *signature ^= value;
-    *signature = signature.wrapping_mul(1099511628211);
-}
-
-/// Etiqueta con las medidas de la selección, en coordenadas lógicas.
-struct Badge {
-    text: String,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-}
-
-/// Píxeles que toca `rect` ampliado `margin` px lógicos por cada lado.
-fn covering_pixels(
-    (x, y, w, h): (f64, f64, f64, f64),
-    margin: f64,
-    scale: f64,
-) -> Rectangle<i32, Physical> {
-    let left = ((x - margin) * scale).floor() as i32 - 1;
-    let top = ((y - margin) * scale).floor() as i32 - 1;
-    let right = ((x + w + margin) * scale).ceil() as i32 + 1;
-    let bottom = ((y + h + margin) * scale).ceil() as i32 + 1;
-    Rectangle::new((left, top).into(), (right - left, bottom - top).into())
-}
-
-/// El color con el redondeo a 8 bits de Cairo, para que no se note dónde acaba lo que pinta cada uno.
-fn flat_color((r, g, b): (f64, f64, f64), alpha: f64) -> Option<Color32F> {
-    let mut surface = ImageSurface::create(Format::ARgb32, 1, 1).ok()?;
-    {
-        let ctx = Context::new(&surface).ok()?;
-        ctx.set_source_rgba(r, g, b, alpha);
-        ctx.paint().ok()?;
-    }
-    surface.flush();
-    let px = surface.data().ok()?;
-    let channel = |i: usize| f32::from(px[i]) / 255.0;
-    Some(Color32F::new(channel(2), channel(1), channel(0), channel(3)))
-}
+const ACTION_FADE: Duration = Duration::from_millis(320);
+const TOOLBAR_FADE: Duration = Duration::from_millis(160);
 
 fn clamp_selection_to_bounds(area: SelectionArea, sw: f64, sh: f64) -> SelectionArea {
     let sw = if sw.is_finite() && sw > 0.0 { sw } else { 1.0 };
@@ -119,11 +106,27 @@ fn clamp_selection_to_bounds(area: SelectionArea, sw: f64, sh: f64) -> Selection
     }
 }
 
+/// Ancho del texto en la letra de la interfaz.
+fn text_width(text: &str, size: f64, font: paint::Font) -> f64 {
+    let Ok(surface) = ImageSurface::create(Format::ARgb32, 1, 1) else {
+        return 0.0;
+    };
+    let Ok(ctx) = Context::new(&surface) else {
+        return 0.0;
+    };
+    paint::set_font(&ctx, size, font);
+    ctx.text_extents(text).map_or(0.0, |e| e.x_advance())
+}
+
+/// Lo que tiene que hacer el compositor después de un clic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenshotPointerResult {
     Ignored,
     Consumed,
     TriggerAction,
+    StopRecording,
+    /// Elegir la carpeta de «Otra ubicación…».
+    ChooseFolder,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +140,15 @@ pub enum ScreenshotUiMode {
 }
 
 impl ScreenshotUiMode {
+    const ALL: [Self; 6] = [
+        Self::CaptureFull,
+        Self::CaptureWindow,
+        Self::CaptureArea,
+        Self::OcrArea,
+        Self::RecordFull,
+        Self::RecordArea,
+    ];
+
     pub fn is_video(&self) -> bool {
         matches!(self, Self::RecordFull | Self::RecordArea)
     }
@@ -148,24 +160,52 @@ impl ScreenshotUiMode {
     pub fn is_ocr(&self) -> bool {
         matches!(self, Self::OcrArea)
     }
+
+    /// Nombre con el que se recuerda en los ajustes.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::CaptureFull => "full",
+            Self::CaptureWindow => "window",
+            Self::CaptureArea => "area",
+            Self::OcrArea => "ocr",
+            Self::RecordFull => "record-full",
+            Self::RecordArea => "record-area",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == name)
+    }
+
+    fn tip(self) -> &'static str {
+        t(match self {
+            Self::CaptureFull => "compositor.screenshot.tip_full",
+            Self::CaptureWindow => "compositor.screenshot.tip_window",
+            Self::CaptureArea => "compositor.screenshot.tip_area",
+            Self::OcrArea => "compositor.screenshot.tip_ocr",
+            Self::RecordFull => "compositor.screenshot.tip_record_full",
+            Self::RecordArea => "compositor.screenshot.tip_record_area",
+        })
+    }
 }
 
+/// Lo que se captura al pulsar en el modo de ventana.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SaveTarget {
+pub enum CaptureTarget {
+    Window(u64),
+    /// El Dock o la barra superior: se recorta de la pantalla.
+    Layer,
+    /// El fondo de pantalla, sin nada encima.
     Desktop,
-    Documents,
-    Clipboard,
-    Screenshots,
 }
 
-#[derive(Clone, Debug)]
-pub struct UiOptions {
-    pub save_to: SaveTarget,
-    pub timer_seconds: u32,
-    pub remember_selection: bool,
-    pub include_audio: bool,
-    pub lossless: bool,
-    pub transparent_window_bg: bool,
+/// Lo que hay bajo el puntero en el modo de ventana.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoveredTarget {
+    pub target: CaptureTarget,
+    /// Respecto a la esquina de la pantalla, y recortado a ella.
+    pub rect: Rectangle<i32, Logical>,
+    pub radius: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -176,7 +216,13 @@ pub struct SelectionArea {
     pub height: f64,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+impl SelectionArea {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        (self.x..=self.x + self.width).contains(&x) && (self.y..=self.y + self.height).contains(&y)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HandleType {
     None,
     MoveBox,
@@ -192,119 +238,278 @@ enum HandleType {
     NewSelection,
 }
 
+impl HandleType {
+    const RESIZE: [Self; 8] = [
+        Self::NorthWest,
+        Self::North,
+        Self::NorthEast,
+        Self::East,
+        Self::SouthEast,
+        Self::South,
+        Self::SouthWest,
+        Self::West,
+    ];
+
+    /// Dónde está en la selección: -1, 0 o 1 en cada eje, del borde izquierdo o superior al contrario.
+    fn side(self) -> Option<(f64, f64)> {
+        Some(match self {
+            Self::NorthWest => (-1.0, -1.0),
+            Self::North => (0.0, -1.0),
+            Self::NorthEast => (1.0, -1.0),
+            Self::East => (1.0, 0.0),
+            Self::SouthEast => (1.0, 1.0),
+            Self::South => (0.0, 1.0),
+            Self::SouthWest => (-1.0, 1.0),
+            Self::West => (-1.0, 0.0),
+            _ => return None,
+        })
+    }
+
+    fn position(self, r: SelectionArea) -> Option<(f64, f64)> {
+        let (sx, sy) = self.side()?;
+        Some((r.x + r.width * (sx + 1.0) * 0.5, r.y + r.height * (sy + 1.0) * 0.5))
+    }
+
+    /// Tirador, borde o interior de la selección que hay en el punto; fuera, empieza una nueva.
+    fn at(r: SelectionArea, x: f64, y: f64) -> Self {
+        for handle in Self::RESIZE {
+            let (hx, hy) = handle.position(r).unwrap_or_default();
+            if (x - hx).hypot(y - hy) <= HANDLE_REACH {
+                return handle;
+            }
+        }
+        let along_x = (r.x..=r.x + r.width).contains(&x);
+        let along_y = (r.y..=r.y + r.height).contains(&y);
+        for (handle, distance, along) in [
+            (Self::West, x - r.x, along_y),
+            (Self::East, x - r.x - r.width, along_y),
+            (Self::North, y - r.y, along_x),
+            (Self::South, y - r.y - r.height, along_x),
+        ] {
+            if along && distance.abs() <= EDGE_REACH {
+                return handle;
+            }
+        }
+        if r.contains(x, y) {
+            Self::MoveBox
+        } else {
+            Self::NewSelection
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToolbarItem {
+    Close,
+    Mode(ScreenshotUiMode),
+    StopRecording,
+    Options,
+    Action,
+}
+
+/// Lo que va en la barra, de izquierda a derecha y desde su borde.
+struct ToolbarLayout {
+    /// Elemento, `x` y ancho.
+    items: Vec<(ToolbarItem, f64, f64)>,
+    separators: [f64; 2],
+    /// Con el botón de capturar.
+    full_width: f64,
+    /// Sin él.
+    compact_width: f64,
+}
+
+impl ToolbarLayout {
+    fn new(is_recording: bool) -> Self {
+        use ScreenshotUiMode::*;
+        let mut items = vec![(ToolbarItem::Close, 12.5, 20.0)];
+        let mode = |center: f64, mode| (ToolbarItem::Mode(mode), center - MODE_PLATE.0 * 0.5, MODE_PLATE.0);
+        let mut center = 63.5;
+        for m in [CaptureFull, CaptureWindow, CaptureArea, OcrArea] {
+            items.push(mode(center, m));
+            center += MODE_PITCH;
+        }
+        let first = center - MODE_PITCH + 30.5;
+        let second = if is_recording {
+            items.push((ToolbarItem::StopRecording, first + 21.0, 28.0));
+            first + 71.0
+        } else {
+            items.push(mode(first + 30.5, RecordFull));
+            items.push(mode(first + 30.5 + MODE_PITCH, RecordArea));
+            first + 61.0 + MODE_PITCH
+        };
+        items.push((ToolbarItem::Options, second + 7.0, 87.0));
+        items.push((ToolbarItem::Action, second + 98.5, ACTION_WIDTH));
+        Self {
+            items,
+            separators: [first, second],
+            full_width: second + 98.5 + ACTION_WIDTH + TOOLBAR_PADDING,
+            compact_width: second + 101.0,
+        }
+    }
+
+    fn slot(&self, wanted: ToolbarItem) -> Option<(f64, f64)> {
+        self.items.iter().find(|(item, ..)| *item == wanted).map(|(_, x, w)| (*x, *w))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuItem {
+    Save(ScreenshotDestination),
+    OtherFolder,
+    Timer(u32),
+    Thumbnail,
+    RememberSelection,
+    Pointer,
+    Microphone,
+    Lossless,
+}
+
+enum MenuRow {
+    Header(&'static str),
+    Item(MenuItem, String),
+    Separator,
+}
+
+impl MenuRow {
+    fn height(&self) -> f64 {
+        match self {
+            Self::Header(_) => MENU_HEADER,
+            Self::Item(..) => MENU_ROW,
+            Self::Separator => MENU_SEPARATOR,
+        }
+    }
+}
+
+/// Valor que va hacia 0 o 1 con el tiempo.
+#[derive(Clone, Copy)]
+struct Fade {
+    from: f64,
+    to: f64,
+    start: Option<Instant>,
+    length: Duration,
+}
+
+impl Fade {
+    fn new(value: f64, length: Duration) -> Self {
+        Self { from: value, to: value, start: None, length }
+    }
+
+    fn value(&self, now: Instant) -> f64 {
+        let Some(start) = self.start else {
+            return self.to;
+        };
+        let t = now.saturating_duration_since(start).as_secs_f64() / self.length.as_secs_f64();
+        if t >= 1.0 {
+            return self.to;
+        }
+        // Arranca y frena con suavidad.
+        self.from + (self.to - self.from) * (t * t * (3.0 - 2.0 * t))
+    }
+
+    fn go(&mut self, to: f64, now: Instant) {
+        if self.to != to {
+            *self = Self { from: self.value(now), to, start: Some(now), length: self.length };
+        }
+    }
+
+    fn jump(&mut self, to: f64) {
+        *self = Self::new(to, self.length);
+    }
+}
+
 pub struct ScreenshotUiState {
     pub is_open: bool,
     pub mode: ScreenshotUiMode,
-    pub options: UiOptions,
+    pub config: ScreenshotConfig,
     pub show_options_menu: bool,
     pub target_output: Option<String>,
     pub selection: SelectionArea,
-    pub hovered_window_rect: Option<Rectangle<i32, Logical>>,
+    pub target: Option<HoveredTarget>,
     pub is_recording: bool,
-    pub recording_start: Option<Instant>,
-    pub recording_dest: Option<PathBuf>,
+    /// Radio de las esquinas de las ventanas, para señalarlas con su forma.
+    pub window_radius: f64,
+    /// Se pulsó con Alt: la ventana se captura sin sombra.
+    pub without_shadow: bool,
+    config_changed: bool,
 
     // Posición arrastrable de la barra flotante (coordenadas lógicas relativas al monitor)
     toolbar_pos: Option<(f64, f64)>,
 
     // Estado de interacción
+    pointer: (f64, f64),
     active_handle: HandleType,
     drag_start_pointer: (f64, f64),
     drag_start_area: SelectionArea,
     drag_start_toolbar: (f64, f64),
-    hovered_item: Option<u8>, // 0: Cerrar, 1..5: Modos, 6: Opciones, 7: Acción, 8: Sin pérdidas, 9: Agarre barra, 10: OCR
-    hovered_menu_item: Option<usize>, // 0..10 para el menú emergente
+    hovered_item: Option<ToolbarItem>,
+    /// Desde cuándo está el puntero sobre `hovered_item`, para la etiqueta.
+    hovered_since: Instant,
+    hovered_menu_item: Option<MenuItem>,
 
-    /// Lo pintado con Cairo en el último fotograma (ver [`Self::prepare_frame`]).
-    tiles: Vec<Tile>,
-    /// Lo que rellena la GPU con un color liso.
-    solids: Vec<(Rectangle<i32, Physical>, Color32F)>,
-    mask_buffer: Vec<u8>,
-}
+    /// Cuánto asoma el botón de capturar.
+    action: Fade,
+    /// La barra se aparta mientras se arrastra la selección por encima.
+    toolbar_alpha: Fade,
 
-/// Trozo de la interfaz pintado con Cairo. Los trozos no se solapan.
-struct Tile {
-    rect: Rectangle<i32, Physical>,
-    /// Huella de todo lo que se ve dentro: si no cambia, no se repinta.
-    signature: u64,
-    buffer: MemoryRenderBuffer,
-}
-
-/// La interfaz de captura, lista para dibujarse encima del cristal.
-pub struct CaptureFrame {
-    pub rect: Rectangle<i32, Physical>,
-    /// Silueta para el desenfoque; solo sin los shaders del cristal.
-    pub mask: Option<Vec<u8>>,
-    pub glass: Vec<Glass>,
-    solids: Vec<(Rectangle<i32, Physical>, Color32F)>,
-    tiles: Vec<MemoryRenderBufferRenderElement<GlesRenderer>>,
-}
-
-impl CaptureFrame {
-    pub fn draw(&self, frame: &mut GlesFrame<'_, '_>, damage: &[Rectangle<i32, Physical>]) {
-        for (rect, color) in &self.solids {
-            let _ = frame.draw_solid(*rect, &[Rectangle::from_size(rect.size)], *color);
-        }
-        let _ = draw_render_elements(frame, 1.0, &self.tiles, damage);
-    }
-}
-
-/// Qué parte de la pantalla ocupa el marco de la selección o de la ventana señalada.
-struct FrameArea {
-    /// Con el trazo y los tiradores.
-    outer: Rectangle<i32, Physical>,
-    /// Hueco del centro, de un solo color, si lo hay.
-    inner: Option<Rectangle<i32, Physical>>,
-    /// Color de ese hueco; sin él es transparente.
-    fill: Option<Color32F>,
-    signature: u64,
+    painted: paint::Painted,
 }
 
 impl ScreenshotUiState {
     pub fn new() -> Self {
+        let selection = SelectionArea { x: 200.0, y: 180.0, width: 800.0, height: 520.0 };
         Self {
             is_open: false,
             mode: ScreenshotUiMode::CaptureArea,
-            options: UiOptions {
-                save_to: SaveTarget::Desktop,
-                timer_seconds: 0,
-                remember_selection: true,
-                include_audio: false,
-                lossless: false,
-                transparent_window_bg: true,
-            },
+            config: ScreenshotConfig::default(),
             show_options_menu: false,
             target_output: None,
-            selection: SelectionArea {
-                x: 200.0,
-                y: 180.0,
-                width: 800.0,
-                height: 520.0,
-            },
-            hovered_window_rect: None,
+            selection,
+            target: None,
             is_recording: false,
-            recording_start: None,
-            recording_dest: None,
+            window_radius: 0.0,
+            without_shadow: false,
+            config_changed: false,
             toolbar_pos: None,
+            pointer: (-1.0, -1.0),
             active_handle: HandleType::None,
             drag_start_pointer: (0.0, 0.0),
-            drag_start_area: SelectionArea {
-                x: 200.0,
-                y: 180.0,
-                width: 800.0,
-                height: 520.0,
-            },
+            drag_start_area: selection,
             drag_start_toolbar: (0.0, 0.0),
             hovered_item: None,
+            hovered_since: Instant::now(),
             hovered_menu_item: None,
-            tiles: Vec::new(),
-            solids: Vec::new(),
-            mask_buffer: Vec::new(),
+            action: Fade::new(1.0, ACTION_FADE),
+            toolbar_alpha: Fade::new(1.0, TOOLBAR_FADE),
+            painted: paint::Painted::default(),
         }
     }
 
     pub fn is_open(&self) -> bool {
         self.is_open
+    }
+
+    /// Pone los ajustes guardados. Va antes de abrir.
+    pub fn apply_config(&mut self, config: ScreenshotConfig) {
+        if let Some(mode) = config.mode.as_deref().and_then(ScreenshotUiMode::parse) {
+            self.mode = mode;
+        }
+        if let Some([x, y, width, height]) = config.selection {
+            self.selection = SelectionArea { x, y, width, height };
+        }
+        self.toolbar_pos = config.toolbar.map(|[x, y]| (x, y));
+        self.config = config;
+        self.config_changed = false;
+    }
+
+    /// Los ajustes, si hay algo nuevo que guardar.
+    pub fn take_changed_config(&mut self) -> Option<ScreenshotConfig> {
+        std::mem::take(&mut self.config_changed).then(|| {
+            let r = self.selection;
+            self.config.selection =
+                self.config.remember_selection.then_some([r.x, r.y, r.width, r.height]);
+            self.config.toolbar = self.toolbar_pos.map(|(x, y)| [x, y]);
+            self.config.clone()
+        })
     }
 
     pub fn open_with_mode(
@@ -317,88 +522,36 @@ impl ScreenshotUiState {
         self.open(output_geo, output_name);
     }
 
-    pub fn toolbar_rect(&self, sw: f64, sh: f64) -> (f64, f64, f64, f64) {
-        let (def_x, def_y, w, h) = toolbar_geometry(sw, sh);
-        if let Some((px, py)) = self.toolbar_pos {
-            let max_x = (sw - w - 10.0).max(10.0);
-            let max_y = (sh - h - 10.0).max(40.0);
-            let min_y = 40.0_f64.min(max_y);
-            let cx = if px.is_finite() {
-                px.clamp(10.0, max_x).round()
-            } else {
-                def_x
-            };
-            let cy = if py.is_finite() {
-                py.clamp(min_y, max_y).round()
-            } else {
-                def_y
-            };
-            (cx, cy, w, h)
-        } else {
-            (def_x, def_y, w, h)
-        }
-    }
-
-    fn lossless_pill_rect(&self, sw: f64, sh: f64) -> (f64, f64, f64, f64) {
-        let (tb_x, tb_y, tb_w, tb_h) = self.toolbar_rect(sw, sh);
-        let pw = 128.0;
-        let ph = tb_h;
-        let right_x = tb_x + tb_w + 10.0;
-        if right_x + pw <= sw - 10.0 {
-            (right_x, tb_y, pw, ph)
-        } else if tb_x - pw - 10.0 >= 10.0 {
-            (tb_x - pw - 10.0, tb_y, pw, ph)
-        } else {
-            let cx = (tb_x + (tb_w - pw) * 0.5).clamp(10.0, (sw - pw - 10.0).max(10.0));
-            let above_y = tb_y - ph - 8.0;
-            let py = if above_y >= 40.0 {
-                above_y
-            } else {
-                (tb_y + tb_h + 8.0).min((sh - ph - 10.0).max(10.0))
-            };
-            (cx, py, pw, ph)
-        }
-    }
-
-    fn options_menu_rect(&self, sw: f64, sh: f64) -> (f64, f64, f64, f64) {
-        let (tb_x, tb_y, _, tb_h) = self.toolbar_rect(sw, sh);
-        let mw = 248.0;
-        let mh = 302.0;
-        let max_mx = (sw - mw - 10.0).max(10.0);
-        let mx = (tb_x + 326.0 + (108.0 - mw) * 0.5).clamp(10.0, max_mx);
-        let above_y = tb_y - mh - 8.0;
-        let my = if above_y >= 40.0 {
-            above_y
-        } else {
-            (tb_y + tb_h + 8.0).min((sh - mh - 10.0).max(10.0))
-        };
-        (mx, my, mw, mh)
-    }
-
     pub fn open(&mut self, output_geo: Rectangle<i32, Logical>, output_name: String) {
         self.is_open = true;
         self.target_output = Some(output_name);
         self.show_options_menu = false;
+        self.hovered_item = None;
         self.hovered_menu_item = None;
-        self.hovered_window_rect = None;
+        self.target = None;
+        self.without_shadow = false;
+        self.active_handle = HandleType::None;
+        self.pointer = (-1.0, -1.0);
+        // Mientras se graba, el botón de detener ocupa el sitio de los modos de grabación.
+        if self.is_recording && self.mode.is_video() {
+            self.mode = ScreenshotUiMode::CaptureArea;
+        }
+        self.action.jump(f64::from(u8::from(self.has_action())));
+        self.toolbar_alpha.jump(1.0);
 
         let sw = (output_geo.size.w as f64).max(1.0);
         let sh = (output_geo.size.h as f64).max(1.0);
         let min_w = MIN_SELECTION_SIZE.min(sw);
         let min_h = MIN_SELECTION_SIZE.min(sh);
-
-        let selection_invalid_or_offscreen = !self.selection.x.is_finite()
-            || !self.selection.y.is_finite()
-            || !self.selection.width.is_finite()
-            || !self.selection.height.is_finite()
-            || self.selection.width <= min_w
-            || self.selection.height <= min_h
-            || self.selection.x >= sw - min_w
-            || self.selection.y >= sh - min_h
-            || self.selection.x + self.selection.width <= min_w
-            || self.selection.y + self.selection.height <= min_h;
-
-        if !self.options.remember_selection || selection_invalid_or_offscreen {
+        let r = self.selection;
+        let usable = [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite())
+            && r.width > min_w
+            && r.height > min_h
+            && r.x < sw - min_w
+            && r.y < sh - min_h
+            && r.x + r.width > min_w
+            && r.y + r.height > min_h;
+        if !self.config.remember_selection || !usable {
             let init_w = (sw * 0.55).min(960.0).max(320.0).min(sw);
             let init_h = (sh * 0.50).min(640.0).max(240.0).min(sh);
             self.selection = SelectionArea {
@@ -412,7 +565,7 @@ impl ScreenshotUiState {
             };
         }
         self.selection = clamp_selection_to_bounds(self.selection, sw, sh);
-        info!("📸 Barra de captura squircle abierta en pantalla {}", sw);
+        info!("Barra de captura abierta en una pantalla de {sw} × {sh}");
     }
 
     pub fn clamped_selection(&self, output_geo: Rectangle<i32, Logical>) -> SelectionArea {
@@ -426,36 +579,300 @@ impl ScreenshotUiState {
     pub fn close(&mut self) {
         self.is_open = false;
         self.show_options_menu = false;
+        self.hovered_item = None;
         self.hovered_menu_item = None;
-        self.hovered_window_rect = None;
+        self.target = None;
         self.active_handle = HandleType::None;
-        self.tiles = Vec::new();
-        self.solids = Vec::new();
-        self.mask_buffer = Vec::new();
-        info!("📸 Barra de captura cerrada");
+        self.painted = paint::Painted::default();
+        info!("Barra de captura cerrada");
     }
 
     pub fn should_render_on_output(&self, output_name: &str) -> bool {
         self.is_open
-            && self
-                .target_output
-                .as_deref()
-                .map_or(true, |target| target == output_name)
+            && self.target_output.as_deref().is_none_or(|target| target == output_name)
     }
 
-    pub fn update_hovered_window(&mut self, rect: Option<Rectangle<i32, Logical>>) {
-        self.hovered_window_rect = rect;
+    /// Destino que se usará: el elegido, si vale para lo que se va a capturar.
+    pub fn destination(&self) -> ScreenshotDestination {
+        let video = self.mode.is_video();
+        match self.config.destination.unwrap_or(ScreenshotDestination::Desktop) {
+            ScreenshotDestination::Folder if self.config.folder.is_none() => ScreenshotDestination::Desktop,
+            d if video && self.config.directory(d, video).is_none() => ScreenshotDestination::Screenshots,
+            d => d,
+        }
     }
 
+    /// El botón de capturar solo sobra en el modo de ventana cuando no hay ninguna señalada.
+    fn has_action(&self) -> bool {
+        self.mode != ScreenshotUiMode::CaptureWindow || self.target.is_some()
+    }
+
+    fn set_mode(&mut self, mode: ScreenshotUiMode) {
+        self.show_options_menu = false;
+        if self.mode != mode {
+            self.mode = mode;
+            self.target = None;
+            self.config.mode = Some(mode.as_str().to_string());
+            self.config_changed = true;
+        }
+    }
+
+    fn layout(&self) -> ToolbarLayout {
+        ToolbarLayout::new(self.is_recording)
+    }
+
+    /// Con el botón de capturar entero: es lo que decide dónde cabe la barra.
+    fn full_toolbar_rect(&self, sw: f64, sh: f64) -> (f64, f64, f64, f64) {
+        let (w, h) = (self.layout().full_width, TOOLBAR_HEIGHT);
+        let max_x = (sw - w - SCREEN_MARGIN).max(SCREEN_MARGIN);
+        let max_y = (sh - h - SCREEN_MARGIN).max(TOOLBAR_MIN_Y);
+        let (x, y) = self
+            .toolbar_pos
+            .filter(|(x, y)| x.is_finite() && y.is_finite())
+            .unwrap_or(((sw - w) * 0.5, sh - h - TOOLBAR_BOTTOM_MARGIN));
+        (
+            x.clamp(SCREEN_MARGIN, max_x).round(),
+            y.clamp(TOOLBAR_MIN_Y.min(max_y), max_y).round(),
+            w,
+            h,
+        )
+    }
+
+    fn toolbar_rect(&self, sw: f64, sh: f64, now: Instant) -> (f64, f64, f64, f64) {
+        let (x, y, full, h) = self.full_toolbar_rect(sw, sh);
+        let compact = self.layout().compact_width;
+        (x, y, compact + (full - compact) * self.action.value(now), h)
+    }
+
+    /// Elemento de la barra que hay en el punto; `Some(None)` si es un hueco de la barra.
+    fn toolbar_hit(&self, x: f64, y: f64, (sw, sh): (f64, f64), now: Instant) -> Option<Option<ToolbarItem>> {
+        let (bx, by, bw, bh) = self.toolbar_rect(sw, sh, now);
+        if !(bx..=bx + bw).contains(&x) || !(by..=by + bh).contains(&y) {
+            return None;
+        }
+        let inside = (by + TOOLBAR_PADDING..=by + bh - TOOLBAR_PADDING).contains(&y);
+        let rel = x - bx;
+        Some(self.layout().items.into_iter().find_map(|(item, ix, iw)| {
+            let shown = item != ToolbarItem::Action || self.has_action();
+            (inside && shown && (ix..=ix + iw).contains(&rel)).then_some(item)
+        }))
+    }
+
+    fn menu_rows(&self) -> Vec<MenuRow> {
+        use ScreenshotDestination as D;
+        let video = self.mode.is_video();
+        let mut rows = Vec::new();
+        let item = |item, key: &'static str| MenuRow::Item(item, t(key).to_string());
+        if !self.mode.is_ocr() {
+            rows.push(MenuRow::Header(t("compositor.screenshot.menu_save_to")));
+            rows.push(item(MenuItem::Save(D::Desktop), "compositor.screenshot.dest_desktop"));
+            rows.push(item(MenuItem::Save(D::Documents), "compositor.screenshot.dest_documents"));
+            let folder = if video {
+                "compositor.screenshot.dest_recordings"
+            } else {
+                "compositor.screenshot.dest_screenshots"
+            };
+            rows.push(item(MenuItem::Save(D::Screenshots), folder));
+            if !video {
+                rows.push(item(MenuItem::Save(D::Clipboard), "compositor.screenshot.dest_clipboard"));
+                rows.push(item(MenuItem::Save(D::Mail), "compositor.screenshot.dest_mail"));
+                rows.push(item(MenuItem::Save(D::Preview), "compositor.screenshot.dest_preview"));
+            }
+            if let Some(name) = self.config.folder.as_deref().and_then(|p| p.file_name()) {
+                rows.push(MenuRow::Item(
+                    MenuItem::Save(D::Folder),
+                    shorten(&name.to_string_lossy(), 26),
+                ));
+            }
+            rows.push(item(MenuItem::OtherFolder, "compositor.screenshot.dest_other"));
+            rows.push(MenuRow::Separator);
+        }
+        rows.push(MenuRow::Header(t("compositor.screenshot.menu_timer")));
+        rows.push(item(MenuItem::Timer(0), "compositor.screenshot.timer_none"));
+        rows.push(item(MenuItem::Timer(5), "compositor.screenshot.timer_5s"));
+        rows.push(item(MenuItem::Timer(10), "compositor.screenshot.timer_10s"));
+        rows.push(MenuRow::Separator);
+        rows.push(MenuRow::Header(t("compositor.screenshot.menu_options")));
+        if !self.mode.is_ocr() {
+            rows.push(item(MenuItem::Thumbnail, "compositor.screenshot.opt_thumbnail"));
+        }
+        rows.push(item(MenuItem::RememberSelection, "compositor.screenshot.opt_remember_selection"));
+        if video {
+            rows.push(MenuRow::Separator);
+            rows.push(MenuRow::Header(t("compositor.screenshot.menu_record")));
+            rows.push(item(MenuItem::Microphone, "compositor.screenshot.opt_record_mic"));
+            rows.push(item(MenuItem::Lossless, "compositor.screenshot.opt_lossless_video"));
+        } else if !self.mode.is_ocr() {
+            rows.push(MenuRow::Separator);
+            rows.push(MenuRow::Header(t("compositor.screenshot.menu_capture")));
+            rows.push(item(MenuItem::Pointer, "compositor.screenshot.opt_pointer"));
+        }
+        rows
+    }
+
+    fn is_checked(&self, item: MenuItem) -> bool {
+        match item {
+            MenuItem::Save(destination) => self.destination() == destination,
+            MenuItem::OtherFolder => false,
+            MenuItem::Timer(seconds) => self.config.timer_seconds == seconds,
+            MenuItem::Thumbnail => self.config.floating_thumbnail,
+            MenuItem::RememberSelection => self.config.remember_selection,
+            MenuItem::Pointer => self.config.show_pointer,
+            MenuItem::Microphone => self.config.record_microphone,
+            MenuItem::Lossless => self.config.lossless_video,
+        }
+    }
+
+    fn choose_menu_item(&mut self, item: MenuItem) -> ScreenshotPointerResult {
+        let config = &mut self.config;
+        match item {
+            MenuItem::Save(destination) => config.destination = Some(destination),
+            MenuItem::OtherFolder => return ScreenshotPointerResult::ChooseFolder,
+            MenuItem::Timer(seconds) => config.timer_seconds = seconds,
+            MenuItem::Thumbnail => config.floating_thumbnail ^= true,
+            MenuItem::RememberSelection => config.remember_selection ^= true,
+            MenuItem::Pointer => config.show_pointer ^= true,
+            MenuItem::Microphone => config.record_microphone ^= true,
+            MenuItem::Lossless => config.lossless_video ^= true,
+        }
+        self.config_changed = true;
+        ScreenshotPointerResult::Consumed
+    }
+
+    /// El menú sale del texto «Opciones» y tapa media barra, como en macOS.
+    fn menu_rect(&self, sw: f64, sh: f64) -> (f64, f64, f64, f64) {
+        let rows = self.menu_rows();
+        let widest = rows
+            .iter()
+            .map(|row| match row {
+                MenuRow::Header(text) => text_width(text, MENU_HEADER_FONT, paint::Font::Bold),
+                MenuRow::Item(_, text) => text_width(text, MENU_FONT, paint::Font::Normal),
+                MenuRow::Separator => 0.0,
+            })
+            .fold(0.0, f64::max);
+        let w = (MENU_TEXT_X + widest + MENU_TEXT_RIGHT).ceil();
+        let h = MENU_PAD * 2.0 + rows.iter().map(MenuRow::height).sum::<f64>();
+        let (bx, by, _, bh) = self.full_toolbar_rect(sw, sh);
+        let options = self.layout().slot(ToolbarItem::Options).map_or(0.0, |(x, _)| x);
+        let x = (bx + options).clamp(SCREEN_MARGIN, (sw - w - SCREEN_MARGIN).max(SCREEN_MARGIN));
+        let middle = by + bh * 0.5;
+        let y = if middle - 5.0 - h >= SCREEN_MARGIN {
+            middle - 5.0 - h
+        } else {
+            (middle + 5.0).min((sh - h - SCREEN_MARGIN).max(SCREEN_MARGIN))
+        };
+        (x.round(), y.round(), w, h)
+    }
+
+    /// Fila del menú en el punto; `Some(None)` si es una cabecera o un separador.
+    fn menu_hit(&self, x: f64, y: f64, sw: f64, sh: f64) -> Option<Option<MenuItem>> {
+        if !self.show_options_menu {
+            return None;
+        }
+        let (mx, my, mw, mh) = self.menu_rect(sw, sh);
+        if !(mx..=mx + mw).contains(&x) || !(my..=my + mh).contains(&y) {
+            return None;
+        }
+        let mut top = my + MENU_PAD;
+        for row in self.menu_rows() {
+            let bottom = top + row.height();
+            if (top..bottom).contains(&y) {
+                return Some(match row {
+                    MenuRow::Item(item, _) => Some(item),
+                    _ => None,
+                });
+            }
+            top = bottom;
+        }
+        Some(None)
+    }
+
+    /// Etiqueta del elemento señalado: texto y rectángulo.
+    fn tooltip(&self, sw: f64, sh: f64, now: Instant) -> Option<(&'static str, (f64, f64, f64, f64))> {
+        let item = self.hovered_item?;
+        let waited = now.saturating_duration_since(self.hovered_since) >= TOOLTIP_DELAY;
+        if !waited || self.show_options_menu || self.active_handle != HandleType::None {
+            return None;
+        }
+        let text = match item {
+            ToolbarItem::Close => t("compositor.screenshot.tip_close"),
+            ToolbarItem::Mode(mode) => mode.tip(),
+            ToolbarItem::StopRecording => t("compositor.screenshot.tip_stop"),
+            ToolbarItem::Options | ToolbarItem::Action => return None,
+        };
+        let (ix, iw) = self.layout().slot(item)?;
+        let (bx, by, _, bh) = self.full_toolbar_rect(sw, sh);
+        let w = (text_width(text, TOOLTIP_FONT, paint::Font::Normal) + TOOLTIP_PAD * 2.0).ceil();
+        let x = (bx + ix + (iw - w) * 0.5).clamp(SCREEN_MARGIN, (sw - w - SCREEN_MARGIN).max(SCREEN_MARGIN));
+        let above = by - TOOLTIP_GAP - TOOLTIP_HEIGHT;
+        let y = if above >= SCREEN_MARGIN { above } else { by + bh + TOOLTIP_GAP };
+        Some((text, (x.round(), y, w, TOOLTIP_HEIGHT)))
+    }
+
+    /// Medidas de la selección, junto al tirador que se arrastra y por fuera de ella.
+    fn badge(&self, sw: f64, sh: f64) -> Option<(String, (f64, f64, f64, f64))> {
+        if !self.mode.is_area() {
+            return None;
+        }
+        let r = clamp_selection_to_bounds(self.selection, sw, sh);
+        let handle = match self.active_handle {
+            HandleType::NewSelection => {
+                let right = self.pointer.0 >= self.drag_start_pointer.0;
+                let below = self.pointer.1 >= self.drag_start_pointer.1;
+                match (right, below) {
+                    (true, true) => HandleType::SouthEast,
+                    (true, false) => HandleType::NorthEast,
+                    (false, true) => HandleType::SouthWest,
+                    (false, false) => HandleType::NorthWest,
+                }
+            }
+            handle => handle,
+        };
+        let (side_x, side_y) = handle.side()?;
+        let (hx, hy) = handle.position(r)?;
+        let (width, height) = (r.width.round() as i32, r.height.round() as i32);
+        let text = if self.mode.is_ocr() {
+            tf(
+                "compositor.screenshot.ocr_dimensions_badge",
+                &[("width", &width.to_string()), ("height", &height.to_string())],
+            )
+        } else {
+            format!("{width} × {height}")
+        };
+        let w = (text_width(&text, BADGE_FONT, paint::Font::Mono) + BADGE_PAD * 2.0).ceil();
+        let h = BADGE_HEIGHT;
+        // Si por fuera no cabe, por dentro.
+        let place = |at: f64, side: f64, size: f64, limit: f64| {
+            let outer = at + side * (BADGE_GAP + size * 0.5) - size * 0.5;
+            let inner = at - side * (BADGE_GAP + size * 0.5) - size * 0.5;
+            let fits = outer >= 0.0 && outer + size <= limit;
+            (if fits { outer } else { inner }).clamp(0.0, (limit - size).max(0.0)).round()
+        };
+        // En las esquinas basta con apartarla en vertical.
+        let side_x = if side_y != 0.0 { 0.0 } else { side_x };
+        Some((text, (place(hx, side_x, w, sw), place(hy, side_y, h, sh), w, h)))
+    }
+
+    /// Dónde está el puntero, y qué hay debajo de él en el modo de ventana.
     pub fn update_pointer_motion(
         &mut self,
         output_geo: Rectangle<i32, Logical>,
         point: Point<f64, Logical>,
+        target: Option<HoveredTarget>,
+    ) {
+        self.pointer_motion_at(output_geo, point, target, Instant::now());
+    }
+
+    fn pointer_motion_at(
+        &mut self,
+        output_geo: Rectangle<i32, Logical>,
+        point: Point<f64, Logical>,
+        target: Option<HoveredTarget>,
+        now: Instant,
     ) {
         if !self.is_open {
             return;
         }
-
         let lx = point.x - output_geo.loc.x as f64;
         let ly = point.y - output_geo.loc.y as f64;
         let sw = output_geo.size.w as f64;
@@ -463,174 +880,143 @@ impl ScreenshotUiState {
         if sw <= 0.0 || sh <= 0.0 {
             return;
         }
+        self.pointer = (lx, ly);
 
-        // Si hay arrastre activo sobre la barra flotante o el área de selección
-        if self.active_handle == HandleType::MoveToolbar {
-            let offset_x = lx - self.drag_start_pointer.0;
-            let offset_y = ly - self.drag_start_pointer.1;
-            let max_x = (sw - TOOLBAR_WIDTH - 10.0).max(10.0);
-            let max_y = (sh - TOOLBAR_HEIGHT - 10.0).max(40.0);
-            let min_y = 40.0_f64.min(max_y);
-            let nx = (self.drag_start_toolbar.0 + offset_x).clamp(10.0, max_x);
-            let ny = (self.drag_start_toolbar.1 + offset_y).clamp(min_y, max_y);
-            self.toolbar_pos = Some((nx.round(), ny.round()));
-            return;
-        }
-
-        if self.active_handle != HandleType::None {
-            let offset_x = lx - self.drag_start_pointer.0;
-            let offset_y = ly - self.drag_start_pointer.1;
-            let orig = clamp_selection_to_bounds(self.drag_start_area, sw, sh);
-            let right = (orig.x + orig.width).clamp(0.0, sw);
-            let bottom = (orig.y + orig.height).clamp(0.0, sh);
-            let max_left_x = (right - MIN_RESIZE_HANDLE_SIZE).max(0.0);
-            let max_top_y = (bottom - MIN_RESIZE_HANDLE_SIZE).max(0.0);
-            let avail_w = (sw - orig.x).max(0.0);
-            let avail_h = (sh - orig.y).max(0.0);
-            let min_resize_w = MIN_RESIZE_HANDLE_SIZE.min(avail_w);
-            let min_resize_h = MIN_RESIZE_HANDLE_SIZE.min(avail_h);
-
-            match self.active_handle {
-                HandleType::MoveBox => {
-                    self.selection.x = (orig.x + offset_x).clamp(0.0, (sw - orig.width).max(0.0));
-                    self.selection.y = (orig.y + offset_y).clamp(0.0, (sh - orig.height).max(0.0));
-                }
-                HandleType::NewSelection => {
-                    let sx = self.drag_start_pointer.0.clamp(0.0, sw);
-                    let sy = self.drag_start_pointer.1.clamp(0.0, sh);
-                    let cur_x = lx.clamp(0.0, sw);
-                    let cur_y = ly.clamp(0.0, sh);
-                    self.selection = SelectionArea {
-                        x: sx.min(cur_x),
-                        y: sy.min(cur_y),
-                        width: (sx - cur_x).abs().max(MIN_SELECTION_SIZE),
-                        height: (sy - cur_y).abs().max(MIN_SELECTION_SIZE),
-                    };
-                }
-                HandleType::NorthWest => {
-                    let new_x = (orig.x + offset_x).clamp(0.0, max_left_x);
-                    let new_y = (orig.y + offset_y).clamp(0.0, max_top_y);
-                    self.selection.x = new_x;
-                    self.selection.y = new_y;
-                    self.selection.width = (right - new_x).max(MIN_SELECTION_SIZE.min(sw));
-                    self.selection.height = (bottom - new_y).max(MIN_SELECTION_SIZE.min(sh));
-                }
-                HandleType::North => {
-                    let new_y = (orig.y + offset_y).clamp(0.0, max_top_y);
-                    self.selection.y = new_y;
-                    self.selection.height = (bottom - new_y).max(MIN_SELECTION_SIZE.min(sh));
-                }
-                HandleType::NorthEast => {
-                    let new_y = (orig.y + offset_y).clamp(0.0, max_top_y);
-                    let new_w = (orig.width + offset_x).clamp(min_resize_w, avail_w);
-                    self.selection.y = new_y;
-                    self.selection.height = (bottom - new_y).max(MIN_SELECTION_SIZE.min(sh));
-                    self.selection.width = new_w;
-                }
-                HandleType::East => {
-                    self.selection.width = (orig.width + offset_x).clamp(min_resize_w, avail_w);
-                }
-                HandleType::SouthEast => {
-                    self.selection.width = (orig.width + offset_x).clamp(min_resize_w, avail_w);
-                    self.selection.height = (orig.height + offset_y).clamp(min_resize_h, avail_h);
-                }
-                HandleType::South => {
-                    self.selection.height = (orig.height + offset_y).clamp(min_resize_h, avail_h);
-                }
-                HandleType::SouthWest => {
-                    let new_x = (orig.x + offset_x).clamp(0.0, max_left_x);
-                    self.selection.x = new_x;
-                    self.selection.width = (right - new_x).max(MIN_SELECTION_SIZE.min(sw));
-                    self.selection.height = (orig.height + offset_y).clamp(min_resize_h, avail_h);
-                }
-                HandleType::West => {
-                    let new_x = (orig.x + offset_x).clamp(0.0, max_left_x);
-                    self.selection.x = new_x;
-                    self.selection.width = (right - new_x).max(MIN_SELECTION_SIZE.min(sw));
-                }
-                HandleType::MoveToolbar | HandleType::None => {}
-            }
-            self.selection = clamp_selection_to_bounds(self.selection, sw, sh);
-            return;
-        }
-
-        // Comprobar menú opciones si está abierto
-        if self.show_options_menu {
-            let (menu_x, menu_y, menu_w, menu_h) = self.options_menu_rect(sw, sh);
-            if lx >= menu_x && lx <= menu_x + menu_w && ly >= menu_y && ly <= menu_y + menu_h {
-                self.hovered_menu_item = hit_test_options_menu(ly - menu_y);
-                self.hovered_item = Some(6);
+        match self.active_handle {
+            HandleType::None => {}
+            HandleType::MoveToolbar => {
+                self.toolbar_pos = Some((
+                    self.drag_start_toolbar.0 + lx - self.drag_start_pointer.0,
+                    self.drag_start_toolbar.1 + ly - self.drag_start_pointer.1,
+                ));
+                // Se queda con lo que cabe, para que al volver no haya que deshacer lo de más.
+                let (x, y, ..) = self.full_toolbar_rect(sw, sh);
+                self.toolbar_pos = Some((x, y));
                 return;
-            } else {
-                self.hovered_menu_item = None;
             }
-        }
-
-        // Detección de elementos interactivos de la barra flotante arrastrable (544 × 44, radio 22 px)
-        let (tb_x, tb_y, tb_w, tb_h) = self.toolbar_rect(sw, sh);
-        if lx >= tb_x && lx <= tb_x + tb_w && ly >= tb_y && ly <= tb_y + tb_h {
-            let rel_x = lx - tb_x;
-            if rel_x < TOOLBAR_GRIP_WIDTH {
-                self.hovered_item = Some(9); // Agarre para mover la barra
-            } else if rel_x < 58.0 {
-                self.hovered_item = Some(0); // Cerrar
-            } else if rel_x < 102.0 {
-                self.hovered_item = Some(1); // Capturar Pantalla
-            } else if rel_x < 146.0 {
-                self.hovered_item = Some(2); // Capturar Ventana
-            } else if rel_x < 190.0 {
-                self.hovered_item = Some(3); // Capturar Área
-            } else if rel_x < 234.0 {
-                self.hovered_item = Some(10); // Extraer Texto (OCR)
-            } else if rel_x < 280.0 {
-                self.hovered_item = Some(4); // Grabar Pantalla
-            } else if rel_x < 326.0 {
-                self.hovered_item = Some(5); // Grabar Área
-            } else if rel_x < 434.0 {
-                self.hovered_item = Some(6); // Opciones ▾
-            } else {
-                self.hovered_item = Some(7); // Acción (Capturar / Grabar / Extraer)
-            }
-            return;
-        }
-
-        // Botón auxiliar flotante "Sin pérdidas" (solo visible en modos de grabación)
-        if self.mode.is_video() {
-            let (lx_p, ly_p, lw_p, lh_p) = self.lossless_pill_rect(sw, sh);
-            if lx >= lx_p && lx <= lx_p + lw_p && ly >= ly_p && ly <= ly_p + lh_p {
-                self.hovered_item = Some(8);
+            _ => {
+                self.drag_selection(lx, ly, sw, sh);
+                self.update_toolbar_alpha(sw, sh, now);
                 return;
             }
         }
 
-        self.hovered_item = None;
+        let menu = self.menu_hit(lx, ly, sw, sh);
+        self.hovered_menu_item = menu.flatten();
+        let toolbar = if menu.is_some() { None } else { self.toolbar_hit(lx, ly, (sw, sh), now) };
+        let item = toolbar.flatten();
+        if self.hovered_item != item {
+            self.hovered_item = item;
+            self.hovered_since = now;
+        }
+        // Sobre la barra sigue señalado lo último: si no, el botón de capturar huiría del puntero.
+        if menu.is_none() && toolbar.is_none() {
+            self.target = target.filter(|_| self.mode == ScreenshotUiMode::CaptureWindow);
+        }
+        self.action.go(f64::from(u8::from(self.has_action())), now);
+    }
+
+    fn drag_selection(&mut self, lx: f64, ly: f64, sw: f64, sh: f64) {
+        let offset_x = lx - self.drag_start_pointer.0;
+        let offset_y = ly - self.drag_start_pointer.1;
+        let orig = clamp_selection_to_bounds(self.drag_start_area, sw, sh);
+        match self.active_handle {
+            HandleType::MoveBox => {
+                self.selection.x = (orig.x + offset_x).clamp(0.0, (sw - orig.width).max(0.0));
+                self.selection.y = (orig.y + offset_y).clamp(0.0, (sh - orig.height).max(0.0));
+            }
+            HandleType::NewSelection => {
+                let sx = self.drag_start_pointer.0.clamp(0.0, sw);
+                let sy = self.drag_start_pointer.1.clamp(0.0, sh);
+                let cur_x = lx.clamp(0.0, sw);
+                let cur_y = ly.clamp(0.0, sh);
+                self.selection = SelectionArea {
+                    x: sx.min(cur_x),
+                    y: sy.min(cur_y),
+                    width: (sx - cur_x).abs().max(MIN_SELECTION_SIZE),
+                    height: (sy - cur_y).abs().max(MIN_SELECTION_SIZE),
+                };
+            }
+            handle => {
+                let Some((side_x, side_y)) = handle.side() else {
+                    return;
+                };
+                // Cada eje por su cuenta: se mueve el lado del tirador y el otro se queda.
+                let resize = |side: f64, start: f64, size: f64, offset: f64, limit: f64| {
+                    let end = (start + size).clamp(0.0, limit);
+                    if side < 0.0 {
+                        let max_start = (end - MIN_RESIZE_HANDLE_SIZE).max(0.0);
+                        let start = (start + offset).clamp(0.0, max_start);
+                        (start, (end - start).max(MIN_SELECTION_SIZE.min(limit)))
+                    } else if side > 0.0 {
+                        let room = (limit - start).max(0.0);
+                        (start, (size + offset).clamp(MIN_RESIZE_HANDLE_SIZE.min(room), room))
+                    } else {
+                        (start, size)
+                    }
+                };
+                let (x, width) = resize(side_x, orig.x, orig.width, offset_x, sw);
+                let (y, height) = resize(side_y, orig.y, orig.height, offset_y, sh);
+                self.selection = SelectionArea { x, y, width, height };
+            }
+        }
+        self.selection = clamp_selection_to_bounds(self.selection, sw, sh);
+    }
+
+    /// La barra desaparece al mover la selección o hacer una nueva, y al redimensionarla si estorba.
+    fn update_toolbar_alpha(&mut self, sw: f64, sh: f64, now: Instant) {
+        let hidden = match self.active_handle {
+            HandleType::None | HandleType::MoveToolbar => false,
+            HandleType::MoveBox | HandleType::NewSelection => true,
+            handle => {
+                let (x, y, w, h) = self.full_toolbar_rect(sw, sh);
+                let near = |from: f64, size: f64, at: f64| (from - 24.0..=from + size + 24.0).contains(&at);
+                let r = self.selection;
+                let (side_x, side_y) = handle.side().unwrap_or_default();
+                let crosses = |a: f64, a_len: f64, b: f64, b_len: f64| a < b + b_len && b < a + a_len;
+                let edge_x = if side_x < 0.0 { r.x } else { r.x + r.width };
+                let edge_y = if side_y < 0.0 { r.y } else { r.y + r.height };
+                (side_x != 0.0 && near(x, w, edge_x) && crosses(y, h, r.y, r.height))
+                    || (side_y != 0.0 && near(y, h, edge_y) && crosses(x, w, r.x, r.width))
+            }
+        };
+        self.toolbar_alpha.go(if hidden { 0.0 } else { 1.0 }, now);
     }
 
     pub fn handle_pointer_button(
         &mut self,
         output_geo: Rectangle<i32, Logical>,
         point: Point<f64, Logical>,
-        _button: u32,
-        state: smithay::backend::input::ButtonState,
+        state: ButtonState,
+        alt: bool,
+    ) -> ScreenshotPointerResult {
+        self.pointer_button_at(output_geo, point, state, alt, Instant::now())
+    }
+
+    fn pointer_button_at(
+        &mut self,
+        output_geo: Rectangle<i32, Logical>,
+        point: Point<f64, Logical>,
+        state: ButtonState,
+        alt: bool,
+        now: Instant,
     ) -> ScreenshotPointerResult {
         if !self.is_open {
             return ScreenshotPointerResult::Ignored;
         }
-
-        let is_press = state == smithay::backend::input::ButtonState::Pressed;
         let lx = point.x - output_geo.loc.x as f64;
         let ly = point.y - output_geo.loc.y as f64;
         let sw = output_geo.size.w as f64;
         let sh = output_geo.size.h as f64;
 
-        if !is_press {
-            let was_dragging = self.active_handle != HandleType::None;
+        if state != ButtonState::Pressed {
+            if self.active_handle == HandleType::None {
+                return ScreenshotPointerResult::Ignored;
+            }
             self.active_handle = HandleType::None;
-            return if was_dragging {
-                ScreenshotPointerResult::Consumed
-            } else {
-                ScreenshotPointerResult::Ignored
-            };
+            self.config_changed = true;
+            self.toolbar_alpha.go(1.0, now);
+            return ScreenshotPointerResult::Consumed;
         }
 
         // Ignorar clics fuera del monitor donde está abierta la barra (p. ej. en otro monitor)
@@ -639,1942 +1025,140 @@ impl ScreenshotUiState {
             self.hovered_menu_item = None;
             return ScreenshotPointerResult::Ignored;
         }
+        self.pointer = (lx, ly);
 
-        // 1. Clic en menú desplegable de opciones (si está abierto)
+        // 1. Menú de opciones: al elegir se cierra; fuera de él, también, y el clic no hace nada más.
         if self.show_options_menu {
-            let (mx, my, mw, mh) = self.options_menu_rect(sw, sh);
-            if lx >= mx && lx <= mx + mw && ly >= my && ly <= my + mh {
-                if let Some(item_idx) = hit_test_options_menu(ly - my) {
-                    match item_idx {
-                        0 => self.options.save_to = SaveTarget::Desktop,
-                        1 => self.options.save_to = SaveTarget::Documents,
-                        2 => self.options.save_to = SaveTarget::Clipboard,
-                        3 => self.options.save_to = SaveTarget::Screenshots,
-                        4 => self.options.timer_seconds = 0,
-                        5 => self.options.timer_seconds = 5,
-                        6 => self.options.timer_seconds = 10,
-                        7 => self.options.remember_selection = !self.options.remember_selection,
-                        8 => self.options.include_audio = !self.options.include_audio,
-                        9 => self.options.lossless = !self.options.lossless,
-                        10 => {
-                            self.options.transparent_window_bg = !self.options.transparent_window_bg
-                        }
-                        _ => {}
-                    }
-                }
-                return ScreenshotPointerResult::Consumed;
-            } else {
-                self.show_options_menu = false;
-                self.hovered_menu_item = None;
-            }
-        }
-
-        // 2. Clic dentro de la barra de herramientas arrastrable (544 × 44, radio 22 px)
-        let (tb_x, tb_y, tb_w, tb_h) = self.toolbar_rect(sw, sh);
-        if lx >= tb_x && lx <= tb_x + tb_w && ly >= tb_y && ly <= tb_y + tb_h {
-            let rel_x = lx - tb_x;
-            if rel_x < TOOLBAR_GRIP_WIDTH {
-                // Iniciar arrastre libre de la barra flotante de captura/grabación
-                self.show_options_menu = false;
-                self.hovered_menu_item = None;
-                self.active_handle = HandleType::MoveToolbar;
-                self.drag_start_pointer = (lx.clamp(0.0, sw), ly.clamp(0.0, sh));
-                self.drag_start_toolbar = (tb_x, tb_y);
-                return ScreenshotPointerResult::Consumed;
-            } else if rel_x < 58.0 {
-                self.close();
-                return ScreenshotPointerResult::Consumed;
-            } else if rel_x < 102.0 {
-                self.mode = ScreenshotUiMode::CaptureFull;
-                self.show_options_menu = false;
-                return ScreenshotPointerResult::Consumed;
-            } else if rel_x < 146.0 {
-                self.mode = ScreenshotUiMode::CaptureWindow;
-                self.show_options_menu = false;
-                return ScreenshotPointerResult::Consumed;
-            } else if rel_x < 190.0 {
-                self.mode = ScreenshotUiMode::CaptureArea;
-                self.show_options_menu = false;
-                return ScreenshotPointerResult::Consumed;
-            } else if rel_x < 234.0 {
-                self.mode = ScreenshotUiMode::OcrArea;
-                self.show_options_menu = false;
-                return ScreenshotPointerResult::Consumed;
-            } else if rel_x < 280.0 {
-                self.mode = ScreenshotUiMode::RecordFull;
-                self.show_options_menu = false;
-                return ScreenshotPointerResult::Consumed;
-            } else if rel_x < 326.0 {
-                self.mode = ScreenshotUiMode::RecordArea;
-                self.show_options_menu = false;
-                return ScreenshotPointerResult::Consumed;
-            } else if rel_x < 434.0 {
-                self.show_options_menu = !self.show_options_menu;
-                self.hovered_menu_item = None;
-                return ScreenshotPointerResult::Consumed;
-            } else {
-                // Clic en botón "Capturar" / "Grabar" / "Extraer"
-                self.show_options_menu = false;
-                return ScreenshotPointerResult::TriggerAction;
-            }
-        }
-
-        // 2b. Clic en el botón flotante "Sin pérdidas" (solo en modos de grabación)
-        if self.mode.is_video() {
-            let (lx_p, ly_p, lw_p, lh_p) = self.lossless_pill_rect(sw, sh);
-            if lx >= lx_p && lx <= lx_p + lw_p && ly >= ly_p && ly <= ly_p + lh_p {
-                self.options.lossless = !self.options.lossless;
-                return ScreenshotPointerResult::Consumed;
-            }
-        }
-
-        // En modo Capturar Ventana, un clic fuera de la barra captura la ventana bajo el puntero
-        if self.mode == ScreenshotUiMode::CaptureWindow {
+            let result = match self.menu_hit(lx, ly, sw, sh) {
+                Some(Some(item)) => self.choose_menu_item(item),
+                Some(None) => return ScreenshotPointerResult::Consumed,
+                None => ScreenshotPointerResult::Consumed,
+            };
             self.show_options_menu = false;
-            return ScreenshotPointerResult::TriggerAction;
+            self.hovered_menu_item = None;
+            return result;
         }
 
-        // 3. Clic para ajustar área de recorte (tiradores o arrastre)
-        if self.mode.is_area() {
-            let r = self.selection;
-            let hit = 18.0;
-            let handles = [
-                (HandleType::NorthWest, r.x, r.y),
-                (HandleType::North, r.x + r.width * 0.5, r.y),
-                (HandleType::NorthEast, r.x + r.width, r.y),
-                (HandleType::East, r.x + r.width, r.y + r.height * 0.5),
-                (HandleType::SouthEast, r.x + r.width, r.y + r.height),
-                (HandleType::South, r.x + r.width * 0.5, r.y + r.height),
-                (HandleType::SouthWest, r.x, r.y + r.height),
-                (HandleType::West, r.x, r.y + r.height * 0.5),
-            ];
-
-            let mut matched = HandleType::None;
-            for (h, hx, hy) in handles {
-                let dx = lx - hx;
-                let dy = ly - hy;
-                if dx * dx + dy * dy <= hit * hit {
-                    matched = h;
-                    break;
+        // 2. Barra: los huecos sirven para arrastrarla.
+        if let Some(item) = self.toolbar_hit(lx, ly, (sw, sh), now) {
+            self.hovered_since = now;
+            match item {
+                Some(ToolbarItem::Close) => self.close(),
+                Some(ToolbarItem::Mode(mode)) => {
+                    self.set_mode(mode);
+                    self.action.go(f64::from(u8::from(self.has_action())), now);
+                }
+                Some(ToolbarItem::StopRecording) => return ScreenshotPointerResult::StopRecording,
+                Some(ToolbarItem::Options) => self.show_options_menu = true,
+                Some(ToolbarItem::Action) => return ScreenshotPointerResult::TriggerAction,
+                None => {
+                    let (x, y, ..) = self.full_toolbar_rect(sw, sh);
+                    self.active_handle = HandleType::MoveToolbar;
+                    self.drag_start_pointer = (lx, ly);
+                    self.drag_start_toolbar = (x, y);
                 }
             }
-
-            if matched == HandleType::None {
-                if lx >= r.x && lx <= r.x + r.width && ly >= r.y && ly <= r.y + r.height {
-                    matched = HandleType::MoveBox;
-                } else {
-                    matched = HandleType::NewSelection;
-                    self.selection = clamp_selection_to_bounds(
-                        SelectionArea {
-                            x: lx,
-                            y: ly,
-                            width: MIN_SELECTION_SIZE,
-                            height: MIN_SELECTION_SIZE,
-                        },
-                        sw,
-                        sh,
-                    );
-                }
-            }
-
-            self.active_handle = matched;
-            self.drag_start_pointer = (lx.clamp(0.0, sw), ly.clamp(0.0, sh));
-            self.drag_start_area = clamp_selection_to_bounds(self.selection, sw, sh);
             return ScreenshotPointerResult::Consumed;
         }
 
-        ScreenshotPointerResult::Ignored
+        // 3. Pantalla: en los modos sin selección, el clic captura.
+        if !self.mode.is_area() {
+            if !self.has_action() {
+                return ScreenshotPointerResult::Consumed;
+            }
+            self.without_shadow = alt;
+            return ScreenshotPointerResult::TriggerAction;
+        }
+        let r = clamp_selection_to_bounds(self.selection, sw, sh);
+        self.active_handle = HandleType::at(r, lx, ly);
+        if self.active_handle == HandleType::NewSelection {
+            self.selection = clamp_selection_to_bounds(
+                SelectionArea {
+                    x: lx,
+                    y: ly,
+                    width: MIN_SELECTION_SIZE,
+                    height: MIN_SELECTION_SIZE,
+                },
+                sw,
+                sh,
+            );
+        }
+        self.drag_start_pointer = (lx, ly);
+        self.drag_start_area = clamp_selection_to_bounds(self.selection, sw, sh);
+        self.update_toolbar_alpha(sw, sh, now);
+        ScreenshotPointerResult::Consumed
     }
 
+    /// Devuelve `true` si hay que capturar.
     pub fn handle_key_press(&mut self, sym: Keysym, _modifiers: ModifiersState) -> bool {
         if !self.is_open {
             return false;
         }
-
-        if sym == keysyms::KEY_Escape.into() {
-            self.close();
-            return false;
-        }
-
-        if sym == keysyms::KEY_Return.into() || sym == keysyms::KEY_KP_Enter.into() {
-            return true; // Dispara acción
-        }
-
-        // Espacio alterna entre Capturar Área y Capturar Ventana aislada (igual que macOS)
-        if sym == keysyms::KEY_space.into() {
-            match self.mode {
-                ScreenshotUiMode::CaptureArea => {
-                    self.mode = ScreenshotUiMode::CaptureWindow;
-                    self.show_options_menu = false;
-                }
-                ScreenshotUiMode::CaptureWindow => {
-                    self.mode = ScreenshotUiMode::CaptureArea;
-                    self.show_options_menu = false;
-                }
-                _ => {}
+        match sym.raw() {
+            keysyms::KEY_Escape if self.show_options_menu => {
+                self.show_options_menu = false;
+                self.hovered_menu_item = None;
             }
+            keysyms::KEY_Escape => self.close(),
+            keysyms::KEY_Return | keysyms::KEY_KP_Enter => return self.has_action(),
+            // Espacio alterna entre el área y la ventana, igual que en macOS.
+            keysyms::KEY_space if self.active_handle == HandleType::None => {
+                match self.mode {
+                    ScreenshotUiMode::CaptureArea => self.set_mode(ScreenshotUiMode::CaptureWindow),
+                    ScreenshotUiMode::CaptureWindow => self.set_mode(ScreenshotUiMode::CaptureArea),
+                    _ => {}
+                }
+                self.action.go(f64::from(u8::from(self.has_action())), Instant::now());
+            }
+            _ => {}
         }
-
         false
     }
 
-    /// Piezas de cristal de la interfaz, de abajo arriba: la barra, «Sin pérdidas» y el menú de opciones.
-    pub fn glass(&self, output_geo: Rectangle<i32, Logical>, scale: f64, is_dark: bool) -> Vec<Glass> {
+    /// Puntero que toca según lo que hay debajo.
+    pub fn cursor(&self, output_geo: Rectangle<i32, Logical>) -> CursorIcon {
         let (sw, sh) = (output_geo.size.w as f64, output_geo.size.h as f64);
-        let opacity = malus_de_common::config::current_liquid_glass_scale() as f32;
-        let bar = |rect| {
-            let (x, y, w, h) = snap_to_pixels(rect, scale);
-            Glass::Canopy(CanopyGlass {
-                shape: CanopyShape::squircle(
-                    [x as f32, y as f32, w as f32, h as f32],
-                    TOOLBAR_RADIUS as f32,
-                ),
-                origin: Point::default(),
-                scale: scale as f32,
-                dark: is_dark,
-                look: CanopyLook::Dock,
-                opacity,
-                alpha: 1.0,
-            })
-        };
-        let mut glass = vec![bar(self.toolbar_rect(sw, sh))];
-        if self.mode.is_video() {
-            glass.push(bar(self.lossless_pill_rect(sw, sh)));
-        }
-        if self.show_options_menu {
-            let (x, y, w, h) = self.options_menu_rect(sw, sh);
-            glass.push(Glass::Menu(MenuGlass {
-                rect: Rectangle::<f64, Logical>::new((x, y).into(), (w, h).into())
-                    .to_physical_precise_round(scale),
-                radius: (OPTIONS_MENU_RADIUS * scale) as f32,
-                tip: None,
-                scale: scale as f32,
-                dark: is_dark,
-                opacity,
-                shadow: 1.0,
-                alpha: 1.0,
-            }));
-        }
-        glass
-    }
-
-    /// Pinta lo que haya cambiado. Cairo solo pinta las piezas (barra, «Sin pérdidas» y menú), el marco
-    /// de la selección y su etiqueta; el oscurecido, casi toda la pantalla, son rectángulos lisos que
-    /// rellena la GPU. Pintar y subir la pantalla entera costaba decenas de milisegundos por cada
-    /// movimiento del ratón.
-    ///
-    /// Con `gpu_glass`, el cuerpo de las piezas lo pone el shader (ver [`Self::glass`]). Con
-    /// `needs_mask` se pinta la pantalla entera, junto con la silueta de las piezas.
-    fn prepare_frame(
-        &mut self,
-        output_geo: Rectangle<i32, Logical>,
-        scale: f64,
-        is_dark: bool,
-        gpu_glass: bool,
-        needs_mask: bool,
-    ) -> Option<Rectangle<i32, Physical>> {
-        if !self.is_open {
-            return None;
-        }
-
-        let sw = output_geo.size.w as f64;
-        let sh = output_geo.size.h as f64;
-        let screen: Rectangle<i32, Physical> =
-            Rectangle::from_size(((sw * scale).round() as i32, (sh * scale).round() as i32).into());
-        if screen.is_empty() {
-            return None;
-        }
-
-        let measure_surface = ImageSurface::create(Format::ARgb32, 1, 1).ok()?;
-        let measure = Context::new(&measure_surface).ok()?;
-        measure.scale(scale, scale);
-
-        let accent = malus_de_common::config::load_accent_color();
-        let mut under_sig = FNV_OFFSET;
-        mix(&mut under_sig, self.mode as u64);
-        mix(&mut under_sig, current_language() as u64);
-        mix(&mut under_sig, scale.to_bits());
-        for channel in [accent.0, accent.1, accent.2] {
-            mix(&mut under_sig, channel.to_bits());
-        }
-
-        let mut sig = under_sig;
-        mix(&mut sig, u64::from(is_dark));
-        mix(&mut sig, u64::from(gpu_glass));
-        mix(&mut sig, malus_de_common::config::current_liquid_glass_scale().to_bits());
-        mix(&mut sig, self.hovered_item.map_or(99, u64::from));
-        mix(&mut sig, u64::from(self.active_handle == HandleType::MoveToolbar));
-        mix(&mut sig, u64::from(self.show_options_menu));
-        mix(&mut sig, self.hovered_menu_item.map_or(999, |i| i as u64));
-        mix(&mut sig, self.options.save_to as u64);
-        mix(&mut sig, u64::from(self.options.timer_seconds));
-        mix(&mut sig, u64::from(self.options.remember_selection));
-        mix(&mut sig, u64::from(self.options.include_audio));
-        mix(&mut sig, u64::from(self.options.lossless));
-        mix(&mut sig, u64::from(self.options.transparent_window_bg));
-
-        // Sin el cristal de la GPU, Cairo dibuja además la sombra de cada pieza.
-        let margin = if gpu_glass { 1.0 } else { SOFT_SHADOW_EXTENT };
-        let mut pieces = vec![self.toolbar_rect(sw, sh)];
-        if self.mode.is_video() {
-            pieces.push(self.lossless_pill_rect(sw, sh));
-        }
-        if self.show_options_menu {
-            pieces.push(self.options_menu_rect(sw, sh));
-        }
-        for (x, y, w, h) in &pieces {
-            for v in [x, y, w, h] {
-                mix(&mut sig, v.to_bits());
-            }
-        }
-        let pieces: Vec<_> = pieces
-            .into_iter()
-            .filter_map(|rect| covering_pixels(rect, margin, scale).intersection(screen))
-            .collect();
-
-        let area = self.frame_area(sw, sh, scale, accent);
-        let badge = self
-            .badge(&measure, sw, sh)
-            .and_then(|b| covering_pixels((b.x, b.y, b.w, b.h), 1.0, scale).intersection(screen));
-
-        // Repartir la pantalla en trozos de Cairo y rectángulos lisos, sin que nada se solape.
-        let mut rects: Vec<Rectangle<i32, Physical>> = Vec::new();
-        self.solids.clear();
-        if needs_mask {
-            rects.push(screen);
-        } else {
-            for piece in &pieces {
-                rects.extend(piece.subtract_rects(rects.iter().copied()));
-            }
-            if let Some(badge) = badge {
-                rects.extend(badge.subtract_rects(rects.iter().copied()));
-            }
-            let mut plain = vec![screen];
-            if let Some(area) = &area {
-                if let Some(outer) = area.outer.intersection(screen) {
-                    let strips = outer.subtract_rects(area.inner);
-                    let strips =
-                        Rectangle::subtract_rects_many(strips, rects.iter().copied());
-                    if let (Some(inner), Some(fill)) = (area.inner, area.fill) {
-                        let inside = inner
-                            .intersection(screen)
-                            .map(|inner| inner.subtract_rects(rects.iter().copied()));
-                        self.solids
-                            .extend(inside.into_iter().flatten().map(|rect| (rect, fill)));
-                    }
-                    rects.extend(strips);
-                    plain = screen.subtract_rects([outer]);
-                }
-            }
-            let scrim = flat_color((0.0, 0.0, 0.0), self.scrim_alpha())?;
-            let plain = Rectangle::subtract_rects_many(plain, rects.iter().copied());
-            self.solids.extend(plain.into_iter().map(|rect| (rect, scrim)));
-        }
-
-        let mut old = std::mem::take(&mut self.tiles);
-        let wanted: Vec<_> = rects
-            .into_iter()
-            .filter(|rect| !rect.is_empty())
-            .map(|rect| {
-                let over_piece = needs_mask || pieces.iter().any(|piece| piece.overlaps(rect));
-                let mut tile_sig = if over_piece { sig } else { under_sig };
-                // Lo que se ve de la selección en este trozo: nada, solo su hueco, o el trazo o la
-                // etiqueta, que cambian con cada movimiento.
-                let selection = match &area {
-                    None => 0,
-                    Some(area) if badge.is_some_and(|b| b.overlaps(rect)) => area.signature,
-                    Some(area) if !rect.overlaps(area.outer) => 1,
-                    Some(area) if area.inner.is_some_and(|inner| inner.contains_rect(rect)) => 2,
-                    Some(area) => area.signature,
-                };
-                mix(&mut tile_sig, selection);
-                (rect, tile_sig, over_piece)
-            })
-            .collect();
-        let mut kept: Vec<Option<Tile>> = wanted
-            .iter()
-            .map(|(rect, signature, _)| {
-                let i = old.iter().position(|t| t.rect == *rect && t.signature == *signature)?;
-                Some(old.swap_remove(i))
-            })
-            .collect();
-        for (slot, (rect, signature, over_piece)) in kept.iter_mut().zip(&wanted) {
-            if slot.is_some() && !(needs_mask && self.mask_buffer.is_empty()) {
-                continue;
-            }
-            let reuse = slot.take().or_else(|| {
-                let i = old.iter().position(|t| t.rect.size == rect.size)?;
-                Some(old.swap_remove(i))
-            });
-            let buffer = self.paint_tile(
-                *rect,
-                (sw, sh),
-                scale,
-                is_dark,
-                (*over_piece, needs_mask, gpu_glass),
-                reuse.map(|t| t.buffer),
-            )?;
-            *slot = Some(Tile { rect: *rect, signature: *signature, buffer });
-        }
-        if !needs_mask {
-            self.mask_buffer = Vec::new();
-        }
-        self.tiles = kept.into_iter().flatten().collect();
-        Some(screen)
-    }
-
-    /// Pinta con Cairo lo que cae dentro de `rect`, en un búfer de ese tamaño.
-    fn paint_tile(
-        &mut self,
-        rect: Rectangle<i32, Physical>,
-        (sw, sh): (f64, f64),
-        scale: f64,
-        is_dark: bool,
-        (over_piece, needs_mask, gpu_glass): (bool, bool, bool),
-        reuse: Option<MemoryRenderBuffer>,
-    ) -> Option<MemoryRenderBuffer> {
-        let new_surface = || {
-            let surface = ImageSurface::create(Format::ARgb32, rect.size.w, rect.size.h).ok()?;
-            surface.set_device_offset(-rect.loc.x as f64, -rect.loc.y as f64);
-            Some(surface)
-        };
-        let mut surface = new_surface()?;
-        // Con `gpu_glass` no hay máscara y las piezas quedan huecas. Sin él, Cairo pinta el cuerpo y la
-        // máscara puede no hacer falta: se dibuja en un píxel que se tira.
-        let mut mask_surface = match (gpu_glass, needs_mask) {
-            (true, _) => None,
-            (false, true) => Some(new_surface()?),
-            (false, false) => Some(ImageSurface::create(Format::ARgb32, 1, 1).ok()?),
-        };
-
+        let (x, y) = self.pointer;
+        let dragging = self.active_handle != HandleType::None;
+        if self.active_handle == HandleType::MoveToolbar
+            || !(0.0..=sw).contains(&x)
+            || !(0.0..=sh).contains(&y)
         {
-            let ctx = Context::new(&surface).ok()?;
-            ctx.scale(scale, scale);
-            let mask_ctx = match &mask_surface {
-                Some(mask) => {
-                    let mask_ctx = Context::new(mask).ok()?;
-                    mask_ctx.scale(scale, scale);
-                    mask_ctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-                    Some(mask_ctx)
-                }
-                None => None,
-            };
-            let mask_ctx = mask_ctx.as_ref();
-
-            // 1. Fondo oscurecido con recorte nítido para selección o ventana
-            self.draw_scrim_and_selection(&ctx, sw, sh);
-
-            if over_piece {
-                // 2. Barra de herramientas flotante squircle (border-radius 22 px)
-                self.draw_toolbar(&ctx, mask_ctx, sw, sh, is_dark);
-
-                // 2b. Botón auxiliar "Sin pérdidas" en modo de grabación de video
-                if self.mode.is_video() {
-                    self.draw_lossless_pill(&ctx, mask_ctx, sw, sh, is_dark);
-                }
-
-                // 3. Menú de opciones emergente squircle si está abierto
-                if self.show_options_menu {
-                    self.draw_options_menu(&ctx, mask_ctx, sw, sh, is_dark);
-                }
-            }
+            return CursorIcon::Default;
         }
-
-        if let Some(mask) = mask_surface.as_mut().filter(|_| needs_mask) {
-            mask.flush();
-            self.mask_buffer.clear();
-            self.mask_buffer.extend_from_slice(&mask.data().ok()?);
+        if !dragging
+            && (self.menu_hit(x, y, sw, sh).is_some()
+                || self.toolbar_hit(x, y, (sw, sh), Instant::now()).is_some())
+        {
+            return CursorIcon::Default;
         }
-
-        surface.flush();
-        let data = surface.data().ok()?;
-        let size = Size::from((rect.size.w, rect.size.h));
-        let mut buffer = reuse.unwrap_or_else(|| {
-            MemoryRenderBuffer::new(
-                Fourcc::Argb8888,
-                size,
-                1,
-                smithay::utils::Transform::Normal,
-                None,
-            )
-        });
-        let _ = buffer.render().draw(|dst| {
-            if dst.len() == data.len() {
-                dst.copy_from_slice(&data);
-            }
-            Ok::<_, ()>(vec![Rectangle::from_size(size)])
-        });
-        Some(buffer)
-    }
-
-    /// Prepara la interfaz de captura para dibujarla con [`CaptureFrame::draw`], después del cristal.
-    pub fn render_frame(
-        &mut self,
-        renderer: &mut GlesRenderer,
-        output_geo: Rectangle<i32, Logical>,
-        scale: f64,
-        is_dark: bool,
-        gpu_glass: bool,
-    ) -> Option<CaptureFrame> {
-        // Sin los shaders, el desenfoque necesita la silueta de las piezas. Con «Reducir
-        // transparencia» no hay desenfoque.
-        let needs_mask = !gpu_glass && !crate::blur::reduce_transparency_active();
-        let rect = self.prepare_frame(output_geo, scale, is_dark, gpu_glass, needs_mask)?;
-        let tiles = self
-            .tiles
-            .iter()
-            .filter_map(|tile| {
-                MemoryRenderBufferRenderElement::from_buffer(
-                    renderer,
-                    tile.rect.loc.to_f64(),
-                    &tile.buffer,
-                    Some(1.0),
-                    None,
-                    None,
-                    Kind::Unspecified,
-                )
-                .ok()
-            })
-            .collect();
-        Some(CaptureFrame {
-            rect,
-            mask: (!self.mask_buffer.is_empty()).then(|| self.mask_buffer.clone()),
-            glass: if gpu_glass {
-                self.glass(output_geo, scale, is_dark)
-            } else {
-                Vec::new()
-            },
-            solids: self.solids.clone(),
-            tiles,
-        })
-    }
-
-    /// Opacidad del oscurecido en cada modo.
-    fn scrim_alpha(&self) -> f64 {
-        match self.mode {
-            ScreenshotUiMode::CaptureFull | ScreenshotUiMode::RecordFull => 0.12,
-            ScreenshotUiMode::CaptureWindow => 0.28,
-            ScreenshotUiMode::CaptureArea
-            | ScreenshotUiMode::RecordArea
-            | ScreenshotUiMode::OcrArea => 0.38,
-        }
-    }
-
-    /// Ventana señalada, recortada a la pantalla, en el modo de capturar una ventana.
-    fn window_highlight(&self, sw: f64, sh: f64) -> Option<(f64, f64, f64, f64)> {
-        let wr = self
-            .hovered_window_rect
-            .filter(|_| self.mode == ScreenshotUiMode::CaptureWindow)?;
-        let min_w = 16.0_f64.min(sw).max(1.0);
-        let min_h = 16.0_f64.min(sh).max(1.0);
-        let rx = (wr.loc.x as f64).clamp(0.0, (sw - min_w).max(0.0));
-        let ry = (wr.loc.y as f64).clamp(0.0, (sh - min_h).max(0.0));
-        let rw = (wr.size.w as f64).clamp(min_w, (sw - rx).max(min_w));
-        let rh = (wr.size.h as f64).clamp(min_h, (sh - ry).max(min_h));
-        Some((rx, ry, rw, rh))
-    }
-
-    fn frame_area(&self, sw: f64, sh: f64, scale: f64, accent: (f64, f64, f64)) -> Option<FrameArea> {
-        // (rectángulo, cuánto sobresale el trazo, cuánto entra)
-        let (rect, out, into, fill) = if self.mode.is_area() {
-            let r = clamp_selection_to_bounds(self.selection, sw, sh);
-            // Los tiradores son círculos de 4,5 px con un trazo de 1,2 px.
-            ((r.x, r.y, r.width, r.height), 5.1, 5.1, None)
-        } else {
-            let rect = self.window_highlight(sw, sh)?;
-            let fill = flat_color(accent, WINDOW_FILL_ALPHA);
-            (rect, 1.25, WINDOW_HIGHLIGHT_RADIUS.max(1.25), fill)
-        };
-        let (x, y, w, h) = rect;
-        let mut signature = FNV_OFFSET;
-        for v in [x, y, w, h] {
-            mix(&mut signature, v.to_bits());
-        }
-        let left = ((x + into) * scale).ceil() as i32 + 1;
-        let top = ((y + into) * scale).ceil() as i32 + 1;
-        let right = ((x + w - into) * scale).floor() as i32 - 1;
-        let bottom = ((y + h - into) * scale).floor() as i32 - 1;
-        let inner = (right > left && bottom > top)
-            .then(|| Rectangle::new((left, top).into(), (right - left, bottom - top).into()));
-        Some(FrameArea {
-            outer: covering_pixels(rect, out, scale),
-            inner,
-            fill,
-            signature,
-        })
-    }
-
-    /// Etiqueta con las medidas de la selección. `ctx` solo se usa para medir el texto.
-    fn badge(&self, ctx: &Context, sw: f64, sh: f64) -> Option<Badge> {
         if !self.mode.is_area() {
-            return None;
+            return if self.has_action() { CAMERA_CURSOR } else { CursorIcon::Default };
         }
-        let r = clamp_selection_to_bounds(self.selection, sw, sh);
-        let (rx, ry, rw, rh) = (r.x, r.y, r.width, r.height);
-        let text = if self.mode.is_ocr() {
-            tf(
-                "compositor.screenshot.ocr_dimensions_badge",
-                &[
-                    ("width", &(rw.round() as i32).to_string()),
-                    ("height", &(rh.round() as i32).to_string()),
-                ],
-            )
+        let handle = if dragging {
+            self.active_handle
         } else {
-            format!("{} × {}", rw.round() as i32, rh.round() as i32)
+            HandleType::at(clamp_selection_to_bounds(self.selection, sw, sh), x, y)
         };
-        ctx.set_font_size(11.5);
-        let ext = ctx.text_extents(&text).ok()?;
-        let w = ext.width() + BADGE_PAD_X * 2.0;
-        let h = ext.height() + BADGE_PAD_Y * 2.0;
-
-        let mut y = ry + rh + 8.0;
-        if y + h > sh - 90.0 {
-            y = (ry - h - 8.0).max(10.0);
-        }
-        let max_x = (sw - w - 10.0).max(10.0);
-        let x = (rx + (rw - w) * 0.5).clamp(10.0, max_x);
-        Some(Badge { text, x, y, w, h })
-    }
-
-    fn draw_scrim_and_selection(&self, ctx: &Context, sw: f64, sh: f64) {
-        // Fondo oscuro translúcido
-        ctx.set_source_rgba(0.0, 0.0, 0.0, self.scrim_alpha());
-        let _ = ctx.paint();
-        match self.mode {
-            ScreenshotUiMode::CaptureFull | ScreenshotUiMode::RecordFull => {}
-            ScreenshotUiMode::CaptureWindow => {
-                if let Some((rx, ry, rw, rh)) = self.window_highlight(sw, sh) {
-                    ctx.set_operator(Operator::Clear);
-                    path_squircle_rect(ctx, rx, ry, rw, rh, WINDOW_HIGHLIGHT_RADIUS);
-                    let _ = ctx.fill();
-
-                    ctx.set_operator(Operator::Over);
-                    let (ar, ag, ab) = malus_de_common::config::load_accent_color();
-                    path_squircle_rect(ctx, rx, ry, rw, rh, WINDOW_HIGHLIGHT_RADIUS);
-                    ctx.set_source_rgba(ar, ag, ab, WINDOW_FILL_ALPHA);
-                    let _ = ctx.fill_preserve();
-                    ctx.set_source_rgba(ar, ag, ab, 0.90);
-                    ctx.set_line_width(2.5);
-                    let _ = ctx.stroke();
-                }
-            }
-            ScreenshotUiMode::CaptureArea
-            | ScreenshotUiMode::RecordArea
-            | ScreenshotUiMode::OcrArea => {
-                let r = clamp_selection_to_bounds(self.selection, sw, sh);
-                let (rx, ry, rw, rh) = (r.x, r.y, r.width, r.height);
-
-                // Recorte 100% transparente
-                ctx.set_operator(Operator::Clear);
-                ctx.rectangle(rx, ry, rw, rh);
-                let _ = ctx.fill();
-
-                ctx.set_operator(Operator::Over);
-
-                // Línea exterior sutil oscura para contraste
-                ctx.rectangle(rx - 0.5, ry - 0.5, rw + 1.0, rh + 1.0);
-                ctx.set_source_rgba(0.0, 0.0, 0.0, 0.35);
-                ctx.set_line_width(1.0);
-                let _ = ctx.stroke();
-
-                // Borde blanco nítido (o acento en modo OCR)
-                ctx.rectangle(rx, ry, rw, rh);
-                if self.mode.is_ocr() {
-                    let (ar, ag, ab) = malus_de_common::config::load_accent_color();
-                    ctx.set_source_rgba(ar, ag, ab, 0.96);
-                } else {
-                    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.98);
-                }
-                ctx.set_line_width(1.5);
-                let _ = ctx.stroke();
-
-                // 8 tiradores circulares estilo macOS
-                let handles = [
-                    (rx, ry),
-                    (rx + rw * 0.5, ry),
-                    (rx + rw, ry),
-                    (rx + rw, ry + rh * 0.5),
-                    (rx + rw, ry + rh),
-                    (rx + rw * 0.5, ry + rh),
-                    (rx, ry + rh),
-                    (rx, ry + rh * 0.5),
-                ];
-                for (hx, hy) in handles {
-                    ctx.arc(hx, hy, 4.5, 0.0, TAU);
-                    ctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-                    let _ = ctx.fill_preserve();
-                    ctx.set_source_rgba(0.0, 0.0, 0.0, 0.45);
-                    ctx.set_line_width(1.2);
-                    let _ = ctx.stroke();
-                }
-
-                // Etiqueta de dimensiones en píldora squircle
-                if let Some(badge) = self.badge(ctx, sw, sh) {
-                    path_squircle_rect(ctx, badge.x, badge.y, badge.w, badge.h, 6.0);
-                    ctx.set_source_rgba(0.10, 0.10, 0.12, 0.88);
-                    let _ = ctx.fill();
-
-                    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.96);
-                    ctx.move_to(badge.x + BADGE_PAD_X, badge.y + badge.h - BADGE_PAD_Y);
-                    let _ = ctx.show_text(&badge.text);
-                }
-            }
-        }
-    }
-
-    fn draw_toolbar(
-        &self,
-        ctx: &Context,
-        mask_ctx: Option<&Context>,
-        sw: f64,
-        sh: f64,
-        is_dark: bool,
-    ) {
-        let (x, y, w, h) = self.toolbar_rect(sw, sh);
-        let cy = y + h * 0.5;
-
-        draw_bar_body(ctx, mask_ctx, (x, y, w, h), is_dark);
-
-        let fg = if is_dark {
-            [0.96, 0.96, 0.98]
-        } else {
-            [0.12, 0.12, 0.14]
-        };
-
-        // Agarre izquierdo para arrastrar la barra flotante (6 puntos sutiles)
-        draw_drag_grip(
-            ctx,
-            x + 12.0,
-            cy,
-            self.hovered_item == Some(9) || self.active_handle == HandleType::MoveToolbar,
-            fg,
-        );
-
-        // Botón Cerrar (✕)
-        draw_close_button(
-            ctx,
-            x + 39.0,
-            cy,
-            self.hovered_item == Some(0),
-            fg,
-            is_dark,
-        );
-
-        // Separador 1
-        draw_v_sep(ctx, x + 58.0, y + 8.0, h - 16.0, is_dark);
-
-        // Modos de Foto y OCR: Pantalla, Ventana, Área, Texto (OCR)
-        let btn1_act = self.mode == ScreenshotUiMode::CaptureFull;
-        let btn2_act = self.mode == ScreenshotUiMode::CaptureWindow;
-        let btn3_act = self.mode == ScreenshotUiMode::CaptureArea;
-        let btn_ocr_act = self.mode == ScreenshotUiMode::OcrArea;
-
-        draw_mode_button_plate(
-            ctx,
-            x + 80.0,
-            y + TOOLBAR_PADDING,
-            btn1_act,
-            self.hovered_item == Some(1),
-            is_dark,
-        );
-        draw_monitor_icon(ctx, x + 80.0, cy, fg, false);
-
-        draw_mode_button_plate(
-            ctx,
-            x + 124.0,
-            y + TOOLBAR_PADDING,
-            btn2_act,
-            self.hovered_item == Some(2),
-            is_dark,
-        );
-        draw_window_icon(ctx, x + 124.0, cy, fg);
-
-        draw_mode_button_plate(
-            ctx,
-            x + 168.0,
-            y + TOOLBAR_PADDING,
-            btn3_act,
-            self.hovered_item == Some(3),
-            is_dark,
-        );
-        draw_marquee_icon(ctx, x + 168.0, cy, fg, false);
-
-        draw_mode_button_plate(
-            ctx,
-            x + 212.0,
-            y + TOOLBAR_PADDING,
-            btn_ocr_act,
-            self.hovered_item == Some(10),
-            is_dark,
-        );
-        draw_ocr_icon(ctx, x + 212.0, cy, fg);
-
-        // Separador 2
-        draw_v_sep(ctx, x + 234.0, y + 8.0, h - 16.0, is_dark);
-
-        // Modos de Video: Grabar Pantalla, Grabar Área
-        let btn4_act = self.mode == ScreenshotUiMode::RecordFull;
-        let btn5_act = self.mode == ScreenshotUiMode::RecordArea;
-
-        draw_mode_button_plate(
-            ctx,
-            x + 257.0,
-            y + TOOLBAR_PADDING,
-            btn4_act,
-            self.hovered_item == Some(4),
-            is_dark,
-        );
-        draw_monitor_icon(ctx, x + 257.0, cy, fg, true);
-
-        draw_mode_button_plate(
-            ctx,
-            x + 303.0,
-            y + TOOLBAR_PADDING,
-            btn5_act,
-            self.hovered_item == Some(5),
-            is_dark,
-        );
-        draw_marquee_icon(ctx, x + 303.0, cy, fg, true);
-
-        // Separador 3
-        draw_v_sep(ctx, x + 326.0, y + 8.0, h - 16.0, is_dark);
-
-        // Botón Opciones ▾
-        let opt_hov = self.hovered_item == Some(6);
-        draw_options_button(
-            ctx,
-            x + 332.0,
-            y + TOOLBAR_PADDING,
-            96.0,
-            h - TOOLBAR_PADDING * 2.0,
-            self.show_options_menu,
-            opt_hov,
-            fg,
-            is_dark,
-        );
-
-        // Separador 4
-        draw_v_sep(ctx, x + 434.0, y + 8.0, h - 16.0, is_dark);
-
-        // Botón de Acción Principal ("Capturar" / "Grabar" / "Extraer")
-        let is_video = self.mode.is_video();
-        let act_label = if is_video {
-            t("compositor.screenshot.action_record")
-        } else if self.mode.is_ocr() {
-            t("compositor.screenshot.action_extract")
-        } else {
-            t("compositor.screenshot.action_capture")
-        };
-        let act_hov = self.hovered_item == Some(7);
-        let act_x = x + 440.0;
-        let act_y = y + TOOLBAR_PADDING;
-        let act_w = w - 440.0 - TOOLBAR_PADDING;
-        let act_h = h - TOOLBAR_PADDING * 2.0;
-        draw_action_button(
-            ctx,
-            act_x,
-            act_y,
-            act_w,
-            act_h,
-            act_label,
-            is_video,
-            act_hov,
-        );
-    }
-
-    fn draw_options_menu(
-        &self,
-        ctx: &Context,
-        mask_ctx: Option<&Context>,
-        sw: f64,
-        sh: f64,
-        is_dark: bool,
-    ) {
-        let (x, y, w, h) = self.options_menu_rect(sw, sh);
-        draw_menu_body(ctx, mask_ctx, (x, y, w, h), is_dark);
-
-        let fg = if is_dark {
-            [0.96, 0.96, 0.98]
-        } else {
-            [0.12, 0.12, 0.14]
-        };
-
-        // Cabecera: GUARDAR EN
-        draw_menu_header(
-            ctx,
-            x + 28.0,
-            y + 19.0,
-            t("compositor.screenshot.menu_save_to"),
-            fg,
-        );
-
-        // Items de destino
-        let items_dest = [
-            (SaveTarget::Desktop, t("compositor.screenshot.dest_desktop")),
-            (
-                SaveTarget::Documents,
-                t("compositor.screenshot.dest_documents"),
-            ),
-            (
-                SaveTarget::Clipboard,
-                t("compositor.screenshot.dest_clipboard"),
-            ),
-            (
-                SaveTarget::Screenshots,
-                t("compositor.screenshot.dest_screenshots"),
-            ),
-        ];
-
-        for (i, (tgt, label)) in items_dest.iter().enumerate() {
-            let iy = y + 24.0 + i as f64 * 20.0;
-            let checked = self.options.save_to == *tgt;
-            let hovered = self.hovered_menu_item == Some(i);
-            draw_menu_row(
-                ctx,
-                x + 5.0,
-                iy,
-                w - 10.0,
-                20.0,
-                checked,
-                label,
-                hovered,
-                fg,
-            );
-        }
-
-        // Separador 1
-        draw_menu_h_sep(ctx, x + 12.0, y + 108.0, w - 24.0, fg);
-
-        // Cabecera: TEMPORIZADOR
-        draw_menu_header(
-            ctx,
-            x + 28.0,
-            y + 125.0,
-            t("compositor.screenshot.menu_timer"),
-            fg,
-        );
-
-        let timers = [
-            (0, t("compositor.screenshot.timer_none")),
-            (5, t("compositor.screenshot.timer_5s")),
-            (10, t("compositor.screenshot.timer_10s")),
-        ];
-        for (i, (sec, label)) in timers.iter().enumerate() {
-            let item_idx = 4 + i;
-            let iy = y + 130.0 + i as f64 * 20.0;
-            let checked = self.options.timer_seconds == *sec;
-            let hovered = self.hovered_menu_item == Some(item_idx);
-            draw_menu_row(
-                ctx,
-                x + 5.0,
-                iy,
-                w - 10.0,
-                20.0,
-                checked,
-                label,
-                hovered,
-                fg,
-            );
-        }
-
-        // Separador 2
-        draw_menu_h_sep(ctx, x + 12.0, y + 194.0, w - 24.0, fg);
-
-        // Cabecera: OPCIONES
-        draw_menu_header(
-            ctx,
-            x + 28.0,
-            y + 211.0,
-            t("compositor.screenshot.menu_options"),
-            fg,
-        );
-
-        let opts = [
-            (
-                7,
-                self.options.remember_selection,
-                t("compositor.screenshot.opt_remember_selection"),
-            ),
-            (
-                8,
-                self.options.include_audio,
-                t("compositor.screenshot.opt_record_mic"),
-            ),
-            (
-                9,
-                self.options.lossless,
-                t("compositor.screenshot.opt_lossless_video"),
-            ),
-            (
-                10,
-                self.options.transparent_window_bg,
-                t("compositor.screenshot.opt_transparent_window_bg"),
-            ),
-        ];
-        for (i, (item_idx, checked, label)) in opts.iter().enumerate() {
-            let iy = y + 216.0 + i as f64 * 20.0;
-            let hovered = self.hovered_menu_item == Some(*item_idx);
-            draw_menu_row(
-                ctx,
-                x + 5.0,
-                iy,
-                w - 10.0,
-                20.0,
-                *checked,
-                label,
-                hovered,
-                fg,
-            );
-        }
-    }
-
-    fn draw_lossless_pill(
-        &self,
-        ctx: &Context,
-        mask_ctx: Option<&Context>,
-        sw: f64,
-        sh: f64,
-        is_dark: bool,
-    ) {
-        let (x, y, w, h) = self.lossless_pill_rect(sw, sh);
-        let is_active = self.options.lossless;
-        let is_hover = self.hovered_item == Some(8);
-
-        draw_bar_body(ctx, mask_ctx, (x, y, w, h), is_dark);
-
-        // Placa interior concéntrica (radio 16 px) con color de énfasis cuando está activo
-        let inner_x = x + TOOLBAR_PADDING;
-        let inner_y = y + TOOLBAR_PADDING;
-        let inner_w = w - TOOLBAR_PADDING * 2.0;
-        let inner_h = h - TOOLBAR_PADDING * 2.0;
-
-        if is_active {
-            let (red, green, blue) = malus_de_common::config::load_accent_color();
-            path_squircle_rect(ctx, inner_x, inner_y, inner_w, inner_h, ACTION_BTN_RADIUS);
-            if is_hover {
-                ctx.set_source_rgba(
-                    (red * 1.08).min(1.0),
-                    (green * 1.08).min(1.0),
-                    (blue * 1.08).min(1.0),
-                    1.0,
-                );
-            } else {
-                ctx.set_source_rgba(red, green, blue, 0.94);
-            }
-            let _ = ctx.fill_preserve();
-            ctx.set_line_width(0.8);
-            ctx.set_source_rgba(1.0, 1.0, 1.0, 0.22);
-            let _ = ctx.stroke();
-        } else if is_hover {
-            path_squircle_rect(ctx, inner_x, inner_y, inner_w, inner_h, ACTION_BTN_RADIUS);
-            set_plate_color(ctx, is_dark, 0.12, 0.06);
-            let _ = ctx.fill();
-        }
-
-        let fg = if is_active {
-            [1.0, 1.0, 1.0]
-        } else if is_dark {
-            [0.96, 0.96, 0.98]
-        } else {
-            [0.12, 0.12, 0.14]
-        };
-
-        let cy = y + h * 0.5;
-        let label = t("compositor.screenshot.lossless_pill");
-        ctx.set_font_size(12.0);
-        if let Ok(ext) = ctx.text_extents(label) {
-            let icon_w = 14.0;
-            let gap = 5.0;
-            let total_w = icon_w + gap + ext.width();
-            let start_x = x + (w - total_w) * 0.5;
-
-            // Indicador visual: círculo con check cuando está activo, anillo cuando está inactivo
-            let icx = start_x + icon_w * 0.5;
-            if is_active {
-                draw_checkmark(ctx, icx, cy, fg);
-            } else {
-                ctx.arc(icx, cy, 4.5, 0.0, TAU);
-                ctx.set_line_width(1.4);
-                ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.65);
-                let _ = ctx.stroke();
-            }
-
-            let text_x = start_x + icon_w + gap - ext.x_bearing();
-            let text_y = y + (h - ext.height()) * 0.5 - ext.y_bearing();
-            ctx.set_source_rgba(fg[0], fg[1], fg[2], if is_active { 0.98 } else { 0.90 });
-            ctx.move_to(text_x, text_y);
-            let _ = ctx.show_text(label);
-        }
-    }
-
-}
-
-/// Lleva un rectángulo lógico a píxeles enteros, que es donde se coloca el cristal de la GPU.
-fn snap_to_pixels((x, y, w, h): (f64, f64, f64, f64), scale: f64) -> (f64, f64, f64, f64) {
-    let r: Rectangle<i32, Physical> =
-        Rectangle::<f64, Logical>::new((x, y).into(), (w, h).into()).to_physical_precise_round(scale);
-    (
-        r.loc.x as f64 / scale,
-        r.loc.y as f64 / scale,
-        r.size.w as f64 / scale,
-        r.size.h as f64 / scale,
-    )
-}
-
-/// Quita el velo oscuro, la selección y lo que haya debajo de una pieza cuyo cristal pone la GPU: el
-/// contenido de Cairo se dibuja encima del cristal y lo taparía.
-fn clear_for_glass(ctx: &Context, rect: (f64, f64, f64, f64), r: f64) {
-    let (x, y, w, h) = snap_to_pixels(rect, ctx.matrix().xx());
-    ctx.set_operator(Operator::Clear);
-    path_squircle_rect(ctx, x, y, w, h, r);
-    let _ = ctx.fill();
-    ctx.set_operator(Operator::Over);
-}
-
-/// Cuerpo de la barra y de «Sin pérdidas». Sin `mask_ctx` lo pone la GPU.
-fn draw_bar_body(
-    ctx: &Context,
-    mask_ctx: Option<&Context>,
-    (x, y, w, h): (f64, f64, f64, f64),
-    is_dark: bool,
-) {
-    let r = TOOLBAR_RADIUS;
-    let Some(mask_ctx) = mask_ctx else {
-        clear_for_glass(ctx, (x, y, w, h), r);
-        return;
-    };
-    path_squircle_rect(mask_ctx, x, y, w, h, r);
-    let _ = mask_ctx.fill();
-
-    draw_soft_shadow(ctx, x, y, w, h, r, is_dark);
-
-    let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-    let alpha = |base| {
-        malus_de_common::config::scaled_liquid_glass_alpha(base, glass_scale, 0.16, 0.95)
-    };
-    path_squircle_rect(ctx, x, y, w, h, r);
-    if is_dark {
-        ctx.set_source_rgba(0.16, 0.17, 0.20, alpha(0.68));
-    } else {
-        ctx.set_source_rgba(0.96, 0.96, 0.98, alpha(0.62));
-    }
-    let _ = ctx.fill_preserve();
-    ctx.set_line_width(1.0);
-    ctx.set_source_rgba(1.0, 1.0, 1.0, if is_dark { 0.16 } else { 0.45 });
-    let _ = ctx.stroke();
-
-    // Brillo superior tenue (specular rim sutil)
-    path_squircle_rect(ctx, x + 0.5, y + 0.5, w - 1.0, h - 1.0, r - 0.5);
-    let rim = LinearGradient::new(0.0, y, 0.0, y + 14.0);
-    rim.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, if is_dark { 0.18 } else { 0.35 });
-    rim.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
-    let _ = ctx.set_source(&rim);
-    ctx.set_line_width(1.0);
-    let _ = ctx.stroke();
-}
-
-/// Cuerpo del menú de opciones. Sin `mask_ctx` lo pone la GPU.
-fn draw_menu_body(
-    ctx: &Context,
-    mask_ctx: Option<&Context>,
-    (x, y, w, h): (f64, f64, f64, f64),
-    is_dark: bool,
-) {
-    let r = OPTIONS_MENU_RADIUS;
-    let Some(mask_ctx) = mask_ctx else {
-        clear_for_glass(ctx, (x, y, w, h), r);
-        return;
-    };
-    path_squircle_rect(mask_ctx, x, y, w, h, r);
-    let _ = mask_ctx.fill();
-
-    draw_soft_shadow(ctx, x, y, w, h, r, is_dark);
-
-    let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-    let alpha = malus_de_common::config::scaled_liquid_glass_alpha(0.88, glass_scale, 0.20, 0.96);
-    path_squircle_rect(ctx, x, y, w, h, r);
-    if is_dark {
-        ctx.set_source_rgba(0.16, 0.17, 0.20, alpha);
-    } else {
-        ctx.set_source_rgba(0.96, 0.96, 0.98, alpha);
-    }
-    let _ = ctx.fill_preserve();
-    ctx.set_line_width(1.0);
-    ctx.set_source_rgba(1.0, 1.0, 1.0, if is_dark { 0.18 } else { 0.45 });
-    let _ = ctx.stroke();
-}
-
-fn toolbar_geometry(sw: f64, sh: f64) -> (f64, f64, f64, f64) {
-    let w = TOOLBAR_WIDTH;
-    let h = TOOLBAR_HEIGHT;
-    let x = ((sw - w) * 0.5).round();
-    let y = (sh - h - 80.0).round().max(10.0);
-    (x, y, w, h)
-}
-
-fn hit_test_options_menu(rel_y: f64) -> Option<usize> {
-    if rel_y >= 24.0 && rel_y < 44.0 {
-        Some(0) // Escritorio
-    } else if rel_y >= 44.0 && rel_y < 64.0 {
-        Some(1) // Documentos
-    } else if rel_y >= 64.0 && rel_y < 84.0 {
-        Some(2) // Portapapeles
-    } else if rel_y >= 84.0 && rel_y < 104.0 {
-        Some(3) // Capturas
-    } else if rel_y >= 130.0 && rel_y < 150.0 {
-        Some(4) // 0s
-    } else if rel_y >= 150.0 && rel_y < 170.0 {
-        Some(5) // 5s
-    } else if rel_y >= 170.0 && rel_y < 190.0 {
-        Some(6) // 10s
-    } else if rel_y >= 216.0 && rel_y < 236.0 {
-        Some(7) // Recordar selección
-    } else if rel_y >= 236.0 && rel_y < 256.0 {
-        Some(8) // Micrófono
-    } else if rel_y >= 256.0 && rel_y < 276.0 {
-        Some(9) // Video sin pérdidas
-    } else if rel_y >= 276.0 && rel_y < 296.0 {
-        Some(10) // Fondo transparente en ventana aislada
-    } else {
-        None
-    }
-}
-
-fn draw_drag_grip(ctx: &Context, cx: f64, cy: f64, is_active: bool, fg: [f64; 3]) {
-    let alpha = if is_active { 0.85 } else { 0.40 };
-    ctx.set_source_rgba(fg[0], fg[1], fg[2], alpha);
-    for col in [-2.2_f64, 2.2] {
-        for row in [-5.0_f64, 0.0, 5.0] {
-            ctx.arc(cx + col, cy + row, 1.15, 0.0, TAU);
-            let _ = ctx.fill();
+        match handle {
+            HandleType::North | HandleType::South => CursorIcon::NsResize,
+            HandleType::East | HandleType::West => CursorIcon::EwResize,
+            HandleType::NorthWest | HandleType::SouthEast => CursorIcon::NwseResize,
+            HandleType::NorthEast | HandleType::SouthWest => CursorIcon::NeswResize,
+            HandleType::MoveBox if dragging => CursorIcon::Grabbing,
+            HandleType::MoveBox => CursorIcon::Grab,
+            HandleType::NewSelection => CursorIcon::Crosshair,
+            HandleType::MoveToolbar | HandleType::None => CursorIcon::Default,
         }
     }
 }
 
-fn draw_ocr_icon(ctx: &Context, cx: f64, cy: f64, fg: [f64; 3]) {
-    // Esquinas tipo visor Live Text + letra 'T' nítida al centro
-    let half = 7.5;
-    let leg = 3.2;
-    ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.90);
-    ctx.set_line_width(1.4);
-    ctx.set_line_cap(cairo::LineCap::Round);
-    ctx.set_line_join(cairo::LineJoin::Round);
-
-    // 4 escuadras de esquina
-    let corners = [(-1.0_f64, -1.0_f64), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-    for (sx, sy) in corners {
-        let ex = cx + sx * half;
-        let ey = cy + sy * half;
-        ctx.move_to(ex - sx * leg, ey);
-        ctx.line_to(ex, ey);
-        ctx.line_to(ex, ey - sy * leg);
-        let _ = ctx.stroke();
+/// Corta los nombres largos con puntos suspensivos.
+fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
     }
-
-    // Glifo 'T' vectorial centrado
-    ctx.set_line_width(1.5);
-    ctx.move_to(cx - 3.2, cy - 3.0);
-    ctx.line_to(cx + 3.2, cy - 3.0);
-    ctx.move_to(cx, cy - 3.0);
-    ctx.line_to(cx, cy + 3.6);
-    let _ = ctx.stroke();
-}
-
-/// Dibuja la curva squircle (superelipse n=4.2) idéntica a la fórmula del Dock de Malus DE
-pub fn path_squircle_rect(ctx: &Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
-    let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
-    if r <= 0.0 {
-        ctx.rectangle(x, y, w, h);
-        return;
-    }
-    let power = 2.0 / SQUIRCLE_EXPONENT;
-    let quarter_turn = FRAC_PI_2;
-    let segments = 24usize;
-
-    ctx.new_sub_path();
-    ctx.move_to(x + r, y);
-    ctx.line_to(x + w - r, y);
-
-    // Esquina superior derecha: desde (x + w - r, y) hasta (x + w, y + r)
-    for step in 1..=segments {
-        let angle = quarter_turn * (step as f64 / segments as f64);
-        ctx.line_to(
-            x + w - r + r * angle.sin().powf(power),
-            y + r - r * angle.cos().powf(power),
-        );
-    }
-    ctx.line_to(x + w, y + h - r);
-
-    // Esquina inferior derecha: desde (x + w, y + h - r) hasta (x + w - r, y + h)
-    for step in 1..=segments {
-        let angle = quarter_turn * (step as f64 / segments as f64);
-        ctx.line_to(
-            x + w - r + r * angle.cos().powf(power),
-            y + h - r + r * angle.sin().powf(power),
-        );
-    }
-    ctx.line_to(x + r, y + h);
-
-    // Esquina inferior izquierda: desde (x + r, y + h) hasta (x, y + h - r)
-    for step in 1..=segments {
-        let angle = quarter_turn * (step as f64 / segments as f64);
-        ctx.line_to(
-            x + r - r * angle.sin().powf(power),
-            y + h - r + r * angle.cos().powf(power),
-        );
-    }
-    ctx.line_to(x, y + r);
-
-    // Esquina superior izquierda: desde (x, y + r) hasta (x + r, y)
-    for step in 1..=segments {
-        let angle = quarter_turn * (step as f64 / segments as f64);
-        ctx.line_to(
-            x + r - r * angle.cos().powf(power),
-            y + r - r * angle.sin().powf(power),
-        );
-    }
-
-    ctx.close_path();
-}
-
-fn draw_soft_shadow(ctx: &Context, x: f64, y: f64, w: f64, h: f64, r: f64, is_dark: bool) {
-    let alpha = if is_dark { 0.04 } else { 0.025 };
-    for i in 1..=4 {
-        let spread = i as f64 * 2.5;
-        path_squircle_rect(
-            ctx,
-            x - spread,
-            y - spread * 0.5 + i as f64 * 2.0,
-            w + spread * 2.0,
-            h + spread * 2.0,
-            r + spread * 0.5,
-        );
-        ctx.set_source_rgba(0.0, 0.0, 0.0, alpha);
-        let _ = ctx.fill();
-    }
-}
-
-fn draw_close_button(ctx: &Context, cx: f64, cy: f64, is_hover: bool, fg: [f64; 3], is_dark: bool) {
-    let r = 9.5;
-    ctx.arc(cx, cy, r, 0.0, TAU);
-    if is_hover {
-        if is_dark {
-            ctx.set_source_rgba(1.0, 1.0, 1.0, 0.22);
-        } else {
-            ctx.set_source_rgba(0.0, 0.0, 0.0, 0.14);
-        }
-        let _ = ctx.fill_preserve();
-    } else {
-        if is_dark {
-            ctx.set_source_rgba(1.0, 1.0, 1.0, 0.08);
-        } else {
-            ctx.set_source_rgba(0.0, 0.0, 0.0, 0.06);
-        }
-        let _ = ctx.fill_preserve();
-    }
-    ctx.set_line_width(0.9);
-    ctx.set_source_rgba(fg[0], fg[1], fg[2], if is_dark { 0.20 } else { 0.12 });
-    let _ = ctx.stroke();
-
-    // ✕
-    ctx.set_line_width(1.3);
-    ctx.set_line_cap(cairo::LineCap::Round);
-    ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.85);
-    ctx.move_to(cx - 2.8, cy - 2.8);
-    ctx.line_to(cx + 2.8, cy + 2.8);
-    ctx.move_to(cx + 2.8, cy - 2.8);
-    ctx.line_to(cx - 2.8, cy + 2.8);
-    let _ = ctx.stroke();
-}
-
-fn draw_v_sep(ctx: &Context, x: f64, y: f64, h: f64, is_dark: bool) {
-    ctx.set_line_width(1.0);
-    ctx.set_source_rgba(
-        if is_dark { 1.0 } else { 0.0 },
-        if is_dark { 1.0 } else { 0.0 },
-        if is_dark { 1.0 } else { 0.0 },
-        0.10,
-    );
-    ctx.move_to(x, y);
-    ctx.line_to(x, y + h);
-    let _ = ctx.stroke();
-}
-
-/// Resalte de un botón: aclara en oscuro y oscurece en claro, para que se note también sobre blanco.
-fn set_plate_color(ctx: &Context, is_dark: bool, on_dark: f64, on_light: f64) {
-    if is_dark {
-        ctx.set_source_rgba(1.0, 1.0, 1.0, on_dark);
-    } else {
-        ctx.set_source_rgba(0.0, 0.0, 0.0, on_light);
-    }
-}
-
-fn draw_mode_button_plate(
-    ctx: &Context,
-    cx: f64,
-    y: f64,
-    is_active: bool,
-    is_hover: bool,
-    is_dark: bool,
-) {
-    let w = 32.0;
-    let h = 32.0;
-    let x = cx - w * 0.5;
-    if is_active {
-        path_squircle_rect(ctx, x, y, w, h, 10.0);
-        set_plate_color(ctx, is_dark, 0.20, 0.13);
-        let _ = ctx.fill();
-    } else if is_hover {
-        path_squircle_rect(ctx, x, y, w, h, 10.0);
-        set_plate_color(ctx, is_dark, 0.09, 0.06);
-        let _ = ctx.fill();
-    }
-}
-
-fn draw_monitor_icon(ctx: &Context, cx: f64, cy: f64, fg: [f64; 3], with_rec_dot: bool) {
-    ctx.set_line_width(1.3);
-    ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.90);
-    // Pantalla
-    path_squircle_rect(ctx, cx - 10.0, cy - 8.0, 20.0, 13.0, 2.5);
-    let _ = ctx.stroke();
-    // Base/Pie
-    ctx.move_to(cx - 3.5, cy + 8.0);
-    ctx.line_to(cx + 3.5, cy + 8.0);
-    ctx.move_to(cx, cy + 5.0);
-    ctx.line_to(cx, cy + 8.0);
-    let _ = ctx.stroke();
-
-    if with_rec_dot {
-        let dot_x = cx + 6.0;
-        let dot_y = cy + 2.5;
-        ctx.arc(dot_x, dot_y, 3.5, 0.0, TAU);
-        ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.95);
-        let _ = ctx.fill();
-    }
-}
-
-fn draw_window_icon(ctx: &Context, cx: f64, cy: f64, fg: [f64; 3]) {
-    ctx.set_line_width(1.3);
-    ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.90);
-    path_squircle_rect(ctx, cx - 10.0, cy - 8.0, 20.0, 16.0, 2.5);
-    let _ = ctx.stroke();
-    // Línea de cabecera
-    ctx.move_to(cx - 10.0, cy - 3.5);
-    ctx.line_to(cx + 10.0, cy - 3.5);
-    let _ = ctx.stroke();
-    // 3 puntos
-    for i in 0..3 {
-        ctx.arc(cx - 6.0 + i as f64 * 3.0, cy - 5.5, 0.7, 0.0, TAU);
-        let _ = ctx.fill();
-    }
-}
-
-fn draw_marquee_icon(ctx: &Context, cx: f64, cy: f64, fg: [f64; 3], with_rec_dot: bool) {
-    ctx.set_line_width(1.3);
-    ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.90);
-    ctx.set_dash(&[2.5, 2.0], 0.0);
-    path_squircle_rect(ctx, cx - 9.0, cy - 8.0, 18.0, 16.0, 2.5);
-    let _ = ctx.stroke();
-    ctx.set_dash(&[], 0.0);
-
-    if with_rec_dot {
-        let dot_x = cx + 6.0;
-        let dot_y = cy + 4.5;
-        ctx.arc(dot_x, dot_y, 3.5, 0.0, TAU);
-        ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.95);
-        let _ = ctx.fill();
-    }
-}
-
-fn draw_options_button(
-    ctx: &Context,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    is_active: bool,
-    is_hover: bool,
-    fg: [f64; 3],
-    is_dark: bool,
-) {
-    if is_active {
-        path_squircle_rect(ctx, x, y, w, h, 10.0);
-        set_plate_color(ctx, is_dark, 0.20, 0.13);
-        let _ = ctx.fill();
-    } else if is_hover {
-        path_squircle_rect(ctx, x, y, w, h, 10.0);
-        set_plate_color(ctx, is_dark, 0.10, 0.06);
-        let _ = ctx.fill();
-    }
-
-    ctx.set_font_size(12.5);
-    let label = t("compositor.screenshot.options_button");
-    if let Ok(ext) = ctx.text_extents(label) {
-        let total_w = ext.width() + 5.0 + 6.0;
-        let start_x = x + (w - total_w) * 0.5;
-        let text_y = y + h * 0.5 + ext.height() * 0.5 - 1.0;
-
-        ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.90);
-        ctx.move_to(start_x, text_y);
-        let _ = ctx.show_text(label);
-
-        // Chevron ⌵
-        let ch_cx = start_x + ext.width() + 5.0 + 3.0;
-        let ch_cy = y + h * 0.5;
-        ctx.set_line_width(1.3);
-        ctx.set_line_cap(cairo::LineCap::Round);
-        ctx.set_line_join(cairo::LineJoin::Round);
-        ctx.move_to(ch_cx - 3.0, ch_cy - 1.5);
-        ctx.line_to(ch_cx, ch_cy + 1.5);
-        ctx.line_to(ch_cx + 3.0, ch_cy - 1.5);
-        let _ = ctx.stroke();
-    }
-}
-
-fn draw_action_button(
-    ctx: &Context,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    label: &str,
-    is_video: bool,
-    is_hover: bool,
-) {
-    // Radio concéntrico al borde externo de 22 px: 22 - 6 = 16 px
-    path_squircle_rect(ctx, x, y, w, h, ACTION_BTN_RADIUS);
-    if is_video {
-        if is_hover {
-            ctx.set_source_rgba(0.95, 0.26, 0.24, 0.98);
-        } else {
-            ctx.set_source_rgba(0.88, 0.20, 0.19, 0.94);
-        }
-    } else {
-        let (red, green, blue) = malus_de_common::config::load_accent_color();
-        if is_hover {
-            ctx.set_source_rgba(
-                (red * 1.08).min(1.0),
-                (green * 1.08).min(1.0),
-                (blue * 1.08).min(1.0),
-                1.0,
-            );
-        } else {
-            ctx.set_source_rgba(red, green, blue, 0.94);
-        }
-    }
-    let _ = ctx.fill_preserve();
-
-    // Borde especular sutil para integrarse con el acabado Liquid Glass
-    ctx.set_line_width(0.8);
-    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.22);
-    let _ = ctx.stroke();
-
-    ctx.set_font_size(12.5);
-    if let Ok(ext) = ctx.text_extents(label) {
-        let text_x = x + (w - ext.width()) * 0.5 - ext.x_bearing();
-        let text_y = y + (h - ext.height()) * 0.5 - ext.y_bearing();
-        ctx.set_source_rgba(1.0, 1.0, 1.0, 0.98);
-        ctx.move_to(text_x, text_y);
-        let _ = ctx.show_text(label);
-    }
-}
-
-fn draw_menu_header(ctx: &Context, x: f64, y: f64, text: &str, fg: [f64; 3]) {
-    ctx.set_font_size(10.5);
-    ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.72);
-    ctx.move_to(x, y);
-    let _ = ctx.show_text(text);
-}
-
-fn draw_menu_h_sep(ctx: &Context, x: f64, y: f64, w: f64, fg: [f64; 3]) {
-    ctx.set_line_width(1.0);
-    ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.10);
-    ctx.move_to(x, y);
-    ctx.line_to(x + w, y);
-    let _ = ctx.stroke();
-}
-
-fn draw_menu_row(
-    ctx: &Context,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    checked: bool,
-    label: &str,
-    is_hover: bool,
-    fg: [f64; 3],
-) {
-    let item_fg = if is_hover {
-        path_squircle_rect(ctx, x, y, w, h, 5.0);
-        let (red, green, blue) = malus_de_common::config::load_accent_color();
-        ctx.set_source_rgb(red, green, blue);
-        let _ = ctx.fill();
-        [1.0, 1.0, 1.0]
-    } else {
-        fg
-    };
-
-    if checked {
-        draw_checkmark(ctx, x + 10.0, y + h * 0.5, item_fg);
-    }
-
-    ctx.set_font_size(12.0);
-    ctx.set_source_rgba(item_fg[0], item_fg[1], item_fg[2], 0.95);
-    ctx.move_to(x + 23.0, y + h * 0.5 + 4.0);
-    let _ = ctx.show_text(label);
-}
-
-fn draw_checkmark(ctx: &Context, cx: f64, cy: f64, fg: [f64; 3]) {
-    ctx.set_line_width(1.5);
-    ctx.set_line_cap(cairo::LineCap::Round);
-    ctx.set_line_join(cairo::LineJoin::Round);
-    ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.95);
-    ctx.move_to(cx - 3.5, cy);
-    ctx.line_to(cx - 1.0, cy + 3.0);
-    ctx.line_to(cx + 4.5, cy - 3.5);
-    let _ = ctx.stroke();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use smithay::backend::input::ButtonState;
-
-    #[test]
-    fn toolbar_height_matches_previous_44px_design_with_concentric_action_button() {
-        assert_eq!(TOOLBAR_HEIGHT, 44.0);
-        assert_eq!(TOOLBAR_WIDTH, 544.0);
-        assert_eq!(TOOLBAR_RADIUS, 22.0);
-        assert_eq!(ACTION_BTN_RADIUS, TOOLBAR_RADIUS - TOOLBAR_PADDING);
-        assert_eq!(ACTION_BTN_RADIUS, 16.0);
-        let (_, _, w, h) = toolbar_geometry(1920.0, 1080.0);
-        assert_eq!((w, h), (544.0, 44.0));
-
-        let mut ui = ScreenshotUiState::new();
-        ui.is_recording = true;
-        assert!(
-            !ui.is_open(),
-            "La grabación activa no debe bloquear el teclado ni el escritorio"
-        );
-    }
-
-    #[test]
-    fn toolbar_can_be_dragged_and_clamped_and_options_flips_when_near_top() {
-        let mut ui = ScreenshotUiState::new();
-        let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
-        ui.open(output_geo, "DP-1".to_string());
-
-        let (orig_x, orig_y, _, orig_h) = ui.toolbar_rect(1920.0, 1080.0);
-        // Presionar el agarre izquierdo (rel_x = 10)
-        let grip = Point::from((orig_x + 10.0, orig_y + orig_h * 0.5));
-        let res = ui.handle_pointer_button(output_geo, grip, 0x110, ButtonState::Pressed);
-        assert_eq!(res, ScreenshotPointerResult::Consumed);
-
-        // Arrastrar hacia arriba a la esquina superior izquierda
-        ui.update_pointer_motion(output_geo, Point::from((120.0, 60.0)));
-        let (moved_x, moved_y, _, _) = ui.toolbar_rect(1920.0, 1080.0);
-        assert!(moved_x < orig_x);
-        assert!(moved_y < orig_y);
-        assert!(moved_y >= 40.0);
-
-        // Cuando la barra está pegada arriba, el menú de opciones debe abrirse debajo
-        let (_, menu_y, _, _) = ui.options_menu_rect(1920.0, 1080.0);
-        assert!(menu_y > moved_y);
-
-        // Soltar termina el arrastre
-        let rel = ui.handle_pointer_button(
-            output_geo,
-            Point::from((120.0, 60.0)),
-            0x110,
-            ButtonState::Released,
-        );
-        assert_eq!(rel, ScreenshotPointerResult::Consumed);
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
-    }
-
-    #[test]
-    fn space_toggles_area_and_window_and_ocr_mode_renders() {
-        let mut ui = ScreenshotUiState::new();
-        let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
-        ui.open_with_mode(output_geo, "DP-1".to_string(), ScreenshotUiMode::CaptureArea);
-        assert_eq!(ui.mode, ScreenshotUiMode::CaptureArea);
-
-        ui.handle_key_press(keysyms::KEY_space.into(), ModifiersState::default());
-        assert_eq!(ui.mode, ScreenshotUiMode::CaptureWindow);
-
-        ui.handle_key_press(keysyms::KEY_space.into(), ModifiersState::default());
-        assert_eq!(ui.mode, ScreenshotUiMode::CaptureArea);
-
-        ui.open_with_mode(output_geo, "DP-1".to_string(), ScreenshotUiMode::OcrArea);
-        assert!(ui.mode.is_ocr());
-        assert!(ui.mode.is_area());
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
-        assert!(ui.prepare_frame(output_geo, 1.0, false, false, true).is_some());
-    }
-
-    #[test]
-    fn click_on_secondary_monitor_does_not_corrupt_selection_or_panic() {
-        let mut ui = ScreenshotUiState::new();
-        let output_geo = Rectangle::new((0, 0).into(), (2560, 1440).into());
-        ui.open(output_geo, "DP-1".to_string());
-
-        let result = ui.handle_pointer_button(
-            output_geo,
-            Point::from((3679.0, 789.0)),
-            0x110,
-            ButtonState::Pressed,
-        );
-        assert_eq!(result, ScreenshotPointerResult::Ignored);
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
-    }
-
-    #[test]
-    fn near_edge_click_and_out_of_bounds_selection_never_panic_on_render() {
-        let mut ui = ScreenshotUiState::new();
-        let output_geo = Rectangle::new((0, 0).into(), (2560, 1440).into());
-        ui.open(output_geo, "DP-1".to_string());
-
-        // Clic pegado a la esquina inferior derecha (a 1 px del borde)
-        let result = ui.handle_pointer_button(
-            output_geo,
-            Point::from((2559.0, 1439.0)),
-            0x110,
-            ButtonState::Pressed,
-        );
-        assert_eq!(result, ScreenshotPointerResult::Consumed);
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
-
-        // Arrastre que sobresale hacia otro monitor a la derecha
-        ui.update_pointer_motion(output_geo, Point::from((3679.0, 1800.0)));
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
-
-        // Selección guardada fuera de rango (ej. al pasar de un monitor de 2899 px a uno de 2560 px)
-        ui.selection = SelectionArea {
-            x: 2600.0,
-            y: 1500.0,
-            width: 200.0,
-            height: 200.0,
-        };
-        assert!(ui.prepare_frame(output_geo, 1.0, false, false, true).is_some());
-
-        // Reapertura con remember_selection activo en un monitor más pequeño
-        ui.open(output_geo, "DP-1".to_string());
-        assert!(ui.selection.x + ui.selection.width <= 2560.0);
-        assert!(ui.selection.y + ui.selection.height <= 1440.0);
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
-    }
-
-    #[test]
-    fn resize_handles_near_edges_with_small_selection_never_panic() {
-        let output_geo = Rectangle::new((0, 0).into(), (2560, 1440).into());
-        let handles = [
-            HandleType::MoveBox,
-            HandleType::NewSelection,
-            HandleType::NorthWest,
-            HandleType::North,
-            HandleType::NorthEast,
-            HandleType::East,
-            HandleType::SouthEast,
-            HandleType::South,
-            HandleType::SouthWest,
-            HandleType::West,
-        ];
-        let corner_areas = [
-            SelectionArea {
-                x: 0.0,
-                y: 0.0,
-                width: 10.0,
-                height: 10.0,
-            },
-            SelectionArea {
-                x: 2550.0,
-                y: 1430.0,
-                width: 10.0,
-                height: 10.0,
-            },
-        ];
-
-        for area in corner_areas {
-            for handle in handles {
-                let mut ui = ScreenshotUiState::new();
-                ui.open(output_geo, "DP-1".to_string());
-                ui.selection = area;
-                ui.drag_start_area = area;
-                ui.drag_start_pointer = (area.x, area.y);
-                ui.active_handle = handle;
-
-                ui.update_pointer_motion(output_geo, Point::from((-200.0, -200.0)));
-                ui.update_pointer_motion(output_geo, Point::from((4000.0, 3000.0)));
-                assert!(ui.selection.x >= 0.0 && ui.selection.y >= 0.0);
-                assert!(ui.selection.x + ui.selection.width <= 2560.0);
-                assert!(ui.selection.y + ui.selection.height <= 1440.0);
-            }
-        }
-    }
-
-    #[test]
-    fn clamp_selection_handles_nan_and_tiny_outputs() {
-        let clamped = clamp_selection_to_bounds(
-            SelectionArea {
-                x: f64::NAN,
-                y: f64::INFINITY,
-                width: f64::NEG_INFINITY,
-                height: f64::NAN,
-            },
-            6.0,
-            6.0,
-        );
-        assert!(clamped.x.is_finite() && clamped.y.is_finite());
-        assert!(clamped.width.is_finite() && clamped.height.is_finite());
-        assert!(clamped.x + clamped.width <= 6.0);
-        assert!(clamped.y + clamped.height <= 6.0);
-    }
-
-    #[test]
-    fn lossless_pill_toggles_only_in_video_mode_and_renders_cleanly() {
-        let mut ui = ScreenshotUiState::new();
-        let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
-        ui.open(output_geo, "DP-1".to_string());
-        assert!(!ui.options.lossless);
-
-        let (px, py, pw, ph) = ui.lossless_pill_rect(1920.0, 1080.0);
-        let pill_center = Point::from((px + pw * 0.5, py + ph * 0.5));
-
-        // En modo foto, el botón "Sin pérdidas" no debe activarse
-        ui.mode = ScreenshotUiMode::CaptureFull;
-        let _ = ui.handle_pointer_button(output_geo, pill_center, 0x110, ButtonState::Pressed);
-        assert!(!ui.options.lossless);
-
-        // En modo grabación, el botón directo alterna `options.lossless` y renderiza sin errores
-        ui.mode = ScreenshotUiMode::RecordFull;
-        ui.update_pointer_motion(output_geo, pill_center);
-        assert_eq!(ui.hovered_item, Some(8));
-        let res = ui.handle_pointer_button(output_geo, pill_center, 0x110, ButtonState::Pressed);
-        assert_eq!(res, ScreenshotPointerResult::Consumed);
-        assert!(ui.options.lossless);
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
-        assert!(ui.prepare_frame(output_geo, 1.0, false, false, true).is_some());
-
-        // Segundo clic lo desactiva
-        let res = ui.handle_pointer_button(output_geo, pill_center, 0x110, ButtonState::Pressed);
-        assert_eq!(res, ScreenshotPointerResult::Consumed);
-        assert!(!ui.options.lossless);
-    }
-    #[test]
-    fn gpu_glass_clears_the_scrim_under_every_piece() {
-        let mut ui = ScreenshotUiState::new();
-        let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
-        ui.open_with_mode(output_geo, "DP-1".to_string(), ScreenshotUiMode::CaptureFull);
-        ui.prepare_frame(output_geo, 1.0, false, true, false).unwrap();
-        assert!(ui.mask_buffer.is_empty());
-        assert_eq!(ui.glass(output_geo, 1.0, false).len(), 1);
-
-        ui.mode = ScreenshotUiMode::RecordFull;
-        ui.show_options_menu = true;
-        ui.prepare_frame(output_geo, 1.0, false, true, false).unwrap();
-        let glass = ui.glass(output_geo, 1.0, false);
-        assert!(matches!(glass[..], [Glass::Canopy(_), Glass::Canopy(_), Glass::Menu(_)]));
-
-        let px = composed(&mut ui, 1920, 1080);
-        let alpha = |x: f64, y: f64| px[(y as usize * 1920 + x as usize) * 4 + 3];
-        for (x, y, _, _) in [
-            ui.toolbar_rect(1920.0, 1080.0),
-            ui.lossless_pill_rect(1920.0, 1080.0),
-            ui.options_menu_rect(1920.0, 1080.0),
-        ] {
-            // Dentro, junto al borde, no queda ni velo ni relleno; fuera, solo el velo.
-            assert_eq!(alpha(x + 40.0, y + 3.0), 0);
-            assert!((30..=31).contains(&alpha(x + 40.0, y - 4.0)));
-        }
-
-        // Sin cristal vuelve la máscara, aunque nada más haya cambiado.
-        ui.prepare_frame(output_geo, 1.0, false, false, true).unwrap();
-        assert!(ui.mask_buffer.iter().any(|v| *v == 255));
-
-        // Al cerrar no se queda con la memoria.
-        ui.close();
-        assert!(ui.tiles.is_empty() && ui.mask_buffer.is_empty());
-    }
-
-    /// Lo que se ve al juntar las piezas de Cairo y los rellenos lisos. Falla si algo se solapa.
-    fn composed(ui: &mut ScreenshotUiState, w: usize, h: usize) -> Vec<u8> {
-        let mut px = vec![0u8; w * h * 4];
-        let mut used = vec![false; w * h];
-        let mut put = |rect: Rectangle<i32, Physical>, color: &dyn Fn(usize) -> [u8; 4]| {
-            for i in 0..(rect.size.w * rect.size.h) as usize {
-                let x = rect.loc.x as usize + i % rect.size.w as usize;
-                let y = rect.loc.y as usize + i / rect.size.w as usize;
-                let at = y * w + x;
-                assert!(!std::mem::replace(&mut used[at], true), "se solapan en {x},{y}");
-                px[at * 4..at * 4 + 4].copy_from_slice(&color(i));
-            }
-        };
-        for tile in &mut ui.tiles {
-            let mut data = Vec::new();
-            let _ = tile.buffer.render().draw(|dst| {
-                data = dst.to_vec();
-                Ok::<_, ()>(Vec::new())
-            });
-            put(tile.rect, &|i| data[i * 4..i * 4 + 4].try_into().unwrap());
-        }
-        for (rect, color) in &ui.solids {
-            let c = [color.b(), color.g(), color.r(), color.a()].map(|v| (v * 255.0).round() as u8);
-            put(*rect, &|_| c);
-        }
-        px
-    }
-
-    #[test]
-    fn pieces_and_flat_fills_match_the_whole_screen_painted_at_once() {
-        use ScreenshotUiMode::*;
-        for (gpu_glass, scale) in [(true, 1.75), (true, 1.0), (false, 1.25)] {
-            let output_geo: Rectangle<i32, Logical> = Rectangle::new((0, 0).into(), (1200, 700).into());
-            let (w, h) = ((1200.0 * scale) as usize, (700.0 * scale) as usize);
-            // El mismo estado de un caso al siguiente: así también se prueba lo que se reaprovecha.
-            let mut ui = ScreenshotUiState::new();
-            ui.open_with_mode(output_geo, "X".to_string(), CaptureArea);
-            let area = |x, y, width, height| SelectionArea { x, y, width, height };
-            let window = |x: i32, y: i32, w: i32, h: i32| Some(Rectangle::new((x, y).into(), (w, h).into()));
-            for (mode, selection, menu, hovered) in [
-                (CaptureArea, area(200.0, 180.0, 500.0, 300.0), false, None),
-                (CaptureArea, area(203.4, 181.7, 500.0, 300.0), false, None),
-                (CaptureArea, area(300.37, 150.61, 420.2, 480.0), true, None),
-                (CaptureArea, area(0.0, 0.0, 1200.0, 700.0), true, None),
-                (CaptureArea, area(0.0, 0.0, 1100.0, 690.0), true, None),
-                (OcrArea, area(1190.0, 690.0, 10.0, 10.0), false, None),
-                (RecordArea, area(40.0, 60.0, 24.0, 31.0), true, None),
-                (RecordFull, area(40.0, 60.0, 24.0, 31.0), false, None),
-                (CaptureFull, area(40.0, 60.0, 24.0, 31.0), false, None),
-                (CaptureWindow, area(40.0, 60.0, 24.0, 31.0), false, None),
-                (CaptureWindow, area(40.0, 60.0, 24.0, 31.0), false, window(100, 90, 640, 480)),
-                (CaptureWindow, area(40.0, 60.0, 24.0, 31.0), true, window(-50, 300, 1400, 900)),
-                (CaptureWindow, area(40.0, 60.0, 24.0, 31.0), false, window(500, 300, 5, 5)),
-            ] {
-                ui.mode = mode;
-                ui.selection = selection;
-                ui.show_options_menu = menu;
-                ui.hovered_window_rect = hovered;
-                let screen = ui.prepare_frame(output_geo, scale, true, gpu_glass, false).unwrap();
-                let got = composed(&mut ui, w, h);
-                let painted: i32 = ui.tiles.iter().map(|t| t.rect.size.w * t.rect.size.h).sum();
-                assert!(painted < (w * h) as i32 / 3, "{mode:?}: Cairo pinta {painted} px");
-
-                let sizes = (output_geo.size.w as f64, output_geo.size.h as f64);
-                let flags = (true, false, gpu_glass);
-                let mut whole = ui.paint_tile(screen, sizes, scale, true, flags, None).unwrap();
-                let mut want = Vec::new();
-                let _ = whole.render().draw(|dst| {
-                    want = dst.to_vec();
-                    Ok::<_, ()>(Vec::new())
-                });
-                let differs = got.iter().zip(&want).position(|(a, b)| a != b);
-                assert_eq!(
-                    differs.map(|i| (i / 4 % w, i / 4 / w, got[i], want[i])),
-                    None,
-                    "{mode:?} a escala {scale}, cristal {gpu_glass}"
-                );
-            }
-        }
-    }
+    let mut short: String = text.chars().take(max - 1).collect();
+    short.push('…');
+    short
 }

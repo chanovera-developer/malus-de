@@ -846,11 +846,11 @@ fn sync_hw_cursor(
     };
 
     let out_name = s.output.name();
-    // En capturas y grabaciones el cursor tiene que estar en la imagen.
+    // En las grabaciones, y en las capturas que lo piden, el cursor tiene que estar en la imagen.
     let captured = state
         .pending_screenshot_requests
         .iter()
-        .any(|(_, name)| name.as_deref().is_none_or(|name| name == out_name))
+        .any(|r| r.show_pointer && r.output_name.as_deref().is_none_or(|name| name == out_name))
         || state
             .active_screen_recording
             .as_ref()
@@ -2035,6 +2035,7 @@ fn cursor_names_for_icon(icon: smithay::input::pointer::CursorIcon) -> &'static 
         ],
         CursorIcon::Pointer => &["pointer", "hand2", "hand1", "pointing_hand"],
         CursorIcon::Text => &["text", "xterm", "ibeam"],
+        CursorIcon::Crosshair => &["crosshair", "cross", "tcross"],
         CursorIcon::Grab => &["grab", "openhand"],
         CursorIcon::Grabbing => &["grabbing", "closedhand", "fleur"],
         _ => &["default", "left_ptr", "arrow"],
@@ -2066,6 +2067,16 @@ fn parse_xcursor_bytes_to_texture(
         xhot: best.xhot as i32,
         yhot: best.yhot as i32,
     })
+}
+
+/// La cámara de la herramienta de captura, dibujada al doble para que se vea nítida en cualquier escala.
+fn load_camera_cursor(renderer: &mut GlesRenderer, cursor_size: u32) -> Option<ThemedCursor> {
+    let size = cursor_size * 2;
+    let (argb, (width, height), (xhot, yhot)) = crate::screenshot_ui::camera_cursor(size)?;
+    let texture = renderer
+        .import_memory(&argb, Fourcc::Argb8888, Size::from((width, height)), false)
+        .ok()?;
+    Some(ThemedCursor { texture, argb, size, width, height, xhot, yhot })
 }
 
 fn load_cursor_texture_by_names(
@@ -3146,17 +3157,13 @@ pub fn run_drm() -> Result<()> {
                             state.canopy.update_pointer_motion(spot_output_geo, point);
                         }
                     }
-                    if state.screenshot_ui.is_open() {
-                        let output_geo = state.screenshot_ui_output_geometry();
-                        let win_rect =
-                            state.window_rect_under_point_in_output(output_geo, point);
-                        state.screenshot_ui.update_hovered_window(win_rect);
-                        state.screenshot_ui.update_pointer_motion(output_geo, point);
-                    }
                     state.update_canopy_drag_dock_hover(point);
                     let _ = state.handle_app_switcher_pointer_motion(point);
 
-                    if state.handle_expose_pointer_motion(point) || state.handle_stage_motion(point) {
+                    if state.handle_screenshot_pointer_motion(point)
+                        || state.handle_expose_pointer_motion(point)
+                        || state.handle_stage_motion(point)
+                    {
                         let serial = SERIAL_COUNTER.next_serial();
                         pointer.motion(
                             state,
@@ -3224,19 +3231,13 @@ pub fn run_drm() -> Result<()> {
                                 .unwrap_or(output_geo);
                             state.canopy.update_pointer_motion(spot_output_geo, point);
                         }
-                        if state.screenshot_ui.is_open() {
-                            let ui_output_geo = state.screenshot_ui_output_geometry();
-                            let win_rect =
-                                state.window_rect_under_point_in_output(ui_output_geo, point);
-                            state.screenshot_ui.update_hovered_window(win_rect);
-                            state
-                                .screenshot_ui
-                                .update_pointer_motion(ui_output_geo, point);
-                        }
                         state.update_canopy_drag_dock_hover(point);
                         let _ = state.handle_app_switcher_pointer_motion(point);
 
-                        if state.handle_expose_pointer_motion(point) || state.handle_stage_motion(point) {
+                        if state.handle_screenshot_pointer_motion(point)
+                            || state.handle_expose_pointer_motion(point)
+                            || state.handle_stage_motion(point)
+                        {
                             let serial = SERIAL_COUNTER.next_serial();
                             pointer.motion(
                                 state,
@@ -3292,6 +3293,9 @@ pub fn run_drm() -> Result<()> {
                     let (under_target, layer_info, regular_win, is_popup) = resolve_target_under(state, point);
 
                     let btn_serial = SERIAL_COUNTER.next_serial();
+                    if state.handle_screenshot_pointer_button(point, event.button_code(), event.state()) {
+                        return;
+                    }
                     if state.handle_expose_pointer_button(point, event.button_code(), is_pressed) {
                         return;
                     }
@@ -3299,28 +3303,6 @@ pub fn run_drm() -> Result<()> {
                         return;
                     }
                     if is_pressed {
-                        if state.screenshot_ui.is_open() {
-                            let output_geo = state.screenshot_ui_output_geometry();
-                            let win_rect =
-                                state.window_rect_under_point_in_output(output_geo, point);
-                            state.screenshot_ui.update_hovered_window(win_rect);
-                            match state.screenshot_ui.handle_pointer_button(
-                                output_geo,
-                                point,
-                                event.button_code(),
-                                event.state(),
-                            ) {
-                                crate::screenshot_ui::ScreenshotPointerResult::TriggerAction => {
-                                    state.execute_screenshot_ui_action();
-                                    return;
-                                }
-                                crate::screenshot_ui::ScreenshotPointerResult::Consumed => {
-                                    return;
-                                }
-                                crate::screenshot_ui::ScreenshotPointerResult::Ignored => {}
-                            }
-                        }
-
                         if state.canopy.is_open() {
                             if let Some(spot_output_geo) = state.canopy_output_geometry() {
                                 if state.canopy.handle_pointer_button(
@@ -3633,25 +3615,6 @@ pub fn run_drm() -> Result<()> {
                                 time: event.time_msec(),
                             },
                         );
-                        if state.screenshot_ui.is_open() {
-                            let output_geo = state.screenshot_ui_output_geometry();
-                            match state.screenshot_ui.handle_pointer_button(
-                                output_geo,
-                                point,
-                                event.button_code(),
-                                event.state(),
-                            ) {
-                                crate::screenshot_ui::ScreenshotPointerResult::TriggerAction => {
-                                    state.execute_screenshot_ui_action();
-                                    return;
-                                }
-                                crate::screenshot_ui::ScreenshotPointerResult::Consumed => {
-                                    return;
-                                }
-                                crate::screenshot_ui::ScreenshotPointerResult::Ignored => {}
-                            }
-                        }
-
                         if state.canopy.is_open() {
                             if let Some(spot_output_geo) = state.canopy_output_geometry() {
                                 let dock_geo = state.dock_surface_geometry().map(|(geo, _)| geo);
@@ -4497,12 +4460,16 @@ pub fn run_drm() -> Result<()> {
                 if icon != smithay::input::pointer::CursorIcon::Default
                     && !named_cursor_cache.contains_key(&icon)
                 {
-                    let loaded = load_cursor_texture_by_names(
-                        &mut renderer,
-                        &cursor_theme,
-                        cursor_size,
-                        cursor_names_for_icon(icon),
-                    );
+                    let loaded = if icon == crate::screenshot_ui::CAMERA_CURSOR {
+                        load_camera_cursor(&mut renderer, cursor_size)
+                    } else {
+                        load_cursor_texture_by_names(
+                            &mut renderer,
+                            &cursor_theme,
+                            cursor_size,
+                            cursor_names_for_icon(icon),
+                        )
+                    };
                     named_cursor_cache.insert(icon, loaded);
                 }
             }
@@ -5443,48 +5410,22 @@ pub fn run_drm() -> Result<()> {
                     );
                 }
 
-                // Captura aislada de ventana individual en PNG RGBA transparente (sin fondo ni ventanas traseras)
-                while let Some(req_idx) =
-                    state
-                        .pending_window_screenshot_requests
-                        .iter()
-                        .position(|(_, _, out_req)| {
-                            out_req
-                                .as_deref()
-                                .map_or(true, |name| name == out_surface.output.name())
-                        })
-                {
-                    if let Some((destination, window_id, _)) =
-                        state.pending_window_screenshot_requests.remove(req_idx)
-                    {
-                        if let Some(window) = state.window_by_id(window_id) {
-                            let win_loc =
-                                state.space.element_location(&window).unwrap_or_default();
-                            if let Err(error) = crate::capture::capture_isolated_window_to_png(
-                                &mut renderer,
-                                &mut state.ssd,
-                                window_squircle_shader.as_deref(),
-                                &window,
-                                win_loc,
-                                output_geo.loc,
-                                out_surface.size,
-                                scale,
-                                win_phys_r,
-                                is_dark_theme,
-                                &destination,
-                            ) {
-                                warn!(
-                                    "Error al capturar ventana aislada {window_id} en DRM: {error:#}"
-                                );
-                                crate::capture::write_capture_error(&destination, &error);
-                            }
-                        } else {
-                            let error = anyhow::anyhow!(
-                                "No se encontró la ventana {window_id} para captura aislada"
-                            );
-                            crate::capture::write_capture_error(&destination, &error);
-                        }
-                    }
+                // Captura aislada de una ventana en PNG con el fondo transparente, o solo del fondo de pantalla.
+                if !state.pending_window_screenshot_requests.is_empty() {
+                    let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                    crate::capture::process_window_captures(
+                        &mut state,
+                        &mut renderer,
+                        window_squircle_shader.as_deref(),
+                        blur.as_deref_mut(),
+                        &wallpaper_gpu,
+                        &out_name,
+                        output_geo,
+                        out_surface.size,
+                        scale,
+                        win_phys_r,
+                        is_dark_theme,
+                    );
                 }
 
                 // Capturas offscreen de Continuidad Espacial (Pantalla Externa Virtual y Ventana Remota Individual).
@@ -6297,10 +6238,10 @@ pub fn run_drm() -> Result<()> {
                     state
                         .pending_screenshot_requests
                         .iter()
-                        .any(|(_, output_name)| {
-                            output_name
+                        .any(|r| {
+                            r.output_name
                                 .as_deref()
-                                .map_or(true, |name| name == out_surface.output.name())
+                                .is_none_or(|name| name == out_surface.output.name())
                         });
 
                 let black_hole_active_on_output = active_black_holes
@@ -7081,13 +7022,14 @@ pub fn run_drm() -> Result<()> {
                     let screenshot_request = state
                         .pending_screenshot_requests
                         .iter()
-                        .position(|(_, output_name)| {
-                            output_name
+                        .position(|r| {
+                            r.output_name
                                 .as_deref()
-                                .map_or(true, |name| name == out_surface.output.name())
+                                .is_none_or(|name| name == out_surface.output.name())
                         })
-                        .and_then(|index| state.pending_screenshot_requests.remove(index))
-                        .map(|(destination, _)| destination);
+                        .and_then(|index| state.pending_screenshot_requests.remove(index));
+                    let pointer_in_frame =
+                        screenshot_request.as_ref().is_none_or(|request| request.show_pointer);
                     if let Ok(mut frame) =
                         renderer.render(&mut target, out_surface.size, Transform::Normal)
                     {
@@ -9386,18 +9328,15 @@ pub fn run_drm() -> Result<()> {
 
                             // Renderizar Screenshot UI nativa con curvas squircle y Dual-Kawase blur
                             if let Some(ui) = &screenshot_ui_frame {
-                                if let Some(mut blur) =
-                                    blur_pipeline.as_ref().and_then(|b| b.lock().ok())
-                                {
-                                    super::draw_capture_glass(
-                                        &mut frame,
-                                        &mut blur,
-                                        &projection,
-                                        out_surface.size,
-                                        ui,
-                                    );
-                                }
-                                ui.draw(&mut frame, damage);
+                                let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                super::draw_capture_ui(
+                                    &mut frame,
+                                    blur.as_deref_mut(),
+                                    &projection,
+                                    out_surface.size,
+                                    ui,
+                                    damage,
+                                );
                             }
 
                             // Renderizar menú flotante Snap Layouts (hover sobre maximizar estilo Windows 11)
@@ -9718,7 +9657,7 @@ pub fn run_drm() -> Result<()> {
                         }
 
                         // Dibujar el puntero con el tamaño lógico configurado y el hotspot exacto
-                        if let Some((phys_x, phys_y)) = cursor_draw_point {
+                        if let Some((phys_x, phys_y)) = cursor_draw_point.filter(|_| pointer_in_frame) {
                             let mut rendered_surface_cursor = false;
                             if !cursor_elems.is_empty() {
                                 for elem in &cursor_elems {
@@ -9960,7 +9899,9 @@ pub fn run_drm() -> Result<()> {
                             }
                         }
                     }
-                    if let Some(destination) = screenshot_request {
+                    if let Some(crate::screenshot_session::PendingScreenCapture { destination, .. }) =
+                        screenshot_request
+                    {
                         info!("Procesando solicitud de captura de pantalla DRM");
                         if frame_rendered {
                             if let Err(error) = crate::capture::capture_frame(

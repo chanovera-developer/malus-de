@@ -157,9 +157,10 @@ fn capture_and_scan() -> Result<String, ScanError> {
 fn capture() -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-    let destination = dir.join(format!("malus-passwords-qr-{}-{nanos}.png", std::process::id()));
+    let destination = dir.join(format!("malus-screenshot-qr-{}-{nanos}.png", std::process::id()));
     let message = malus_de_common::ipc::IpcMessage::CaptureScreenshot {
         destination: destination.to_string_lossy().into_owned(),
+        show_pointer: false,
     };
     if let Err(e) = malus_de_common::ipc::send_ipc_message(&message) {
         tracing::warn!("No se pudo pedir la captura al compositor: {e}");

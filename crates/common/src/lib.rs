@@ -27,6 +27,7 @@ pub mod memory;
 pub mod pam_auth;
 pub mod paths;
 pub mod sandbox;
+pub mod screenshot;
 pub mod popup_arrow;
 pub mod session_restore;
 pub mod software_rendering;

@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Captura de pantalla como la de macOS
+
+- **Barra, menú y selección** rehechos con las medidas de una grabación de macOS 27: barra de 50 pt con cristal propio, ayudas a los 350 ms, menú Opciones sobre la barra, área discontinua con ocho tiradores y medidas solo al cambiar el tamaño, y botón Capturar que se retira cuando no hay ventana señalada. La interfaz se dibuja en dos capas para que el cristal de cada pieza muestre lo que tiene debajo, oscurecido incluido.
+- **Los ajustes se recuerdan** en `~/.config/malus-de/screenshot.toml` (`malus_de_common::screenshot`): destino, temporizador, modo, selección, lugar de la barra, miniatura, puntero, micrófono y video sin pérdidas.
+- **Captura de ventana:** antes el cristal salía transparente o con restos de otra ventana, porque la textura del desenfoque solo es válida mientras se pinta cada una. Ahora se vuelve a dibujar aparte el fondo y las ventanas de debajo. La sombra (σ 18,5 pt, 17 pt hacia abajo, 47 %) la añade `malus-de-screenshot` a partir de la transparencia de la ventana.
+- **Destinos nuevos:** correo (`xdg-email`), Vista Previa y «Otra ubicación…». Si la aplicación no se puede abrir, la captura va a la carpeta de capturas.
+- **Miniatura** de 148×94 con la imagen entera. **Nombres** con fecha y hora: «Captura de pantalla 2026-12-26 a las 8.38.00».
+- **Diferencias con macOS:** un cuarto icono para copiar texto (OCR), «Carpeta Capturas» en el menú y dos iconos para grabar cuando no hay una grabación en marcha.
+- **Contraseñas, corregido:** leer un código QR de la pantalla fallaba siempre, porque pedía un nombre de archivo que el compositor rechaza.
+
+### Verificación
+- Pruebas: common 181, compositor 288, screenshot 13 y passwords 31.
+- `capturing_a_window_bakes_its_glass` abre Branches sobre Vista Previa en un compositor sin pantalla, a escala 1,75, y hace el recorrido completo: orden, captura, archivo, miniatura y editor.
+- `paint_every_state_to_a_file` dibuja la barra en la gráfica en todos sus estados; se comparó con la grabación.
+- **Sin probar:** la sesión real, el correo, «Otra ubicación…» y la grabación desde la barra nueva.
+
+---
+
 ## [2026-12-26] — Vista Previa: visor y editor de documentos, imágenes y modelos 3D
 
 - **App nueva** (`crates/preview`, `malus-de-preview`), a imagen de Vista Previa de macOS: miniaturas, índice, hoja de contactos, anotaciones, formas, texto, notas, firmas, formularios, búsqueda, lupa, recorte, ajuste de color, inspector, permisos, exportar, presentación y unir páginas de otros archivos. Sin archivo, abre el panel Abrir. Formatos, decisiones y diferencias con macOS en el [ADR 0007](decisiones/0007-preview-app-pendiente.md).

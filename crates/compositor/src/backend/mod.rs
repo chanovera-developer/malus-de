@@ -243,19 +243,25 @@ pub(super) fn draw_glass_backdrop(
     });
 }
 
-/// El cristal de la interfaz de captura; lo demás va encima, con [`CaptureFrame::draw`].
-///
-/// [`CaptureFrame::draw`]: crate::screenshot_ui::CaptureFrame::draw
-pub(super) fn draw_capture_glass(
+/// La interfaz de captura: el oscurecido y la selección y, encima, cada pieza con su cristal. Así el
+/// cristal recoge lo que tiene debajo, también el de otra pieza.
+pub(crate) fn draw_capture_ui(
     frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
-    blur: &mut crate::blur::GaussianBlur,
+    mut blur: Option<&mut crate::blur::GaussianBlur>,
     projection: &[f32; 9],
     screen: Size<i32, Physical>,
     ui: &crate::screenshot_ui::CaptureFrame,
+    damage: &[Rectangle<i32, Physical>],
 ) {
-    let size = (ui.rect.size.w, ui.rect.size.h);
-    let mask = (ui.mask.as_deref(), size);
-    draw_glass_backdrop(frame, blur, projection, screen, ui.rect, mask, 1.0, &ui.glass);
+    ui.draw_under(frame, damage);
+    for piece in &ui.pieces {
+        if let Some(blur) = blur.as_deref_mut() {
+            let mask = (piece.mask.as_deref(), (piece.rect.size.w, piece.rect.size.h));
+            let glass = piece.glass.as_slice();
+            draw_glass_backdrop(frame, blur, projection, screen, piece.rect, mask, piece.alpha, glass);
+        }
+        piece.draw(frame, damage);
+    }
 }
 
 /// Margen (px lógicos) que ocupa alrededor la sombra de «Editar controles».

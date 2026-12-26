@@ -8,6 +8,9 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{send_ipc_message, IpcMessage};
 use malus_de_common::logging::init_logging;
+use malus_de_common::screenshot::{dated_file_name, ScreenshotConfig, ScreenshotDestination};
+use destination::Target;
+use preview_ui::PreviewKind;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -18,9 +21,11 @@ use std::rc::Rc;
 use std::time::Duration;
 use tracing::info;
 
+mod destination;
 mod preview_ui;
 mod recorder;
 pub mod toolbar;
+mod window_shadow;
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 enum CaptureMode {
@@ -58,11 +63,30 @@ struct Args {
     #[arg(long, help = "Directorio destino para guardar la captura")]
     save_dir: Option<PathBuf>,
 
+    #[arg(
+        long,
+        value_parser = parse_destination,
+        help = "Destino: desktop, documents, screenshots, clipboard, mail, preview o folder"
+    )]
+    destination: Option<ScreenshotDestination>,
+
     #[arg(long, help = "Nombre de salida/monitor específico a capturar")]
     output: Option<String>,
 
     #[arg(long, help = "ID de ventana del compositor para captura aislada RGBA transparente")]
     window_id: Option<u64>,
+
+    #[arg(long, default_value_t = 1.0, help = "Escala de la pantalla de la ventana, para su sombra")]
+    scale: f64,
+
+    #[arg(long, help = "Captura la ventana sin su sombra")]
+    no_shadow: bool,
+
+    #[arg(long, help = "En modo ventana, captura solo el fondo de escritorio")]
+    desktop: bool,
+
+    #[arg(long, help = "Elige la carpeta donde se guardan las capturas y vuelve a abrir la barra")]
+    choose_folder: bool,
 
     #[arg(long, help = "Mostrar la tarjeta de vista previa para una grabación terminada")]
     show_recording: Option<PathBuf>,
@@ -72,6 +96,27 @@ struct Args {
 }
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn parse_destination(name: &str) -> Result<ScreenshotDestination, String> {
+    ScreenshotDestination::parse(name).ok_or_else(|| format!("destino desconocido: {name}"))
+}
+
+impl Args {
+    /// Adónde va la captura: lo pedido en la orden o, si no, lo último elegido en la barra.
+    fn target(&self, config: &ScreenshotConfig) -> Target {
+        if self.clipboard_only {
+            return Target::Clipboard;
+        }
+        if let Some(directory) = &self.save_dir {
+            return Target::Folder(directory.clone());
+        }
+        let destination = self
+            .destination
+            .or(config.destination)
+            .unwrap_or(ScreenshotDestination::Screenshots);
+        Target::new(config, destination)
+    }
+}
 
 fn parse_crop_arg(crop_str: &str) -> Option<AreaSelection> {
     let parts: Vec<f64> = crop_str
@@ -109,14 +154,18 @@ fn main() -> Result<()> {
     init_logging("malus_de_screenshot");
     let _ = malus_de_common::i18n::init();
     let args = Args::parse();
+    let config = ScreenshotConfig::load();
+
+    if args.choose_folder {
+        return destination::choose_folder();
+    }
 
     if let Some(recording_path) = args.show_recording {
-        play_capture_sound();
-        show_capture_ui(
-            CaptureMode::Record,
-            Some(recording_path),
-            t("screenshot.recording_completed").to_string(),
-        );
+        let shutter = play_capture_sound();
+        if config.floating_thumbnail {
+            show_capture_ui(PreviewKind::Video, Some(recording_path));
+        }
+        let _ = shutter.join();
         return Ok(());
     }
 
@@ -139,7 +188,7 @@ fn main() -> Result<()> {
                         if options.timer_seconds > 0 {
                             recorder::run_countdown(options.timer_seconds)?;
                         }
-                        let source = request_compositor_capture(args.output.as_deref())?;
+                        let source = request_compositor_capture(args.output.as_deref(), config.show_pointer)?;
                         let final_source = if let Some(r) = rect {
                             let cropped = crop_capture(
                                 &source,
@@ -159,30 +208,13 @@ fn main() -> Result<()> {
                         } else {
                             source
                         };
-                        let save_dir = match options.destination {
-                            toolbar::SaveDestination::Desktop => {
-                                let home = std::env::var_os("HOME")
-                                    .map(PathBuf::from)
-                                    .unwrap_or_else(|| PathBuf::from("."));
-                                home.join(t("screenshot.dir_desktop"))
-                            }
-                            toolbar::SaveDestination::Documents => {
-                                let home = std::env::var_os("HOME")
-                                    .map(PathBuf::from)
-                                    .unwrap_or_else(|| PathBuf::from("."));
-                                home.join(t("screenshot.dir_documents"))
-                            }
-                            _ => screenshots_directory(),
+                        let destination = match options.destination {
+                            toolbar::SaveDestination::Desktop => ScreenshotDestination::Desktop,
+                            toolbar::SaveDestination::Documents => ScreenshotDestination::Documents,
+                            toolbar::SaveDestination::Clipboard => ScreenshotDestination::Clipboard,
+                            toolbar::SaveDestination::Screenshots => ScreenshotDestination::Screenshots,
                         };
-                        let clipboard_only = options.destination
-                            == toolbar::SaveDestination::Clipboard
-                            || args.clipboard_only;
-                        finish_capture_with_dir(
-                            CaptureMode::Toolbar,
-                            final_source,
-                            clipboard_only,
-                            &save_dir,
-                        )?;
+                        finish_capture(final_source, &Target::new(&config, destination), &config)?;
                     }
                     toolbar::ToolbarResult::Record {
                         mode: _,
@@ -201,81 +233,30 @@ fn main() -> Result<()> {
                                 &[("path", &video_path.display().to_string())],
                             ),
                         );
-                        show_capture_ui(
-                            CaptureMode::Record,
-                            Some(video_path),
-                            t("screenshot.recording_completed").to_string(),
-                        );
+                        show_capture_ui(PreviewKind::Video, Some(video_path));
                     }
                     toolbar::ToolbarResult::Cancel => {}
                 }
             }
         }
         CaptureMode::Full => {
-            if args.delay > 0 {
-                std::thread::sleep(Duration::from_secs(args.delay as u64));
-            }
-            let source = request_compositor_capture(args.output.as_deref())?;
-            let dest_dir = args.save_dir.unwrap_or_else(screenshots_directory);
-            finish_capture_with_dir(args.mode, source, args.clipboard_only, &dest_dir)?;
+            wait_seconds(args.delay);
+            let source = request_compositor_capture(args.output.as_deref(), config.show_pointer)?;
+            finish_capture(source, &args.target(&config), &config)?;
         }
         CaptureMode::Area => {
-            if args.delay > 0 {
-                std::thread::sleep(Duration::from_secs(args.delay as u64));
-            }
+            wait_seconds(args.delay);
             let selection = match args.crop.as_deref().and_then(parse_crop_arg) {
                 Some(sel) => sel,
                 None => select_area()?,
             };
-            let source = request_compositor_capture(args.output.as_deref())?;
-            let crop_result = crop_capture(&source, &selection);
-            remove_temporary_capture(&source);
-            let dest_dir = args.save_dir.unwrap_or_else(screenshots_directory);
-            finish_capture_with_dir(
-                CaptureMode::Area,
-                crop_result?,
-                args.clipboard_only,
-                &dest_dir,
-            )?;
+            let source = capture_area(&selection, args.output.as_deref(), config.show_pointer)?;
+            finish_capture(source, &args.target(&config), &config)?;
         }
         CaptureMode::Window => {
-            if args.delay > 0 {
-                std::thread::sleep(Duration::from_secs(args.delay as u64));
-            }
-            let final_source = if let Some(wid) = args.window_id {
-                match request_compositor_window_capture(wid, args.output.as_deref()) {
-                    Ok(isolated_path) => isolated_path,
-                    Err(err) => {
-                        tracing::warn!(
-                            "Captura aislada de ventana {wid} falló ({err:#}); usando recorte sobre pantalla"
-                        );
-                        let source = request_compositor_capture(args.output.as_deref())?;
-                        if let Some(selection) = args.crop.as_deref().and_then(parse_crop_arg) {
-                            let cropped = crop_capture(&source, &selection);
-                            remove_temporary_capture(&source);
-                            cropped?
-                        } else {
-                            source
-                        }
-                    }
-                }
-            } else {
-                let source = request_compositor_capture(args.output.as_deref())?;
-                if let Some(selection) = args.crop.as_deref().and_then(parse_crop_arg) {
-                    let cropped = crop_capture(&source, &selection);
-                    remove_temporary_capture(&source);
-                    cropped?
-                } else {
-                    source
-                }
-            };
-            let dest_dir = args.save_dir.unwrap_or_else(screenshots_directory);
-            finish_capture_with_dir(
-                CaptureMode::Window,
-                final_source,
-                args.clipboard_only,
-                &dest_dir,
-            )?;
+            wait_seconds(args.delay);
+            let source = capture_window(&args)?;
+            finish_capture(source, &args.target(&config), &config)?;
         }
         CaptureMode::Record => {
             let options = toolbar::ToolbarOptions {
@@ -295,46 +276,111 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn finish_capture_with_dir(
-    mode: CaptureMode,
-    source: PathBuf,
-    clipboard_only: bool,
-    destination_dir: &std::path::Path,
-) -> Result<()> {
-    // Alerta auditiva inmediata al momento del disparo de captura
-    play_capture_sound();
+fn wait_seconds(seconds: u32) {
+    std::thread::sleep(Duration::from_secs(u64::from(seconds)));
+}
 
-    if clipboard_only {
-        let copy_result = copy_image_to_clipboard(&source);
-        remove_temporary_capture(&source);
-        copy_result?;
-        info!("Captura copiada al portapapeles.");
-        send_capture_notification(
-            t("screenshot.notif_capture_ready_title"),
-            t("screenshot.notif_copied_to_clipboard"),
-        );
-        show_capture_ui(mode, None, t("screenshot.clipboard_copied").to_string());
-        return Ok(());
+/// Captura la pantalla y se queda con la parte de `selection`.
+fn capture_area(
+    selection: &AreaSelection,
+    output: Option<&str>,
+    show_pointer: bool,
+) -> Result<PathBuf> {
+    let source = request_compositor_capture(output, show_pointer)?;
+    let cropped = crop_capture(&source, selection);
+    remove_temporary_capture(&source);
+    cropped
+}
+
+/// La ventana pedida, con su sombra sobre fondo transparente; el fondo de escritorio solo; o, para lo
+/// que no es ninguna de las dos cosas (el Dock, la barra superior), ese trozo de la pantalla.
+fn capture_window(args: &Args) -> Result<PathBuf> {
+    let output = args.output.as_deref();
+    let isolated = if let Some(id) = args.window_id {
+        Some(request_compositor_window_capture(id, output))
+    } else if args.desktop {
+        Some(request_capture("desktop-", |destination| IpcMessage::CaptureDesktopScreenshot {
+            destination,
+            output_name: output.map(str::to_string),
+        }))
+    } else {
+        None
+    };
+    match isolated {
+        Some(Ok(source)) if args.window_id.is_none() || args.no_shadow => return Ok(source),
+        Some(Ok(source)) => {
+            return match window_shadow::add_to_file(&source, args.scale.clamp(0.5, 8.0)) {
+                Ok(shadowed) => {
+                    remove_temporary_capture(&source);
+                    Ok(shadowed)
+                }
+                Err(error) => {
+                    tracing::warn!("No se pudo añadir la sombra: {error:#}");
+                    Ok(source)
+                }
+            };
+        }
+        Some(Err(error)) => {
+            tracing::warn!("La captura aislada falló ({error:#}); se recorta de la pantalla");
+        }
+        None => {}
     }
+    match args.crop.as_deref().and_then(parse_crop_arg) {
+        Some(selection) => capture_area(&selection, output, false),
+        None => request_compositor_capture(output, false),
+    }
+}
 
-    let save_result = save_capture(source.clone(), destination_dir);
+fn finish_capture(source: PathBuf, target: &Target, config: &ScreenshotConfig) -> Result<()> {
+    // Alerta auditiva inmediata al momento del disparo de captura
+    let shutter = play_capture_sound();
+    let result = deliver_capture(source, target, config);
+    // Sin miniatura el proceso acaba enseguida: que no corte el sonido.
+    let _ = shutter.join();
+    result
+}
+
+fn deliver_capture(source: PathBuf, target: &Target, config: &ScreenshotConfig) -> Result<()> {
+    let destination_dir = match target {
+        Target::Folder(directory) => directory.clone(),
+        Target::Clipboard => {
+            let copy_result = copy_image_to_clipboard(&source);
+            remove_temporary_capture(&source);
+            copy_result?;
+            info!("Captura copiada al portapapeles.");
+            send_capture_notification(
+                t("screenshot.notif_capture_ready_title"),
+                t("screenshot.notif_copied_to_clipboard"),
+            );
+            show_capture_ui(PreviewKind::Image, None);
+            return Ok(());
+        }
+        Target::Mail | Target::Preview => {
+            let saved = save_capture(source.clone(), &destination::handoff_directory());
+            let opened = saved.is_ok_and(|path| {
+                if *target == Target::Mail {
+                    destination::open_in_mail(&path)
+                } else {
+                    destination::open_in_preview(&path)
+                }
+            });
+            if opened {
+                remove_temporary_capture(&source);
+                return Ok(());
+            }
+            // Sin aplicación que la reciba, la captura no se pierde.
+            destination::screenshots_directory(config)
+        }
+    };
+
+    let save_result = save_capture(source.clone(), &destination_dir);
     remove_temporary_capture(&source);
     let path = save_result?;
     info!("Captura guardada en {}", path.display());
-    let clipboard_status = match copy_image_to_clipboard(&path) {
-        Ok(()) => {
-            info!("Captura copiada al portapapeles.");
-            t("screenshot.clipboard_copied").to_string()
-        }
-        Err(error) => {
-            let message = tf(
-                "screenshot.clipboard_copy_error",
-                &[("error", &format!("{error:#}"))],
-            );
-            tracing::warn!("{message}");
-            message
-        }
-    };
+    match copy_image_to_clipboard(&path) {
+        Ok(()) => info!("Captura copiada al portapapeles."),
+        Err(error) => tracing::warn!("No se pudo copiar al portapapeles: {error:#}"),
+    }
     send_capture_notification(
         t("screenshot.notif_screenshot_title"),
         &tf(
@@ -342,7 +388,7 @@ fn finish_capture_with_dir(
             &[("path", &path.display().to_string())],
         ),
     );
-    show_capture_ui(mode, Some(path), clipboard_status);
+    show_capture_ui(PreviewKind::Image, config.floating_thumbnail.then_some(path));
     Ok(())
 }
 
@@ -375,7 +421,7 @@ fn send_capture_notification(summary: &str, body: &str) {
     }
 }
 
-fn play_capture_sound() {
+fn play_capture_sound() -> std::thread::JoinHandle<()> {
     std::thread::spawn(|| {
         let sound_file = ["screen-capture", "camera-shutter"].iter().find_map(|name| {
             malus_de_common::paths::system_data_file(&format!("sounds/freedesktop/stereo/{name}.oga"))
@@ -410,55 +456,20 @@ fn play_capture_sound() {
                 }
             }
         }
-    });
+    })
 }
 
 fn request_compositor_window_capture(
     window_id: u64,
     output_name: Option<&str>,
 ) -> Result<PathBuf> {
-    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .context("XDG_RUNTIME_DIR no está definido")?;
-    let token = format!(
-        "malus-screenshot-window-{}-{}-{}",
-        window_id,
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .context("El reloj del sistema está antes de UNIX_EPOCH")?
-            .as_nanos()
-    );
-    let destination = runtime_dir.join(format!("{token}.png"));
-    let message = IpcMessage::CaptureWindowScreenshot {
-        destination: destination.to_string_lossy().into_owned(),
-        window_id,
-        output_name: output_name.map(str::to_string),
-    };
-    send_ipc_message(&message).context("No se pudo enviar la solicitud al compositor Malus")?;
-
-    let started = std::time::Instant::now();
-    info!("Solicitud de captura aislada de ventana {window_id} enviada al compositor...");
-    let error_path = destination.with_extension("error");
-    let deadline = started + CAPTURE_TIMEOUT;
-    while std::time::Instant::now() < deadline {
-        if destination.is_file() {
-            info!(
-                "Captura aislada de ventana {window_id} completada en {} ms",
-                started.elapsed().as_millis()
-            );
-            return Ok(destination);
+    request_capture(&format!("window-{window_id}-"), |destination| {
+        IpcMessage::CaptureWindowScreenshot {
+            destination,
+            window_id,
+            output_name: output_name.map(str::to_string),
         }
-        if let Ok(error) = fs::read_to_string(&error_path) {
-            let _ = fs::remove_file(&error_path);
-            anyhow::bail!("El compositor no pudo capturar la ventana aislada: {error}");
-        }
-        std::thread::sleep(Duration::from_millis(15));
-    }
-    anyhow::bail!(
-        "El compositor no respondió a la captura de ventana en {} segundos",
-        CAPTURE_TIMEOUT.as_secs()
-    );
+    })
 }
 
 fn select_ocr_language_from_list(langs_output: &str) -> Option<String> {
@@ -553,7 +564,7 @@ fn run_ocr_capture(
         std::thread::sleep(Duration::from_secs(delay_secs as u64));
     }
 
-    let source = request_compositor_capture(output_name)?;
+    let source = request_compositor_capture(output_name, false)?;
     let cropped = match crop_capture(&source, &selection) {
         Ok(path) => {
             remove_temporary_capture(&source);
@@ -634,12 +645,24 @@ fn run_ocr_capture(
     Ok(())
 }
 
-fn request_compositor_capture(output_name: Option<&str>) -> Result<PathBuf> {
+fn request_compositor_capture(output_name: Option<&str>, show_pointer: bool) -> Result<PathBuf> {
+    request_capture("", |destination| match output_name {
+        Some(name) => IpcMessage::CaptureScreenshotForOutput {
+            destination,
+            output_name: name.to_string(),
+            show_pointer,
+        },
+        None => IpcMessage::CaptureScreenshot { destination, show_pointer },
+    })
+}
+
+/// Pide una captura al compositor y espera a que deje el archivo en el directorio de la sesión.
+fn request_capture(label: &str, message: impl FnOnce(String) -> IpcMessage) -> Result<PathBuf> {
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .context("XDG_RUNTIME_DIR no está definido")?;
     let token = format!(
-        "malus-screenshot-{}-{}",
+        "malus-screenshot-{label}{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -647,28 +670,15 @@ fn request_compositor_capture(output_name: Option<&str>) -> Result<PathBuf> {
             .as_nanos()
     );
     let destination = runtime_dir.join(format!("{token}.png"));
-    let message = if let Some(out) = output_name {
-        IpcMessage::CaptureScreenshotForOutput {
-            destination: destination.to_string_lossy().into_owned(),
-            output_name: out.to_string(),
-        }
-    } else {
-        IpcMessage::CaptureScreenshot {
-            destination: destination.to_string_lossy().into_owned(),
-        }
-    };
+    let message = message(destination.to_string_lossy().into_owned());
     send_ipc_message(&message).context("No se pudo enviar la solicitud al compositor Malus")?;
 
     let started = std::time::Instant::now();
     info!("Solicitud enviada al compositor; esperando el fotograma capturado...");
     let error_path = destination.with_extension("error");
-    let deadline = started + CAPTURE_TIMEOUT;
-    while std::time::Instant::now() < deadline {
+    while started.elapsed() < CAPTURE_TIMEOUT {
         if destination.is_file() {
-            info!(
-                "Fotograma recibido del compositor en {} ms",
-                started.elapsed().as_millis()
-            );
+            info!("Fotograma recibido del compositor en {} ms", started.elapsed().as_millis());
             return Ok(destination);
         }
         if let Ok(error) = fs::read_to_string(&error_path) {
@@ -1088,16 +1098,12 @@ mod tests {
 fn save_capture(source: PathBuf, destination_dir: &std::path::Path) -> Result<PathBuf> {
     fs::create_dir_all(destination_dir)
         .with_context(|| format!("No se pudo crear {}", destination_dir.display()))?;
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .context("El reloj del sistema está antes de UNIX_EPOCH")?
-        .as_secs();
-    let stem = format!("{}-{timestamp}", t("screenshot.filename_screenshot_prefix"));
+    let stem = dated_file_name(t("screenshot.filename_screenshot_prefix"));
     for index in 0..=u32::MAX {
         let name = if index == 0 {
             format!("{stem}.png")
         } else {
-            format!("{stem}-{index}.png")
+            format!("{stem} ({index}).png")
         };
         let destination = destination_dir.join(name);
         let mut target = match fs::OpenOptions::new()
@@ -1124,36 +1130,6 @@ fn save_capture(source: PathBuf, destination_dir: &std::path::Path) -> Result<Pa
         return Ok(destination);
     }
     anyhow::bail!("No se encontró un nombre libre para guardar la captura")
-}
-
-fn screenshots_directory() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-
-    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"));
-    let pictures_dir = std::env::var_os("XDG_PICTURES_DIR")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| read_xdg_pictures_dir(&config_dir.join("user-dirs.dirs"), &home))
-        .unwrap_or_else(|| home.join(t("screenshot.dir_pictures")));
-    pictures_dir.join(t("screenshot.dir_screenshots"))
-}
-
-fn read_xdg_pictures_dir(path: &std::path::Path, home: &std::path::Path) -> Option<PathBuf> {
-    let contents = fs::read_to_string(path).ok()?;
-    let value = contents
-        .lines()
-        .find_map(|line| line.strip_prefix("XDG_PICTURES_DIR=\""))?
-        .strip_suffix('"')?;
-
-    let resolved = value
-        .strip_prefix("$HOME")
-        .map(|suffix| home.join(suffix.strip_prefix('/').unwrap_or(suffix)))
-        .unwrap_or_else(|| PathBuf::from(value));
-    resolved.is_absolute().then_some(resolved)
 }
 
 fn remove_temporary_capture(path: &std::path::Path) {
@@ -1192,17 +1168,11 @@ fn copy_image_to_clipboard(path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-fn show_capture_ui(mode: CaptureMode, capture_path: Option<PathBuf>, _clipboard_status: String) {
-    let is_video = mode == CaptureMode::Record
-        || capture_path.as_ref().is_some_and(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e == "webm" || e == "mp4" || e == "mkv")
-        });
-    let kind = if is_video {
-        preview_ui::PreviewKind::Video
-    } else {
-        preview_ui::PreviewKind::Image
-    };
-    preview_ui::show_capture_preview_flow(kind, capture_path, !is_video, copy_image_to_clipboard);
+fn show_capture_ui(kind: PreviewKind, capture_path: Option<PathBuf>) {
+    preview_ui::show_capture_preview_flow(
+        kind,
+        capture_path,
+        kind == PreviewKind::Image,
+        copy_image_to_clipboard,
+    );
 }

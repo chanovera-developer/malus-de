@@ -27,8 +27,10 @@ const CAPTURE_FLASH_CSS: &str = include_str!("styles/capture-flash.css");
 /// Duración exacta solicitada para la miniatura flotante inferior derecha (5 segundos).
 pub const THUMBNAIL_DISPLAY_SECS: u64 = 5;
 
-const THUMBNAIL_MAX_W: i32 = 248;
-const THUMBNAIL_MAX_H: i32 = 152;
+/// Tarjeta de la miniatura, con su marco, y su distancia a los bordes de la pantalla.
+const THUMBNAIL_CARD: (i32, i32) = (148, 94);
+const THUMBNAIL_BORDER: i32 = 2;
+const THUMBNAIL_MARGIN: i32 = 14;
 
 // Constantes de geometría idénticas a Quick Look en Branches (`crates/branches/src/quick_look.rs`)
 const QL_HEADER_HEIGHT: i32 = 42;
@@ -629,28 +631,6 @@ fn read_png_dimensions(path: &Path) -> Option<(u32, u32)> {
     Some((info.width, info.height))
 }
 
-fn compute_thumbnail_size(path: &Path, kind: PreviewKind) -> (i32, i32) {
-    if kind == PreviewKind::Video {
-        return (240, 144);
-    }
-    if let Some((w, h)) = read_png_dimensions(path) {
-        if w > 0 && h > 0 {
-            let ratio = w as f64 / h as f64;
-            let mut tw = THUMBNAIL_MAX_W as f64;
-            let mut th = tw / ratio;
-            if th > THUMBNAIL_MAX_H as f64 {
-                th = THUMBNAIL_MAX_H as f64;
-                tw = th * ratio;
-            }
-            return (
-                tw.round().clamp(120.0, THUMBNAIL_MAX_W as f64) as i32,
-                th.round().clamp(84.0, THUMBNAIL_MAX_H as f64) as i32,
-            );
-        }
-    }
-    (240, 144)
-}
-
 fn draw_stroke_in_rect(
     cr: &gtk4::cairo::Context,
     stroke: &MarkupStroke,
@@ -1018,15 +998,14 @@ fn show_floating_thumbnail(
     kind: PreviewKind,
     on_copy_clipboard: fn(&Path) -> anyhow::Result<()>,
 ) {
-    let (thumb_w, thumb_h) = compute_thumbnail_size(&path, kind);
+    let thumb_w = THUMBNAIL_CARD.0 - THUMBNAIL_BORDER * 2;
+    let thumb_h = THUMBNAIL_CARD.1 - THUMBNAIL_BORDER * 2;
 
     let window = ApplicationWindow::builder()
         .application(application)
         .title(t("screenshot.thumbnail_window_title"))
         .decorated(false)
         .css_classes(["malus-screenshot-thumbnail"])
-        .default_width(thumb_w + 20)
-        .default_height(thumb_h + 20)
         .build();
 
     if gtk4_layer_shell::is_supported() {
@@ -1035,8 +1014,6 @@ fn show_floating_thumbnail(
         window.set_namespace("malus-screenshot-thumbnail");
         window.set_anchor(Edge::Bottom, true);
         window.set_anchor(Edge::Right, true);
-        window.set_margin(Edge::Bottom, 18);
-        window.set_margin(Edge::Right, 18);
     }
 
     let frame_box = GtkBox::builder()
@@ -1044,16 +1021,25 @@ fn show_floating_thumbnail(
         .css_classes(["thumbnail-photo-frame"])
         .halign(Align::Center)
         .valign(Align::Center)
+        .overflow(Overflow::Hidden)
+        // El margen va dentro de la ventana para que quepa la sombra.
+        .margin_top(THUMBNAIL_MARGIN)
+        .margin_bottom(THUMBNAIL_MARGIN)
+        .margin_start(THUMBNAIL_MARGIN)
+        .margin_end(THUMBNAIL_MARGIN)
         .build();
 
     let overlay = Overlay::new();
     if kind == PreviewKind::Image {
         let pic = Picture::for_filename(&path);
-        pic.set_content_fit(ContentFit::Cover);
+        // Entera, sobre el blanco de la tarjeta: así se ve también la sombra de las ventanas.
+        pic.set_content_fit(ContentFit::Contain);
         pic.set_can_shrink(true);
-        pic.set_size_request(thumb_w, thumb_h);
         pic.add_css_class("thumbnail-photo-image");
-        overlay.set_child(Some(&pic));
+        // La medida la pone el hueco: la imagen pediría su tamaño real.
+        let slot = GtkBox::builder().width_request(thumb_w).height_request(thumb_h).build();
+        overlay.set_child(Some(&slot));
+        overlay.add_overlay(&pic);
     } else {
         let video_bg = GtkBox::builder()
             .orientation(Orientation::Vertical)
@@ -1066,7 +1052,7 @@ fn show_floating_thumbnail(
             .build();
         let play_icon = Image::builder()
             .icon_name("media-playback-start-symbolic")
-            .pixel_size(34)
+            .pixel_size(26)
             .halign(Align::Center)
             .valign(Align::Center)
             .vexpand(true)
@@ -2307,6 +2293,7 @@ fn open_preview_editor_window(
     );
     // Evitar que el Entry capture foco al abrir para lucir idéntico al título de Branches Quick Look
     GtkWindowExt::set_focus(&window, gtk4::Widget::NONE);
+    name_entry.select_region(0, 0);
 
     // Animación de entrada macOS idéntica a Branches Quick Look
     root_box.add_tick_callback(move |widget, _| {

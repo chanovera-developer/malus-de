@@ -207,13 +207,221 @@ pub fn capture_pending_genie_snapshots(
     }
 }
 
+/// Atiende las capturas de ventana (o del fondo de pantalla) pendientes de la salida.
+#[allow(clippy::too_many_arguments)]
+pub fn process_window_captures(
+    state: &mut crate::state::MalusState,
+    renderer: &mut GlesRenderer,
+    squircle_shader: Option<&crate::window_corners::WindowSquircleShader>,
+    mut blur_pipeline: Option<&mut crate::blur::GaussianBlur>,
+    wallpaper: &crate::wallpaper::CompositorWallpaper,
+    output_name: &str,
+    output_geo: Rectangle<i32, Logical>,
+    screen_size: Size<i32, Physical>,
+    scale: f64,
+    win_phys_r: Option<i32>,
+    is_dark_theme: bool,
+) {
+    while let Some(index) = state
+        .pending_window_screenshot_requests
+        .iter()
+        .position(|r| r.output_name.as_deref().is_none_or(|name| name == output_name))
+    {
+        let Some(request) = state.pending_window_screenshot_requests.remove(index) else {
+            return;
+        };
+        let result = match request.window_id {
+            None => capture_wallpaper_to_png(renderer, wallpaper, screen_size, &request.destination),
+            Some(id) => state
+                .window_by_id(id)
+                .with_context(|| format!("No se encontró la ventana {id} para capturarla"))
+                .and_then(|window| {
+                    validate_destination(&request.destination)?;
+                    if let Some(blur) = blur_pipeline.as_deref_mut() {
+                        // Sin el fondo de detrás, el cristal saldría transparente o con lo de otra ventana.
+                        if let Err(error) = refresh_window_backdrop(
+                            state, renderer, squircle_shader, blur, wallpaper, &window, output_geo,
+                            screen_size, scale, win_phys_r, is_dark_theme,
+                        ) {
+                            tracing::warn!("No se pudo preparar el fondo de la ventana {id}: {error:#}");
+                        }
+                    }
+                    capture_isolated_window_to_png(
+                        renderer,
+                        &mut state.ssd,
+                        squircle_shader,
+                        blur_pipeline.as_deref_mut(),
+                        &window,
+                        state.space.element_location(&window).unwrap_or_default(),
+                        output_geo.loc,
+                        screen_size,
+                        scale,
+                        win_phys_r,
+                        is_dark_theme,
+                        &request.destination,
+                    )
+                }),
+        };
+        if let Err(error) = result {
+            tracing::warn!("Error en la captura de {request:?}: {error:#}");
+            write_capture_error(&request.destination, &error);
+        }
+    }
+}
+
+/// Guarda el fondo de pantalla tal como se ve, sin nada encima.
+fn capture_wallpaper_to_png(
+    renderer: &mut GlesRenderer,
+    wallpaper: &crate::wallpaper::CompositorWallpaper,
+    screen_size: Size<i32, Physical>,
+    destination: &Path,
+) -> Result<()> {
+    let mut texture = offscreen_wallpaper(renderer, wallpaper, screen_size)?;
+    let target = renderer
+        .bind(&mut texture)
+        .map_err(|error| anyhow::anyhow!("No se pudo enlazar el fondo: {error:?}"))?;
+    capture_frame(renderer, &target, screen_size, destination, Transform::Normal)
+}
+
+/// Textura del tamaño de la pantalla con el fondo dibujado.
+fn offscreen_wallpaper(
+    renderer: &mut GlesRenderer,
+    wallpaper: &crate::wallpaper::CompositorWallpaper,
+    screen_size: Size<i32, Physical>,
+) -> Result<GlesTexture> {
+    let buffer_size = Size::<i32, BufferCoord>::from((screen_size.w, screen_size.h));
+    let mut texture: GlesTexture = renderer
+        .create_buffer(Fourcc::Abgr8888, buffer_size)
+        .map_err(|error| anyhow::anyhow!("No se pudo crear la textura del fondo: {error:?}"))?;
+    let mut target = renderer
+        .bind(&mut texture)
+        .map_err(|error| anyhow::anyhow!("No se pudo enlazar el fondo: {error:?}"))?;
+    let mut frame = renderer
+        .render(&mut target, screen_size, Transform::Normal)
+        .map_err(|error| anyhow::anyhow!("No se pudo dibujar el fondo: {error:?}"))?;
+    let full = [Rectangle::from_size(screen_size)];
+    let _ = frame.clear(Color32F::new(0.0, 0.0, 0.0, 1.0), &full);
+    wallpaper.render(&mut frame, screen_size, &full);
+    let _ = frame
+        .finish()
+        .map_err(|error| anyhow::anyhow!("No se pudo terminar el fondo: {error:?}"))?;
+    drop(target);
+    Ok(texture)
+}
+
+/// Deja en la textura compartida del desenfoque lo que hay detrás de `window`: el fondo de pantalla y
+/// las ventanas de debajo. En pantalla solo está ahí mientras se dibuja su cristal.
+#[allow(clippy::too_many_arguments)]
+fn refresh_window_backdrop(
+    state: &mut crate::state::MalusState,
+    renderer: &mut GlesRenderer,
+    squircle_shader: Option<&crate::window_corners::WindowSquircleShader>,
+    blur: &mut crate::blur::GaussianBlur,
+    wallpaper: &crate::wallpaper::CompositorWallpaper,
+    window: &Window,
+    output_geo: Rectangle<i32, Logical>,
+    screen_size: Size<i32, Physical>,
+    scale: f64,
+    win_phys_r: Option<i32>,
+    is_dark_theme: bool,
+) -> Result<()> {
+    let bounds = |window: &Window, loc: Point<i32, Logical>| Rectangle::new(loc, window.geometry().size);
+    let loc = state.space.element_location(window).unwrap_or_default();
+    let area = bounds(window, loc);
+    let below: Vec<(Window, Point<i32, Logical>)> = state
+        .space
+        .elements()
+        .take_while(|other| *other != window)
+        .filter_map(|other| Some((other.clone(), state.space.element_location(other)?)))
+        .filter(|(other, loc)| bounds(other, *loc).overlaps(area))
+        .collect();
+
+    let mut backdrop = offscreen_wallpaper(renderer, wallpaper, screen_size)?;
+    for (other, loc) in below {
+        let Ok(captured) = capture_window_offscreen(
+            renderer, &mut state.ssd, squircle_shader, Some(&mut *blur), &other, loc, output_geo.loc,
+            screen_size, scale, win_phys_r, is_dark_theme, None,
+        ) else {
+            // Una ventana sin contenido todavía no tapa nada.
+            continue;
+        };
+        let origin: Point<i32, Physical> =
+            (captured.win_rect_logical.loc - output_geo.loc).to_physical_precise_round(scale);
+        draw_on_backdrop(renderer, &mut backdrop, screen_size, |frame| {
+            if let Some((rect, tone, glass)) =
+                captured.glass.as_ref().and_then(|glass| Some((glass.rect, glass.tone?, glass)))
+            {
+                let rect = Rectangle::new(rect.loc + origin, rect.size);
+                let glass = crate::cc_glass::WindowGlass {
+                    src: rect,
+                    dst: rect,
+                    radius: glass.corner_radius,
+                    scale: scale as f32,
+                    tone,
+                    alpha: 1.0,
+                };
+                let projection = *frame.projection();
+                let _ = frame.with_context(|gl| {
+                    blur.capture_background_region(gl, &projection, screen_size, rect);
+                    blur.render_window_glass(gl, &projection, screen_size, &glass);
+                });
+            }
+            let size = smithay::backend::renderer::Texture::size(&captured.texture);
+            let dst = Rectangle::new(origin, Size::from((size.w, size.h)));
+            let _ = frame.render_texture_from_to(
+                &captured.texture,
+                Rectangle::from_size(size).to_f64(),
+                dst,
+                &[Rectangle::from_size(dst.size)],
+                &[],
+                Transform::Normal,
+                1.0,
+                None,
+                &[],
+            );
+        })?;
+    }
+
+    let title = if crate::state::window_uses_ssd(window) { crate::ssd::SSD_TITLEBAR_HEIGHT } else { 0 };
+    let region = Rectangle::new(
+        (area.loc.x - output_geo.loc.x, area.loc.y - output_geo.loc.y - title).into(),
+        (area.size.w, area.size.h + title).into(),
+    )
+    .to_physical_precise_round(scale);
+    draw_on_backdrop(renderer, &mut backdrop, screen_size, |frame| {
+        let projection = *frame.projection();
+        let _ = frame.with_context(|gl| blur.capture_background_region(gl, &projection, screen_size, region));
+    })
+}
+
+fn draw_on_backdrop(
+    renderer: &mut GlesRenderer,
+    backdrop: &mut GlesTexture,
+    screen_size: Size<i32, Physical>,
+    draw: impl FnOnce(&mut smithay::backend::renderer::gles::GlesFrame<'_, '_>),
+) -> Result<()> {
+    let mut target = renderer
+        .bind(backdrop)
+        .map_err(|error| anyhow::anyhow!("No se pudo enlazar el fondo: {error:?}"))?;
+    let mut frame = renderer
+        .render(&mut target, screen_size, Transform::Normal)
+        .map_err(|error| anyhow::anyhow!("No se pudo dibujar sobre el fondo: {error:?}"))?;
+    draw(&mut frame);
+    let _ = frame
+        .finish()
+        .map_err(|error| anyhow::anyhow!("No se pudo terminar el fondo: {error:?}"))?;
+    Ok(())
+}
+
 /// Captura una ventana individual de forma aislada en un FBO offscreen RGBA con fondo
 /// 100% transparente (`A = 0`) y esquinas squircle analíticas, escribiendo el PNG atómicamente.
+/// Con `blur_pipeline`, el cristal sale como se ve en pantalla (ver [`refresh_window_backdrop`]).
 #[allow(clippy::too_many_arguments)]
-pub fn capture_isolated_window_to_png(
+fn capture_isolated_window_to_png(
     renderer: &mut GlesRenderer,
     ssd: &mut crate::ssd::SsdManager,
     squircle_shader: Option<&crate::window_corners::WindowSquircleShader>,
+    blur_pipeline: Option<&mut crate::blur::GaussianBlur>,
     window: &Window,
     window_loc_logical: Point<i32, Logical>,
     output_origin_logical: Point<i32, Logical>,
@@ -229,7 +437,7 @@ pub fn capture_isolated_window_to_png(
         renderer,
         ssd,
         squircle_shader,
-        None,
+        blur_pipeline,
         window,
         window_loc_logical,
         output_origin_logical,
@@ -601,7 +809,7 @@ pub(crate) fn capture_window_offscreen(
     } else {
         0.0
     };
-    // Solo las capturas para el Genie llevan cristal; las aisladas no reciben pipeline de blur.
+    // Sin pipeline de blur (las ventanas remotas) no hay cristal.
     let has_glass = is_translucent && blur_pipeline.is_some();
     let tone = crate::backend::window_glass_tone(is_translucent, flags.is_terminal, is_dark_theme);
     let glass = has_glass.then(|| crate::magic_lamp::GenieGlass {
@@ -858,6 +1066,28 @@ fn validate_destination(destination: &Path) -> Result<()> {
         bail!("La ruta de captura debe ser un PNG dentro de XDG_RUNTIME_DIR");
     }
     Ok(())
+}
+
+/// Dibuja una superficie sola, sobre gris, para mirarla en las pruebas.
+#[cfg(test)]
+pub fn paint_surface_to_png(
+    renderer: &mut GlesRenderer,
+    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    size: Size<i32, Physical>,
+    scale: f64,
+    destination: &Path,
+) {
+    let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+        render_elements_from_surface_tree(renderer, surface, (0, 0), scale, 1.0, Kind::Unspecified);
+    let mut texture: GlesTexture =
+        renderer.create_buffer(Fourcc::Abgr8888, Size::<i32, BufferCoord>::from((size.w, size.h))).unwrap();
+    let mut target = renderer.bind(&mut texture).unwrap();
+    let full = [Rectangle::from_size(size)];
+    let mut frame = renderer.render(&mut target, size, Transform::Normal).unwrap();
+    frame.clear(Color32F::new(0.4, 0.45, 0.4, 1.0), &full).unwrap();
+    smithay::backend::renderer::utils::draw_render_elements(&mut frame, scale, &elements, &full).unwrap();
+    let _ = frame.finish().unwrap();
+    capture_frame(renderer, &target, size, destination, Transform::Normal).unwrap();
 }
 
 #[cfg(test)]

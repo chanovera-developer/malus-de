@@ -852,6 +852,166 @@ mod tests {
         }
     }
 
+    /// Captura una ventana de Branches, que está sobre otra de Vista Previa, como se ve en pantalla: con
+    /// el cristal de su barra lateral ya mezclado con lo de detrás y sin nada fuera de sus bordes. La
+    /// deja en `MALUS_TEST_OUT`, junto con el fondo solo. `MALUS_TEST_PHOTO`: el fondo y la foto.
+    #[test]
+    #[ignore = "necesita un entorno aislado, una gráfica y los binarios de Branches y Vista Previa"]
+    fn capturing_a_window_bakes_its_glass() {
+        use crate::screenshot_session::PendingWindowCapture;
+        use smithay::backend::allocator::gbm::GbmDevice;
+        use smithay::backend::egl::{EGLContext, EGLDisplay};
+        use smithay::backend::renderer::gles::GlesRenderer;
+
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let photo = std::env::var("MALUS_TEST_PHOTO").unwrap();
+        let out = std::path::PathBuf::from(std::env::var("MALUS_TEST_OUT").unwrap());
+        let runtime = std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap());
+        let conf = crate::wallpaper::malus_config_dir();
+        std::fs::create_dir_all(&conf).unwrap();
+        std::fs::write(conf.join("wallpaper.toml"), format!("mode = \"image\"\nimage_path = {photo:?}\n")).unwrap();
+
+        let mut rig = Rig::new(&[("DP-1", 0)]);
+        let start = |rig: &Rig, name: &str, args: &[&str]| {
+            Killed(
+                Command::new(bin.join(name))
+                    .args(args)
+                    .env("WAYLAND_DISPLAY", &rig.state.socket_name)
+                    .env_remove("DISPLAY")
+                    .env("GDK_BACKEND", "wayland")
+                    .env("GSK_RENDERER", "cairo")
+                    .spawn()
+                    .unwrap(),
+            )
+        };
+        let ready = |count: usize| {
+            move |s: &MalusState| s.space.elements().filter(|w| w.geometry().size.w > 100).count() == count
+        };
+        let _below = start(&rig, "malus-de-preview", &[&photo]);
+        rig.until("la ventana de debajo", 10, ready(1));
+        let home = std::env::var("HOME").unwrap();
+        let _above = start(&rig, "malus-de-branches", &[&home]);
+        rig.until("la ventana de encima", 10, ready(2));
+        rig.run(Duration::from_secs(2));
+
+        let windows: Vec<smithay::desktop::Window> = rig.state.space.elements().cloned().collect();
+        rig.state.space.map_element(windows[0].clone(), (60, 60), false);
+        rig.state.space.map_element(windows[1].clone(), (200, 150), true);
+        rig.run(Duration::from_millis(300));
+        let above = &windows[1];
+        let id = rig.state.window_ids[above.toplevel().unwrap().wl_surface()];
+        let size = above.geometry().size;
+
+        let node = std::fs::OpenOptions::new().read(true).write(true).open("/dev/dri/renderD128").unwrap();
+        let display = unsafe { EGLDisplay::new(GbmDevice::new(node).unwrap()) }.unwrap();
+        let mut renderer = unsafe { GlesRenderer::new(EGLContext::new(&display).unwrap()) }.unwrap();
+        let mut blur = renderer.with_context(crate::blur::GaussianBlur::new).unwrap().unwrap();
+        let shader = crate::window_corners::WindowSquircleShader::new(&mut renderer);
+        let output = rig.state.space.outputs().next().cloned().unwrap();
+        let geometry = rig.state.space.output_geometry(&output).unwrap();
+        let screen = output.current_mode().unwrap().size;
+        let scale = output.current_scale().fractional_scale();
+        let mut wallpaper = crate::wallpaper::CompositorWallpaper::new();
+        let since = Instant::now();
+        while !wallpaper.sync(&mut renderer, 1, false, &[screen]) {
+            assert!(since.elapsed() < Duration::from_secs(20), "no se cargó el fondo");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        for (name, window_id) in [("window", Some(id)), ("desktop", None)] {
+            let destination = runtime.join(format!("malus-screenshot-{name}.png"));
+            rig.state.pending_window_screenshot_requests.push_back(PendingWindowCapture {
+                destination: destination.clone(),
+                window_id,
+                output_name: None,
+            });
+            let since = Instant::now();
+            crate::capture::process_window_captures(
+                &mut rig.state, &mut renderer, shader.as_ref(), Some(&mut blur), &wallpaper, "DP-1", geometry,
+                screen, scale, Some(20), false,
+            );
+            println!("  {name}: {} ms", since.elapsed().as_millis());
+            let error = std::fs::read_to_string(destination.with_extension("error"));
+            assert!(destination.is_file(), "{name}: {error:?}");
+            std::fs::copy(&destination, out.join(format!("capture-{name}.png"))).unwrap();
+
+            let mut reader = png::Decoder::new(std::fs::File::open(&destination).unwrap()).read_info().unwrap();
+            let mut pixels = vec![0; reader.output_buffer_size()];
+            let info = reader.next_frame(&mut pixels).unwrap();
+            let (w, h) = (info.width as usize, info.height as usize);
+            let alpha = |x: usize, y: usize| pixels[(y * w + x) * 4 + 3];
+            if window_id.is_none() {
+                assert_eq!((w as i32, h as i32), (screen.w, screen.h));
+                assert_eq!(alpha(0, 0), 255);
+                continue;
+            }
+            let expected = size.to_f64().to_physical(scale).to_i32_round::<i32>();
+            assert!((w as i32 - expected.w).abs() <= 1 && (h as i32 - expected.h).abs() <= 1, "{w}×{h}, {expected:?}");
+            assert_eq!([alpha(0, 0), alpha(w - 1, h - 1)], [0, 0], "las esquinas son transparentes");
+            // Ni la barra lateral, que en pantalla deja ver el fondo, ni el contenido.
+            assert_eq!([alpha(60, h / 2), alpha(w - 60, h / 2)], [255, 255], "por dentro es opaca");
+        }
+
+        // Y el recorrido entero, con el programa: pide la captura, la guarda y enseña la miniatura, que
+        // al pulsarla abre la vista previa.
+        let saved = out.join("saved");
+        let _ = std::fs::remove_dir_all(&saved);
+        let (id_text, scale_text) = (id.to_string(), scale.to_string());
+        let _tool = start(&rig, "malus-de-screenshot", &[
+            "--mode", "window", "--window-id", &id_text, "--scale", &scale_text, "--save-dir", saved.to_str().unwrap(),
+        ]);
+        let thumbnail = |s: &MalusState| {
+            let map = layer_map_for_output(s.space.outputs().next()?);
+            let layer = map.layers().find(|l| l.namespace() == "malus-screenshot-thumbnail")?;
+            let surface = layer.wl_surface().clone();
+            with_renderer_surface_state(&surface, |state| state.buffer().is_some())?.then_some(())?;
+            Some((surface, map.layer_geometry(layer)?))
+        };
+        let since = Instant::now();
+        while thumbnail(&rig.state).is_none() {
+            assert!(since.elapsed() < Duration::from_secs(20), "no salió la miniatura");
+            rig.step();
+            crate::capture::process_window_captures(
+                &mut rig.state, &mut renderer, shader.as_ref(), Some(&mut blur), &wallpaper, "DP-1", geometry,
+                screen, scale, Some(20), false,
+            );
+        }
+        println!("  miniatura: {} ms", since.elapsed().as_millis());
+        let files: Vec<_> = std::fs::read_dir(&saved).unwrap().map(|f| f.unwrap().file_name()).collect();
+        println!("  guardado: {files:?}");
+        assert_eq!(files.len(), 1);
+        rig.run(Duration::from_millis(900));
+        let (surface, place) = thumbnail(&rig.state).unwrap();
+        println!("  miniatura en {place:?} de {:?}", geometry.size);
+        crate::capture::paint_surface_to_png(
+            &mut renderer, &surface, place.size.to_f64().to_physical(scale).to_i32_round(), scale,
+            &runtime.join("malus-screenshot-thumbnail.png"),
+        );
+        std::fs::copy(runtime.join("malus-screenshot-thumbnail.png"), out.join("thumbnail.png")).unwrap();
+        let corner = place.loc + place.size;
+        assert_eq!((place.size.w, place.size.h), (148 + 28, 94 + 28));
+        // Con escala fraccionaria el redondeo puede dejar un punto.
+        assert!(geometry.size.w - corner.x <= 1 && geometry.size.h - corner.y <= 1);
+        rig.move_to((f64::from(place.loc.x + place.size.w / 2), f64::from(place.loc.y + place.size.h / 2)));
+        rig.button(0x110, true);
+        rig.button(0x110, false);
+        rig.until("la vista previa", 10, ready(3));
+        rig.run(Duration::from_secs(1));
+        let editor = rig.state.space.elements().find(|w| !windows.contains(w)).cloned().unwrap();
+        let id = rig.state.window_ids[editor.toplevel().unwrap().wl_surface()];
+        let destination = runtime.join("malus-screenshot-editor.png");
+        rig.state.pending_window_screenshot_requests.push_back(PendingWindowCapture {
+            destination: destination.clone(),
+            window_id: Some(id),
+            output_name: None,
+        });
+        crate::capture::process_window_captures(
+            &mut rig.state, &mut renderer, shader.as_ref(), Some(&mut blur), &wallpaper, "DP-1", geometry,
+            screen, scale, Some(20), false,
+        );
+        std::fs::copy(&destination, out.join("editor.png")).unwrap();
+    }
+
     /// Un monitor que se desconecta y vuelve con la sesión bloqueada (lo hacen muchos DisplayPort
     /// al despertar): queda una sola pantalla de bloqueo por monitor, con el teclado en la
     /// principal, y en ningún momento lo recibe una ventana del escritorio. Con

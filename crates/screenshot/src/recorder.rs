@@ -3,6 +3,7 @@ use gtk4::prelude::*;
 use gtk4::{Align, ApplicationWindow, Box as GtkBox, Label, Orientation};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use malus_de_common::i18n::t;
+use malus_de_common::screenshot::{ScreenshotConfig, ScreenshotDestination};
 use malus_de_common::ipc::{connect_ipc_socket, send_ipc_message, IpcMessage};
 use std::cell::Cell;
 use std::fs;
@@ -94,14 +95,9 @@ pub fn start_screen_recording(
     fs::create_dir_all(&destination_dir)
         .with_context(|| format!("No se pudo crear {}", destination_dir.display()))?;
 
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .context("Reloj del sistema antes de UNIX_EPOCH")?
-        .as_secs();
-
     let destination = destination_dir.join(format!(
-        "{}-{timestamp}.mp4",
-        t("screenshot.filename_recording_prefix")
+        "{}.mp4",
+        malus_de_common::screenshot::dated_file_name(t("screenshot.filename_recording_prefix"))
     ));
 
     let crop_tuple = rect.map(|r| {
@@ -158,33 +154,7 @@ fn wait_for_recording_finish(expected_dest: &Path) {
 }
 
 pub fn recordings_directory() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-
-    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"));
-    let videos_dir = std::env::var_os("XDG_VIDEOS_DIR")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| read_xdg_dir(&config_dir.join("user-dirs.dirs"), "XDG_VIDEOS_DIR", &home))
-        .unwrap_or_else(|| home.join(t("screenshot.dir_videos")));
-
-    videos_dir.join(t("screenshot.dir_recordings"))
-}
-
-fn read_xdg_dir(path: &Path, key: &str, home: &Path) -> Option<PathBuf> {
-    let contents = fs::read_to_string(path).ok()?;
-    let prefix = format!("{key}=\"");
-    let value = contents
-        .lines()
-        .find_map(|line| line.strip_prefix(&prefix))?
-        .strip_suffix('"')?;
-
-    let resolved = value
-        .strip_prefix("$HOME")
-        .map(|suffix| home.join(suffix.strip_prefix('/').unwrap_or(suffix)))
-        .unwrap_or_else(|| PathBuf::from(value));
-    resolved.is_absolute().then_some(resolved)
+    ScreenshotConfig::load()
+        .directory(ScreenshotDestination::Screenshots, true)
+        .unwrap_or_else(std::env::temp_dir)
 }

@@ -427,9 +427,7 @@ pub fn dispatch_keyboard_input<FVt, FExit>(
 
                 // 5. Overlays activos del compositor (captura / Snap Layouts)
                 if state.screenshot_ui.is_open() {
-                    if state.screenshot_ui.handle_key_press(sym, *modifiers) {
-                        state.execute_screenshot_ui_action();
-                    }
+                    state.handle_screenshot_key(sym, *modifiers);
                     return KeyDecision::Intercept;
                 }
                 if is_esc && state.snap_layouts.handle_escape() {

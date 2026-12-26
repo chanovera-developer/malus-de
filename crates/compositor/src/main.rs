@@ -25,6 +25,7 @@ pub mod media_keys;
 pub mod popup_motion;
 pub mod quicklook_zoom;
 pub mod recording;
+pub mod screenshot_session;
 pub mod screenshot_ui;
 pub mod shadow;
 pub mod shortcuts;
