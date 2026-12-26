@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Formatos 3D que abre Vista Previa y que shared-mime-info aún no conoce. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="model/vnd.usdz+zip">
+    <comment>USDZ 3D scene</comment>
+    <comment xml:lang="es">Escena 3D USDZ</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.usdz"/>
+  </mime-type>
+  <mime-type type="model/vnd.usd">
+    <comment>USD 3D scene</comment>
+    <comment xml:lang="es">Escena 3D USD</comment>
+    <glob pattern="*.usd"/>
+    <glob pattern="*.usda"/>
+    <glob pattern="*.usdc"/>
+  </mime-type>
+  <mime-type type="model/x-ply">
+    <comment>PLY 3D model</comment>
+    <comment xml:lang="es">Modelo 3D PLY</comment>
+    <magic priority="50"><match type="string" offset="0" value="ply\n"/></magic>
+    <glob pattern="*.ply"/>
+  </mime-type>
+  <mime-type type="model/x-alembic">
+    <comment>Alembic 3D scene</comment>
+    <comment xml:lang="es">Escena 3D Alembic</comment>
+    <glob pattern="*.abc"/>
+  </mime-type>
+  <mime-type type="model/x-materialx">
+    <comment>MaterialX material</comment>
+    <comment xml:lang="es">Material MaterialX</comment>
+    <sub-class-of type="application/xml"/>
+    <glob pattern="*.mtlx"/>
+  </mime-type>
+  <mime-type type="model/x-openvdb">
+    <comment>OpenVDB volume</comment>
+    <comment xml:lang="es">Volumen OpenVDB</comment>
+    <glob pattern="*.vdb"/>
+  </mime-type>
+  <mime-type type="model/vnd.collada+xml">
+    <comment>COLLADA 3D scene</comment>
+    <comment xml:lang="es">Escena 3D COLLADA</comment>
+    <sub-class-of type="application/xml"/>
+    <glob pattern="*.dae"/>
+  </mime-type>
+  <mime-type type="model/x-gaussian-splat">
+    <comment>Gaussian splats</comment>
+    <comment xml:lang="es">Manchas gaussianas</comment>
+    <glob pattern="*.splat"/>
+  </mime-type>
+</mime-info>

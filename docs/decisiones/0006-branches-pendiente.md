@@ -48,9 +48,9 @@
 ## 7. Quick Look Enriquecido, Búsqueda Recursiva y Compartir con Malus Link — ✅ Implementado (`381f293`, `c65e758`..`c4e9dff`) *(con 2 mejoras opcionales)*
 - **Dónde ocurre:** [`crates/branches/src/quick_look.rs`](../../crates/branches/src/quick_look.rs), [`crates/branches/src/styles/macos-branches.css`](../../crates/branches/src/styles/macos-branches.css), [`crates/branches/src/fs_backend.rs`](../../crates/branches/src/fs_backend.rs), [`crates/branches/src/folder_pane.rs`](../../crates/branches/src/folder_pane.rs) y [`crates/branches/src/app_window.rs`](../../crates/branches/src/app_window.rs).
 - **Implementado:**
-  - **Quick Look estilo macOS (`Espacio` abrir/cerrar):** HUD flotante integrado en `Overlay` con transición *zoom + fade* sin disparar *Black Hole* del compositor (más exención en [`crates/compositor/src/state.rs`](../../crates/compositor/src/state.rs) para `--quick-look` / `dev.malus.Preview`), caché LRU de 24 entradas (`PreviewCache`), decodificación RGBA fuera del hilo UI (`DecodedRgbaFrame`) y precarga predictiva al seleccionar o navegar con `←`/`→`.
+  - **Quick Look estilo macOS (`Espacio` abrir/cerrar):** HUD flotante integrado en `Overlay` con transición *zoom + fade* sin disparar *Black Hole* del compositor (más exención en [`crates/compositor/src/state.rs`](../../crates/compositor/src/state.rs) para `--quick-look`), caché LRU de 24 entradas (`PreviewCache`), decodificación RGBA fuera del hilo UI (`DecodedRgbaFrame`) y precarga predictiva al seleccionar o navegar con `←`/`→`.
   - Previsualización real de imágenes (`Picture` + Glycin/`Pixbuf`/`ffmpeg`), PDF multipágina (`pdfinfo` + `pdftoppm`), vídeo/audio inline (`ffmpeg` + `ffplay`), listado de comprimidos (`.zip`, `.tar.*`, `.7z`), texto plano/código y conteo en carpetas.
-  - Puente D-Bus hacia `dev.malus.Preview` (para delegar cuando esté activa la app independiente de ADR 0007).
+  - Quick Look no delega en Vista Previa: el puente D-Bus se quitó al hacer la app ([ADR 0007](0007-preview-app-pendiente.md)).
   - Búsqueda recursiva acotada y cancelable en segundo plano (`search_paths_recursive`) con conmutador *Esta carpeta / Subcarpetas*.
   - Integración D-Bus en menú Compartir hacia [`malus-de-link`](../../crates/link/Cargo.toml) (`org.malus_de.Link`: `GetConnectedDevices` / `ShareFile`).
 - **Faltante menor:**
@@ -70,5 +70,5 @@
 1. **Agrupación visual por secciones (`GroupBy`)** en `IconView` y `ListView` (separadores de grupo por clase/fecha/tamaño/etiqueta complementando `sort_by`).
 2. **Resaltado sintáctico en Quick Look** para código fuente y Markdown (`gtksourceview5` o tokenizador ligero).
 3. **Búsqueda indexada vía `malus-de-canopy`** junto al recorrido BFS en disco (`search_paths_recursive`).
-4. **Aplicación dedicada `Preview` (`crates/preview`):** planificada por separado en [`0007-preview-app-pendiente.md`](0007-preview-app-pendiente.md) para servir `dev.malus.Preview` como app independiente.
+4. **Aplicación dedicada `Preview` (`crates/preview`):** hecha como app independiente ([ADR 0007](0007-preview-app-pendiente.md)).
 5. **Despliegue en sesión viva e iconos de escritorio (`PRD §3.7 Fase 5`):** ejecutar [`scripts/install-session.sh`](../../scripts/install-session.sh) (y reiniciar el compositor para activar el filtro *Black Hole* en `--quick-look`) y mantener/extender el soporte de iconos en escritorio desde [`crates/wallpaper`](../../crates/wallpaper/Cargo.toml).

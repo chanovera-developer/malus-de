@@ -21,6 +21,9 @@
   sqlite,
   systemdLibs,
   wayland,
+  gexiv2,
+  lcms2,
+  poppler,
   gnome,
   librsvg,
   webp-pixbuf-loader,
@@ -136,9 +139,12 @@ let
   # Bibliotecas que se cargan con dlopen(): el enlazador no las ve. Sin `linux-pam` no se
   # podría desbloquear la pantalla.
   dlopenLibraries = [
+    gexiv2 # Vista Previa: metadatos de las fotos
+    lcms2 # Vista Previa: perfiles de color
     libglvnd
     libxkbcommon
     linux-pam
+    poppler # Vista Previa: libpoppler-glib
     wayland
   ];
 
@@ -273,12 +279,13 @@ stdenvNoCC.mkDerivation {
       ln -s ../malus-de/cursors/$theme $out/share/icons/$theme
     done
 
-    for app in Branches Clipboard Passwords Settings Store Terminal; do
+    for app in Branches Clipboard Passwords Preview Settings Store Terminal; do
       install -Dm644 data/dev.malus.$app.desktop -t $out/share/applications
       install -Dm644 data/icons/''${app,,}-logo.svg \
         $out/share/icons/hicolor/scalable/apps/dev.malus.$app.svg
     done
 
+    install -Dm644 data/mime/dev.malus.Preview.xml -t $out/share/mime/packages
     install -Dm644 scripts/malus.desktop -t $out/share/wayland-sessions
     install -Dm644 data/org.freedesktop.FileManager1.service \
       data/org.freedesktop.impl.portal.desktop.malus.service \

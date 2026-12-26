@@ -63,6 +63,7 @@ BINARIES=(
     "malus-de-portal"
     "malus-de-crash-reporter"
     "malus-de-passwords"
+    "malus-de-preview"
     "malus-de-store"
     "malus-de-terminal"
     "malus-de-spatial-viewer"
@@ -158,6 +159,20 @@ if [ -f "$PROJECT_DIR/data/dev.malus.Passwords.desktop" ]; then
     chmod 644 /usr/share/applications/dev.malus.Passwords.desktop
     echo "   ✔ /usr/share/applications/dev.malus.Passwords.desktop"
 fi
+if [ -f "$PROJECT_DIR/data/dev.malus.Preview.desktop" ]; then
+    cp -f "$PROJECT_DIR/data/dev.malus.Preview.desktop" /usr/share/applications/dev.malus.Preview.desktop
+    chmod 644 /usr/share/applications/dev.malus.Preview.desktop
+    echo "   ✔ /usr/share/applications/dev.malus.Preview.desktop"
+fi
+if [ -f "$PROJECT_DIR/data/mime/dev.malus.Preview.xml" ]; then
+    mkdir -p /usr/share/mime/packages
+    cp -f "$PROJECT_DIR/data/mime/dev.malus.Preview.xml" /usr/share/mime/packages/dev.malus.Preview.xml
+    chmod 644 /usr/share/mime/packages/dev.malus.Preview.xml
+    if command -v update-mime-database >/dev/null 2>&1; then
+        update-mime-database /usr/share/mime >/dev/null 2>&1 || true
+    fi
+    echo "   ✔ /usr/share/mime/packages/dev.malus.Preview.xml"
+fi
 if [ -f "$PROJECT_DIR/data/dev.malus.Store.desktop" ]; then
     cp -f "$PROJECT_DIR/data/dev.malus.Store.desktop" /usr/share/applications/dev.malus.Store.desktop
     chmod 644 /usr/share/applications/dev.malus.Store.desktop
@@ -200,6 +215,17 @@ if [ -f "$PROJECT_DIR/data/icons/passwords-logo.svg" ]; then
         gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
     fi
     echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Passwords.svg"
+fi
+if [ -f "$PROJECT_DIR/data/icons/preview-logo.svg" ]; then
+    mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps
+    cp -f "$PROJECT_DIR/data/icons/preview-logo.svg" /usr/share/icons/hicolor/scalable/apps/dev.malus.Preview.svg
+    chmod 644 /usr/share/icons/hicolor/scalable/apps/dev.malus.Preview.svg
+    cp -f "$PROJECT_DIR/data/icons/preview-logo.svg" /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Preview.svg
+    chmod 644 /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Preview.svg
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    fi
+    echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Preview.svg"
 fi
 if [ -f "$PROJECT_DIR/data/icons/store-logo.svg" ]; then
     mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps

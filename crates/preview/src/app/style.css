@@ -1,0 +1,134 @@
+/* Vista Previa: barra lateral de cristal, cabecera con cápsulas, lienzo e inspector. */
+
+window.malus-preview-window { background: transparent; }
+window.malus-preview-window,
+window.pv-dialog,
+window.pv-slideshow { font-size: 13px; }
+
+/* ---- Barra lateral ---- */
+box.pv-side-header { min-height: 53px; padding: 0; }
+list.pv-list { padding: 4px 8px 8px; }
+box.pv-row { padding: 6px 8px; }
+label.pv-row-title { font-weight: 600; font-size: 12px; }
+label.pv-row-detail { font-size: 12px; color: alpha(@view_fg_color, 0.68); }
+list.pv-list:focus-within > row:selected label.pv-row-detail { color: alpha(@accent_fg_color, 0.85); }
+label.pv-count { font-size: 11px; font-weight: 600; color: alpha(@view_fg_color, 0.5); padding: 4px 16px; }
+label.pv-empty { font-size: 13px; color: alpha(@view_fg_color, 0.5); padding: 28px 18px; }
+listview.pv-outline { background: none; padding: 4px 8px; }
+listview.pv-outline > row { min-height: 26px; padding: 0 6px; border-radius: 7px; }
+listview.pv-outline > row:hover { background: alpha(@view_fg_color, 0.06); }
+listview.pv-outline > row:selected { background: alpha(@view_fg_color, 0.12); color: inherit; }
+
+/* ---- Cápsulas y botones ---- */
+/* 46 × 37 con un botón: el cristal lo dibuja `GlassPill`. */
+box.pv-pill { padding: 4px; min-height: 29px; border-radius: 0; background: none; border: none; box-shadow: none; }
+button.pv-tool,
+button.pv-tool:hover,
+button.pv-tool:active,
+button.pv-tool:checked {
+    min-height: 29px;
+    min-width: 34px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+    color: alpha(@window_fg_color, 0.82);
+    transition: color 120ms ease, background-color 120ms ease;
+}
+button.pv-tool:hover { color: @window_fg_color; background: alpha(@window_fg_color, 0.07); }
+button.pv-tool:active { background: alpha(@window_fg_color, 0.13); }
+button.pv-tool:focus-visible { box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.7); }
+button.pv-tool:disabled { color: alpha(@window_fg_color, 0.28); background: transparent; }
+/* Encendido: círculo de acento, como en macOS. */
+button.pv-tool.on,
+button.pv-tool:checked { background: @accent_bg_color; color: @accent_fg_color; }
+button.pv-tool.on:hover,
+button.pv-tool:checked:hover { background: alpha(@accent_bg_color, 0.88); color: @accent_fg_color; }
+button.pv-chevron { min-width: 20px; }
+button.pv-drop { min-width: 40px; }
+button.pv-close { min-width: 26px; min-height: 26px; }
+button.pv-mini,
+button.pv-mini:hover {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+    border-radius: 999px;
+    background: none;
+    border: none;
+    box-shadow: none;
+    color: alpha(@view_fg_color, 0.5);
+}
+button.pv-mini:hover { background: alpha(@view_fg_color, 0.1); color: @view_fg_color; }
+button.pv-dot, button.pv-dot:hover { padding: 0; min-width: 0; min-height: 0; background: none; border: none; box-shadow: none; border-radius: 7px; }
+button.pv-dot:hover { opacity: 0.8; }
+button.pv-dot:focus-visible { box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.7); }
+
+/* ---- Contenido ---- */
+box.pv-content { background-color: @window_bg_color; }
+box.pv-header { min-height: 53px; padding: 0 8px; }
+label.pv-title { font-weight: 700; font-size: 14px; }
+label.pv-subtitle { font-size: 11.5px; color: alpha(@window_fg_color, 0.55); }
+label.pv-dim { font-size: 12px; color: alpha(@window_fg_color, 0.55); }
+box.pv-search-box { padding: 0 5px 0 0; }
+entry.pv-search, entry.pv-search:focus-within { min-height: 37px; padding: 0 4px 0 11px; background: none; border: none; box-shadow: none; outline: none; }
+entry.pv-mini-entry { min-height: 25px; padding: 0 4px; margin: 2px 0; background: none; border: none; box-shadow: none; outline: none; font-feature-settings: "tnum"; }
+box.pv-markup-bar { padding: 0 8px 8px; }
+box.pv-info-bar { padding: 5px 12px; background: alpha(@accent_bg_color, 0.10); }
+label.pv-info-text { font-size: 12.5px; }
+scrolledwindow.pv-canvas-scroll undershoot, scrolledwindow.pv-canvas-scroll overshoot { background: none; }
+previewcanvas { outline: none; color: @window_fg_color; }
+previewthumbs { outline: none; }
+
+/* ---- Inspector ---- */
+box.pv-inspector { border-left: 1px solid alpha(@window_fg_color, 0.09); }
+box.pv-insp-page { padding: 2px 12px 14px; }
+box.pv-insp-row { padding: 5px 4px; }
+label.pv-insp-name { font-size: 11px; color: alpha(@window_fg_color, 0.55); }
+label.pv-insp-value { font-size: 12.5px; }
+label.pv-insp-group { font-weight: 700; font-size: 12px; }
+button.pv-insp-head, button.pv-insp-head:hover { background: none; border: none; box-shadow: none; padding: 7px 0 3px; min-height: 0; }
+box.pv-table-head { padding: 3px 10px; }
+box.pv-table-head label { font-size: 11px; font-weight: 600; color: alpha(@window_fg_color, 0.55); }
+box.pv-table-row label { font-size: 12px; }
+button.pv-chosen label { color: @accent_color; font-weight: 600; }
+
+/* ---- Menús propios ---- */
+label.pv-menu-label { font-size: 13px; }
+box.pv-palette { padding: 5px; }
+box.pv-font-panel { padding: 5px; }
+.pv-spin { min-height: 26px; font-size: 13px; }
+fontdialogbutton.pv-font-button > button { min-height: 26px; padding: 0 10px; font-size: 13px; }
+box.pv-note-head { padding: 6px 6px 4px; }
+textview.pv-note, textview.pv-note text { background: transparent; font-size: 13px; }
+textview.pv-note { padding: 4px 6px; }
+box.pv-share-head { padding: 5px 6px 3px; }
+
+/* ---- Diálogos ---- */
+window.pv-dialog { background-color: @window_bg_color; color: @window_fg_color; }
+label.pv-dialog-title { font-weight: 700; font-size: 15px; }
+label.pv-dialog-text { color: alpha(@window_fg_color, 0.7); }
+label.pv-help-title { font-weight: 600; }
+label.pv-group { font-weight: 600; margin-top: 6px; }
+label.pv-error { color: @error_color; font-size: 12px; }
+label.pv-form-label { font-size: 13px; }
+entry.pv-entry, passwordentry.pv-entry { min-height: 24px; padding: 0 8px; font-size: 13px; }
+window.pv-dialog checkbutton { min-height: 22px; padding: 0; }
+box.pv-panel-bar { min-height: 38px; padding: 0 10px; }
+window.pv-dialog headerbar, window.pv-dialog windowhandle { background: none; box-shadow: none; }
+label.pv-panel-title { font-weight: 600; font-size: 13px; }
+box.pv-prefs-tabs { padding: 2px 10px 8px; }
+button.pv-prefs-tab label { font-size: 11.5px; }
+button.pv-prefs-tab.on { color: @accent_color; }
+box.pv-prefs-page { padding: 22px 26px 26px; }
+box.pv-sign-row { padding: 2px 0; }
+box.pv-cust-bar { padding: 6px 10px; }
+label.pv-cust-name { font-size: 11px; }
+
+/* ---- Presentación ---- */
+window.pv-slideshow { background-color: black; }
+box.pv-show-bar { padding: 6px; background: alpha(black, 0.55); border-radius: 16px; }
+button.pv-show-btn, button.pv-show-btn:hover { min-width: 40px; min-height: 36px; padding: 0; border: none; border-radius: 12px; background: none; box-shadow: none; color: white; }
+button.pv-show-btn:hover { background: alpha(white, 0.16); }

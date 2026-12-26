@@ -196,7 +196,7 @@ impl Shell {
         side.set_overflow(gtk4::Overflow::Hidden);
         // Ancho fijo pase lo que pase dentro: si un mosaico o la tarjeta piden más, se ajustan
         // ellos; la barra no puede salirse del cristal.
-        side.set_layout_manager(Some(super::fixed_width::FixedWidthLayout::new(SIDEBAR_WIDTH)));
+        side.set_layout_manager(Some(malus_de_ui::fixed_width::FixedWidthLayout::new(SIDEBAR_WIDTH)));
         let (side_toggle_pill, side_toggle) = sidebar_button();
         let side_header = GtkBox::builder()
             .spacing(8)

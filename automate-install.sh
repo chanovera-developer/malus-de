@@ -158,7 +158,7 @@ PKGS_FEDORA=(
     NetworkManager-l2tp go-l2tp libreswan kernel-modules-extra NetworkManager-vpnc NetworkManager-strongswan
     power-profiles-daemon gvfs udisks2 libcanberra-gtk3
     polkit gnome-keyring gnome-keyring-pam libsecret
-    xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libnotify pam ffmpeg-free bubblewrap poppler-utils openssl
+    xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libnotify pam ffmpeg-free bubblewrap poppler-utils poppler-glib libgexiv2 lcms2 speech-dispatcher-utils openssl
     qt5-qtwayland qt6-qtwayland
     tesseract tesseract-langpack-spa tesseract-langpack-eng
     android-tools scrcpy
@@ -175,7 +175,7 @@ PKGS_ARCH=(
     power-profiles-daemon polkit gnome-keyring libsecret
     gtk4 libadwaita gtk4-layer-shell
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libcanberra libnotify
-    ffmpeg bubblewrap poppler openssl gvfs udisks2 inter-font adwaita-icon-theme gsettings-desktop-schemas
+    ffmpeg bubblewrap poppler poppler-glib libgexiv2 lcms2 speech-dispatcher openssl gvfs udisks2 inter-font adwaita-icon-theme gsettings-desktop-schemas
     qt5-wayland qt6-wayland
     tesseract tesseract-data-spa tesseract-data-eng
     android-tools scrcpy
@@ -190,7 +190,7 @@ PKGS_DEBIAN=(
     power-profiles-daemon policykit-1 gnome-keyring libpam-gnome-keyring
     libsecret-1-0 libsecret-tools libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libcanberra-gtk3-module gnome-session-canberra
-    libnotify-bin ffmpeg bubblewrap poppler-utils openssl gvfs gvfs-backends udisks2 fonts-inter
+    libnotify-bin ffmpeg bubblewrap poppler-utils libpoppler-glib8t64 libpoppler-glib8 libgexiv2-2 liblcms2-2 speech-dispatcher openssl gvfs gvfs-backends udisks2 fonts-inter
     adwaita-icon-theme gsettings-desktop-schemas qtwayland5 qt6-wayland
     tesseract-ocr tesseract-ocr-spa
     adb scrcpy

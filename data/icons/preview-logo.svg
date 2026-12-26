@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Vista Previa</title>
+  <defs>
+    <clipPath id="squircle"><path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z"/></clipPath>
+    <linearGradient id="back" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f7f9fc"/>
+      <stop offset="1" stop-color="#cfd8e4"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="96" x2="0" y2="330" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3f8fe0"/>
+      <stop offset="1" stop-color="#bfe3f7"/>
+    </linearGradient>
+    <linearGradient id="far" x1="0" y1="200" x2="0" y2="372" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7fa3c9"/>
+      <stop offset="1" stop-color="#5d86ad"/>
+    </linearGradient>
+    <linearGradient id="near" x1="0" y1="262" x2="0" y2="372" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4f9a78"/>
+      <stop offset="1" stop-color="#2f6f5a"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="250" y1="220" x2="420" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fdfdfe"/>
+      <stop offset="0.5" stop-color="#b9c2ce"/>
+      <stop offset="1" stop-color="#7d8896"/>
+    </linearGradient>
+    <linearGradient id="handle" x1="390" y1="390" x2="462" y2="462" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4a5462"/>
+      <stop offset="1" stop-color="#262d37"/>
+    </linearGradient>
+    <radialGradient id="glass" cx="300" cy="262" r="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.26"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="0.3" stop-color="#ffffff" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#8fa3bb" stop-opacity="0.45"/>
+    </linearGradient>
+    <clipPath id="photo"><path d="M108 104h264c12 0 18 6 18 18v232c0 12-6 18-18 18H108c-12 0-18-6-18-18V122c0-12 6-18 18-18z"/></clipPath>
+    <clipPath id="lens"><circle cx="330" cy="318" r="78"/></clipPath>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur stdDeviation="9"/></filter>
+  </defs>
+  <g clip-path="url(#squircle)">
+    <rect width="512" height="512" fill="url(#back)"/>
+    <!-- Hoja de detrás -->
+    <g transform="rotate(7 256 256)">
+      <rect x="86" y="86" width="322" height="314" rx="24" fill="#5b6f88" opacity="0.18" filter="url(#soft)"/>
+      <rect x="82" y="78" width="322" height="314" rx="24" fill="#eef2f7"/>
+    </g>
+    <!-- Foto -->
+    <rect x="72" y="96" width="336" height="312" rx="26" fill="#40536b" opacity="0.28" filter="url(#soft)"/>
+    <rect x="70" y="84" width="340" height="308" rx="26" fill="#ffffff"/>
+    <g clip-path="url(#photo)">
+      <rect x="90" y="104" width="300" height="268" fill="url(#sky)"/>
+      <circle cx="154" cy="162" r="25" fill="#ffe08a"/>
+      <path d="M60 372 168 226c7-9 15-9 22 0l46 60 42-52c7-9 16-9 23 0l122 138z" fill="url(#far)"/>
+      <path d="M179 219c4 0 8 2 11 7l27 35-17 10-14-13-15 16-20-8 17-40c3-5 7-7 11-7z" fill="#f3f8fc"/>
+      <path d="M60 372v-46c58-34 118-30 168-8s112 20 200-16v70z" fill="url(#near)"/>
+    </g>
+    <!-- Lupa -->
+    <g opacity="0.34" filter="url(#soft)"><circle cx="334" cy="332" r="88" fill="none" stroke="#1d2a3a" stroke-width="20"/><path d="m398 396 58 58" stroke="#1d2a3a" stroke-width="36" stroke-linecap="round"/></g>
+    <path d="m393 381 62 62" stroke="url(#handle)" stroke-width="38" stroke-linecap="round"/>
+    <path d="m388 368 20 20" stroke="#aab4c0" stroke-width="22" stroke-linecap="round"/>
+    <g clip-path="url(#lens)">
+      <rect x="250" y="238" width="160" height="160" fill="#a9d6f2"/>
+      <path d="m214 420 96-134c8-11 18-11 26 0l110 134z" fill="url(#far)"/>
+      <path d="M323 278c5 0 10 3 14 8l34 42-22 12-18-15-19 19-25-10 22-47c4-6 9-9 14-9z" fill="#f6fafd"/>
+      <path d="M240 400v-38c60-24 120-18 180 6v32z" fill="url(#near)"/>
+      <circle cx="330" cy="318" r="78" fill="url(#glass)"/>
+    </g>
+    <circle cx="330" cy="318" r="84" fill="none" stroke="url(#ring)" stroke-width="17"/>
+    <circle cx="330" cy="318" r="75" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2"/>
+    <path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z" fill="none" stroke="url(#rim)" stroke-width="5"/>
+  </g>
+</svg>

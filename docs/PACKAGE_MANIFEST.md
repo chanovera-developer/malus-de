@@ -88,6 +88,11 @@ sudo dnf install -y \
     pipewire-utils \
     libcanberra-gtk3 \
     ffmpeg-free \
+    poppler-utils \
+    poppler-glib \
+    libgexiv2 \
+    lcms2 \
+    speech-dispatcher-utils \
     tesseract \
     tesseract-langpack-spa \
     gvfs \
@@ -108,6 +113,8 @@ sudo dnf install -y \
 ```
 
 > **Teléfono Android (`scrcpy` en Fedora):** `scrcpy` no está en los repositorios oficiales de Fedora; `automate-install.sh` habilita el COPR `zeno/scrcpy` (configurable con `MALUS_SCRCPY_COPR`) antes de instalarlo (`sudo dnf copr enable -y zeno/scrcpy`).
+
+> **Vista Previa:** `poppler-glib` lee los PDF (sin él no se abren), `ffmpeg` los formatos de imagen menos comunes, `tesseract` reconoce el texto, `libgexiv2` los metadatos de las fotos, `lcms2` los perfiles de color y `speech-dispatcher` lee en voz alta. Opcionales: `libreoffice` para `.doc`, `.xls` y `.ppt`, `ghostscript` para PostScript y EPS, y `sane-backends` para escanear. Desde Debian 13 y Ubuntu 24.04, `libpoppler-glib8` se llama `libpoppler-glib8t64`.
 
 > **Tienda:** `flatpak` es opcional: sin él la Tienda funciona con los paquetes de Fedora y ofrece instalarlo al pedir una app de Flathub. `cpio` extrae el catálogo de Fedora. No hacen falta `gnome-software` ni `PackageKit`.
 
@@ -168,6 +175,11 @@ sudo apt install -y \
     libnotify-bin \
     libcanberra-gtk3-module \
     ffmpeg \
+    poppler-utils \
+    libpoppler-glib8 \
+    libgexiv2-2 \
+    liblcms2-2 \
+    speech-dispatcher \
     tesseract-ocr \
     tesseract-ocr-spa \
     gvfs \
@@ -234,6 +246,11 @@ sudo pacman -S --needed \
     libnotify \
     libcanberra \
     ffmpeg \
+    poppler \
+    poppler-glib \
+    libgexiv2 \
+    lcms2 \
+    speech-dispatcher \
     tesseract \
     tesseract-data-spa \
     tesseract-data-eng \

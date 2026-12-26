@@ -5364,6 +5364,7 @@ mod tests {
             "terminal-logo.svg",
             "clipboard-logo.svg",
             "passwords-logo.svg",
+            "preview-logo.svg",
             "store-logo.svg",
             "settings-logo.svg",
         ] {

@@ -1356,11 +1356,6 @@ impl QuickLook {
 
         let Some(item) = item else { return };
 
-        // Puente con aplicación dedicada `malus-de-preview` (ADR 0007) cuando esté disponible
-        if try_external_preview_dbus(&item.path, &items) {
-            return;
-        }
-
         let idx = items
             .iter()
             .position(|it| it.path == item.path)
@@ -1699,9 +1694,6 @@ impl QuickLook {
             self.finish_close_immediately();
         }
         let Some(item) = item else { return };
-        if try_external_preview_dbus(&item.path, &items) {
-            return;
-        }
         let idx = items.iter().position(|it| it.path == item.path).unwrap_or(0);
         let list = if items.is_empty() { vec![item.clone()] } else { items };
         let rect = self.zoom_source_rect(&item);
@@ -2070,65 +2062,6 @@ impl QuickLook {
 
         root_box
     }
-}
-
-/// Intenta delegar la vista previa al servicio dedicado `dev.malus.Preview` (ADR 0007).
-/// Comprueba primero si el servicio tiene dueño en D-Bus con caché negativa breve para evitar
-/// serializar todo el directorio ni bloquear el hilo de UI cuando el servicio no está activo.
-fn try_external_preview_dbus(path: &Path, items: &[FileItem]) -> bool {
-    const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(5);
-    thread_local! {
-        static LAST_MISS: RefCell<Option<Instant>> = const { RefCell::new(None) };
-    }
-    if LAST_MISS.with(|cell| {
-        cell.borrow()
-            .is_some_and(|t| t.elapsed() < NEGATIVE_CACHE_TTL)
-    }) {
-        return false;
-    }
-
-    let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
-        LAST_MISS.with(|cell| *cell.borrow_mut() = Some(Instant::now()));
-        return false;
-    };
-    let has_owner = conn
-        .call_sync(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "NameHasOwner",
-            Some(&("dev.malus.Preview",).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            25,
-            gio::Cancellable::NONE,
-        )
-        .ok()
-        .and_then(|v| v.child_value(0).get::<bool>())
-        .unwrap_or(false);
-    if !has_owner {
-        LAST_MISS.with(|cell| *cell.borrow_mut() = Some(Instant::now()));
-        return false;
-    }
-
-    let paths: Vec<String> = items
-        .iter()
-        .map(|it| it.path.to_string_lossy().into_owned())
-        .collect();
-    let target = path.to_string_lossy().into_owned();
-    let args = (target, paths).to_variant();
-    conn.call_sync(
-        Some("dev.malus.Preview"),
-        "/dev/malus/Preview",
-        "dev.malus.Preview",
-        "TogglePreview",
-        Some(&args),
-        None,
-        gio::DBusCallFlags::NO_AUTO_START,
-        150,
-        gio::Cancellable::NONE,
-    )
-    .is_ok()
 }
 
 pub fn is_image_extension(ext: &str) -> bool {

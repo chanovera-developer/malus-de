@@ -905,6 +905,8 @@ pub fn guess_icon_name(app_id: &str, title: &str) -> String {
         "dev.malus.Clipboard".to_string()
     } else if app == "dev.malus.passwords" || app == "malus-de-passwords" {
         "dev.malus.Passwords".to_string()
+    } else if app == "dev.malus.preview" || app == "malus-de-preview" {
+        "dev.malus.Preview".to_string()
     } else if app == "dev.malus.store" || app == "malus-de-store" {
         "dev.malus.Store".to_string()
     } else if app == "dev.malus.settings" || app == "malus-de-settings" {
@@ -1362,13 +1364,17 @@ fn is_file_chooser_window(window: &smithay::desktop::Window) -> bool {
         .is_some_and(|id| is_file_chooser_identifier(&id.to_lowercase()))
 }
 
-/// Identifica si un `app_id` (en minúsculas) corresponde a una ventana flotante Quick Look / Preview
+/// Identifica si un `app_id` (en minúsculas) corresponde a una ventana flotante Quick Look
 /// que requiere desenfoque completo en toda la tarjeta y no el recorte de barra lateral de Branches.
 pub fn is_quicklook_identifier(lower: &str) -> bool {
     lower.contains("branches.quicklook")
         || lower.contains("screenshot-ui")
-        || lower == "dev.malus.preview"
-        || lower == "malus-de-preview"
+}
+
+/// Identifica la app Vista Previa (`malus-de-preview`, ADR 0007): una app normal, salvo que cada
+/// ventana toma el tamaño de su documento.
+fn is_preview_app_identifier(lower: &str) -> bool {
+    lower == "dev.malus.preview" || lower == "malus-de-preview"
 }
 
 /// Identifica la app Terminal nativa de Malus DE (`malus-de-terminal`, ADR 0023),
@@ -1384,15 +1390,17 @@ pub fn is_get_info_identifier(lower: &str) -> bool {
 }
 
 /// Determina si una aplicación debe persistir y restaurar su tamaño/posición en `window_sizes.json`.
-/// Las ventanas transitorias Quick Look / Preview se dimensionan dinámicamente según el archivo
+/// Las ventanas de Quick Look y de Vista Previa se dimensionan dinámicamente según el archivo
 /// previsualizado y siempre deben abrirse centradas con su tamaño natural. Las ventanas de
 /// "Obtener información" también usan su tamaño natural y se colocan junto al elemento invocado.
 pub fn should_persist_window_geometry(app_id: &str) -> bool {
     let lower = app_id.trim().to_ascii_lowercase();
-    !is_quicklook_identifier(&lower) && !is_get_info_identifier(&lower)
+    !is_quicklook_identifier(&lower)
+        && !is_preview_app_identifier(&lower)
+        && !is_get_info_identifier(&lower)
 }
 
-/// Identifica si una ventana corresponde específicamente a Quick Look / Preview (zoom desde icono).
+/// Identifica si una ventana corresponde específicamente a Quick Look (zoom desde icono).
 pub fn is_quicklook_window(window: &smithay::desktop::Window) -> bool {
     let check = |app_id: &Option<String>| -> bool {
         app_id
@@ -1488,6 +1496,36 @@ pub fn is_branches_window(window: &smithay::desktop::Window) -> bool {
     false
 }
 
+/// ¿Lo que la ventana declara opaco llega hasta su borde izquierdo? Entonces no tiene barra lateral
+/// de cristal a la vista. `geo` es la geometría de la ventana dentro de su superficie.
+fn opaque_reaches_left_edge(
+    region: Option<&smithay::wayland::compositor::RegionAttributes>,
+    geo: Rectangle<i32, Logical>,
+) -> bool {
+    region.is_some_and(|r| r.contains((geo.loc.x + 8, geo.loc.y + geo.size.h / 2)))
+}
+
+/// Vista Previa oculta su barra lateral, y sus diálogos no la tienen: sin ella es una ventana opaca,
+/// y no le toca ni el desenfoque ni el filo del cristal.
+fn is_preview_without_sidebar(
+    window: &smithay::desktop::Window,
+    surface: &WlSurface,
+    app_id: Option<&str>,
+) -> bool {
+    if !app_id.is_some_and(|id| is_preview_app_identifier(&id.to_lowercase())) {
+        return false;
+    }
+    // Antes de `with_states`: `geometry` bloquea la misma superficie, y dentro se quedaría
+    // esperándose a sí mismo con la sesión congelada.
+    let geo = window.geometry();
+    smithay::wayland::compositor::with_states(surface, |states| {
+        let mut attrs = states
+            .cached_state
+            .get::<smithay::wayland::compositor::SurfaceAttributes>();
+        opaque_reaches_left_edge(attrs.current().opaque_region.as_ref(), geo)
+    })
+}
+
 /// Identifica si una ventana requiere desenfoque de fondo en GPU.
 pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
     let check = |app_id: &Option<String>, title: &Option<String>| -> bool {
@@ -1498,6 +1536,7 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
                 || lower.contains("malus_de_settings")
                 || lower.contains("malus.clipboard")
                 || lower.contains("malus.passwords")
+                || is_preview_app_identifier(&lower)
                 || lower.contains("malus.store")
                 || lower == "branches"
                 || lower.contains("malus.branches")
@@ -1522,7 +1561,7 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
     if let Some(surface) = window.wl_surface() {
         let (app_id, title) = toplevel_info(&surface);
         if check(&app_id, &title) {
-            return true;
+            return !is_preview_without_sidebar(window, &surface, app_id.as_deref());
         }
     }
     if let Some(toplevel) = window.toplevel() {
@@ -1576,7 +1615,7 @@ impl WindowRenderFlags {
                     || lower.contains("malus_de_branches")
             }) || title_lower.as_deref().is_some_and(|lower| lower == "branches"));
 
-        let is_translucent = is_branches
+        let is_translucent = (is_branches
             || is_full_translucent
             || id_lower.as_deref().is_some_and(|lower| {
                 lower.contains("malus.settings")
@@ -1584,11 +1623,13 @@ impl WindowRenderFlags {
                     || lower.contains("malus_de_settings")
                     || lower.contains("malus.clipboard")
                     || lower.contains("malus.passwords")
+                    || is_preview_app_identifier(lower)
                     || lower.contains("malus.store")
             })
             || title_lower.as_deref().is_some_and(|lower| {
                 lower == "ajustes del sistema" || lower == "system settings"
-            });
+            }))
+            && !is_preview_without_sidebar(window, main_surface, app_id.as_deref());
 
         let popup_effects_enabled = !is_browser
             && app_id.as_deref().map_or(true, |id| {
@@ -4753,6 +4794,7 @@ impl MalusState {
             || app_lower == "dev.malus.settings"
             || app_lower == "dev.malus.clipboard"
             || app_lower == "dev.malus.passwords"
+            || app_lower == "dev.malus.preview"
             || app_lower == "dev.malus.store"
             || app_lower == "dev.malus.terminal"
         {
@@ -13499,8 +13541,6 @@ fn should_skip_black_hole_for_app_id(app_id: Option<&str>) -> bool {
     let lower = id.to_ascii_lowercase();
     lower.contains("branches.quicklook")
         || lower.starts_with("org.malus.de.screenshot-ui")
-        || lower == "dev.malus.preview"
-        || lower == "malus-de-preview"
 }
 
 /// Excluye los modales de sesión/energía (Cerrar sesión, Apagar, Reiniciar) del efecto Hoyo Negro.
@@ -13716,6 +13756,23 @@ mod tests {
     }
 
     #[test]
+    fn preview_without_sidebar_is_an_opaque_window() {
+        use smithay::utils::{Point, Rectangle, Size};
+        use smithay::wayland::compositor::{RectangleKind, RegionAttributes};
+        // Lo que declara GTK en una ventana de 880×660, con la barra lateral y sin ella.
+        let geo = Rectangle::new(Point::from((0, 0)), Size::from((880, 660)));
+        let region = |x: i32| RegionAttributes {
+            rects: vec![(
+                RectangleKind::Add,
+                Rectangle::new(Point::from((x, 0)), Size::from((880 - x, 660))),
+            )],
+        };
+        assert!(!super::opaque_reaches_left_edge(Some(&region(212)), geo));
+        assert!(super::opaque_reaches_left_edge(Some(&region(0)), geo));
+        assert!(!super::opaque_reaches_left_edge(None, geo), "sin región: todo puede ser translúcido");
+    }
+
+    #[test]
     fn quicklook_windows_do_not_persist_or_restore_geometry() {
         assert!(!super::should_persist_window_geometry(
             "dev.malus.Branches.QuickLook"
@@ -13724,6 +13781,7 @@ mod tests {
             "dev.malus.branches.quicklook"
         ));
         assert!(!super::should_persist_window_geometry("dev.malus.Preview"));
+        assert!(!super::is_quicklook_identifier("dev.malus.preview"));
         assert!(super::is_malus_terminal_identifier("dev.malus.terminal"));
         assert!(super::should_persist_window_geometry("dev.malus.Terminal"));
         assert!(!super::should_persist_window_geometry(
@@ -14927,14 +14985,14 @@ mod tests {
     }
 
     #[test]
-    fn quick_look_and_preview_windows_skip_black_hole_close_effect() {
+    fn quick_look_windows_skip_black_hole_close_effect() {
         assert!(super::should_skip_black_hole_for_app_id(Some(
             "dev.malus.Branches.QuickLook"
         )));
         assert!(super::should_skip_black_hole_for_app_id(Some(
             "org.malus.de.screenshot-ui-1234"
         )));
-        assert!(super::should_skip_black_hole_for_app_id(Some(
+        assert!(!super::should_skip_black_hole_for_app_id(Some(
             "dev.malus.Preview"
         )));
         assert!(!super::should_skip_black_hole_for_app_id(Some(

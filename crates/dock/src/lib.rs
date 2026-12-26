@@ -4298,7 +4298,22 @@ fn resolve_launchable_desktop_app_config(identifier: &str) -> Option<DockAppConf
         });
     }
 
-    // 1.5. La Tienda de Malus DE
+    // 1.5. Vista Previa de Malus DE
+    if lower == "dev.malus.preview" || lower == "malus-de-preview" {
+        return Some(DockAppConfig {
+            name: t("preview.app_name").to_string(),
+            icon: "dev.malus.Preview".to_string(),
+            command: "malus-de-preview".to_string(),
+            matchers: vec![
+                "dev.malus.Preview".to_string(),
+                "dev.malus.preview".to_string(),
+                "malus-de-preview".to_string(),
+            ],
+            icon_appearance: DockIconAppearance::Auto,
+        });
+    }
+
+    // 1.6. La Tienda de Malus DE
     if lower == "dev.malus.store" || lower == "malus-de-store" {
         return Some(DockAppConfig {
             name: t("dock.app_store").to_string(),
@@ -9222,6 +9237,7 @@ fn resolve_graft_app_icon_and_name(app_id: &str) -> (String, String) {
             t("dock.app_system_settings").to_string(),
         ),
         "dev.malus.Passwords" => ("dev.malus.Passwords".to_string(), "Passwords".to_string()),
+        "dev.malus.Preview" => ("dev.malus.Preview".to_string(), t("preview.app_name").to_string()),
         "dev.malus.Store" => ("dev.malus.Store".to_string(), t("dock.app_store").to_string()),
         "firefox" => ("firefox".to_string(), "Firefox".to_string()),
         "chromium" | "google-chrome" | "web-browser" => {

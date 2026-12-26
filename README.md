@@ -123,7 +123,7 @@ El proyecto sigue una hoja de ruta incremental por hitos. La base del escritorio
 | M24 | Accesibilidad y Mezclador | 🟡 | Mezclador PipeWire por app (enrutamiento, balance L/R y sonidos), panel de Accesibilidad, reducir transparencia real en el compositor y soporte Orca/`spd-say`; faltan zoom GPU de pantalla y aplicar reducir movimiento en compositor/shell. |
 | M25 | Navegador web nativo | 📋 | Navegador estilo Safari Tahoe en Rust + GTK4 + CEF (OSR) con `corner-shape: squircle` nativo, `adblock-rust`, H.264/AAC, Widevine L3 bajo demanda e integración completa con Malus DE. |
 
-Los hitos M26–M35 (continuidad entre equipos, teléfono, Contraseñas, Terminal y otros) están en el [PRD](./PRD.md#4-hitos).
+Los hitos M26–M35 (continuidad entre equipos, teléfono, Contraseñas, Terminal, Vista Previa y otros) están en el [PRD](./PRD.md#4-hitos).
 
 En conjunto, el proyecto está en una fase de maduración técnica: la infraestructura principal ya está construida y la mayor parte del trabajo actual está centrado en estabilización, validación y completitud funcional de módulos específicos.
 

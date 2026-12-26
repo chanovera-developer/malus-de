@@ -17,7 +17,7 @@ mod imp {
 
     #[glib::object_subclass]
     impl ObjectSubclass for FixedWidthLayout {
-        const NAME: &'static str = "MalusPasswordsFixedWidthLayout";
+        const NAME: &'static str = "MalusFixedWidthLayout";
         type Type = super::FixedWidthLayout;
         type ParentType = gtk4::LayoutManager;
     }

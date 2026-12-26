@@ -809,6 +809,49 @@ mod tests {
         assert!(covers(&rig.state), "la ventana quedó debajo de la barra o del Dock");
     }
 
+    /// Abrir una foto en Vista Previa, con la barra lateral y sin ella. Clasificar su ventana lee la
+    /// región opaca de la superficie: hacerlo con ella ya bloqueada congelaba la sesión entera.
+    /// `MALUS_TEST_PHOTO`: la foto.
+    #[test]
+    #[ignore = "necesita un entorno aislado y el binario de Vista Previa"]
+    fn opening_a_photo_in_preview_does_not_freeze_the_session() {
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let photo = std::env::var_os("MALUS_TEST_PHOTO").unwrap();
+        for sidebar_hidden in [false, true] {
+            println!("Barra lateral oculta: {sidebar_hidden}");
+            let conf = std::env::temp_dir().join(format!("malus-preview-{}-{sidebar_hidden}", std::process::id()));
+            std::fs::create_dir_all(conf.join("malus-de")).unwrap();
+            std::fs::write(
+                conf.join("malus-de/preview.json"),
+                format!("{{\"sidebar_hidden\": {sidebar_hidden}}}"),
+            )
+            .unwrap();
+            let mut rig = Rig::new(&[("DP-1", 0)]);
+            let _app = Killed(
+                Command::new(bin.join("malus-de-preview"))
+                    .arg(&photo)
+                    .env("WAYLAND_DISPLAY", &rig.state.socket_name)
+                    .env("XDG_CONFIG_HOME", &conf)
+                    .env_remove("DISPLAY")
+                    .env("GDK_BACKEND", "wayland")
+                    .env("GSK_RENDERER", "cairo")
+                    .spawn()
+                    .unwrap(),
+            );
+            let glass = |s: &MalusState| {
+                let window = s.space.elements().next()?;
+                let surface = window.toplevel()?.wl_surface().clone();
+                let flags = crate::state::WindowRenderFlags::from_window(window, &surface);
+                assert_eq!(flags.is_translucent, crate::state::is_translucent_window(window));
+                (window.geometry().size.w > 100).then_some(flags.is_translucent)
+            };
+            rig.until("la ventana, con su cristal o sin él", 10, |s| glass(s) == Some(!sidebar_hidden));
+            rig.run(Duration::from_secs(1));
+            assert_eq!(glass(&rig.state), Some(!sidebar_hidden));
+            let _ = std::fs::remove_dir_all(&conf);
+        }
+    }
+
     /// Un monitor que se desconecta y vuelve con la sesión bloqueada (lo hacen muchos DisplayPort
     /// al despertar): queda una sola pantalla de bloqueo por monitor, con el teclado en la
     /// principal, y en ningún momento lo recibe una ventana del escritorio. Con

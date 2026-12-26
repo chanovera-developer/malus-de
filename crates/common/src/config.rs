@@ -2001,6 +2001,98 @@ pub fn apply_firefox_profile_styles(profile_dir: &Path) {
     apply_firefox_profile_styles_for(profile_dir, load_window_buttons_right());
 }
 
+/// Lo que Vista Previa abre de forma predeterminada: PDF, imágenes y modelos 3D. Textos y
+/// documentos de oficina los abre también, pero no se los quita a su editor.
+const PREVIEW_DEFAULTS: &[&str] = &[
+    "application/pdf",
+    "image/png",
+    "image/apng",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/tiff",
+    "image/bmp",
+    "image/vnd.microsoft.icon",
+    "image/x-win-bitmap",
+    "image/heif",
+    "image/avif",
+    "image/jxl",
+    "image/jp2",
+    "image/x-jp2-codestream",
+    "image/jpx",
+    "image/jpm",
+    "image/vnd.adobe.photoshop",
+    "image/x-psb",
+    "image/x-exr",
+    "image/vnd.radiance",
+    "image/x-tga",
+    "image/x-sgi",
+    "image/x-rgb",
+    "image/x-pict",
+    "image/x-macpaint",
+    "image/x-quicktime",
+    "image/x-xbitmap",
+    "image/x-xpixmap",
+    "image/x-xwindowdump",
+    "image/vnd.zbrush.pcx",
+    "image/x-portable-pixmap",
+    "image/x-portable-graymap",
+    "image/x-portable-bitmap",
+    "image/x-portable-anymap",
+    "image/x-pfm",
+    "image/x-phm",
+    "image/vnd.ms-dds",
+    "image/x-cmu-raster",
+    "image/x-sun-raster",
+    "application/fits",
+    "image/qoi",
+    "image/x-photo-cd",
+    "image/vnd.wap.wbmp",
+    "image/g3fax",
+    "image/x-adobe-dng",
+    "image/x-canon-cr2",
+    "image/x-canon-cr3",
+    "image/x-canon-crw",
+    "image/x-nikon-nef",
+    "image/x-nikon-nrw",
+    "image/x-sony-arw",
+    "image/x-sony-sr2",
+    "image/x-sony-srf",
+    "image/x-fuji-raf",
+    "image/x-olympus-orf",
+    "image/x-panasonic-rw2",
+    "image/x-panasonic-rw",
+    "image/x-pentax-pef",
+    "image/x-samsung-srw",
+    "image/x-sigma-x3f",
+    "image/x-hasselblad-3fr",
+    "image/x-epson-erf",
+    "image/x-minolta-mrw",
+    "image/x-leaf-mos",
+    "image/x-mamiya-mef",
+    "image/x-phaseone-iiq",
+    "image/x-kodak-kdc",
+    "image/x-kodak-dcr",
+    "image/x-kodak-k25",
+    "image/svg+xml",
+    "image/svg+xml-compressed",
+    "image/x-icns",
+    "image/heic",
+    "image/x-icon",
+    "model/stl",
+    "model/gltf+json",
+    "model/gltf-binary",
+    "model/obj",
+    "model/vnd.usdz+zip",
+    "model/vnd.usd",
+    "model/x-ply",
+    "model/x-alembic",
+    "model/x-materialx",
+    "model/x-openvdb",
+    "model/vnd.collada+xml",
+    "model/x-gaussian-splat",
+];
+
 /// Configura las asociaciones MIME por defecto en `mimeapps.list` para que
 /// los orígenes y apps de Flatpak (.flatpakrepo, .flatpakref) se abran con la Tienda, y los paquetes
 /// sueltos (.rpm, .flatpak, .deb) con GNOME Software, al hacer doble clic.
@@ -2092,6 +2184,14 @@ pub fn setup_default_mime_applications(malus_config_dir: &Path) {
             .any(|entry| entry.starts_with(&prefix))
         {
             added_associations.push(added_entry);
+        }
+    }
+
+    // Solo si no hay ya una elegida: aquí manda lo que haya puesto el usuario.
+    for mime in PREVIEW_DEFAULTS {
+        let prefix = format!("{mime}=");
+        if !default_apps.iter().any(|entry| entry.starts_with(&prefix)) {
+            default_apps.push(format!("{prefix}dev.malus.Preview.desktop"));
         }
     }
 
@@ -8935,6 +9035,10 @@ image/png=org.gnome.Loupe.desktop;
         // Verificar que preserva las asociaciones existentes del usuario
         assert!(content.contains("text/html=brave-origin.desktop"));
         assert!(content.contains("image/png=org.gnome.Loupe.desktop"));
+        // Vista Previa solo ocupa los huecos: lo que ya tenía aplicación no se toca
+        assert!(!content.contains("image/png=dev.malus.Preview.desktop"));
+        assert!(content.contains("application/pdf=dev.malus.Preview.desktop"));
+        assert!(content.contains("model/obj=dev.malus.Preview.desktop"));
         // Verificar que establece Branches como predeterminado para carpetas y papelera
         assert!(content.contains("inode/directory=dev.malus.Branches.desktop"));
         assert!(content.contains("x-scheme-handler/trash=dev.malus.Branches.desktop"));

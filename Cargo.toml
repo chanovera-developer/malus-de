@@ -23,6 +23,7 @@ members = [
     "crates/portal",
     "crates/passwords",
     "crates/terminal",
+    "crates/preview",
     "crates/ui",
     "crates/ui-gallery",
     "crates/spatial-viewer",

@@ -4,6 +4,23 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Vista Previa: visor y editor de documentos, imágenes y modelos 3D
+
+- **App nueva** (`crates/preview`, `malus-de-preview`), a imagen de Vista Previa de macOS: miniaturas, índice, hoja de contactos, anotaciones, formas, texto, notas, firmas, formularios, búsqueda, lupa, recorte, ajuste de color, inspector, permisos, exportar, presentación y unir páginas de otros archivos. Sin archivo, abre el panel Abrir. Formatos, decisiones y diferencias con macOS en el [ADR 0007](decisiones/0007-preview-app-pendiente.md).
+- **Modelos 3D** con motor propio en la CPU, con trazado de rayos opcional.
+- **Compositor:** `dev.malus.Preview` deja de tratarse como la tarjeta de Quick Look. Con la barra lateral oculta no se pinta su cristal: lo sabe por la región opaca que declara GTK (de x = 212 a x = 0 al ocultarla).
+- **Sesión congelada al abrir la primera foto (corregido):** la lectura de esa región pedía `window.geometry()` dentro de `with_states`, que ya tenía bloqueada la superficie, y el compositor se quedaba esperándose a sí mismo. La prueba que había solo cubría el cálculo. Ahora `opening_a_photo_in_preview_does_not_freeze_the_session` abre la app real en un compositor sin pantalla, con la barra lateral y sin ella: se colgaba antes del arreglo y pasa después.
+- **Quick Look** sigue en Branches, sin el puente D-Bus hacia Vista Previa.
+- **App predeterminada** para PDF, imágenes y modelos solo si no hay otra elegida en `~/.config/malus-de/mimeapps.list`.
+- **`fixed_width.rs`** pasa de Contraseñas a `crates/ui`: lo usan las dos.
+
+### Verificación
+- Pruebas: preview 72, common 177, compositor 281, dock 48, ui 42 y passwords 31. Branches 131 de 133: fallan las dos de siempre (`grid_columns_adapt…` y `multi_selection_helpers…`).
+- A la vista, en un entorno aislado (Broadway): claro y oscuro, español e inglés, y todas las ventanas. Unas 90 acciones seguidas sobre un PDF, un formulario, una imagen y un modelo, sin fallos.
+- **Sin probar:** la sesión real (menú global, cristal, impresión, escáner), arrastrar miniaturas (Broadway se cierra con cualquier arrastre de GTK) y archivos CR2 y `.splat` reales. `nix/package.nix` no se ha compilado, y `cargo deny` no está instalado: las licencias nuevas se revisaron a mano y están permitidas; los avisos de seguridad, no.
+
+---
+
 ## [2026-12-26] — Rediseño del icono predeterminado de Contraseñas
 
 ### Cambios Clave

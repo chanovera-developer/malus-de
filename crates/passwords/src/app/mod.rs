@@ -3,7 +3,6 @@
 
 mod detail;
 mod editor;
-mod fixed_width;
 mod generated;
 mod glyphs;
 mod lock;

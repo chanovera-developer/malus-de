@@ -39,6 +39,7 @@ pub mod desktop_trust;
 pub mod dropdown;
 pub mod field;
 pub mod file_chooser;
+pub mod fixed_width;
 pub mod folder_icon;
 pub mod frosted_header;
 pub mod glass;

@@ -58,7 +58,7 @@ graph TD
     end
 
     subgraph Demanda ["Se abren al usarlos"]
-        Apps["Branches · Ajustes · Terminal · Contraseñas · Tienda"]
+        Apps["Branches · Ajustes · Terminal · Contraseñas · Vista Previa · Tienda"]
         Dialogs["clipboard-ui · polkit-dialog · screenshot<br/>portal · spatial-viewer"]
         Lock["malus-de-session-lock<br/>bloqueo y pantalla de acceso"]
     end
@@ -84,7 +84,7 @@ El shell se unificó en un proceso para ahorrar memoria ([ADR 0026](docs/decisio
 
 ### 2.2. Crates
 
-Un workspace de Cargo con **26 crates**:
+Un workspace de Cargo con **27 crates**:
 
 | Grupo | Crates |
 | :--- | :--- |
@@ -92,7 +92,7 @@ Un workspace de Cargo con **26 crates**:
 | Shell | `shell` (binario), `top-bar`, `dock`, `notifications`, `wallpaper` (escritorio), `canopy` (lanza el Canopy del compositor) |
 | Interfaz | `ui` (componentes), `ui-gallery` (muestra), `dialogs` |
 | Servicios | `clipboard`, `clipboard-ui`, `polkit-agent`, `polkit-dialog`, `portal`, `session-lock`, `link`, `spatial-viewer`, `screenshot` |
-| Aplicaciones | `branches`, `settings`, `terminal`, `passwords`, `store` |
+| Aplicaciones | `branches`, `settings`, `terminal`, `passwords`, `preview`, `store` |
 
 ### 2.3. Comunicación y configuración
 
@@ -222,7 +222,12 @@ Explorador de archivos, inspirado en Finder. Es el predeterminado del sistema y 
 - Contraseñas, códigos de verificación y redes Wi-Fi, guardados en el llavero del sistema ([ADR 0020](docs/decisiones/0020-app-contrasenas.md)).
 - **Pendiente:** desbloqueo con huella, importar y exportar, ventana de configuración, extensión del navegador y autorrelleno.
 
-### 3.15. Continuidad (`crates/link`, `crates/spatial-viewer`)
+### 3.15. Vista Previa (`crates/preview`)
+
+- Abre PDF, imágenes, RAW, documentos y modelos 3D. Anota, firma, rellena formularios y une páginas de varios archivos ([ADR 0007](docs/decisiones/0007-preview-app-pendiente.md)).
+- **Pendiente:** probarla en la sesión real, sobre todo arrastrar miniaturas, imprimir y escanear.
+
+### 3.16. Continuidad (`crates/link`, `crates/spatial-viewer`)
 
 - **Archivos con cualquier dispositivo:** compatible con LocalSend, por la red local. AirDrop con equipos Apple es opcional y depende de `owly`. Visibilidad: nadie, contactos o todos.
 - **Graft, entre equipos con Malus DE:** se emparejan con un código, sin cuenta. Permite seguir en un equipo lo empezado en otro y compartir el portapapeles ([ADR 0018](docs/decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md)).
@@ -230,7 +235,7 @@ Explorador de archivos, inspirado en Finder. Es el predeterminado del sistema y 
 - **Teléfono Android:** duplicar la pantalla, usar la cámara como webcam y, con KDE Connect, compartir archivos, portapapeles, notificaciones con respuesta, control multimedia, batería y localizar el teléfono ([ADR 0019](docs/decisiones/0019-telefono-android-duplicacion-y-continuidad.md)).
 - **Pendiente:** probarlo entre equipos y teléfonos reales, y lo indicado en [5.8](#58-captura-y-continuidad).
 
-### 3.16. Atajos de teclado
+### 3.17. Atajos de teclado
 
 Hay dos modos, que se eligen en Ajustes. En el modo **Super** (predeterminado), `Super` hace de tecla ⌘ y se traduce a `Ctrl` en las aplicaciones: `Super + C` copia y `Super + V` pega.
 
@@ -254,7 +259,7 @@ Hay dos modos, que se eligen en Ajustes. En el modo **Super** (predeterminado), 
 
 `Impr Pant` captura la pantalla; con `Mayús`, un área. Las teclas de volumen, brillo, multimedia y luz del teclado muestran un OSD.
 
-### 3.17. Tienda (`crates/store`)
+### 3.18. Tienda (`crates/store`)
 
 - Busca, instala, actualiza y quita apps de Flathub, de la distribución (Fedora, Debian, Ubuntu o Arch) y de otros repositorios, con calificaciones, reseñas (también se pueden escribir) y permisos ([ADR 0028](docs/decisiones/0028-tienda.md)).
 - Añade orígenes de Flatpak y, en Fedora, de RPM y COPR. Las actualizaciones del sistema se instalan al reiniciar en Fedora y en el momento en las demás.
@@ -302,7 +307,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M32** | Seguridad | ✅ | Dos auditorías aplicadas; quedan pruebas manuales ([ADR 0024](docs/decisiones/0024-auditoria-seguridad.md)). |
 | **M33** | Memoria y fluidez | ✅ | Shell unificado y fases 0–4. Las fases 5 y 6 están aplazadas (⏸️): el N5100 ya va fluido ([ADR 0026](docs/decisiones/0026-arquitectura-ligera-shell-unificado.md), [0027](docs/decisiones/0027-fluidez-equipos-modestos.md)). |
 | **M34** | Nube | 📋 | Propuesta: Google Drive y OneDrive con archivos a demanda ([ADR 0017](docs/decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md)). |
-| **M35** | Vista Previa | 📋 | Aplicación propia para imágenes, PDF, documentos y vídeo ([ADR 0007](docs/decisiones/0007-preview-app-pendiente.md)). |
+| **M35** | Vista Previa | 🟡 | Hecha y probada en un entorno aislado; falta usarla en la sesión real ([ADR 0007](docs/decisiones/0007-preview-app-pendiente.md)). |
 | **M36** | Tienda | 🟡 | Hecha, y probada al instalar un paquete de Fedora. Falta el resto en una sesión real, y todo en las de Debian, Ubuntu y Arch, probadas en contenedores ([ADR 0028](docs/decisiones/0028-tienda.md)). |
 
 ---
@@ -318,7 +323,7 @@ El orden es una propuesta: primero lo que impide usar el escritorio a diario, al
 3. **Probar lo ya hecho:** M26, M27, M29, M31 y M36 dependen de pruebas en equipos reales ([5.10](#510-hecho-pero-sin-probar)).
 4. **M19 y M21:** Night Shift, métodos de entrada, emojis y juegos.
 5. **M23, M24, M28 y M30:** terminar lo empezado ([5.9](#59-módulos-por-terminar)).
-6. **M35, M34 y M25:** aplicaciones y servicios nuevos. El navegador es, con diferencia, el mayor.
+6. **M34 y M25:** aplicaciones y servicios nuevos. El navegador es, con diferencia, el mayor.
 
 ### 5.1. Compartir pantalla (M20)
 
@@ -439,6 +444,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 
 **Se puede probar en la sesión de siempre**
 
+- [ ] **Vista Previa:** menú global, cristal, arrastrar miniaturas, imprimir y escanear.
 - [ ] **Tienda:** Flatpak, los orígenes del sistema, la actualización al reiniciar y los menús.
 - [ ] **Panel Abrir/Guardar:** abrir, guardar y cancelar en Brave, en una app Electron y en una Qt.
 - [ ] **Terminal:** cristal, pestañas, menú global y atajos.
