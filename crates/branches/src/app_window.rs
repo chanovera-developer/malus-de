@@ -6106,47 +6106,21 @@ impl BranchesWindow {
     }
 
     fn confirm_empty_trash(&self) {
-        let es = malus_de_common::is_spanish_locale();
-        let files_dir = crate::operations::trash_files_dir();
-        let count = std::fs::read_dir(&files_dir)
-            .map(|iter| iter.count())
-            .unwrap_or(0);
-        if count == 0 {
+        let is_empty = std::fs::read_dir(crate::operations::trash_files_dir())
+            .map_or(true, |mut items| items.next().is_none());
+        if is_empty {
             return;
         }
-        if !malus_de_common::config::BranchesConfig::load().warn_before_emptying_trash {
+        let bw = self.clone_ref();
+        malus_de_dialogs::empty_trash::confirm(Some(self.window.upcast_ref()), move || {
             if let Err(err) = crate::operations::empty_trash() {
                 gtk4::AlertDialog::builder()
                     .message(err)
                     .build()
-                    .show(Some(&self.window));
+                    .show(Some(&bw.window));
             }
-            self.reload_all_panes();
-            return;
-        }
-        let body = if es {
-            format!("¿Vaciar los {} elementos del basurero permanentemente? Esta acción no se puede deshacer.", count)
-        } else {
-            format!(
-                "Permanently empty {} item(s) from the Trash? This cannot be undone.",
-                count
-            )
-        };
-        let bw = self.clone_ref();
-        self.confirm_destructive_dialog(
-            if es { "Vaciar basurero" } else { "Empty Trash" },
-            &body,
-            if es { "Vaciar basurero" } else { "Empty Trash" },
-            move || {
-                if let Err(err) = crate::operations::empty_trash() {
-                    gtk4::AlertDialog::builder()
-                        .message(err)
-                        .build()
-                        .show(Some(&bw.window));
-                }
-                bw.reload_all_panes();
-            },
-        );
+            bw.reload_all_panes();
+        });
     }
 
     fn compress_paths(&self, sources: Vec<PathBuf>, format: ArchiveFormat) {

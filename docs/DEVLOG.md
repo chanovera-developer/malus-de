@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Vaciar el basurero: la alerta de macOS
+
+- **Un solo aviso** ([`empty_trash.rs`](../crates/dialogs/src/empty_trash.rs)) para el Dock, la barra superior y Branches, medido sobre un vídeo de macOS: tarjeta de cristal de 304×218, icono del basurero lleno arriba a la izquierda, título, texto y dos botones iguales.
+- **Fallo corregido en el Dock:** «Vaciar basurero» borraba todo sin preguntar y bloqueaba el shell mientras tanto. Ahora pregunta y vacía en otro hilo. Si el basurero está vacío, no hace nada.
+- **Aparición:** rebote de 300 ms (0,2 → 1,19 → 1) y cierre inmediato, como en macOS. Es una excepción al zoom estándar de los modales, anotada en el [ADR 0021](decisiones/0021-animacion-modales.md).
+- **Posición:** centrada, con una cuarta parte del espacio vertical libre por encima.
+- **Ajustes** conserva su propio aviso, porque indica cuántos elementos hay y cuánto espacio se libera.
+
+### Verificación
+- `emptying_the_trash_from_the_dock_asks_first` pulsa «Vaciar basurero» en el Dock con el shell real, en un compositor sin pantalla y con una carpeta personal de prueba: «Cancelar» conserva el archivo y confirmar lo borra. Capturas revisadas en claro y en oscuro.
+- Pruebas: compositor 295, common 186, barra superior 66, dock 48 y dialogs 6. La curva del rebote queda a menos de 0,02 de cada fotograma medido.
+- **Branches: 131 de 133.** Las dos que fallan no dependen de este cambio: `grid_columns_adapt_to_window_and_pane_width` espera celdas de 116 y miden 122, y `multi_selection_helpers_…` solo pasa si se ejecuta sola, porque GTK no admite dos hilos.
+- **Sin probar:** la sesión real, incluido el rebote.
+
+---
+
 ## [2026-12-26] — Centro de Control: el fondo ya no cambia al abrir un panel
 
 - **Antes:** al abrir el panel de una tarjeta, el telón (desenfoque y 12 % de atenuación) se apagaba, como en macOS, y volvía al final del regreso a la rejilla. El cambio se notaba en el escritorio y en la barra superior.

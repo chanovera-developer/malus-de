@@ -15,6 +15,11 @@ power_restart_heading = "¿Quieres reiniciar la computadora?"
 power_restart_body = "Si no haces nada, la computadora se reiniciará automáticamente dentro de {secs} {unit}."
 power_confirm_restart = "Reiniciar"
 
+empty_trash_title = "Confirmación de vaciado del basurero"
+empty_trash_heading = "¿Quieres borrar permanentemente los elementos del basurero?"
+empty_trash_body = "Esta acción no se puede deshacer."
+empty_trash_confirm = "Vaciar basurero"
+
 untrusted_launcher_heading = "¿Abrir «{name}»?"
 untrusted_launcher_body = "Es un lanzador de aplicación que no es de confianza: puede ejecutar cualquier programa en tu computadora. Ábrelo solo si sabes de dónde viene.\n\nOrden: {exec}"
 untrusted_launcher_confirm = "Confiar y abrir"

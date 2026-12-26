@@ -1,5 +1,7 @@
 window.malus-confirmation-window {
     background-color: transparent;
+    /* La hoja del shell pone el texto de sus ventanas en blanco, y las cápsulas se guían por él. */
+    color: @window_fg_color;
 }
 
 .malus-confirmation-card {
@@ -108,6 +110,24 @@ window.malus-power-window.background {
 .malus-power-btn-label-primary {
     color: #ffffff;
     font-weight: 600;
+}
+
+.malus-empty-trash-card {
+    background-color: alpha(@window_bg_color, 0.70);
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.malus-empty-trash-heading,
+.malus-empty-trash-body {
+    color: @window_fg_color;
+    font-size: 13px;
+    line-height: 16px;
+}
+
+.malus-empty-trash-heading {
+    font-weight: 700;
 }
 
 window.malus-crash-window,

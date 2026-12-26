@@ -56,6 +56,7 @@ El criterio actual de `is_dialog_or_modal_window` también da por modal cualquie
 ### 5. Casos que conservan su animación
 - **Quick Look:** zoom desde el icono de origen.
 - **Hojas ancladas y panel Abrir/Guardar:** su zoom y su recolocación actuales. La hoja es un modal, pero ya tiene animación propia y la conserva.
+- **Alerta de vaciar el basurero** (2026-12-26): perfil `ZoomProfile::Alert`, medido en macOS. Rebote desde el centro de 0,2 a 1,19 y a 1 en 300 ms, con fundido de 0,22 a 1, y cierre inmediato, sin animación. El compositor la coloca centrada, con una cuarta parte del espacio vertical libre por encima (`alert_location`), y la reconoce por el título, porque el Dock y la barra la abren sin padre.
 - **Popups y menús** (`xdg_popup`): no son toplevels y no entran.
 - **Exposé, cambio de escritorio y ventanas minimizadas:** no se anima el modal mientras dure su transición, igual que hoy con Quick Look (`!is_transitioning`).
 

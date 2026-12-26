@@ -5216,9 +5216,7 @@ pub fn run_drm() -> Result<()> {
                             let is_modal_zoom = state
                                 .quicklook_zooms
                                 .get(main_surface.as_ref())
-                                .is_some_and(|z| {
-                                    z.profile == crate::quicklook_zoom::ZoomProfile::Modal
-                                });
+                                .is_some_and(|z| z.profile.is_modal());
                             if !is_transitioning
                                 && zoom_fx.is_none()
                                 && (state.desktop_dock_cfg.black_hole_close_effect || is_modal_zoom)

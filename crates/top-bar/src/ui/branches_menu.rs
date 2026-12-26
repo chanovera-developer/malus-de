@@ -6,13 +6,12 @@ use gtk4::{
     WindowHandle,
 };
 use libadwaita as adw;
-use libadwaita::prelude::*;
 use malus_de_common::i18n::{t, t_for, tf, Language};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
-use tracing::{info, warn};
+use tracing::warn;
 
 /// Etiquetas de Branches en el menú Archivo (sus colores, `malus_de_ui::tokens::color::tag`).
 const TAG_DOT_IDS: [&str; 7] = ["red", "orange", "yellow", "green", "blue", "purple", "gray"];
@@ -523,17 +522,6 @@ fn resolve_user_dir(home: &Path, xdg_key: &str, es_name: &str, en_name: &str) ->
     es_path
 }
 
-fn trash_base_dir() -> PathBuf {
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-            PathBuf::from(home).join(".local/share")
-        });
-    data_home.join("Trash")
-}
-
 thread_local! {
     static BRANCHES_ABOUT_WINDOW: RefCell<Option<glib::WeakRef<Window>>> =
         const { RefCell::new(None) };
@@ -905,70 +893,6 @@ fn show_branches_settings_dialog() {
     win.present();
 }
 
-fn execute_empty_trash_now() {
-    info!("🗑️ [Branches Menu] Vaciando basurero...");
-    let gio_ok = Command::new("gio")
-        .args(["trash", "--empty"])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if !gio_ok {
-        let trash = trash_base_dir();
-        for sub in ["files", "info"] {
-            if let Ok(entries) = std::fs::read_dir(trash.join(sub)) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.is_dir() && !path.is_symlink() {
-                        let _ = std::fs::remove_dir_all(&path);
-                    } else {
-                        let _ = std::fs::remove_file(&path);
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn confirm_and_empty_trash() {
-    let base = trash_base_dir();
-    let files_dir = base.join("files");
-    let count = std::fs::read_dir(&files_dir)
-        .map(|iter| iter.count())
-        .unwrap_or(0);
-
-    if count == 0 {
-        info!("🗑️ [Branches Menu] El basurero ya está vacío.");
-        return;
-    }
-
-    if !malus_de_common::config::BranchesConfig::load().warn_before_emptying_trash {
-        execute_empty_trash_now();
-        return;
-    }
-
-    let count_str = count.to_string();
-    let heading = t("branches_menu.empty_trash_heading");
-    let body = tf("branches_menu.empty_trash_body", &[("count", &count_str)]);
-
-    let dialog = adw::AlertDialog::builder()
-        .heading(heading)
-        .body(&body)
-        .build();
-    dialog.add_response("cancel", t("branches_menu.empty_trash_cancel"));
-    dialog.add_response("empty", t("branches_menu.empty_trash_confirm"));
-    dialog.set_response_appearance("empty", adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some("empty"));
-    dialog.set_close_response("cancel");
-
-    dialog.connect_response(None, move |_, response| {
-        if response == "empty" {
-            execute_empty_trash_now();
-        }
-    });
-
-    dialog.present(None as Option<&gtk4::Window>);
-}
-
 /// Rellena el popover del nombre de la app («Branches») según `Finder1.png`:
 /// - Acerca de Branches
 /// - \[glifo\] Configuración... (⌘,)
@@ -1032,7 +956,7 @@ pub fn populate_branches_app_menu(
         let pop = popover.clone();
         empty_trash_btn.connect_clicked(move |_| {
             pop.popdown();
-            confirm_and_empty_trash();
+            malus_de_dialogs::empty_trash::ask_and_empty(|| {});
         });
     }
     content_box.append(&empty_trash_btn);

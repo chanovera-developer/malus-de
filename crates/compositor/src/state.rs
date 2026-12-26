@@ -1070,6 +1070,7 @@ fn is_system_action_confirmation_surface(surface: &WlSurface) -> bool {
         title.as_deref(),
         Some("Confirmación de acción del sistema" | "System Action Confirmation")
     ) || is_power_or_session_modal(app_id.as_deref(), title.as_deref())
+        || is_empty_trash_dialog(title.as_deref())
 }
 
 /// Normaliza el identificador de aplicación para consistencia en la persistencia
@@ -1125,6 +1126,14 @@ pub fn centered_window_location(
     let x = usable.loc.x + (usable.size.w - win_geo.size.w).max(0) / 2 - win_geo.loc.x;
     let y = usable.loc.y + (usable.size.h - total_h).max(0) / 2 + ssd - win_geo.loc.y;
     Point::from((x, y))
+}
+
+/// Sitio de una alerta de macOS: centrada a lo ancho, con un cuarto del espacio libre por encima.
+fn alert_location(usable: Rectangle<i32, Logical>, size: Size<i32, Logical>) -> Point<i32, Logical> {
+    Point::from((
+        usable.loc.x + (usable.size.w - size.w) / 2,
+        usable.loc.y + (usable.size.h - size.h).max(0) / 4,
+    ))
 }
 
 /// Coloca una ventana secundaria junto a `anchor` (normalmente la posición del puntero
@@ -1351,12 +1360,14 @@ fn is_modal_app_id(app_id: &str) -> bool {
 
 /// Núcleo de `MalusState::is_modal_window` (ADR 0021, sección 2), sin depender de una ventana.
 /// Los diálogos de apagar, reiniciar y cerrar sesión los abre la barra superior sin padre (es
-/// una capa): se reconocen por título, como en `is_power_or_session_modal`.
+/// una capa): se reconocen por título, como en `is_power_or_session_modal`. El de vaciar el basurero
+/// lo abre también el Dock.
 fn is_modal_props(has_parent: bool, x11_modal: bool, app_id: &str, title: &str) -> bool {
     has_parent
         || x11_modal
         || is_modal_app_id(app_id)
         || is_power_or_session_modal(Some(app_id), Some(title))
+        || is_empty_trash_dialog(Some(title))
 }
 
 /// Ventana que aparece con el zoom desde su centro (panel Abrir/Guardar y sus diálogos).
@@ -1433,13 +1444,26 @@ fn is_confirmation_title(lower: &str) -> bool {
     lower == "confirmación de acción del sistema" || lower == "system action confirmation"
 }
 
-/// Ventanas de cristal enteras, sin barra lateral: Quick Look, la Terminal, los avisos de confirmación
-/// y los de apagar, reiniciar o cerrar sesión.
+/// Aviso de vaciar el basurero (`malus_de_dialogs::empty_trash`), por su título
+/// (`dialogs.empty_trash_title`).
+fn is_empty_trash_dialog(title: Option<&str>) -> bool {
+    matches!(title, Some("Confirmación de vaciado del basurero" | "Empty Trash Confirmation"))
+}
+
+/// Ventanas de cristal enteras, sin barra lateral: Quick Look, la Terminal, los avisos de confirmación,
+/// el de vaciar el basurero y los de apagar, reiniciar o cerrar sesión.
 fn is_full_glass(app_id: Option<&str>, title: Option<&str>) -> bool {
     app_id.map(str::to_lowercase).is_some_and(|lower| {
         is_quicklook_identifier(&lower) || is_malus_terminal_identifier(&lower)
     }) || title.is_some_and(|t| is_confirmation_title(&t.trim().to_lowercase()))
+        || is_empty_trash_dialog(title)
         || is_power_or_session_modal(app_id, title)
+}
+
+/// El aviso de vaciar el basurero, que imita la alerta de macOS: entra con rebote, se va de golpe y se
+/// coloca más arriba del centro.
+fn is_empty_trash_window(window: &smithay::desktop::Window) -> bool {
+    window.toplevel().is_some_and(|t| is_empty_trash_dialog(toplevel_info(t.wl_surface()).1.as_deref()))
 }
 
 /// Identifica si una ventana es de cristal entera, sin barra lateral.
@@ -4680,7 +4704,8 @@ impl MalusState {
             })
             .unwrap_or_default();
         let geo = win.geometry();
-        let visible = from.1 > 0.001 && !self.expose.active && !self.minimized_windows.contains_key(surf);
+        // Las alertas de macOS desaparecen de golpe.
+        let visible = !is_empty_trash_window(win) && from.1 > 0.001 && !self.expose.active && !self.minimized_windows.contains_key(surf);
         if let (true, Some(loc)) = (visible, self.space.element_location(win)) {
             let flags = WindowRenderFlags::from_window(win, surf);
             self.pending_black_holes.push(crate::black_hole::PendingBlackHoleClose {
@@ -8085,7 +8110,7 @@ impl MalusState {
             .filter_map(|w| w.wl_surface().map(|s| s.into_owned()))
             .collect();
         self.quicklook_zooms
-            .retain(|s, z| z.profile != ZoomProfile::Modal || mapped.contains(s));
+            .retain(|s, z| !z.profile.is_modal() || mapped.contains(s));
         if self
             .pending_quicklook_open
             .is_some_and(|p| now.saturating_duration_since(p.at) > PENDING_OPEN_TTL)
@@ -8103,6 +8128,8 @@ impl MalusState {
                 let quick_look = is_quicklook_window(w);
                 let profile = if quick_look || is_file_chooser_window(w) {
                     ZoomProfile::QuickLook
+                } else if is_empty_trash_window(w) {
+                    ZoomProfile::Alert
                 } else if Self::is_modal_window(w) {
                     ZoomProfile::Modal
                 } else {
@@ -8121,9 +8148,9 @@ impl MalusState {
             })
             .collect();
         for (surface, pid, quick_look, profile) in fresh {
-            if profile == ZoomProfile::Modal {
+            if profile.is_modal() {
                 self.quicklook_zooms
-                    .insert(surface, QuickLookZoom::modal_opening(now, is_reduced_motion()));
+                    .insert(surface, QuickLookZoom::modal_opening(profile, now, is_reduced_motion()));
                 continue;
             }
             let origin = match self.pending_quicklook_open {
@@ -11337,6 +11364,8 @@ impl CompositorHandler for MalusState {
                                             pr.loc.x + (pr.size.w - geometry.size.w) / 2,
                                             pr.loc.y + (pr.size.h - geometry.size.h) / 2,
                                         ))
+                                    } else if is_empty_trash_window(&window) {
+                                        alert_location(usable, geometry.size)
                                     } else {
                                         Point::<i32, Logical>::from((
                                             output_geometry.loc.x
@@ -15610,6 +15639,7 @@ mod tests {
 
     #[test]
     fn power_and_session_dialogs_are_modals_so_they_never_get_the_black_hole() {
+        use super::{Point, Rectangle, Size};
         // ADR 0021: abiertos por la barra superior sin padre, se reconocen por título y cierran
         // con el zoom de modal, sea Cancelar, Escape, la X, confirmar o la cuenta atrás.
         for title in [
@@ -15626,6 +15656,15 @@ mod tests {
                 "'{title}' debe ser modal"
             );
         }
+        // El de vaciar el basurero lo abre el Dock, también sin padre, y es de cristal.
+        for title in ["Confirmación de vaciado del basurero", "Empty Trash Confirmation"] {
+            assert!(super::is_modal_props(false, false, "org.malus_de.Shell", title));
+            assert!(super::is_full_glass(Some("org.malus_de.Shell"), Some(title)));
+        }
+        // Medido en macOS: pantalla de 1440 × 900 con la barra arriba y el Dock abajo.
+        let usable = Rectangle::new(Point::from((0, 33)), Size::from((1440, 778)));
+        let at = super::alert_location(usable, Size::from((304, 218)));
+        assert!(at.x == 568 && (at.y - 171).abs() <= 2, "{at:?}");
         // Una ventana normal de la barra superior no lo es.
         assert!(!super::is_modal_props(false, false, "org.malus_de.TopBar", "Acerca de este equipo"));
     }

@@ -1,3 +1,5 @@
+pub mod empty_trash;
+
 use gtk4::prelude::*;
 use gtk4::{
     Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, DrawingArea,
@@ -340,9 +342,12 @@ fn refresh_dialog_liquid_glass_opacity() {
              background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.06));"
         )
     };
+    let trash_rgb = if dark { "38, 40, 44" } else { "255, 255, 255" };
+    let trash_a = empty_trash::card_alpha(a, dark);
     let css = format!(
         ".malus-confirmation-card {{ background-color: alpha(@window_bg_color, {a:.3}); }}\n\
-         .malus-power-card {{ {power_bg} }}"
+         .malus-power-card {{ {power_bg} }}\n\
+         .malus-empty-trash-card {{ background-color: rgba({trash_rgb}, {trash_a:.3}); }}"
     );
     DIALOG_GLASS_PROVIDER.with(|cell| {
         if let Some(provider) = cell.borrow().as_ref() {

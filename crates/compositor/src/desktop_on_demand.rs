@@ -1688,6 +1688,116 @@ mod tests {
         }
     }
 
+    /// «Vaciar basurero» en el menú del Dock pregunta antes. Cancelar no borra nada y confirmar sí. Con
+    /// `MALUS_TEST_PHOTO` (el fondo) y `MALUS_TEST_OUT` deja ahí el aviso como se ve en pantalla.
+    #[test]
+    #[ignore = "necesita un entorno aislado y los binarios"]
+    fn emptying_the_trash_from_the_dock_asks_first() {
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+        // Esta prueba vacía el basurero: solo el de un HOME temporal y sin llegar a GVfs.
+        assert!(home.starts_with(std::env::temp_dir()), "HOME no es el de pruebas");
+        assert!(std::env::var_os("XDG_DATA_HOME").is_none(), "XDG_DATA_HOME apunta a otro basurero");
+        assert_eq!(std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap(), "unix:path=/nonexistent");
+        let files = home.join(".local/share/Trash/files");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::create_dir_all(home.join(".local/share/Trash/info")).unwrap();
+        std::fs::write(files.join("nota.txt"), "x").unwrap();
+        let conf = home.join(".config/malus-de");
+        std::fs::create_dir_all(&conf).unwrap();
+        std::fs::write(conf.join("dock.toml"), "magnification_enabled = false\nfolders = []\napps = []\n").unwrap();
+        let photo = std::env::var("MALUS_TEST_PHOTO").ok();
+        if let Some(photo) = &photo {
+            let conf = crate::wallpaper::malus_config_dir();
+            std::fs::create_dir_all(&conf).unwrap();
+            std::fs::write(conf.join("wallpaper.toml"), format!("mode = \"image\"\nimage_path = {photo:?}\n")).unwrap();
+        }
+
+        let mut rig = Rig::new(&[("DP-1", 0)]);
+        let _shell = rig.spawn(&bin.join("malus-de-shell"));
+        let dock = |s: &MalusState| {
+            let map = layer_map_for_output(s.space.outputs().next()?);
+            let layer = map.layers().find(|l| l.namespace().contains("dock"))?;
+            map.layer_geometry(layer).filter(|place| place.size.h > 40)
+        };
+        rig.until("el Dock", 30, |s| dock(s).is_some());
+        rig.run(Duration::from_secs(3));
+        let place = dock(&rig.state).unwrap();
+        println!("  Dock en {place:?}");
+        let click = |rig: &mut Rig, at: (f64, f64), button: u32| {
+            rig.move_to(at);
+            rig.run(Duration::from_millis(200));
+            rig.button(button, true);
+            rig.run(Duration::from_millis(60));
+            rig.button(button, false);
+            rig.run(Duration::from_millis(500));
+        };
+        let dialog = |s: &MalusState| {
+            let window = s.space.elements().find(|w| w.geometry().size.w > 100)?;
+            Some((window.clone(), Rectangle::new(s.space.element_location(window)?, window.geometry().size)))
+        };
+        // En el Dock solo están los que siempre salen; la papelera es la última.
+        let y = f64::from(place.loc.y + place.size.h) - 32.0;
+        let ask = |rig: &mut Rig| {
+            let mut x = f64::from(place.loc.x + place.size.w) - 36.0;
+            while popup_rect(&rig.state).is_none() {
+                assert!(x > f64::from(place.loc.x), "no se encuentra la papelera");
+                click(rig, (x, y), RIGHT);
+                x -= 12.0;
+            }
+            let menu = popup_rect(&rig.state).unwrap();
+            // Relativo al Dock. Con el pico y los márgenes de la sombra, «Vaciar» queda a media altura.
+            let at = (
+                f64::from(place.loc.x + menu.loc.x + menu.size.w / 2),
+                f64::from(place.loc.y + menu.loc.y + menu.size.h / 2),
+            );
+            println!("  menú {menu:?}, clic en {at:?}");
+            click(rig, at, LEFT);
+            rig.until("el aviso", 5, |s| dialog(s).is_some());
+            rig.run(Duration::from_millis(600));
+        };
+
+        ask(&mut rig);
+        let (window, rect) = dialog(&rig.state).unwrap();
+        println!("  aviso en {rect:?}");
+        assert!(files.join("nota.txt").exists(), "se ha borrado sin preguntar");
+        assert_eq!(rect.size.w, 304);
+        assert!((rect.loc.x + rect.size.w / 2 - 1097).abs() <= 1, "centrado a lo ancho");
+        assert!(rect.loc.y + rect.size.h / 2 < 1234 / 2 - 60, "por encima del centro");
+        if photo.is_some() {
+            let out = std::path::PathBuf::from(std::env::var("MALUS_TEST_OUT").unwrap());
+            let Gpu { mut renderer, mut blur, shader, wallpaper, geometry, screen, scale } = Gpu::new(&rig);
+            let destination = std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap())
+                .join("malus-screenshot-trash.png");
+            let id = rig.state.window_ids[window.toplevel().unwrap().wl_surface()];
+            rig.state.pending_window_screenshot_requests.push_back(crate::screenshot_session::PendingWindowCapture {
+                destination: destination.clone(),
+                window_id: Some(id),
+                output_name: None,
+            });
+            crate::capture::process_window_captures(
+                &mut rig.state, &mut renderer, shader.as_ref(), Some(&mut blur), &wallpaper, "DP-1", geometry,
+                screen, scale, Some(20), false,
+            );
+            std::fs::copy(&destination, out.join("empty-trash.png")).unwrap();
+        }
+
+        let bottom = f64::from(rect.loc.y + rect.size.h) - 30.0;
+        let gone = |s: &MalusState| dialog(s).is_none();
+        click(&mut rig, (f64::from(rect.loc.x) + 80.0, bottom), LEFT);
+        rig.until("se cierra al cancelar", 2, gone);
+        assert!(files.join("nota.txt").exists(), "cancelar ha borrado");
+
+        ask(&mut rig);
+        click(&mut rig, (f64::from(rect.loc.x + rect.size.w) - 80.0, bottom), LEFT);
+        rig.until("se cierra al vaciar", 2, gone);
+        let since = Instant::now();
+        while files.join("nota.txt").exists() {
+            assert!(since.elapsed() < Duration::from_secs(10), "no se ha vaciado");
+            rig.step();
+        }
+    }
+
     /// El Organizador visual con ventanas de verdad: qué queda a la vista y qué va a la franja.
     #[test]
     #[ignore = "necesita un entorno aislado y los binarios"]

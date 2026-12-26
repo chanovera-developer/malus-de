@@ -9561,10 +9561,13 @@ fn create_trash_item(icon_size: i32) -> (GtkBox, Image) {
     let img_clone = trash_img.clone();
     let popover_clone = popover.clone();
     btn_empty.connect_clicked(move |_| {
-        info!("🗑️ Vaciando papelera...");
-        let _ = Command::new("gio").args(["trash", "--empty"]).status();
-        img_clone.set_icon_name(Some("user-trash"));
         popover_clone.popdown();
+        let img = img_clone.clone();
+        malus_de_dialogs::empty_trash::ask_and_empty(move || {
+            if !check_trash_full() {
+                img.set_icon_name(Some("user-trash"));
+            }
+        });
     });
 
     menu_box.append(&btn_open);
