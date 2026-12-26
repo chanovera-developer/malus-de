@@ -4,6 +4,19 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Unificación del squircle de los iconos con el Dock y ajuste de margen interno
+
+### Cambios Clave
+- **Curvatura squircle unificada (`n = 4.2`, `r = side × 22/48`):** se reemplazó el trazado squircle antiguo (`A 115`, alcance `35.9 %`) por la superelipse exacta del contenedor de iconos del Dock en [`branches-logo.svg`](../data/icons/branches-logo.svg) (junto con sus tres copias en `assets/icons/Colloid-{Light,Dark}/...`), [`terminal-logo.svg`](../data/icons/terminal-logo.svg) (recorte + trazos `rim-main` y `rim-soft`), [`settings-logo.svg`](../data/icons/settings-logo.svg), [`passwords-logo.svg`](../data/icons/passwords-logo.svg) y los cuatro mini-iconos internos de [`apps-logo.svg`](../data/icons/apps-logo.svg).
+- **Margen interno en iconos transparentes:** se redujo al `85.5 %` el contenido de [`store-logo.svg`](../data/icons/store-logo.svg), [`clipboard-logo.svg`](../data/icons/clipboard-logo.svg) y [`preview-logo.svg`](../data/icons/preview-logo.svg) para darles holgura equilibrada dentro de la baldosa adaptable del Dock (`ContainerBackdrop`), manteniendo `solid_tile = false` y la detección de fondo azul automático en modo claro.
+- **Instalación y binarios embebidos:** actualizados los temas `hicolor` (`/usr/share`, `/usr/local/share`, `~/.local/share`) y `Colloid-Light`/`Colloid-Dark` con todas las cachés regeneradas, y recompilados en `--release` e instalados en `/usr/local/bin` los binarios que embeben estos SVG (`malus-de-shell`, `malus-de-passwords`, `malus-de-store` y `malus-de-preview`).
+
+### Verificación
+- `cargo test --offline -p malus-de-compositor canopy_loads_malus_terminal_and_clipboard_svg_icons`: 1 de 1.
+- Compilación release sin advertencias de los cuatro binarios y verificación visual sobre fondos claro y oscuro.
+
+---
+
 ## [2026-12-26] — Web: iconos de Tienda y Portapapeles, imagen para compartir y distribuciones
 
 - **Tienda y Portapapeles** ([`store-icon.webp`](../site/assets/store-icon.webp), [`clipboard-icon.webp`](../site/assets/clipboard-icon.webp)): el icono transparente actual sobre la baldosa azul que le pone el Dock en modo claro. Los demás iconos, el logo y los favicons ya estaban al día.

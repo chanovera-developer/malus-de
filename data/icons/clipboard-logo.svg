@@ -87,7 +87,7 @@
   </defs>
 
   <!-- Full-bleed centered paper stack + 3D clamp (fills 406x481 inside 512x512; Dock applies dock-icon-inset) -->
-  <g transform="translate(256 254) scale(1.265) translate(-256 -246)">
+  <g transform="translate(256 256) scale(1.082) translate(-256 -246)">
     <g filter="url(#block-shadow)">
       <!-- Respaldo rígido inferior -->
       <rect x="96" y="146" width="320" height="289" rx="28" fill="url(#backing-board)"/>
