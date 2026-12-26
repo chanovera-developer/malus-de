@@ -20,6 +20,13 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Web: apartado Estado al día y capturas sin nombre de usuario
+
+- **Estado:** 36 hitos en vez de 25 (18 completados, 12 en progreso y 5 planificados; M13 está descartado). La inactividad pasa a lo que ya funciona, y se quitan el motor gráfico descartado y polkit, que ya está hecho.
+- **Carrusel de Branches:** las ocho capturas mostraban el nombre de la cuenta; ahora dice «malus». Comprobado también con OCR.
+
+---
+
 ## [2026-12-25] — Web: ficha de Terminal con sus ventajas
 
 - Pasa de 2 a 4 columnas y explica tres ventajas: colorea lo que escribes, completa con tu historial y avisa cuando termina. Al pasar el puntero, una terminal dibujada con CSS las muestra en orden: acepta la sugerencia con `→`, ejecuta el comando y llega el aviso ([`style.css`](../site/style.css)). Con «Reducir movimiento» queda quieta.
