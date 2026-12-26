@@ -134,7 +134,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Espacios:** hasta ocho escritorios virtuales, comunes a todas las pantallas.
 - **Mission Control y App Exposé:** todas las ventanas sin solaparse, barra de espacios, filtro al teclear y Quick Look con `Espacio`.
 - **Conmutador de aplicaciones**, **mostrar el escritorio** y **esquinas activas**.
-- **Gestos:** cambio de espacio, Mission Control y App Exposé siguiendo los dedos; pellizco para Canopy y para mostrar el escritorio; zoom y rotación hacia las aplicaciones. Agitar el ratón agranda el cursor.
+- **Gestos:** cambio de espacio, Mission Control y App Exposé siguiendo los dedos; pellizco para la lista de aplicaciones y para mostrar el escritorio; zoom y rotación hacia las aplicaciones. Agitar el ratón agranda el cursor.
 - **Pendiente:** ver [5.6](#56-ventanas-y-espacios).
 
 ### 3.3. Barra superior y Centro de Control (`crates/top-bar`)

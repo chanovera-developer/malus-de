@@ -1591,6 +1591,18 @@ mod tests {
         assert!(!rig.state.canopy.is_open(), "otro clic no la cierra");
         click(&mut rig, middle - 40.0);
         assert!(shows_apps(&rig.state), "no se vuelve a abrir");
+
+        // Juntar cuatro dedos hace lo mismo, una sola vez por gesto.
+        rig.state.input_cfg.trackpad_apps_gesture = true;
+        for open in [false, true] {
+            assert!(rig.state.handle_gesture_pinch_begin(4));
+            for scale in [0.9, 0.7, 0.6] {
+                rig.state.handle_gesture_pinch_update(scale);
+                rig.step();
+            }
+            rig.state.handle_gesture_pinch_end(false);
+            assert_eq!(shows_apps(&rig.state), open, "al juntar los dedos");
+        }
     }
 
     /// El Organizador visual con ventanas de verdad: qué queda a la vista y qué va a la franja.

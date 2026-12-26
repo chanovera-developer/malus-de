@@ -8,6 +8,7 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 - **«Aplicaciones»** ([`dev.malus.Apps.desktop`](../data/dev.malus.Apps.desktop), icono [`apps-logo.svg`](../data/icons/apps-logo.svg)) abre Canopy directamente en la cuadrícula de apps, con `malus-de-canopy --apps` y el mensaje `ToggleCanopyApps`. También `malus-de-ctl canopy --apps`.
 - **Si la lista ya se ve, la cierra;** si Canopy está en otra cosa, pasa a ella. El clic en el icono del Dock ya cierra Canopy por caer fuera, así que la orden que llega justo después no lo vuelve a abrir.
+- **Juntar cuatro dedos** en el trackpad abre también la lista, como en macOS; antes abría el buscador.
 - **Escape:** abierta así, borra lo escrito y después cierra, sin pasar por el buscador.
 - **Dock:** el icono no rebota ni cuenta como app en ejecución. Al anclarlo se guarda solo con su identificador, porque con el nombre como pista cualquier ventana titulada «aplicaciones» pasaría por él. En las instalaciones nuevas viene anclado junto a Branches; las existentes no cambian.
 

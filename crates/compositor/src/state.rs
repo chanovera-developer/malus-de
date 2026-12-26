@@ -4263,7 +4263,8 @@ impl MalusState {
         self.canopy.open_on_output(output_name);
     }
 
-    /// Como [`Self::toggle_canopy`], pero con la lista de aplicaciones: es lo que hace su icono del Dock.
+    /// Como [`Self::toggle_canopy`], pero con la lista de aplicaciones: es lo que hacen su icono del Dock y
+    /// juntar cuatro dedos.
     pub fn toggle_canopy_apps(&mut self) {
         self.snap_layouts.close();
         let output_name = self.output_for_canopy();
@@ -6861,8 +6862,8 @@ impl MalusState {
         false
     }
 
-    /// Actualiza un gesto de pellizco de 4 dedos: juntar abre Apps/Canopy, o devuelve las ventanas si se
-    /// ve el escritorio; separar las aparta, siguiendo a los dedos.
+    /// Actualiza un gesto de pellizco de 4 dedos: juntar abre la lista de aplicaciones, o devuelve las
+    /// ventanas si se ve el escritorio; separar las aparta, siguiendo a los dedos.
     pub fn handle_gesture_pinch_update(&mut self, scale: f64) -> bool {
         if !self.pinch_gesture.active {
             return false;
@@ -6877,7 +6878,7 @@ impl MalusState {
         }
         if scale <= 0.72 && !was_shown && self.input_cfg.trackpad_apps_gesture {
             self.pinch_gesture.triggered = true;
-            self.toggle_canopy();
+            self.toggle_canopy_apps();
         }
         true
     }

@@ -4983,7 +4983,7 @@ pub struct InputConfig {
     /// Dedos para abrir App Exposé deslizando hacia abajo (`0` = desactivado, `3`, `4`).
     #[serde(default = "default_zero_fingers")]
     pub trackpad_app_expose_fingers: u8,
-    /// Gesto de juntar pulgar y 3 dedos (pinch-in de 4 dedos) para abrir Apps / Canopy.
+    /// Gesto de juntar pulgar y 3 dedos (pinch-in de 4 dedos) para abrir la lista de aplicaciones.
     #[serde(default = "default_true")]
     pub trackpad_apps_gesture: bool,
     /// Velocidad del cursor del mouse en rango libinput (`-1.0..=1.0`, `0.0` = predeterminada).
