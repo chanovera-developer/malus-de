@@ -215,6 +215,8 @@ pub struct GtkMenuAddress {
 pub enum IpcMessage {
     /// Invocación de Canopy (abrir / cerrar modal)
     ToggleCanopy,
+    /// Lo mismo, pero directamente en la lista de aplicaciones.
+    ToggleCanopyApps,
     /// Cerrar Canopy cuando se hace clic fuera de su interfaz
     HideCanopy,
     /// Minimizar u ocultar la ventana activa actualmente (⌘H)

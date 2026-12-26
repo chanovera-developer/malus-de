@@ -156,6 +156,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 ### 3.5. Canopy (`crates/compositor`)
 
 - Buscador universal en el centro de la pantalla, con cuatro modos: aplicaciones (`Super + 1`), archivos (`Super + 2`), acciones (`Super + 3`) y portapapeles (`Super + 4`).
+- Lanzador «Aplicaciones» (`dev.malus.Apps`) para el Dock: abre directamente la lista de aplicaciones, y la cierra si ya se ve. También con `malus-de-ctl canopy --apps`.
 - Calcula operaciones aritméticas mientras se escribe.
 - El índice se actualiza solo al instalar aplicaciones o cambiar archivos.
 - **Pendiente:** ver [5.7](#57-canopy-dock-y-escritorio).

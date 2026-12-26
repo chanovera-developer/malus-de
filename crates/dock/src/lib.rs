@@ -4313,6 +4313,11 @@ fn resolve_launchable_desktop_app_config(identifier: &str) -> Option<DockAppConf
         });
     }
 
+    // El lanzador de la lista de aplicaciones de Canopy
+    if lower == "dev.malus.apps" {
+        return Some(DockAppConfig::canopy_apps());
+    }
+
     // 1.6. La Tienda de Malus DE
     if lower == "dev.malus.store" || lower == "malus-de-store" {
         return Some(DockAppConfig {
@@ -4408,6 +4413,9 @@ fn dock_app_display_name(app_cfg: &DockAppConfig) -> &str {
         || matches!(name_low.as_str(), "ajustes del sistema" | "system settings")
     {
         return t("dock.app_system_settings");
+    }
+    if app_cfg.opens_canopy() {
+        return t("dock.app_canopy_apps");
     }
     if cmd_base.as_deref() == Some("nautilus") && matches!(name_low.as_str(), "archivos" | "files")
     {
@@ -5835,13 +5843,17 @@ fn build_dock_ui(app: &Application) {
                         }
                         continue;
                     }
-                    let app_cfg = DockAppConfig {
+                    let mut app_cfg = DockAppConfig {
                         name,
                         icon,
                         command,
                         matchers,
                         icon_appearance: DockIconAppearance::Auto,
                     };
+                    // Con su nombre como pista, cualquier ventana titulada «aplicaciones» pasaría por ella.
+                    if app_cfg.opens_canopy() {
+                        app_cfg = DockAppConfig::canopy_apps();
+                    }
                     let mut cfg = cfg_ipc.borrow_mut();
                     let target_idx = insert_at_dock_x.and_then(|dock_x| {
                         win_ref
@@ -10996,6 +11008,11 @@ fn create_dock_item(
         let dock_config_click = dock_config.clone();
         Rc::new(move || {
             progress::clear_push_badges_for_dock_app(&app_cfg_click);
+            // Abre al momento y no tiene ventana: ni rebota ni se activa.
+            if app_cfg_click.opens_canopy() {
+                spawn_dock_app(&name, &cmd, &[]);
+                return;
+            }
             let has_minimized_for_app = minimized_cache
                 .borrow()
                 .iter()

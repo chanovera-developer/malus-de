@@ -37,7 +37,11 @@ enum Commands {
     },
 
     /// Abre o alterna la búsqueda universal Canopy
-    Canopy,
+    Canopy {
+        /// Directamente en la lista de aplicaciones
+        #[arg(long)]
+        apps: bool,
+    },
 
     /// Activa o desactiva Picture-in-Picture en la ventana activa
     Pip,
@@ -473,9 +477,9 @@ fn main() -> Result<()> {
                 );
             }
         },
-        Commands::Canopy => {
-            println!("{}", t("ctl.canopy_opening"));
-            let _ = Command::new("malus-de-canopy").spawn();
+        Commands::Canopy { apps } => {
+            println!("{}", t(if apps { "ctl.canopy_apps_opening" } else { "ctl.canopy_opening" }));
+            let _ = Command::new("malus-de-canopy").args(apps.then_some("--apps")).spawn();
         }
         Commands::Pip => {
             println!("{}", t("ctl.pip_toggling"));

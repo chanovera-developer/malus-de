@@ -1,0 +1,15 @@
+[Desktop Entry]
+Name=Apps
+Name[es]=Aplicaciones
+GenericName=App list
+GenericName[es]=Lista de aplicaciones
+Comment=Show all your apps in Canopy
+Comment[es]=Muestra todas tus aplicaciones en Canopy
+Exec=malus-de-canopy --apps
+Icon=dev.malus.Apps
+Terminal=false
+Type=Application
+StartupNotify=false
+Categories=System;
+Keywords=Apps;Applications;Launcher;Launchpad;Canopy;Programs;Malus;
+Keywords[es]=Apps;Aplicaciones;Lanzador;Launchpad;Canopy;Programas;Malus;

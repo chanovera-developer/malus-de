@@ -908,6 +908,8 @@ pub fn guess_icon_name(app_id: &str, title: &str) -> String {
         "dev.malus.Passwords".to_string()
     } else if app == "dev.malus.preview" || app == "malus-de-preview" {
         "dev.malus.Preview".to_string()
+    } else if app == "dev.malus.apps" {
+        "dev.malus.Apps".to_string()
     } else if app == "dev.malus.store" || app == "malus-de-store" {
         "dev.malus.Store".to_string()
     } else if app == "dev.malus.settings" || app == "malus-de-settings" {
@@ -3927,6 +3929,10 @@ impl MalusState {
                     tracing::info!("📥 IPC ToggleCanopy recibido");
                     self.toggle_canopy();
                 }
+                IpcMessage::ToggleCanopyApps => {
+                    tracing::info!("📥 IPC ToggleCanopyApps recibido");
+                    self.toggle_canopy_apps();
+                }
                 IpcMessage::SwitchWorkspace { index } => {
                     tracing::info!("📥 IPC SwitchWorkspace recibido: {}", index);
                     self.switch_workspace(index);
@@ -4252,8 +4258,21 @@ impl MalusState {
             self.canopy.close();
             return;
         }
+        let output_name = self.output_for_canopy();
+        tracing::info!("🔍 Abriendo Canopy en pantalla: {:?}", output_name);
+        self.canopy.open_on_output(output_name);
+    }
+
+    /// Como [`Self::toggle_canopy`], pero con la lista de aplicaciones: es lo que hace su icono del Dock.
+    pub fn toggle_canopy_apps(&mut self) {
+        self.snap_layouts.close();
+        let output_name = self.output_for_canopy();
+        self.canopy.toggle_apps_on_output(output_name);
+    }
+
+    fn output_for_canopy(&self) -> Option<String> {
         let pointer_loc = self.seat.get_pointer().map(|p| p.current_location());
-        let output_name = pointer_loc
+        pointer_loc
             .and_then(|pt| {
                 self.space
                     .outputs()
@@ -4270,10 +4289,7 @@ impl MalusState {
                     .and_then(|w| self.space.outputs_for_element(&w).into_iter().next())
                     .map(|o| o.name())
             })
-            .or_else(|| self.space.outputs().next().map(|o| o.name()));
-
-        tracing::info!("🔍 Abriendo Canopy en pantalla: {:?}", output_name);
-        self.canopy.open_on_output(output_name);
+            .or_else(|| self.space.outputs().next().map(|o| o.name()))
     }
 
     /// Devuelve la geometría lógica del monitor en el que Canopy está abierto actualmente.

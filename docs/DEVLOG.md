@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Lanzador de la lista de aplicaciones
+
+- **«Aplicaciones»** ([`dev.malus.Apps.desktop`](../data/dev.malus.Apps.desktop), icono [`apps-logo.svg`](../data/icons/apps-logo.svg)) abre Canopy directamente en la cuadrícula de apps, con `malus-de-canopy --apps` y el mensaje `ToggleCanopyApps`. También `malus-de-ctl canopy --apps`.
+- **Si la lista ya se ve, la cierra;** si Canopy está en otra cosa, pasa a ella. El clic en el icono del Dock ya cierra Canopy por caer fuera, así que la orden que llega justo después no lo vuelve a abrir.
+- **Escape:** abierta así, borra lo escrito y después cierra, sin pasar por el buscador.
+- **Dock:** el icono no rebota ni cuenta como app en ejecución. Al anclarlo se guarda solo con su identificador, porque con el nombre como pista cualquier ventana titulada «aplicaciones» pasaría por él. En las instalaciones nuevas viene anclado junto a Branches; las existentes no cambian.
+
+### Verificación
+- Pruebas: common 183, compositor 294, dock 48 y canopy 2.
+- `the_dock_icon_opens_and_closes_the_app_list` hace clic en el icono del Dock real, en un compositor sin pantalla: abre, cierra y vuelve a abrir.
+- **Sin probar:** la sesión real y el paquete de Nix.
+
+---
+
 ## [2026-12-26] — Iconos transparentes `full-bleed` para Tienda y Portapapeles
 
 ### Cambios Clave

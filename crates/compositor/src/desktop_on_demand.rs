@@ -1538,6 +1538,61 @@ mod tests {
         rig.until("vuelve", 2, |s| !s.show_desktop.is_active());
     }
 
+    /// El icono de Aplicaciones del Dock abre la lista de Canopy, y otro clic en él la cierra.
+    #[test]
+    #[ignore = "necesita un entorno aislado y los binarios"]
+    fn the_dock_icon_opens_and_closes_the_app_list() {
+        use crate::canopy_visual::CanopyMode;
+
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+        assert!(home.starts_with(std::env::temp_dir()), "HOME no es el de pruebas");
+        let conf = home.join(".config/malus-de");
+        std::fs::create_dir_all(&conf).unwrap();
+        // Sin ampliación, para que el icono no se mueva entre un clic y otro.
+        std::fs::write(
+            conf.join("dock.toml"),
+            "magnification_enabled = false\nfolders = []\n\n[[apps]]\nname = \"Aplicaciones\"\n\
+             icon = \"dev.malus.Apps\"\ncommand = \"malus-de-canopy --apps\"\nmatchers = [\"dev.malus.Apps\"]\n",
+        )
+        .unwrap();
+
+        let mut rig = Rig::new(&[("DP-1", 0)]);
+        let _shell = rig.spawn(&bin.join("malus-de-shell"));
+        let dock = |s: &MalusState| {
+            let map = layer_map_for_output(s.space.outputs().next()?);
+            let layer = map.layers().find(|l| l.namespace().contains("dock"))?;
+            map.layer_geometry(layer).filter(|place| place.size.h > 40)
+        };
+        rig.until("el Dock", 30, |s| dock(s).is_some());
+        rig.run(Duration::from_secs(3));
+        let place = dock(&rig.state).unwrap();
+        println!("  Dock en {place:?}");
+
+        let shows_apps = |s: &MalusState| s.canopy.is_open() && s.canopy.mode == CanopyMode::Applications;
+        // Solo están el icono, el separador y la papelera: el icono queda a la izquierda del centro.
+        let y = f64::from(place.loc.y + place.size.h) - 32.0;
+        let middle = f64::from(place.loc.x) + f64::from(place.size.w) / 2.0;
+        let click = |rig: &mut Rig, x: f64| {
+            rig.move_to((x, y));
+            rig.run(Duration::from_millis(250));
+            // Como en el equipo: Canopy ve la pulsación antes que nadie.
+            if let Some(screen) = rig.state.canopy_output_geometry() {
+                rig.state.canopy.handle_pointer_button(screen, (x, y).into(), LEFT);
+            }
+            rig.button(LEFT, true);
+            rig.run(Duration::from_millis(60));
+            rig.button(LEFT, false);
+            rig.run(Duration::from_millis(900));
+        };
+        click(&mut rig, middle - 40.0);
+        assert!(shows_apps(&rig.state), "el icono no abre la lista");
+        click(&mut rig, middle - 40.0);
+        assert!(!rig.state.canopy.is_open(), "otro clic no la cierra");
+        click(&mut rig, middle - 40.0);
+        assert!(shows_apps(&rig.state), "no se vuelve a abrir");
+    }
+
     /// El Organizador visual con ventanas de verdad: qué queda a la vista y qué va a la franja.
     #[test]
     #[ignore = "necesita un entorno aislado y los binarios"]

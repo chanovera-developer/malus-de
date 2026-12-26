@@ -2511,6 +2511,28 @@ pub struct DockAppConfig {
     pub icon_appearance: DockIconAppearance,
 }
 
+impl DockAppConfig {
+    /// El lanzador que abre la lista de aplicaciones de Canopy.
+    pub fn canopy_apps() -> Self {
+        Self {
+            name: "Aplicaciones".to_string(),
+            icon: "dev.malus.Apps".to_string(),
+            command: "malus-de-canopy --apps".to_string(),
+            matchers: vec!["dev.malus.Apps".to_string()],
+            icon_appearance: DockIconAppearance::Auto,
+        }
+    }
+
+    /// Abre Canopy, que no tiene ventana: nunca está «en ejecución».
+    pub fn opens_canopy(&self) -> bool {
+        self.command
+            .split_whitespace()
+            .next()
+            .and_then(|exe| Path::new(exe).file_name())
+            .is_some_and(|exe| exe == "malus-de-canopy")
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DockIconAppearance {
@@ -2786,6 +2808,7 @@ impl Default for DockConfig {
                     ],
                     icon_appearance: DockIconAppearance::Auto,
                 },
+                DockAppConfig::canopy_apps(),
                 DockAppConfig {
                     name: "Terminal".to_string(),
                     icon: "dev.malus.Terminal".to_string(),
@@ -8542,7 +8565,8 @@ mod tests {
         let default_cfg = DockConfig::default();
         let toml_str = toml::to_string_pretty(&default_cfg).expect("Serialización falló");
         let parsed: DockConfig = toml::from_str(&toml_str).expect("Deserialización falló");
-        assert_eq!(parsed.apps.len(), 3);
+        assert_eq!(parsed.apps.len(), 4);
+        assert_eq!(parsed.apps.iter().filter(|app| app.opens_canopy()).count(), 1);
         assert_eq!(parsed.icon_size, 54);
         assert_eq!(parsed.magnification_max_size, 78);
         assert_eq!(parsed.floating_gap, 4);
@@ -8690,7 +8714,7 @@ mod tests {
     fn test_dock_config_load_or_create_default() {
         let cfg = DockConfig::load_or_create_default();
         assert!(!cfg.apps.is_empty());
-        assert_eq!(DockConfig::default().apps.len(), 3);
+        assert_eq!(DockConfig::default().apps.len(), 4);
         assert!(cfg.icon_size > 0);
     }
 

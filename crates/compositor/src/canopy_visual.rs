@@ -71,6 +71,8 @@ const APPEAR_STRETCH: f64 = 0.115;
 /// Lo que tarda el alto de la tarjeta en seguir al ancho.
 const CARD_HEIGHT_DELAY: Duration = Duration::from_millis(30);
 const CLOSE_DURATION: Duration = Duration::from_millis(70);
+/// Margen entre pulsar el icono de Aplicaciones del Dock y que llegue su orden.
+const SAME_CLICK: Duration = Duration::from_millis(700);
 /// Tras el cierre se sigue dibujando un momento, ya invisible, para que cada pantalla limpie el último
 /// fotograma.
 const CLOSE_TAIL: Duration = Duration::from_millis(60);
@@ -534,6 +536,10 @@ pub struct CanopyState {
     applied_files_version: u64,
     pub clipboard_items: Vec<(String, String)>,
     pub canopy_cfg: malus_de_common::config::CanopyConfig,
+    /// Se abrió directamente en las aplicaciones: `Escape` cierra, en vez de volver al buscador.
+    apps_only: bool,
+    /// Cuándo se cerró la lista de aplicaciones por un clic fuera.
+    apps_clicked_away_at: Option<Instant>,
     loader: CanopyLoader,
     pending_drag: Option<PendingCanopyDrag>,
     last_dock_gap_preview: Option<i32>,
@@ -592,6 +598,8 @@ impl CanopyState {
             applied_files_version,
             clipboard_items,
             canopy_cfg,
+            apps_only: false,
+            apps_clicked_away_at: None,
             loader: CanopyLoader::new(),
             pending_drag: None,
             last_dock_gap_preview: None,
@@ -741,6 +749,8 @@ impl CanopyState {
         let now = Instant::now();
         self.is_open = true;
         self.closing = None;
+        self.apps_only = false;
+        self.apps_clicked_away_at = None;
         self.query.clear();
         self.mode = CanopyMode::Search;
         self.reset_motion();
@@ -823,6 +833,28 @@ impl CanopyState {
     pub fn open_on_output(&mut self, output_name: Option<String>) {
         self.active_output_name = output_name;
         self.open();
+    }
+
+    /// Abre la lista de aplicaciones, pasa a ella si Canopy está en otra cosa, o lo cierra si ya se ve.
+    pub fn toggle_apps_on_output(&mut self, output_name: Option<String>) {
+        let now = Instant::now();
+        if self.is_open {
+            if self.mode == CanopyMode::Applications {
+                self.close();
+            } else {
+                self.query.clear();
+                self.set_mode(CanopyMode::Applications, now);
+            }
+            return;
+        }
+        // El clic en el icono del Dock ya la ha cerrado, por caer fuera: que no la vuelva a abrir.
+        let clicked_away = self.apps_clicked_away_at.take();
+        if clicked_away.is_some_and(|at| now.saturating_duration_since(at) < SAME_CLICK) {
+            return;
+        }
+        self.open_on_output(output_name);
+        self.apps_only = true;
+        self.set_mode(CanopyMode::Applications, now);
     }
 
     /// Reindexa nombres/comentarios localizados de `.desktop` e invalida la caché visual tras cambiar de idioma.
@@ -1163,6 +1195,8 @@ impl CanopyState {
         // Modo expandido: comprobar si el clic cayó dentro de la tarjeta squircle
         let inside_card = lx >= cap_x && lx <= cap_x + cap_w && ly >= cap_y && ly <= cap_y + cap_h;
         if !inside_card {
+            let listed = self.mode == CanopyMode::Applications && button_code == 0x110;
+            self.apps_clicked_away_at = listed.then_some(now);
             self.close();
             return false;
         }
@@ -1345,6 +1379,7 @@ impl CanopyState {
     }
 
     pub fn reset_to_compact_search(&mut self, now: Instant) {
+        self.apps_only = false;
         self.query.clear();
         self.mode = CanopyMode::Search;
         self.active_filter = 0;
@@ -1368,6 +1403,13 @@ impl CanopyState {
             if self.active_template.is_some() {
                 self.active_template = None;
                 self.sync_transitions(now);
+            } else if self.apps_only && self.mode == CanopyMode::Applications {
+                if self.query.is_empty() {
+                    self.close();
+                } else {
+                    self.query.clear();
+                    self.set_mode(CanopyMode::Applications, now);
+                }
             } else if self.is_expanded() {
                 self.reset_to_compact_search(now);
             } else {
@@ -4968,6 +5010,50 @@ mod tests {
     }
 
     #[test]
+    fn the_apps_launcher_opens_the_grid_and_closes_it() {
+        let mut canopy = CanopyState::new();
+        let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
+        let screen = || Some("DP-1".to_string());
+        let escape = |canopy: &mut CanopyState| {
+            canopy.handle_key_press(Keysym::from(keysyms::KEY_Escape), ModifiersState::default());
+        };
+
+        canopy.toggle_apps_on_output(screen());
+        assert!(canopy.is_open());
+        assert_eq!(canopy.mode, CanopyMode::Applications);
+        assert_eq!(canopy.active_output_name(), Some("DP-1"));
+        canopy.toggle_apps_on_output(screen());
+        assert!(!canopy.is_open());
+
+        // Escape borra primero lo escrito; después cierra, sin pasar por el buscador.
+        canopy.toggle_apps_on_output(screen());
+        canopy.query.push_str("term");
+        escape(&mut canopy);
+        assert!(canopy.is_open() && canopy.query.is_empty());
+        assert_eq!(canopy.mode, CanopyMode::Applications);
+        escape(&mut canopy);
+        assert!(!canopy.is_open());
+
+        // Desde el buscador se pasa a la lista, y Escape vuelve a él.
+        canopy.open();
+        canopy.query.push_str("foto");
+        canopy.toggle_apps_on_output(screen());
+        assert_eq!(canopy.mode, CanopyMode::Applications);
+        assert!(canopy.query.is_empty());
+        escape(&mut canopy);
+        assert!(canopy.is_open() && canopy.mode == CanopyMode::Search);
+
+        // Con la lista abierta, el clic en su icono del Dock la cierra y ahí se queda; el siguiente la abre.
+        canopy.toggle_apps_on_output(screen());
+        canopy.handle_pointer_button(output_geo, Point::from((960.0, 1070.0)), 0x110);
+        assert!(!canopy.is_open());
+        canopy.toggle_apps_on_output(screen());
+        assert!(!canopy.is_open());
+        canopy.toggle_apps_on_output(screen());
+        assert!(canopy.is_open());
+    }
+
+    #[test]
     fn mask_is_strictly_zero_outside_capsule_when_buttons_are_retracted() {
         let mut canopy = CanopyState::new();
         let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
@@ -5367,6 +5453,7 @@ mod tests {
             "preview-logo.svg",
             "store-logo.svg",
             "settings-logo.svg",
+            "apps-logo.svg",
         ] {
             let p = icons_dir.join(file);
             let surf = load_icon_surface(p.to_str().unwrap(), 34);

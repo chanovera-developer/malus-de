@@ -149,6 +149,11 @@ mkdir -p /usr/share/applications
 cp -f "$PROJECT_DIR/data/dev.malus.Settings.desktop" /usr/share/applications/dev.malus.Settings.desktop
 chmod 644 /usr/share/applications/dev.malus.Settings.desktop
 echo "   ✔ /usr/share/applications/dev.malus.Settings.desktop"
+if [ -f "$PROJECT_DIR/data/dev.malus.Apps.desktop" ]; then
+    cp -f "$PROJECT_DIR/data/dev.malus.Apps.desktop" /usr/share/applications/dev.malus.Apps.desktop
+    chmod 644 /usr/share/applications/dev.malus.Apps.desktop
+    echo "   ✔ /usr/share/applications/dev.malus.Apps.desktop"
+fi
 if [ -f "$PROJECT_DIR/data/dev.malus.Clipboard.desktop" ]; then
     cp -f "$PROJECT_DIR/data/dev.malus.Clipboard.desktop" /usr/share/applications/dev.malus.Clipboard.desktop
     chmod 644 /usr/share/applications/dev.malus.Clipboard.desktop
@@ -248,6 +253,17 @@ if [ -f "$PROJECT_DIR/data/icons/terminal-logo.svg" ]; then
         gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
     fi
     echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Terminal.svg"
+fi
+if [ -f "$PROJECT_DIR/data/icons/apps-logo.svg" ]; then
+    mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps
+    cp -f "$PROJECT_DIR/data/icons/apps-logo.svg" /usr/share/icons/hicolor/scalable/apps/dev.malus.Apps.svg
+    chmod 644 /usr/share/icons/hicolor/scalable/apps/dev.malus.Apps.svg
+    cp -f "$PROJECT_DIR/data/icons/apps-logo.svg" /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Apps.svg
+    chmod 644 /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Apps.svg
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    fi
+    echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Apps.svg"
 fi
 if [ -f "$PROJECT_DIR/data/icons/clipboard-logo.svg" ]; then
     mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps
