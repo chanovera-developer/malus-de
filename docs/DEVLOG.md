@@ -4,6 +4,19 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Web: el mismo squircle en Firefox y Safari
+
+- **Antes**, sin `corner-shape` las esquinas eran arcos algo más cerrados que en Chrome. Ahora cada radio se escribe una sola vez, en `--sq`, y el navegador que no lo tiene usa el arco que más se le parece.
+- **Los elementos grandes y quietos** (tarjetas, terminal, atajos, estado, FAQ, comunidad) se dibujan en Firefox y Safari con la curva exacta, mediante `clip-path: shape()`. La sombra y el borde van aparte para que el recorte no se los lleve.
+- **Dos tramos por esquina, no uno:** una sola Bézier se aparta de la curva de Chrome hasta 0,85 px en un radio de 44, más que un simple arco (0,68). Con dos queda en 0,01.
+- **Lo que se anima se queda con el arco:** la ventana de Branches, los lienzos de Destacados y el Dock. Recortarlos bajaba Branches de 60 a 48 cuadros por segundo en Firefox sin GPU, y la diferencia es de medio píxel como mucho.
+- **Ventana de Branches:** mide lo mismo que su barra de pestañas, en español y en inglés (932 y 802 px), en vez de 1024 fijos. También es menos alta (560 px de diseño en vez de 664): las escenas caben enteras y en la barra lateral ya no asoman las etiquetas.
+- **Icono de Ajustes** del Dock: el rediseño actual.
+- **Limpieza:** se borra lo que quedaba del escritorio simulado anterior del inicio (ventanas, Aspecto, Canopy y su variante oscura): sus reglas CSS, su código, un icono y los textos que ya no usaba nadie.
+- **Comprobado:** Brave se ve igual que antes a 1440 y 390 px. En Firefox, esquinas ampliadas junto a las de Brave a 1440 px, el bento también a 390, y las ocho escenas de Branches. **Sin probar:** Safari.
+
+---
+
 ## [2026-12-25] — Web: Branches animado en vez de capturas
 
 - **Una ventana en vivo** sustituye a las ocho capturas, que además mostraban la barra de botones anterior. La dibuja [`branches.js`](../site/branches.js) con las medidas, los iconos y los textos de la aplicación de hoy, en español e inglés.

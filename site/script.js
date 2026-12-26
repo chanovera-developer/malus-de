@@ -8,7 +8,6 @@
       "hero.h1sr": " — Entorno de escritorio estilo macOS para Linux en Wayland y Rust",
       "a11y.skip": "Saltar al contenido",
       "nav.menu": "Abrir menú de navegación",
-      "alt.hero": "Escritorio de Malus DE",
       "alt.genie": "Efecto Genie",
       "alt.bh": "Efecto Black Hole",
       "alt.dark": "Transición de modo claro a oscuro",
@@ -20,20 +19,6 @@
       "alt.switcher": "Selector de apps: las ventanas abiertas en tarjetas en cascada",
       "alt.show-desktop": "Mostrar escritorio: las ventanas se apartan hacia los bordes",
       "alt.br.split": "Vista dividida de Branches",
-      "alt.br.list": "Vista de lista en Branches",
-      "alt.br.columns": "Columnas Miller de Branches",
-      "alt.br.gallery": "Galería de Branches",
-      "alt.br.tags": "Etiquetas de color en Branches",
-      "alt.br.quicklook": "Quick Look Liquid Glass en Branches",
-      "alt.br.livetext": "Texto en vivo en Branches",
-      "alt.br.terminal": "Terminal integrada en Branches",
-      "alt.ap.theme": "Selector de tema en Ajustes del Sistema",
-      "alt.ap.accent": "Color de acento aplicado a la barra lateral",
-      "alt.ap.sidebar": "Tintado de la barra lateral con el color de acento",
-      "alt.ap.glass": "Control de opacidad Liquid Glass",
-      "alt.ap.icons": "Opciones de estilo de iconos",
-      "alt.ap.corners": "Controles para ajustar la curvatura de ventanas y escritorio",
-      "alt.ap.buttons": "Opción para cambiar la posición de los botones de ventana",
       "nav.overview": "Resumen", "nav.highlights": "Destacados", "nav.branches": "Branches", "nav.features": "Funciones",
       "nav.install": "Instalar", "nav.status": "Estado", "nav.faq": "FAQ", "nav.specs": "Especificaciones", "nav.sponsor": "Patrocinar", "nav.get": "Instalar",
       "nav.aria": "Navegación de producto", "intro.aria": "Introducción a Malus DE",
@@ -46,50 +31,10 @@
       "hd.menu.view": "Ver",
       "hd.menu.window": "Ventana",
       "hd.menu.help": "Ayuda",
-      "hd.cc.toggle": "Mostrar u ocultar panel de Aspecto",
-      "hd.side.fav": "Favoritos",
-      "hd.side.tags": "Etiquetas",
-      "hd.folder.recents": "Recientes",
-      "hd.folder.desktop": "Escritorio",
-      "hd.folder.docs": "Documentos",
-      "hd.folder.downloads": "Descargas",
-      "hd.folder.projects": "Proyectos",
-      "hd.folder.pictures": "Imágenes",
-      "hd.folder.music": "Música",
-      "hd.tag.red": "Rojo",
-      "hd.tag.orange": "Naranja",
-      "hd.tag.green": "Verde",
-      "hd.views.aria": "Vistas de Branches",
-      "hd.view.icons": "Vista de iconos",
-      "hd.view.list": "Vista de lista",
-      "hd.view.split": "Vista dividida",
-      "hd.count.16": "16 crates",
-      "hd.count.4": "4 elementos",
-      "hd.count.1": "1 elemento",
-      "hd.count.8": "8 elementos",
-      "hd.count.0": "Ningún elemento",
-      "hd.count.3": "3 elementos",
-      "hd.col.name": "Nombre",
-      "hd.col.kind": "Clase",
-      "hd.col.size": "Tamaño",
-      "hd.kind.folder": "Carpeta",
-      "hd.status.items": "6 ítems",
-      "hd.status.free": "414.1 GB disponibles",
-      "hd.cc.title": "Aspecto",
-      "hd.cc.live": "En vivo",
-      "hd.cc.theme": "Modo de aspecto",
-      "hd.theme.dark": "Oscuro",
-      "hd.theme.light": "Claro",
-      "hd.cc.accent": "Color",
-      "hd.cc.corners": "Esquinas squircle",
-      "hd.cc.tint": "Teñir paneles",
-      "hd.canopy.placeholder": "Canopy · Busca apps, archivos o 128 × 4…",
       "hd.dock.aria": "Dock interactivo de Malus DE",
       "hd.app.branches": "Branches",
-      "hd.app.canopy": "Canopy",
       "hd.app.settings": "Ajustes",
       "hd.app.terminal": "Terminal",
-      "hd.app.link": "Malus Link",
       "hd.app.store": "Tienda",
       "hd.app.passwords": "Contraseñas",
       "hd.app.clipboard": "Portapapeles",
@@ -324,7 +269,6 @@
       "hero.h1sr": " — Free macOS-style Desktop Environment for Linux on Wayland and Rust",
       "a11y.skip": "Skip to content",
       "nav.menu": "Toggle navigation menu",
-      "alt.hero": "Malus DE desktop",
       "alt.genie": "Genie effect",
       "alt.bh": "Black Hole effect",
       "alt.dark": "Light to dark mode transition",
@@ -336,20 +280,6 @@
       "alt.switcher": "App switcher: open windows as cascading cards",
       "alt.show-desktop": "Show Desktop: windows slide to the screen edges",
       "alt.br.split": "Branches split view",
-      "alt.br.list": "Branches list view",
-      "alt.br.columns": "Branches Miller columns",
-      "alt.br.gallery": "Branches gallery view",
-      "alt.br.tags": "Color tags in Branches",
-      "alt.br.quicklook": "Liquid Glass Quick Look in Branches",
-      "alt.br.livetext": "Live Text in Branches",
-      "alt.br.terminal": "Integrated terminal in Branches",
-      "alt.ap.theme": "Theme selector in System Settings",
-      "alt.ap.accent": "Accent color applied to sidebar",
-      "alt.ap.sidebar": "Sidebar tint with accent color",
-      "alt.ap.glass": "Liquid Glass opacity control",
-      "alt.ap.icons": "Icon style options",
-      "alt.ap.corners": "Window and desktop corner radius controls",
-      "alt.ap.buttons": "Window button position setting",
       "nav.overview": "Overview", "nav.highlights": "Highlights", "nav.branches": "Branches", "nav.features": "Features",
       "nav.install": "Install", "nav.status": "Status", "nav.faq": "FAQ", "nav.specs": "Specs", "nav.sponsor": "Sponsor", "nav.get": "Install",
       "nav.aria": "Product navigation", "intro.aria": "Introduction to Malus DE",
@@ -362,50 +292,10 @@
       "hd.menu.view": "View",
       "hd.menu.window": "Window",
       "hd.menu.help": "Help",
-      "hd.cc.toggle": "Toggle Appearance panel",
-      "hd.side.fav": "Favorites",
-      "hd.side.tags": "Tags",
-      "hd.folder.recents": "Recents",
-      "hd.folder.desktop": "Desktop",
-      "hd.folder.docs": "Documents",
-      "hd.folder.downloads": "Downloads",
-      "hd.folder.projects": "Projects",
-      "hd.folder.pictures": "Pictures",
-      "hd.folder.music": "Music",
-      "hd.tag.red": "Red",
-      "hd.tag.orange": "Orange",
-      "hd.tag.green": "Green",
-      "hd.views.aria": "Branches views",
-      "hd.view.icons": "Icon view",
-      "hd.view.list": "List view",
-      "hd.view.split": "Split view",
-      "hd.count.16": "16 crates",
-      "hd.count.4": "4 items",
-      "hd.count.1": "1 item",
-      "hd.count.8": "8 items",
-      "hd.count.0": "Zero items",
-      "hd.count.3": "3 items",
-      "hd.col.name": "Name",
-      "hd.col.kind": "Kind",
-      "hd.col.size": "Size",
-      "hd.kind.folder": "Folder",
-      "hd.status.items": "6 items",
-      "hd.status.free": "414.1 GB available",
-      "hd.cc.title": "Appearance",
-      "hd.cc.live": "Live",
-      "hd.cc.theme": "Appearance mode",
-      "hd.theme.dark": "Dark",
-      "hd.theme.light": "Light",
-      "hd.cc.accent": "Color",
-      "hd.cc.corners": "Squircle corners",
-      "hd.cc.tint": "Tint panels",
-      "hd.canopy.placeholder": "Canopy · Search apps, files or 128 × 4…",
       "hd.dock.aria": "Interactive Malus DE Dock",
       "hd.app.branches": "Branches",
-      "hd.app.canopy": "Canopy",
       "hd.app.settings": "Settings",
       "hd.app.terminal": "Terminal",
-      "hd.app.link": "Malus Link",
       "hd.app.store": "Store",
       "hd.app.passwords": "Passwords",
       "hd.app.clipboard": "Clipboard",
@@ -2580,128 +2470,6 @@
     updateClock();
     setInterval(updateClock, 30000);
 
-    // Claro / Oscuro (tarjetas y acceso rápido en barra superior)
-    var themeBtns = desk.querySelectorAll("[data-hd-theme]");
-    function setDesktopLight(isLight) {
-      desk.classList.toggle("is-light", isLight);
-      themeBtns.forEach(function (b) {
-        b.classList.toggle("is-active", (b.getAttribute("data-hd-theme") === "light") === isLight);
-      });
-    }
-    themeBtns.forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        setDesktopLight(btn.getAttribute("data-hd-theme") === "light");
-      });
-    });
-
-    // Cambio de vista en Branches (Iconos / Lista / Split F3)
-    var hdWin = document.getElementById("hdWin");
-    var viewBtns = desk.querySelectorAll("[data-hd-view]");
-    viewBtns.forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        var mode = btn.getAttribute("data-hd-view");
-        if (hdWin && mode) { hdWin.setAttribute("data-view", mode); }
-        viewBtns.forEach(function (b) { b.classList.toggle("is-on", b === btn); });
-      });
-    });
-
-    // Color de acento en vivo
-    var swatches = desk.querySelectorAll("[data-hd-accent]");
-    swatches.forEach(function (sw) {
-      sw.addEventListener("click", function () {
-        var color = sw.getAttribute("data-hd-accent");
-        if (color) { desk.style.setProperty("--hd-accent", color); }
-        swatches.forEach(function (s) {
-          var active = s === sw;
-          s.classList.toggle("is-active", active);
-          s.setAttribute("aria-pressed", active ? "true" : "false");
-        });
-      });
-    });
-
-    // Slider de curvatura squircle
-    var radiusRange = document.getElementById("hdRadiusRange");
-    var radiusVal = document.getElementById("hdRadiusVal");
-    function syncRadius() {
-      if (!radiusRange) { return; }
-      var v = Number(radiusRange.value);
-      var min = Number(radiusRange.min || 0);
-      var max = Number(radiusRange.max || 28);
-      var pct = ((v - min) / (max - min)) * 100;
-      desk.style.setProperty("--hd-radius", v + "px");
-      radiusRange.style.setProperty("--hd-range-pct", pct.toFixed(1) + "%");
-      if (radiusVal) { radiusVal.textContent = v + " px"; }
-    }
-    if (radiusRange) {
-      radiusRange.addEventListener("input", syncRadius);
-      syncRadius();
-    }
-
-    // Switches de Tintado y Liquid Glass
-    var tintBtn = document.getElementById("hdToggleTint");
-    if (tintBtn) {
-      tintBtn.addEventListener("click", function () {
-        var on = desk.getAttribute("data-tint") !== "on";
-        desk.setAttribute("data-tint", on ? "on" : "off");
-        tintBtn.classList.toggle("is-on", on);
-        tintBtn.setAttribute("aria-pressed", on ? "true" : "false");
-      });
-    }
-    var glassBtn = document.getElementById("hdToggleGlass");
-    if (glassBtn) {
-      glassBtn.addEventListener("click", function () {
-        var on = desk.getAttribute("data-glass") !== "on";
-        desk.setAttribute("data-glass", on ? "on" : "off");
-        glassBtn.classList.toggle("is-on", on);
-        glassBtn.setAttribute("aria-pressed", on ? "true" : "false");
-      });
-    }
-
-    // Mostrar/ocultar Aspecto y Canopy desde la barra superior
-    var ccBtn = document.getElementById("hdToggleCc");
-    var ccPanel = document.getElementById("hdCc");
-    var canopyEl = document.getElementById("hdCanopy");
-    if (ccBtn && ccPanel) {
-      ccBtn.addEventListener("click", function () {
-        var hidden = ccPanel.classList.toggle("is-hidden");
-        ccBtn.classList.toggle("is-active", !hidden);
-        ccBtn.setAttribute("aria-pressed", hidden ? "false" : "true");
-      });
-    }
-    // Cambio de carpeta en la sidebar de Branches
-    var folderTitle = document.getElementById("hdFolderTitle");
-    var pathLeaf = document.getElementById("hdPathLeaf");
-    var folderBtns = desk.querySelectorAll("[data-hd-folder]");
-    folderBtns.forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        folderBtns.forEach(function (b) { b.classList.toggle("is-active", b === btn); });
-        var labelSpan = btn.querySelector("[data-i18n]");
-        if (labelSpan) {
-          var key = labelSpan.getAttribute("data-i18n");
-          [folderTitle, pathLeaf].forEach(function (el) {
-            if (el && key) {
-              el.setAttribute("data-i18n", key);
-              if (T[lang][key] !== undefined) { el.innerHTML = T[lang][key]; }
-            }
-          });
-        }
-      });
-    });
-
-    // Selección de archivos/filas en Branches
-    var fileCards = desk.querySelectorAll("#hdFiles .hd-file");
-    fileCards.forEach(function (card) {
-      card.addEventListener("click", function () {
-        fileCards.forEach(function (c) { c.classList.toggle("is-sel", c === card); });
-      });
-    });
-    var listRows = desk.querySelectorAll(".hd-list-row");
-    listRows.forEach(function (row) {
-      row.addEventListener("click", function () {
-        listRows.forEach(function (r) { r.classList.toggle("is-sel", r === row); });
-      });
-    });
-
     // Magnificación continua estilo macOS/Malus DE Dock (curva coseno suave por posición del puntero)
     var dockEl = desk.querySelector(".hd-dock");
     var dockItems = Array.prototype.slice.call(desk.querySelectorAll(".hd-dock-item"));
@@ -2743,21 +2511,10 @@
     desk.querySelectorAll("[data-hd-app]").forEach(function (item) {
       item.addEventListener("click", function () {
         var app = item.getAttribute("data-hd-app");
-        if (app === "canopy" && canopyEl) {
-          canopyEl.hidden = !canopyEl.hidden;
-        } else if (app === "settings" && ccPanel) {
-          ccPanel.classList.remove("is-hidden");
-          if (ccBtn) {
-            ccBtn.classList.add("is-active");
-            ccBtn.setAttribute("aria-pressed", "true");
-          }
-          if (canopyEl) { canopyEl.hidden = true; }
-        } else if (app === "branches") {
-          if (canopyEl) { canopyEl.hidden = true; }
+        if (app === "branches") {
           var el = document.getElementById("branches");
           if (el) { el.scrollIntoView({ behavior: reduce ? "auto" : "smooth" }); }
         } else {
-          if (canopyEl) { canopyEl.hidden = true; }
           var why = document.getElementById("why-malus");
           if (why) { why.scrollIntoView({ behavior: reduce ? "auto" : "smooth" }); }
         }
