@@ -189,7 +189,7 @@
       }).join("") + "</div></aside>" +
       '<span class="bf-lights"><s></s><s></s><s></s></span>' +
       '<div class="bf-main"><header class="bf-bar"><span class="bf-pill bf-nav">' + icon("go-previous") + "<u></u>" + icon("go-next") + "</span>" +
-      '<strong class="bf-title"></strong><span class="bf-pill bf-seg"><em></em>' + icon("view-grid") + icon("view-list") + icon("view-column") + icon("view-gallery") + "</span>" +
+      '<strong class="bf-title"></strong><span class="bf-pill bf-seg"><em></em><u></u><u></u><u></u>' + icon("view-grid") + icon("view-list") + icon("view-column") + icon("view-gallery") + "</span>" +
       '<span class="bf-pill bf-term-btn">' + icon("utilities-terminal") + "</span>" +
       '<span class="bf-pill bf-sort">' + icon("view-sort-ascending") + icon("pan-down", "is-tiny") + "</span>" +
       '<span class="bf-pill bf-acts">' + icon("document-send") + icon("tag") + icon("view-more") + "</span>" +
@@ -681,6 +681,7 @@
     var width = stage.clientWidth, next = width > 780 ? "l" : width > 520 ? "m" : "s", logical = { l: 1024, m: 800, s: 440 }[next];
     scale = width / logical;
     win.style.transform = "scale(" + scale + ")";
+    stage.style.setProperty("--bf-scale", scale);
     if (next !== size) {
       size = win.dataset.size = next;
       return true;

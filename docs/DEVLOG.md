@@ -10,6 +10,7 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 - **Cada pestaña enseña su función:** mover fotos entre paneles, desplegar carpetas, recorrer columnas y la galería, teñir carpetas con etiquetas, Quick Look, copiar texto de una imagen y la terminal que sigue a la carpeta.
 - **Solo se mueve mientras se ve.** Hay un botón de pausa, y con «Reducir movimiento» queda fija en la imagen principal de cada función.
 - **En pantallas estrechas** se quita la barra lateral para que el texto se lea.
+- **Bordes como en la aplicación:** ventana de 32 px y el resto concéntrico (paneles 26, menús 24, cápsulas de la barra a media altura), con squircle. Donde el navegador no lo tiene, como Firefox, se usa el arco de círculo equivalente.
 - Se retiran las ocho capturas y el visor ampliado, que solo usaban ellas.
 - En Brave: las ocho pestañas a 1440, 768 y 390 px, y dos vueltas de cada animación a 1440 px, sin errores. En Firefox, solo la primera pestaña a 1440 px. **Sin probar:** Safari, y las animaciones en Firefox.
 
