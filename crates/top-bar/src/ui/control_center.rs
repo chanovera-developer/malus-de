@@ -7,7 +7,7 @@ use gtk4::{
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use malus_de_common::config::{ControlCenterConfig, ControlWidgetKind};
 use malus_de_common::i18n::t;
-use malus_de_common::ipc::{GlassRegion, IpcClient, IpcMessage};
+use malus_de_common::ipc::{GlassMaterial, GlassRegion, IpcClient, IpcMessage};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::process::Command;
@@ -69,8 +69,6 @@ struct ControlCenterRuntime {
 thread_local! {
     static CC_RUNTIME: RefCell<Option<ControlCenterRuntime>> = const { RefCell::new(None) };
     static CC_ANIM_RUNNING: Cell<bool> = const { Cell::new(false) };
-    /// Presencia del telón según el morph (`0` con un submenú abierto).
-    static CC_MORPH_VEIL: Cell<f64> = const { Cell::new(1.0) };
     /// Aparición del botón «Editar controles» respecto al resto de tarjetas al abrir.
     static CC_EDIT_REVEAL: Cell<f64> = const { Cell::new(1.0) };
     /// Fin del Enfoque con duración.
@@ -419,7 +417,7 @@ fn start_cc_reveal(rt: &mut ControlCenterRuntime, open: bool) {
 
 fn send_cc_reveal(reveal: CcReveal) {
     let _ = IpcClient::send_command(IpcMessage::SetControlCenterReveal {
-        backdrop: (reveal.backdrop * CC_MORPH_VEIL.with(Cell::get)) as f32,
+        backdrop: reveal.backdrop as f32,
         tiles: reveal.glass as f32,
         lens: 1.0,
     });
@@ -539,7 +537,6 @@ fn show_control_center_animated() {
                     window.set_monitor(&monitor);
                 }
             }
-            CC_MORPH_VEIL.with(|c| c.set(1.0));
             apply_cc_reveal(&window, &edit_btn, CcReveal::HIDDEN);
             window.present();
         }
@@ -881,6 +878,8 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             (morph.clone(), bounds_in_canvas.clone(), morph_glass.clone());
         let edit_w: gtk4::Widget = edit_controls_btn.clone().upcast();
         let recording_w = recording.clone().upcast::<gtk4::Widget>();
+        // Lo que ocupaba la rejilla la última vez que se vio.
+        let grid_area = Cell::new(None);
         Rc::new(move || {
             let mut regions = Vec::new();
             let mut editing = 0.0;
@@ -914,6 +913,10 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                             glass_region(Some(w), rect, GlassShape::CAPSULE, alpha, 0.0)
                         }));
                     }
+                    grid_area.set(veil_area(&regions));
+                } else {
+                    // El telón sigue donde estaba, aunque el panel mida otra cosa.
+                    regions.extend(grid_area.get());
                 }
                 if let Some(m) = morph.as_ref() {
                     if let Some((rect, shape)) = morph_glass(m) {
@@ -970,7 +973,6 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         Rc::new(move || {
             *morph.borrow_mut() = None;
             open.set(false);
-            CC_MORPH_VEIL.with(|c| c.set(1.0));
             canvas.show(false, None);
             stack.set_visible_child_name("main");
         })
@@ -997,7 +999,6 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 if done {
                     m.start = None;
                 }
-                CC_MORPH_VEIL.with(|c| c.set(m.values.veil));
                 if !done {
                     let edit_top = bounds(edit_btn.upcast_ref())
                         .filter(|_| edit_btn.is_visible())
@@ -1029,10 +1030,6 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 stack.set_visible_child_name("main");
             }
             send();
-            let reveal = CC_RUNTIME.with(|c| c.borrow().as_ref().map(|rt| rt.reveal));
-            if let Some(reveal) = reveal {
-                send_cc_reveal(reveal);
-            }
             running
         })
     };
@@ -2798,9 +2795,38 @@ fn glass_region(
     })
 }
 
+/// Región invisible con lo que abarca la rejilla: a ella se agarra el telón del compositor.
+fn veil_area(regions: &[GlassRegion]) -> Option<GlassRegion> {
+    regions
+        .iter()
+        .filter(|r| r.panel <= 0.0 && r.material == GlassMaterial::Glass)
+        .map(|r| (r.x, r.y, r.x + r.width, r.y + r.height))
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+        .map(|(x0, y0, x1, y1)| GlassRegion {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+            fade: 1.0,
+            ..Default::default()
+        })
+}
+
 #[cfg(test)]
 mod cc_reveal_tests {
     use super::*;
+
+    #[test]
+    fn the_veil_keeps_the_size_of_the_grid_while_a_panel_is_open() {
+        let tile = GlassRegion { x: 10, y: 4, width: 140, height: 64, ..Default::default() };
+        let edit = GlassRegion { x: 90, y: 470, width: 120, height: 28, fade: 1.0, ..tile };
+        let slot = GlassRegion { y: 700, material: GlassMaterial::Slot, ..tile };
+        let panel = GlassRegion { x: 0, y: 0, width: 308, height: 900, panel: 1.0, ..tile };
+        let area = veil_area(&[tile, edit, slot, panel]).unwrap();
+        assert_eq!((area.x, area.y, area.width, area.height), (10, 4, 200, 494));
+        assert!(!area.is_plain_glass() && area.panel == 0.0);
+        assert_eq!(veil_area(&[panel]), None);
+    }
 
     #[test]
     fn open_reveals_backdrop_then_glass_then_content() {

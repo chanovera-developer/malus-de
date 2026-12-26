@@ -8,6 +8,8 @@
 //! la derecha y el pie pegado abajo. Lo que queda debajo del rectángulo se ve borroso a través del
 //! cristal. El cristal en sí lo dibuja el compositor (`GlassRegion`).
 //!
+//! A diferencia de macOS, el telón de detrás no se apaga con un panel abierto: el cambio se notaba.
+//!
 //! La ventana mide siempre lo mismo de ancho y, durante el morph, lo que la mayor de las dos
 //! vistas: nada se recorta ni se recoloca a mitad de la animación.
 
@@ -30,11 +32,6 @@ const UNDERLAY_BLUR_PX: f64 = 6.0;
 pub fn spring(ms: f64, omega: f64) -> f64 {
     let x = omega * (ms / 1000.0).max(0.0);
     1.0 - (1.0 + x) * (-x).exp()
-}
-
-pub fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -69,8 +66,6 @@ pub struct MorphValues {
     pub tiles: f64,
     /// Cristal de las demás tarjetas.
     pub glass: f64,
-    /// Telón que desenfoca y atenúa el fondo alrededor de la rejilla.
-    pub veil: f64,
     /// Botón «Editar controles».
     pub edit: f64,
     /// Contenido del panel.
@@ -85,7 +80,6 @@ impl MorphValues {
         progress: 0.0,
         tiles: 1.0,
         glass: 1.0,
-        veil: 1.0,
         edit: 1.0,
         panel: 0.0,
         source: 1.0,
@@ -95,7 +89,6 @@ impl MorphValues {
         progress: 1.0,
         tiles: 0.0,
         glass: 0.0,
-        veil: 0.0,
         edit: 0.0,
         panel: 1.0,
         source: 0.0,
@@ -111,7 +104,6 @@ impl MorphValues {
                     progress: p,
                     tiles: p,
                     glass: p,
-                    veil: 1.0 - smoothstep(0.1, 0.7, 1.0 - p),
                     edit: ((ms - 60.0) / 210.0).clamp(0.0, 1.0),
                     panel: p,
                     source: p,
@@ -124,7 +116,6 @@ impl MorphValues {
                     progress: p,
                     tiles: spring(ms - 17.0, 40.0),
                     glass: ((ms - 60.0) / 210.0).clamp(0.0, 1.0),
-                    veil: smoothstep(190.0, 310.0, ms),
                     edit: ((ms - 90.0) / 200.0).clamp(0.0, 1.0),
                     panel: p,
                     source: spring(ms - 17.0, 40.0),
@@ -139,7 +130,6 @@ impl MorphValues {
             progress: mix(from.progress, to.progress, t.progress),
             tiles: mix(from.tiles, to.tiles, t.tiles),
             glass: mix(from.glass, to.glass, t.glass),
-            veil: mix(from.veil, to.veil, t.veil),
             edit: mix(from.edit, to.edit, t.edit),
             panel: mix(from.panel, to.panel, t.panel),
             source: mix(from.source, to.source, t.source),
@@ -532,10 +522,6 @@ mod tests {
         for (ms, tiles) in [(25.0, 0.87), (58.0, 0.59), (92.0, 0.36), (125.0, 0.20)] {
             let v = MorphValues::at(true, MorphValues::GRID, ms);
             assert!((v.tiles - tiles).abs() < 0.05, "{ms}: {}", v.tiles);
-        }
-        for (ms, veil) in [(58.0, 0.89), (92.0, 0.40), (108.0, 0.17), (142.0, 0.04)] {
-            let v = MorphValues::at(true, MorphValues::GRID, ms);
-            assert!((v.veil - veil).abs() < 0.12, "{ms}: {}", v.veil);
         }
         for (ms, edit) in [(150.0, 0.3), (217.0, 0.64), (283.0, 0.92)] {
             let v = MorphValues::at(false, MorphValues::PANEL, ms);

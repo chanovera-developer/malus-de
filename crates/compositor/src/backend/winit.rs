@@ -2328,7 +2328,12 @@ pub fn run_winit() -> Result<()> {
                                             let bx0 = (base.loc.x - crate::blur::CC_BACKDROP_PAD_LEFT_PT as i32).max(0);
                                             let by0 = 0;
                                             let bx1 = screen_size.w;
-                                            let by1 = (base.loc.y + base.size.h + crate::blur::CC_BACKDROP_PAD_BOTTOM_PT as i32)
+                                            let bottom = crate::cc_glass::Scene::plain_veil_bottom(
+                                                base,
+                                                &state.control_center_glass_regions,
+                                                1.0,
+                                            );
+                                            let by1 = (bottom + crate::blur::CC_BACKDROP_PAD_BOTTOM_PT as i32)
                                                 .min(screen_size.h);
                                             if visible_frac * cc_backdrop_a > 0.01 && bx1 > bx0 && by1 > by0 {
                                                 feathered_backdrops.push((

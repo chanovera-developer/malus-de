@@ -1605,6 +1605,89 @@ mod tests {
         }
     }
 
+    /// El telón del Centro de Control no se mueve ni cambia de fuerza al abrir el panel de una tarjeta
+    /// y volver a la rejilla.
+    #[test]
+    #[ignore = "necesita un entorno aislado y los binarios"]
+    fn the_control_center_veil_stays_put_while_a_panel_opens() {
+        use crate::cc_glass::Scene;
+
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let mut rig = Rig::new(&[("DP-1", 0)]);
+        let _shell = rig.spawn(&bin.join("malus-de-shell"));
+        let layer = |s: &MalusState, name: &str| {
+            let map = layer_map_for_output(s.space.outputs().next()?);
+            let layer = map.layers().find(|l| l.namespace() == name)?;
+            with_renderer_surface_state(layer.wl_surface(), |s| s.buffer().is_some())?.then_some(())?;
+            map.layer_geometry(layer)
+        };
+        let veil = |s: &MalusState| {
+            let base = layer(s, "malus-control-center")?.to_physical_precise_round(1.75);
+            let scene = Scene::build(
+                base, &s.control_center_glass_regions, s.control_center_reveal, 1.0, 1.75, 1.0,
+            )?;
+            Some((scene.anchor, scene.veil))
+        };
+        let panel = |s: &MalusState| s.control_center_glass_regions.iter().map(|r| r.panel).fold(0.0, f32::max);
+        let click = |rig: &mut Rig, x: f64, y: f64| {
+            rig.move_to((x, y));
+            rig.run(Duration::from_millis(120));
+            rig.button(LEFT, true);
+            rig.run(Duration::from_millis(60));
+            rig.button(LEFT, false);
+        };
+        rig.run(Duration::from_secs(4));
+
+        // El icono está hacia la derecha de la barra; dónde exactamente depende del reloj.
+        let width = f64::from(rig.state.space.output_geometry(rig.state.space.outputs().next().unwrap()).unwrap().size.w);
+        let mut x = width - 12.0;
+        while layer(&rig.state, "malus-control-center").is_none() {
+            assert!(x > width - 420.0, "no se encuentra el icono del Centro de Control");
+            click(&mut rig, x, 12.0);
+            rig.run(Duration::from_millis(500));
+            x -= 14.0;
+        }
+        rig.run(Duration::from_millis(800));
+        let base = layer(&rig.state, "malus-control-center").unwrap();
+        let still = veil(&rig.state).unwrap();
+        println!("  rejilla: capa {base:?}, telón {still:?}");
+        assert_eq!(still.1, 1.0);
+
+        let tile = *rig.state.control_center_glass_regions.iter()
+            .filter(|r| r.is_plain_glass() && r.width > 100 && r.height < 80)
+            .min_by_key(|r| (r.y, r.x))
+            .unwrap();
+        let at = |x: i32, y: i32| (f64::from(base.loc.x + x), f64::from(base.loc.y + y));
+        let (tx, ty) = at(tile.x + tile.width - 24, tile.y + tile.height / 2);
+        for closing in [false, true] {
+            if closing {
+                let (x, y) = (x + 14.0, 12.0);
+                click(&mut rig, x, y);
+            } else {
+                click(&mut rig, tx, ty);
+            }
+            let (since, mut frames, mut moving) = (Instant::now(), 0, 0);
+            while since.elapsed() < Duration::from_millis(900) {
+                rig.step();
+                let now = veil(&rig.state).expect("el Centro de Control sigue abierto");
+                // La tarjeta crece un punto al pulsarla.
+                let near = |a: i32, b: i32| (a - b).abs() <= 4;
+                assert!(
+                    now.1 == still.1
+                        && near(now.0.loc.x, still.0.loc.x) && near(now.0.loc.y, still.0.loc.y)
+                        && near(now.0.size.w, still.0.size.w) && near(now.0.size.h, still.0.size.h),
+                    "a los {:?}, panel {}: {now:?}, antes {still:?}", since.elapsed(), panel(&rig.state),
+                );
+                frames += 1;
+                moving += i32::from((0.01..0.99).contains(&panel(&rig.state)));
+            }
+            println!("  cerrando={closing}: {frames} vueltas, {moving} a medio camino, capa {:?}", layer(&rig.state, "malus-control-center"));
+            assert!(moving > 3, "el panel no se ha movido");
+            assert_eq!(panel(&rig.state), if closing { 0.0 } else { 1.0 });
+            assert_eq!(veil(&rig.state), Some(still));
+        }
+    }
+
     /// El Organizador visual con ventanas de verdad: qué queda a la vista y qué va a la franja.
     #[test]
     #[ignore = "necesita un entorno aislado y los binarios"]

@@ -4,6 +4,19 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Centro de Control: el fondo ya no cambia al abrir un panel
+
+- **Antes:** al abrir el panel de una tarjeta, el telón (desenfoque y 12 % de atenuación) se apagaba, como en macOS, y volvía al final del regreso a la rejilla. El cambio se notaba en el escritorio y en la barra superior.
+- **Ahora** se queda igual mientras el Centro de Control esté abierto. Su aspecto no cambia: solo deja de apagarse. Es una diferencia deliberada con macOS.
+- **Sin saltos de tamaño:** con el panel abierto la ventana se encoge, así que la barra anuncia como región invisible lo que ocupaba la rejilla (`veil_area` en [`control_center.rs`](../crates/top-bar/src/ui/control_center.rs)) y el telón se agarra a ella. Sin los shaders, lo mismo con `Scene::plain_veil_bottom`.
+
+### Verificación
+- Pruebas: barra superior 66 y compositor 294.
+- `the_control_center_veil_stays_put_while_a_panel_opens` abre y cierra un panel con el shell real, en un compositor sin pantalla: el telón no se mueve ni cambia de fuerza.
+- **Sin probar:** la sesión real.
+
+---
+
 ## [2026-12-26] — Rediseño del icono del lanzador de Aplicaciones
 
 ### Cambios Clave

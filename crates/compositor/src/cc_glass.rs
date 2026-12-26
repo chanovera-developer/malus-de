@@ -265,6 +265,20 @@ impl Scene {
         })
     }
 
+    /// Borde inferior del telón sin shaders: el de la capa o, si es más corta porque hay un panel
+    /// abierto, el de la rejilla.
+    pub fn plain_veil_bottom(
+        base: Rectangle<i32, Physical>,
+        regions: &[GlassRegion],
+        scale: f64,
+    ) -> i32 {
+        regions
+            .iter()
+            .filter(|r| r.panel <= 0.0 && r.material == GlassMaterial::Glass)
+            .map(|r| base.loc.y + ((r.y + r.height) as f64 * scale).round() as i32)
+            .fold(base.loc.y + base.size.h, i32::max)
+    }
+
     /// Rectángulo de la lista del Centro de Notificaciones en px de la salida (vacío sin regiones).
     pub fn notification_list_rect(
         base: Rectangle<i32, Physical>,
@@ -2773,6 +2787,15 @@ mod tests {
         // La tarjeta oculta sigue contando para el telón; el panel no.
         assert_eq!(s.anchor.size, Size::from((280, 888)));
         assert!(Scene::build(base, &[tile], (0.0, 0.0, 1.0), 1.0, 2.0, 1.0).is_none());
+
+        // Con el panel abierto la capa se encoge, pero el telón no se mueve.
+        let short = Rectangle::new(base.loc, Size::from((616, 304)));
+        let area = GlassRegion { x: 10, y: 20, width: 140, height: 444, fade: 1.0, ..Default::default() };
+        let open = GlassRegion { panel: 1.0, ..panel };
+        let o = Scene::build(short, &[area, open], (1.0, 1.0, 1.0), 1.0, 2.0, 1.0).unwrap();
+        assert_eq!((o.anchor, o.veil), (s.anchor, s.veil));
+        assert_eq!(Scene::plain_veil_bottom(short, &[area, open], 2.0), 20 + 928);
+        assert_eq!(Scene::plain_veil_bottom(base, &[area, open], 2.0), 20 + 1200);
     }
 
     #[test]
