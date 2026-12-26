@@ -4,6 +4,14 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Web: ficha de Branches con vista dividida
+
+- La captura reducida, ilegible a ese tamaño y repetida del carrusel, se sustituye por dos paneles dibujados con CSS ([`style.css`](../site/style.css)). Al pasar el puntero, una foto pasa de Descargas a Imágenes y el panel activo cambia con ella. Con «Reducir movimiento» queda quieta.
+- Mismo formato que Tienda y Contraseñas: icono, nombre y una frase. Se quita de [`script.js`](../site/script.js) la ampliación de imágenes de esa sección, que ya no tiene ninguna.
+- En Brave, a 1440, 1320, 1110, 900 y 390 px, y en inglés a 1110; la animación, a 1440 y 1110. En Firefox, a 1440 px y en reposo. **Sin probar:** Safari, y la animación en Firefox.
+
+---
+
 ## [2026-12-25] — Inactividad: atenuar, apagar la pantalla y bloquear (M18)
 
 ### Cambios Clave

@@ -225,7 +225,9 @@
       "why.squircle.sub": "Redondeado squircle real en todos los componentes",
       "why.canopy.title": "Búsqueda Canopy",
       "why.canopy.prompt": "Apps, archivos, 24 × 8…<i class=\"bw-caret\"></i>",
-      "why.branches.title": "Branches con pantalla dividida",
+      "why.branches.sub": "Dos carpetas a la vez",
+      "why.branches.from": "Descargas",
+      "why.branches.to": "Imágenes",
       "why.notifs.title": "Notificaciones y Dock",
       "why.term.title": "Terminal",
       "why.term.sub": "Terminal embebida, rastreo de carpeta",
@@ -537,7 +539,9 @@
       "why.squircle.sub": "True squircle rounding on every component",
       "why.canopy.title": "Canopy Search",
       "why.canopy.prompt": "Apps, files, 24 × 8…<i class=\"bw-caret\"></i>",
-      "why.branches.title": "Split-view Branches",
+      "why.branches.sub": "Two folders at once",
+      "why.branches.from": "Downloads",
+      "why.branches.to": "Pictures",
       "why.notifs.title": "Notifications & Dock",
       "why.term.title": "Terminal",
       "why.term.sub": "Embedded terminal, folder tracking",
@@ -2603,11 +2607,6 @@
   if (lightboxClose) {
     lightboxClose.addEventListener("click", closeLightbox);
   }
-  document.querySelectorAll(".bento-wall img[data-zoomable]").forEach(function (img) {
-    img.addEventListener("click", function () {
-      openLightbox(img, null);
-    });
-  });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
       if (lightbox && !lightbox.hidden) {

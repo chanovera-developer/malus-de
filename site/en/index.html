@@ -891,18 +891,25 @@
           </div>
         </article>
 
-        <!-- 9. Bottom-Center-Left (cols 5-6, rows 5-6): Branches dividido -->
+        <!-- 9. Bottom-Center-Left (cols 5-6, rows 5-6): Branches, vista dividida -->
         <article class="bw-tile bw-branches reveal">
           <div class="bw-br-head">
             <img class="bw-br-ico" src="../assets/branches-icon.webp" width="128" height="128" alt="" aria-hidden="true"
               loading="lazy" decoding="async">
-            <kbd class="bw-br-kbd" aria-hidden="true">F3</kbd>
+            <h3 class="bw-title-md">Branches</h3>
+            <p class="bw-micro" data-i18n="why.branches.sub">Two folders at once</p>
+            <kbd class="bw-br-kbd">F3</kbd>
           </div>
-          <h3 class="bw-title-sm" data-i18n="why.branches.title">Split-view Branches</h3>
-          <figure class="bw-br-shot">
-            <img src="../assets/vista-dividida.webp" width="1588" height="928" alt="Branches split view"
-              data-i18n-alt="alt.br.split" data-zoomable loading="lazy" decoding="async">
-          </figure>
+          <div class="bw-br-split" aria-hidden="true">
+            <div class="bw-br-pane">
+              <span class="bw-br-path" data-i18n="why.branches.from">Downloads</span>
+              <div class="bw-br-files"><i></i><i></i><i></i><i></i><i></i><i class="bw-br-photo"></i></div>
+            </div>
+            <div class="bw-br-pane">
+              <span class="bw-br-path" data-i18n="why.branches.to">Pictures</span>
+              <div class="bw-br-files"><i></i><i></i><i></i></div>
+            </div>
+          </div>
         </article>
 
         <!-- 10. Bottom-Center-Right (cols 7-8, rows 5-6): Notificaciones y Menú Global -->
