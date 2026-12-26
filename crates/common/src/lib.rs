@@ -3,6 +3,7 @@
 //! Contiene estructuras de configuración serializables, tipos de mensajes IPC
 //! para sockets Unix, gestión de temas y configuración de logging estructurado.
 
+pub mod alert_sound;
 pub mod apps;
 pub mod archive;
 pub mod audio;

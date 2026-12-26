@@ -362,7 +362,8 @@ fn send_capture_notification(summary: &str, body: &str) {
                     summary,
                     body,
                     Vec::<String>::new(),
-                    HashMap::<String, zbus::zvariant::Value<'_>>::new(),
+                    // Ya sonó el obturador.
+                    HashMap::from([("suppress-sound", zbus::zvariant::Value::from(true))]),
                     5000i32,
                 ),
             )

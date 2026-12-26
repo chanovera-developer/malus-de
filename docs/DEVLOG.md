@@ -12,6 +12,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Sonido de alerta en las notificaciones
+
+### Cambios Clave
+- **Suena el elegido en Ajustes → Sonido**, con su volumen y su dispositivo. Antes se usaba el pitido genérico de GTK, y el elegido solo sonaba en la vista previa. Ajustes y las notificaciones comparten el código ([`alert_sound.rs`](../crates/common/src/alert_sound.rs)), y los cambios valen desde el siguiente aviso.
+- **Varios avisos seguidos** suenan una vez: no se superponen.
+- **Un aviso que se actualiza**, como el progreso de una descarga, no vuelve a sonar salvo que la app lo pida.
+- **`suppress-sound`** se respeta siempre. Antes se ignoraba si la app también daba un sonido, y silenciaba aunque valiera `false`.
+- **Captura:** su aviso ya no suena, porque ya lo hace el obturador.
+
+### Verificación
+- `cargo test -p malus-de-notifications` (26 de 26) y la prueba de `alert_sound`.
+- Con el shell real en un entorno aislado y un `paplay` que solo anota: aviso normal, actualización, silencio, tres seguidos, volumen 0 y cambio de sonido sin reiniciar.
+- **Sin probar:** oírlo en la sesión real.
+
+---
+
 ## [2026-12-25] — Web: ficha de Branches con vista dividida
 
 - La captura reducida, ilegible a ese tamaño y repetida del carrusel, se sustituye por dos paneles dibujados con CSS ([`style.css`](../site/style.css)). Al pasar el puntero, una foto pasa de Descargas a Imágenes y el panel activo cambia con ella. Con «Reducir movimiento» queda quieta.

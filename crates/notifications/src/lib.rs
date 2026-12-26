@@ -861,6 +861,13 @@ fn extract_hint_bool(hints: &HashMap<String, Value<'_>>, key: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Un aviso que se actualiza (p. ej. el progreso de una descarga) solo vuelve a sonar si la app
+/// lo pide.
+fn wants_sound(hints: &HashMap<String, Value<'_>>, is_update: bool) -> bool {
+    let asks_for_sound = hints.contains_key("sound-name") || hints.contains_key("sound-file");
+    !extract_hint_bool(hints, "suppress-sound") && (!is_update || asks_for_sound)
+}
+
 fn extract_hint_urgency(hints: &HashMap<String, Value<'_>>) -> u8 {
     hints
         .get("urgency")
@@ -1026,8 +1033,7 @@ impl NotificationServer {
                 app_icon,
                 summary,
                 body,
-                sound: rule.sound
-                    && (hints.contains_key("sound-name") || !hints.contains_key("suppress-sound")),
+                sound: rule.sound && wants_sound(&hints, replaces_id > 0),
                 has_default_action,
                 actions: parsed_actions,
                 image,
@@ -1705,12 +1711,10 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
     }
 
     if msg.sound && app_rule.sound {
-        if let Some(display) = gtk4::gdk::Display::default() {
-            display.beep();
-        } else {
-            tracing::warn!(
-                "No se pudo emitir el sonido de notificación: no hay pantalla GTK disponible"
-            );
+        if !malus_de_common::alert_sound::play_for_notification() {
+            if let Some(display) = gtk4::gdk::Display::default() {
+                display.beep();
+            }
         }
     }
 
@@ -2405,6 +2409,19 @@ fn refresh_notification_center_if_open(_app: &Application) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updates_and_muted_notifications_make_no_sound() {
+        let hints = |pairs: &[(&str, Value<'static>)]| -> HashMap<String, Value<'static>> {
+            pairs.iter().map(|(k, v)| (k.to_string(), v.try_clone().unwrap())).collect()
+        };
+        let named = ("sound-name", Value::from("message-new-instant"));
+        assert!(wants_sound(&hints(&[]), false));
+        assert!(!wants_sound(&hints(&[]), true));
+        assert!(wants_sound(&hints(&[("suppress-sound", Value::from(false))]), false));
+        assert!(wants_sound(&hints(&[(named.0, named.1.try_clone().unwrap())]), true));
+        assert!(!wants_sound(&hints(&[named, ("suppress-sound", Value::from(true))]), false));
+    }
 
     #[test]
     fn theme_css_adapts_for_light_and_dark_modes_without_white_border() {

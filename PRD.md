@@ -356,7 +356,6 @@ El orden es una propuesta: primero lo que impide usar el escritorio a diario, al
 
 - **Night Shift**, en el Centro de Control y en Pantallas: solo escribe claves de GSettings (M19). En Pantallas, la etiqueta solo está en la temperatura.
 - **Concentración:** atenuar la pantalla bloqueada.
-- **Sonido:** el sonido de alerta elegido solo suena en la vista previa.
 - **Barra de menús:** sugerencias en la galería de controles y mostrar la batería en el Centro de Control.
 - **Privacidad:** pedir un administrador para los ajustes del sistema.
 

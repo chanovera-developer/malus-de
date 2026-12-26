@@ -9,7 +9,6 @@ use malus_de_common::i18n::t;
 use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Read};
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -19,18 +18,6 @@ use crate::general_pane::make_pending_badge;
 use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const SOUND_PANEL_ID: &str = "sound";
-
-const ALERT_SOUNDS: [(&str, &str); 9] = [
-    ("Boop", "bell.oga"),
-    ("Breeze", "message.oga"),
-    ("Bubble", "message-new-instant.oga"),
-    ("Crystal", "complete.oga"),
-    ("Funk", "dialog-warning.oga"),
-    ("Glass", "dialog-information.oga"),
-    ("Hero", "device-added.oga"),
-    ("Pop", "audio-volume-change.oga"),
-    ("Sosumi", "alarm-clock-elapsed.oga"),
-];
 
 fn default_effects_device_label() -> &'static str {
     t("settings_sound.selected_output_device")
@@ -998,49 +985,12 @@ fn apply_source_mute(source_name: String, muted: bool) {
     });
 }
 
-fn resolve_alert_sound_file(alert_name: &str) -> Option<PathBuf> {
-    let file_name = ALERT_SOUNDS
-        .iter()
-        .find(|(label, _)| label.eq_ignore_ascii_case(alert_name))
-        .map(|(_, f)| *f)
-        .unwrap_or("bell.oga");
-
-    [
-        format!("sounds/freedesktop/stereo/{file_name}"),
-        format!("sounds/gnome/default/alerts/{file_name}"),
-        "sounds/freedesktop/stereo/bell.oga".to_string(),
-    ]
-    .iter()
-    .find_map(|file| malus_de_common::paths::system_data_file(file))
-}
-
-fn play_alert_preview(alert_name: String, volume_pct: f64, effects_device: String) {
-    let Some(path) = resolve_alert_sound_file(&alert_name) else {
+fn play_alert_preview(cfg: &SoundConfig) {
+    if !malus_de_common::alert_sound::play(cfg) {
         if let Some(display) = gtk4::gdk::Display::default() {
             display.beep();
         }
-        return;
-    };
-    let clamped_pct = volume_pct.clamp(0.0, 100.0);
-    std::thread::spawn(move || {
-        let pa_vol = ((clamped_pct / 100.0) * 65536.0).round() as u32;
-        let mut cmd = Command::new("paplay");
-        cmd.arg(format!("--volume={}", pa_vol));
-        if !effects_device.trim().is_empty() {
-            cmd.arg(format!("--device={}", effects_device));
-        }
-        cmd.arg(&path);
-        if matches!(cmd.status(), Ok(s) if s.success()) {
-            return;
-        }
-        let mut pw = Command::new("pw-play");
-        pw.arg(format!("--volume={:.2}", clamped_pct / 100.0));
-        if !effects_device.trim().is_empty() {
-            pw.arg("--target").arg(&effects_device);
-        }
-        pw.arg(&path);
-        let _ = pw.status();
-    });
+    }
 }
 
 /// Construye el panel «Sonido» estilo macOS Tahoe y devuelve `(widget, refresher)`.
@@ -1118,12 +1068,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     {
         let c = cfg.clone();
         play_btn.connect_clicked(move |_| {
-            let guard = c.borrow();
-            play_alert_preview(
-                guard.alert_sound.clone(),
-                guard.alert_volume,
-                guard.effects_device.clone(),
-            );
+            play_alert_preview(&c.borrow());
         });
     }
     alert_row.append(&play_btn);
@@ -2773,22 +2718,18 @@ fn build_alert_sound_popover(value_label: &Label, cfg: &Rc<RefCell<SoundConfig>>
     popover::style(&popover);
 
     let current = cfg.borrow().alert_sound.clone();
-    for (name, _) in ALERT_SOUNDS {
+    for (name, _) in malus_de_common::alert_sound::ALERT_SOUNDS {
         let is_active = name.eq_ignore_ascii_case(&current);
         let item_btn = button::check_row(name, is_active);
         let c = cfg.clone();
         let lbl = value_label.clone();
         let pop = popover.clone();
         item_btn.connect_clicked(move |_| {
-            let (vol, dev) = {
-                let mut guard = c.borrow_mut();
-                guard.alert_sound = name.to_string();
-                let _ = guard.save();
-                (guard.alert_volume, guard.effects_device.clone())
-            };
+            c.borrow_mut().alert_sound = name.to_string();
+            let _ = c.borrow().save();
             lbl.set_label(name);
             pop.popdown();
-            play_alert_preview(name.to_string(), vol, dev);
+            play_alert_preview(&c.borrow());
         });
         pop_box.append(&item_btn);
     }
