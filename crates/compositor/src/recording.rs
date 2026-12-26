@@ -177,6 +177,24 @@ pub fn validate_recording_destination(destination: &Path) -> Result<PathBuf> {
     Ok(canonical_ancestor.join(relative_tail))
 }
 
+impl VideoEncoderBackend {
+    /// Los H.264 reciben los fotogramas convertidos por la gráfica ([`crate::nv12`]).
+    fn takes_nv12(&self) -> bool {
+        matches!(self, Self::VaapiH264 { .. } | Self::SoftwareH264)
+    }
+}
+
+/// Cómo son los colores de lo que llega en NV12: `ffmpeg` no los sabe.
+const NV12_COLORS: &str = "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709";
+
+/// Fotogramas por segundo si no se piden: los del monitor, hasta 60. En los vídeos más grandes el
+/// codificador no da para tantos, y si se retrasa se ven acelerados.
+pub fn natural_fps(refresh: u32, width: u32, height: u32) -> u32 {
+    const MOST_PIXELS_AT_60: u64 = 5_000_000;
+    let most = if u64::from(width) * u64::from(height) > MOST_PIXELS_AT_60 { 30 } else { 60 };
+    refresh.clamp(30, most)
+}
+
 fn select_encoder_backend(destination: &Path, lossless: bool) -> VideoEncoderBackend {
     let is_webm = destination
         .extension()
@@ -235,14 +253,14 @@ pub fn build_ffmpeg_args(
         ]);
     }
 
-    // Entrada de video crudo desde el compositor (Fourcc::Abgr8888 en LE = bytes [R,G,B,A] == rgb0).
+    // Entrada de video crudo desde el compositor: NV12 ya convertido, o los bytes [R,G,B,A] tal cual.
     // El hilo dedicado mantiene un reloj CFR exacto a `fps`, por lo que `ffmpeg` recibe cadencia
     // estable sincronizada con el reloj real sin deriva ni saltos.
     args.extend([
         "-f".to_string(),
         "rawvideo".to_string(),
         "-pixel_format".to_string(),
-        "rgb0".to_string(),
+        if backend.takes_nv12() { "nv12" } else { "rgb0" }.to_string(),
         "-video_size".to_string(),
         format!("{width}x{height}"),
         "-framerate".to_string(),
@@ -264,10 +282,10 @@ pub fn build_ffmpeg_args(
 
     match backend {
         VideoEncoderBackend::VaapiH264 { .. } => {
-            // Conversión de color BT.709 directamente en la GPU (cero CPU) + CQP 16 (casi indistinguible)
+            // CQP 16: casi indistinguible del original.
             args.extend([
                 "-vf".to_string(),
-                "hwupload,scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv".to_string(),
+                format!("{NV12_COLORS},hwupload"),
                 "-c:v".to_string(),
                 "h264_vaapi".to_string(),
                 "-rc_mode".to_string(),
@@ -291,7 +309,7 @@ pub fn build_ffmpeg_args(
         VideoEncoderBackend::SoftwareH264 => {
             args.extend([
                 "-vf".to_string(),
-                "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p".to_string(),
+                format!("{NV12_COLORS},format=yuv420p"),
                 "-c:v".to_string(),
                 "libx264".to_string(),
                 "-preset".to_string(),
@@ -369,17 +387,28 @@ pub fn build_ffmpeg_args(
     Ok(args)
 }
 
+/// Qué se graba. La parte de la pantalla va en píxeles lógicos: `x`, `y`, ancho y alto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordedArea {
+    Screen,
+    Part(i32, i32, i32, i32),
+    /// Una ventana, sola y allá donde vaya.
+    Window(u64),
+}
+
 pub struct ScreenRecordingSession {
     pub destination: PathBuf,
     pub output_name: Option<String>,
     pub rect: Option<Rectangle<i32, Physical>>,
+    /// La ventana que se graba, si es solo una.
+    pub window_id: Option<u64>,
     pub target_fps: u32,
     pub lossless: bool,
     frame_sender: Option<SyncSender<Vec<u8>>>,
     recycle_receiver: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
     worker_handle: Option<JoinHandle<()>>,
     /// PBO asíncrono del fotograma anterior (permite leer GPU→CPU sin bloquear el renderizado).
-    pending_mapping: Option<GlesMapping>,
+    pending_mapping: Option<(GlesMapping, Layout)>,
     pending_mapping_at: Option<Instant>,
     pub first_frame_captured: bool,
     pub last_frame: Instant,
@@ -387,6 +416,23 @@ pub struct ScreenRecordingSession {
     pub start_time: Instant,
     pub frame_width: u32,
     pub frame_height: u32,
+    /// El codificador espera NV12.
+    nv12: bool,
+    packer: Packer,
+}
+
+/// Cómo están los datos de un fotograma leído de la gráfica.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    Rgba,
+    PackedNv12,
+}
+
+enum Packer {
+    Unused,
+    Ready(Box<crate::nv12::Nv12Packer>),
+    /// La gráfica no puede: se convierte aquí.
+    Failed,
 }
 
 fn pulse_audio_available() -> bool {
@@ -405,6 +451,7 @@ impl ScreenRecordingSession {
         destination: PathBuf,
         output_name: Option<String>,
         rect: Option<Rectangle<i32, Physical>>,
+        window_id: Option<u64>,
         width: u32,
         height: u32,
         include_audio: bool,
@@ -601,12 +648,7 @@ impl ScreenRecordingSession {
                     .spawn();
 
                 // Mostrar miniatura flotante en la esquina inferior derecha con acciones rápidas
-                let screenshot_bin = std::env::current_exe()
-                    .ok()
-                    .and_then(|p| p.parent().map(|d| d.join("malus-de-screenshot")))
-                    .filter(|p| p.is_file())
-                    .unwrap_or_else(|| PathBuf::from("malus-de-screenshot"));
-                let mut ui_cmd = Command::new(screenshot_bin);
+                let mut ui_cmd = Command::new(malus_de_common::paths::binary("malus-de-screenshot"));
                 ui_cmd
                     .args(["--show-recording", &path_str])
                     .env("WAYLAND_DISPLAY", &wayland_socket)
@@ -661,6 +703,7 @@ impl ScreenRecordingSession {
             destination,
             output_name,
             rect,
+            window_id,
             target_fps: fps,
             lossless,
             frame_sender: Some(sender),
@@ -674,6 +717,8 @@ impl ScreenRecordingSession {
             start_time: now,
             frame_width: w,
             frame_height: h,
+            nv12: backend.takes_nv12(),
+            packer: Packer::Unused,
         })
     }
 
@@ -681,6 +726,21 @@ impl ScreenRecordingSession {
         self.output_name
             .as_deref()
             .is_none_or(|target| target == name)
+    }
+
+    /// Trozo del fotograma con la ventana que se graba, que ocupa `rect` (lógico, respecto a la pantalla).
+    /// Nada si ya no mide lo mismo que el vídeo.
+    pub fn region_of_window(
+        &self,
+        rect: Rectangle<i32, smithay::utils::Logical>,
+        scale: f64,
+        screen: smithay::utils::Size<i32, Physical>,
+    ) -> Option<Rectangle<i32, Physical>> {
+        let (w, h) = (self.frame_width as i32, self.frame_height as i32);
+        let real: Rectangle<i32, Physical> = rect.to_physical_precise_round(scale);
+        let region = Rectangle::new(real.loc, (w, h).into());
+        let same = (real.size.w - w).abs() <= 2 && (real.size.h - h).abs() <= 2;
+        (same && Rectangle::from_size(screen).contains_rect(region)).then_some(region)
     }
 
     /// Intervalo mínimo entre capturas en el compositor. Usa el 85% del periodo teórico para
@@ -716,18 +776,12 @@ impl ScreenRecordingSession {
             .is_some_and(|t| now.duration_since(t) >= flush_delay)
     }
 
-    pub fn expected_frame_bytes(&self) -> usize {
-        self.frame_width as usize * self.frame_height as usize * 4
-    }
-
     /// Mapea y entrega al hilo de codificación cualquier PBO asíncrono pendiente del fotograma anterior.
     pub fn flush_pending_mapping(&mut self, renderer: &mut GlesRenderer) {
-        if let Some(prev_mapping) = self.pending_mapping.take() {
+        if let Some((mapping, layout)) = self.pending_mapping.take() {
             self.pending_mapping_at = None;
-            if let Ok(pixels) = renderer.map_texture(&prev_mapping) {
-                if pixels.len() == self.expected_frame_bytes() {
-                    self.push_frame_slice(pixels);
-                }
+            if let Ok(pixels) = renderer.map_texture(&mapping) {
+                self.push_pixels(pixels, layout);
             }
         }
     }
@@ -750,19 +804,48 @@ impl ScreenRecordingSession {
         self.flush_pending_mapping(renderer);
 
         // 2. Iniciar transferencia DMA asíncrona del fotograma actual hacia un PBO
-        if let Ok(mapping) = renderer.copy_framebuffer(target, region, Fourcc::Abgr8888) {
+        if let Some((mapping, layout)) = self.read_target(renderer, target, region) {
             if is_first {
                 // El primer fotograma se entrega inmediatamente para arrancar el reloj CFR en t=0
                 if let Ok(pixels) = renderer.map_texture(&mapping) {
-                    if pixels.len() == self.expected_frame_bytes() {
-                        self.push_frame_slice(pixels);
-                    }
+                    self.push_pixels(pixels, layout);
                 }
             } else {
-                self.pending_mapping = Some(mapping);
+                self.pending_mapping = Some((mapping, layout));
                 self.pending_mapping_at = Some(now);
             }
         }
+    }
+
+    /// Empieza a leer ese trozo de la gráfica, convertido si el codificador lo quiere así y se puede.
+    fn read_target(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        target: &GlesTarget<'_>,
+        region: Rectangle<i32, BufferCoord>,
+    ) -> Option<(GlesMapping, Layout)> {
+        if (region.size.w, region.size.h) != (self.frame_width as i32, self.frame_height as i32) {
+            return None;
+        }
+        if self.nv12 && matches!(self.packer, Packer::Unused) {
+            self.packer = match crate::nv12::Nv12Packer::new(renderer, self.frame_width, self.frame_height) {
+                Ok(packer) => Packer::Ready(Box::new(packer)),
+                Err(error) => {
+                    warn!("{error:#}");
+                    Packer::Failed
+                }
+            };
+        }
+        if let (true, Packer::Ready(packer)) = (self.nv12, &mut self.packer) {
+            match packer.pack(renderer, target, region) {
+                Ok(mapping) => return Some((mapping, Layout::PackedNv12)),
+                Err(error) => {
+                    warn!("La gráfica no pudo convertir el fotograma: {error:#}");
+                    self.packer = Packer::Failed;
+                }
+            }
+        }
+        renderer.copy_framebuffer(target, region, Fourcc::Abgr8888).ok().map(|mapping| (mapping, Layout::Rgba))
     }
 
     pub fn push_frame(&mut self, frame: Vec<u8>) {
@@ -777,17 +860,27 @@ impl ScreenRecordingSession {
         }
     }
 
-    /// Copia `pixels` en un búfer reciclado del pool de grabación para evitar asignaciones
-    /// de varios megabytes en el heap en cada fotograma.
-    pub fn push_frame_slice(&mut self, pixels: &[u8]) {
+    /// Entrega el fotograma al codificador en un búfer reciclado, para no reservar varios megabytes cada
+    /// vez. Si no mide lo que el vídeo, se queda fuera.
+    fn push_pixels(&mut self, pixels: &[u8], layout: Layout) {
+        let (w, h) = (self.frame_width as usize, self.frame_height as usize);
         let mut buf = self
             .recycle_receiver
             .as_ref()
             .and_then(|rx| rx.try_recv().ok())
             .unwrap_or_else(|| Vec::with_capacity(pixels.len()));
         buf.clear();
-        buf.extend_from_slice(pixels);
-        self.push_frame(buf);
+        let fits = match layout {
+            Layout::PackedNv12 => crate::nv12::copy_packed(pixels, w, h, &mut buf),
+            Layout::Rgba if self.nv12 => crate::nv12::from_rgba(pixels, w, h, &mut buf),
+            Layout::Rgba => {
+                buf.extend_from_slice(pixels);
+                pixels.len() == w * h * 4
+            }
+        };
+        if fits {
+            self.push_frame(buf);
+        }
     }
 }
 
@@ -807,6 +900,14 @@ impl Drop for ScreenRecordingSession {
 mod tests {
     use super::{build_ffmpeg_args, validate_recording_destination, VideoEncoderBackend};
     use std::path::PathBuf;
+
+    #[test]
+    fn big_videos_are_recorded_at_a_rate_the_encoder_can_keep() {
+        assert_eq!(super::natural_fps(60, 1920, 1080), 60);
+        assert_eq!(super::natural_fps(144, 2560, 1440), 60);
+        assert_eq!(super::natural_fps(60, 3840, 2160), 30);
+        assert_eq!(super::natural_fps(24, 800, 600), 30);
+    }
 
     #[test]
     fn validates_recording_destination_paths() {
@@ -851,6 +952,7 @@ mod tests {
         assert!(vaapi_args.contains(&"aac".to_string()));
         assert!(vaapi_args.contains(&"+faststart".to_string()));
         assert!(vaapi_args.contains(&"60".to_string()));
+        assert!(vaapi_args.contains(&"nv12".to_string()));
 
         let lossless_args = build_ffmpeg_args(
             &dest,
@@ -863,6 +965,7 @@ mod tests {
         .expect("Lossless args");
         assert!(lossless_args.contains(&"libx264rgb".to_string()));
         assert!(lossless_args.contains(&"0".to_string()));
+        assert!(lossless_args.contains(&"rgb0".to_string()));
         assert!(lossless_args.contains(&"ultrafast".to_string()));
         assert!(lossless_args.contains(&"+faststart".to_string()));
 

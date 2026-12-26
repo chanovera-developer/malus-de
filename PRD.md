@@ -186,7 +186,8 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - La ventana sale sola, sobre fondo transparente, con el cristal ya mezclado con lo de detrás, su sombra y su margen. Con `Alt` al pulsar, sin sombra. También se pueden capturar el Dock, la barra superior o el fondo solo.
 - Destinos: Escritorio, Documentos, carpeta de capturas, portapapeles, correo, Vista Previa u otra carpeta.
 - Miniatura flotante que abre un editor.
-- Grabación MP4 (H.264 por hardware con VA-API, o por CPU) con temporizador y audio opcional.
+- Grabación de la pantalla entera, de una ventana sola (aunque otra la tape o se salga de la pantalla) o de una parte, con lo demás oscurecido mientras dura. MP4 (H.264 por hardware con VA-API, o por CPU) con temporizador y audio opcional, a 60 fps hasta unos 5 megapíxeles y a 30 en los tamaños mayores.
+- Reproductor de la grabación con los mandos sobre la imagen: saltos de 15 s, velocidad, copiar texto del fotograma, pantalla completa y recorte.
 - Extracción de texto (OCR) de cualquier zona, en local con Tesseract.
 - **Pendiente:** ver [5.8](#58-captura-y-continuidad).
 

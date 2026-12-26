@@ -22,6 +22,7 @@ use std::time::Duration;
 use tracing::info;
 
 mod destination;
+mod player;
 mod preview_ui;
 mod recorder;
 pub mod toolbar;
@@ -576,6 +577,11 @@ fn run_ocr_capture(
         }
     };
 
+    copy_text_of_image(cropped)
+}
+
+/// Copia al portapapeles el texto que hay en una imagen, y la borra.
+fn copy_text_of_image(cropped: PathBuf) -> Result<()> {
     let ocr_input = prepare_ocr_image(&cropped);
 
     let langs_out = Command::new("tesseract")

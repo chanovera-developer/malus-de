@@ -63,7 +63,12 @@ fn toolbar_has_the_measures_of_the_original() {
     assert_eq!(layout.separators.map(|x| x - MODE_PITCH), [190.0, 261.0]);
     let recording = ToolbarLayout::new(false);
     assert!(recording.slot(ToolbarItem::StopRecording).is_none());
-    assert!(recording.slot(ToolbarItem::Mode(RecordArea)).is_some());
+    let centers = [RecordFull, RecordWindow, RecordArea].map(|mode| {
+        let (x, w) = recording.slot(ToolbarItem::Mode(mode)).unwrap();
+        x + w * 0.5 - recording.separators[0]
+    });
+    assert_eq!(centers, [37.5, 37.5 + RECORD_PITCH, 37.5 + RECORD_PITCH * 2.0]);
+    assert_eq!(recording.full_width - MODE_PITCH, 560.5);
     for layout in [layout, recording] {
         let mut end = 0.0;
         for (item, x, w) in &layout.items {
@@ -105,6 +110,21 @@ fn toolbar_is_dragged_from_any_gap_and_stays_on_screen() {
     press(&mut ui, FULL_HD, options);
     let (_, menu_y, _, menu_h) = ui.menu_rect(1920.0, 1080.0);
     assert!(menu_y > top && menu_y + menu_h < 1080.0);
+}
+
+#[test]
+fn recording_a_window_works_like_capturing_it() {
+    let mut ui = opened(FULL_HD, RecordWindow);
+    let at = Point::from((300.0, 300.0));
+    assert_eq!(press(&mut ui, FULL_HD, at), ScreenshotPointerResult::Consumed, "sin ventana no graba");
+    ui.update_pointer_motion(screen(FULL_HD), at, Some(window_target(100, 100, 600, 400)));
+    assert_eq!(ui.cursor(screen(FULL_HD)), CAMERA_CURSOR);
+    assert_eq!(press(&mut ui, FULL_HD, at), ScreenshotPointerResult::TriggerAction);
+    ui.handle_key_press(keysyms::KEY_space.into(), ModifiersState::default());
+    assert_eq!(ui.mode, RecordArea);
+    ui.handle_key_press(keysyms::KEY_space.into(), ModifiersState::default());
+    assert_eq!(ui.mode, RecordWindow);
+    assert_eq!(ScreenshotUiMode::parse(ui.config.mode.as_deref().unwrap()), Some(RecordWindow));
 }
 
 #[test]
@@ -416,6 +436,7 @@ fn tiles_and_flat_fills_match_the_whole_layer_painted_at_once() {
             (RecordFull, some, HandleType::None, None),
             (CaptureFull, some, HandleType::None, None),
             (CaptureWindow, some, HandleType::None, None),
+            (RecordWindow, some, HandleType::None, Some(window_target(100, 90, 640, 480))),
             (CaptureWindow, some, HandleType::None, Some(window_target(100, 90, 640, 480))),
             (CaptureWindow, some, HandleType::None, Some(window_target(0, 300, 1200, 400))),
             (CaptureWindow, some, HandleType::None, Some(window_target(500, 300, 5, 5))),
@@ -570,6 +591,13 @@ fn paint_every_state_to_a_file() {
     ui.set_mode(RecordFull);
     ui.show_options_menu = true;
     shoot("menu-video-dark", &mut ui, true);
+    ui.show_options_menu = false;
+    shoot("record-full", &mut ui, false);
+    ui.set_mode(RecordWindow);
+    ui.update_pointer_motion(screen(size), Point::from((200.0, 200.0)), Some(window_target(100, 80, 900, 560)));
+    shoot("record-window-dark", &mut ui, true);
+    ui.set_mode(RecordArea);
+    shoot("record-area", &mut ui, false);
     ui.close();
     ui.is_recording = true;
     ui.open_with_mode(screen(size), "DP-1".into(), CaptureArea);

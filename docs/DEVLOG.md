@@ -20,6 +20,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Grabación de pantalla como la de macOS
+
+- **Tres iconos para grabar:** pantalla entera, ventana y parte, con las medidas y la marca de una grabación de macOS 27.
+- **Grabar una ventana** (`RecordedArea::Window`): si se ve entera se copia del fotograma; si otra la tapa o se sale de la pantalla, se dibuja aparte con su fondo, su cristal, sus menús y el puntero. El vídeo no cambia de medida: si la ventana crece, se reduce. Al cerrarla, la grabación termina.
+- **Grabar una parte:** lo de fuera sigue oscurecido hasta que se detiene, y no sale en el vídeo.
+- **Las grabaciones grandes salían aceleradas (corregido):** a 4K, el codificador recibía RGBA y no pasaba de 25 fps, pero se le pedían hasta 60. Ahora la gráfica convierte a NV12 antes de leer el fotograma (`crates/compositor/src/nv12.rs`): 12 MB en vez de 33, y unos 55 fps en el mismo equipo. Por encima de 5 megapíxeles se graba a 30 fps. Sin pérdidas y WebM siguen en RGBA.
+- **Reproductor nuevo** (`crates/screenshot/src/player.rs`): se abre parado en el primer fotograma, con los mandos sobre la imagen, que se esconden a los 2,5 s. Saltos de 15 s, velocidad, copiar texto del fotograma, pantalla completa y recorte con tira de fotogramas. Al recortar, el original va a la papelera.
+- **Miniatura** con las proporciones de la captura, y en los vídeos, con el primer fotograma.
+- **Diferencias con macOS:** OK va al final de la barra, y en la pastilla de arriba no están AirPlay ni compartir (compartir está en la barra). El recorte no aparece en la grabación de referencia: el diseño es propio.
+
+### Verificación
+- Pruebas: common 182, compositor 293, screenshot 21 y passwords 30.
+- `recording_a_window_leaves_out_what_covers_it` graba en un compositor sin pantalla, a escala 1,75, una ventana tapada que luego se sale: 3,5 s dan 105 fotogramas exactos. Después abre la miniatura, reproduce y recorta. Antes de la conversión a NV12, una de esas grabaciones se quedó en 56 fotogramas.
+- `the_gpu_converts_like_the_cpu` compara la conversión de la gráfica con la cuenta hecha a mano: difieren en 1 de 255 como mucho.
+- **Sin probar:** la sesión real, el sonido, la grabación con dos pantallas y el rendimiento de «sin pérdidas» a 4K.
+
+---
+
 ## [2026-12-26] — Captura de pantalla como la de macOS
 
 - **Barra, menú y selección** rehechos con las medidas de una grabación de macOS 27: barra de 50 pt con cristal propio, ayudas a los 350 ms, menú Opciones sobre la barra, área discontinua con ocho tiradores y medidas solo al cambiar el tamaño, y botón Capturar que se retira cuando no hay ventana señalada. La interfaz se dibuja en dos capas para que el cristal de cada pieza muestre lo que tiene debajo, oscurecido incluido.
@@ -27,7 +45,7 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 - **Captura de ventana:** antes el cristal salía transparente o con restos de otra ventana, porque la textura del desenfoque solo es válida mientras se pinta cada una. Ahora se vuelve a dibujar aparte el fondo y las ventanas de debajo. La sombra (σ 18,5 pt, 17 pt hacia abajo, 47 %) la añade `malus-de-screenshot` a partir de la transparencia de la ventana.
 - **Destinos nuevos:** correo (`xdg-email`), Vista Previa y «Otra ubicación…». Si la aplicación no se puede abrir, la captura va a la carpeta de capturas.
 - **Miniatura** de 148×94 con la imagen entera. **Nombres** con fecha y hora: «Captura de pantalla 2026-12-26 a las 8.38.00».
-- **Diferencias con macOS:** un cuarto icono para copiar texto (OCR), «Carpeta Capturas» en el menú y dos iconos para grabar cuando no hay una grabación en marcha.
+- **Diferencias con macOS:** un cuarto icono para copiar texto (OCR) y «Carpeta Capturas» en el menú.
 - **Contraseñas, corregido:** leer un código QR de la pantalla fallaba siempre, porque pedía un nombre de archivo que el compositor rechaza.
 
 ### Verificación

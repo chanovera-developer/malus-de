@@ -3395,6 +3395,9 @@ pub fn run_winit() -> Result<()> {
                         }
 
                         // Renderizar Screenshot UI nativa con curvas squircle y Dual-Kawase blur
+                        if let Some(part) = state.active_screen_recording.as_ref().and_then(|s| s.rect) {
+                            super::draw_recording_scrim(&mut frame, size, part);
+                        }
                         if let Some(ui) = &screenshot_ui_frame {
                             super::draw_capture_ui(
                                 &mut frame,
@@ -3870,8 +3873,33 @@ pub fn run_winit() -> Result<()> {
                 }
 
                 if !session_locked {
+                    let recorded_window = state
+                        .active_screen_recording
+                        .as_ref()
+                        .filter(|s| s.frame_due(now))
+                        .and_then(|s| s.window_id);
+                    if let Some(id) = recorded_window {
+                        let recorded = crate::capture::record_window_frame(
+                            &mut state,
+                            renderer,
+                            window_squircle_shader.as_ref(),
+                            blur_pipeline.as_mut(),
+                            &wallpaper_gpu,
+                            id,
+                            output_geo,
+                            size,
+                            1.0,
+                            win_phys_r,
+                            is_dark_theme,
+                            |_| {},
+                            now,
+                        );
+                        if let Err(error) = recorded {
+                            warn!("No se pudo grabar la ventana {id}: {error:#}");
+                        }
+                    }
                     if let Some(ref mut session) = state.active_screen_recording {
-                        if session.frame_due(now) {
+                        if session.window_id.is_none() && session.frame_due(now) {
                             let crop = session.rect.unwrap_or_else(|| {
                                 Rectangle::from_size(
                                     (session.frame_width as i32, session.frame_height as i32)

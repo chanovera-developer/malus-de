@@ -792,6 +792,80 @@ fn themed_cursor<'a>(
     }
 }
 
+/// Dibuja el puntero en `(phys_x, phys_y)`: el de la app, si lo da ella, o el del tema.
+fn draw_pointer(
+    frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+    (phys_x, phys_y): (i32, i32),
+    surface: &[WaylandSurfaceRenderElement<GlesRenderer>],
+    surface_hotspot: Point<i32, Logical>,
+    size_px: f64,
+    themed: Option<&ThemedCursor>,
+) {
+    let mut rendered_surface_cursor = false;
+    if !surface.is_empty() {
+        for elem in surface {
+            let view_dst = elem.view().dst;
+            if view_dst.w > 0 && view_dst.h > 0 {
+                rendered_surface_cursor = true;
+                let ((cursor_phys_w, cursor_phys_h), (hot_phys_x, hot_phys_y)) =
+                    surface_cursor_geometry(
+                        view_dst,
+                        surface_hotspot,
+                        size_px,
+                    );
+                let cursor_rect = Rectangle::new(
+                    (phys_x - hot_phys_x, phys_y - hot_phys_y).into(),
+                    (cursor_phys_w, cursor_phys_h).into(),
+                );
+
+                match elem.texture() {
+                    WaylandSurfaceTexture::Texture(ref texture) => {
+                        let _ = frame.render_texture_from_to(
+                            texture,
+                            elem.src(),
+                            cursor_rect,
+                            &[Rectangle::from_size(cursor_rect.size)],
+                            &[],
+                            elem.transform(),
+                            elem.alpha(),
+                            None,
+                            &[],
+                        );
+                    }
+                    WaylandSurfaceTexture::SolidColor(color) => {
+                        let _ = frame.draw_solid(
+                            cursor_rect,
+                            &[Rectangle::from_size(cursor_rect.size)],
+                            *color * elem.alpha(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if !rendered_surface_cursor {
+        if let Some(cur) = themed {
+            let ((cursor_w, cursor_h), (hot_x, hot_y)) =
+                cur.geometry(size_px);
+            let cursor_rect = Rectangle::new(
+                (phys_x - hot_x, phys_y - hot_y).into(),
+                (cursor_w, cursor_h).into(),
+            );
+            let _ = frame.render_texture_from_to(
+                &cur.texture,
+                Rectangle::from_size(cur.texture.size()).to_f64(),
+                cursor_rect,
+                &[Rectangle::from_size(cursor_rect.size)],
+                &[],
+                Transform::Normal,
+                1.0,
+                None,
+                &[],
+            );
+        }
+    }
+}
+
 /// Tamaño y punto activo en píxeles físicos del cursor de una app, que siempre se dibuja con el
 /// ancho configurado en el sistema (`size_px`).
 fn surface_cursor_geometry(
@@ -9326,6 +9400,18 @@ pub fn run_drm() -> Result<()> {
                                 );
                             }
 
+                            // Mientras se graba una parte, el resto se queda oscurecido.
+                            if !screenshot_active {
+                                if let Some(part) = state
+                                    .active_screen_recording
+                                    .as_ref()
+                                    .filter(|s| s.matches_output(&out_name))
+                                    .and_then(|s| s.rect)
+                                {
+                                    super::draw_recording_scrim(&mut frame, out_surface.size, part);
+                                }
+                            }
+
                             // Renderizar Screenshot UI nativa con curvas squircle y Dual-Kawase blur
                             if let Some(ui) = &screenshot_ui_frame {
                                 let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
@@ -9658,74 +9744,14 @@ pub fn run_drm() -> Result<()> {
 
                         // Dibujar el puntero con el tamaño lógico configurado y el hotspot exacto
                         if let Some((phys_x, phys_y)) = cursor_draw_point.filter(|_| pointer_in_frame) {
-                            let mut rendered_surface_cursor = false;
-                            if !cursor_elems.is_empty() {
-                                for elem in &cursor_elems {
-                                    let view_dst = elem.view().dst;
-                                    if view_dst.w > 0 && view_dst.h > 0 {
-                                        rendered_surface_cursor = true;
-                                        let ((cursor_phys_w, cursor_phys_h), (hot_phys_x, hot_phys_y)) =
-                                            surface_cursor_geometry(
-                                                view_dst,
-                                                cursor_hotspot,
-                                                effective_cursor_size * scale,
-                                            );
-                                        let cursor_rect = Rectangle::new(
-                                            (phys_x - hot_phys_x, phys_y - hot_phys_y).into(),
-                                            (cursor_phys_w, cursor_phys_h).into(),
-                                        );
-
-                                        match elem.texture() {
-                                            WaylandSurfaceTexture::Texture(ref texture) => {
-                                                let _ = frame.render_texture_from_to(
-                                                    texture,
-                                                    elem.src(),
-                                                    cursor_rect,
-                                                    &[Rectangle::from_size(cursor_rect.size)],
-                                                    &[],
-                                                    elem.transform(),
-                                                    elem.alpha(),
-                                                    None,
-                                                    &[],
-                                                );
-                                            }
-                                            WaylandSurfaceTexture::SolidColor(color) => {
-                                                let _ = frame.draw_solid(
-                                                    cursor_rect,
-                                                    &[Rectangle::from_size(cursor_rect.size)],
-                                                    *color * elem.alpha(),
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if !rendered_surface_cursor {
-                                let active_cursor = themed_cursor(
-                                    &state.cursor_status,
-                                    &named_cursor_cache,
-                                    cursor_texture.as_ref(),
-                                );
-                                if let Some(cur) = active_cursor {
-                                    let ((cursor_w, cursor_h), (hot_x, hot_y)) =
-                                        cur.geometry(effective_cursor_size * scale);
-                                    let cursor_rect = Rectangle::new(
-                                        (phys_x - hot_x, phys_y - hot_y).into(),
-                                        (cursor_w, cursor_h).into(),
-                                    );
-                                    let _ = frame.render_texture_from_to(
-                                        &cur.texture,
-                                        Rectangle::from_size(cur.texture.size()).to_f64(),
-                                        cursor_rect,
-                                        &[Rectangle::from_size(cursor_rect.size)],
-                                        &[],
-                                        Transform::Normal,
-                                        1.0,
-                                        None,
-                                        &[],
-                                    );
-                                }
-                            }
+                            draw_pointer(
+                                &mut frame,
+                                (phys_x, phys_y),
+                                &cursor_elems,
+                                cursor_hotspot,
+                                effective_cursor_size * scale,
+                                themed_cursor(&state.cursor_status, &named_cursor_cache, cursor_texture.as_ref()),
+                            );
                         }
 
                         // 🖥 ESQUINAS SQUIRCLE SUPERELÍPTICAS (n=4.2) DEL ESCRITORIO (macOS Display Corner Cutout)
@@ -9924,9 +9950,55 @@ pub fn run_drm() -> Result<()> {
 
                     if !hide_desktop {
                         let out_name_rec = out_surface.output.name();
-                        if let Some(ref mut session) = state.active_screen_recording {
+                        let recorded_window = state
+                            .active_screen_recording
+                            .as_ref()
+                            .filter(|s| s.matches_output(&out_name_rec) && s.frame_due(now))
+                            .and_then(|s| s.window_id);
+                        // Si se ve entera se copia del fotograma; si no, se dibuja aparte.
+                        let mut window_region = None;
+                        if let Some(id) = recorded_window {
+                            window_region =
+                                state.recorded_window_on_screen(&out_surface.output, id).and_then(|rect| {
+                                    let session = state.active_screen_recording.as_ref()?;
+                                    session.region_of_window(rect, scale, out_surface.size)
+                                });
+                            if window_region.is_none() {
+                                let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                let themed =
+                                    themed_cursor(&state.cursor_status, &named_cursor_cache, cursor_texture.as_ref());
+                                let recorded = crate::capture::record_window_frame(
+                                    &mut state,
+                                    &mut renderer,
+                                    window_squircle_shader.as_deref(),
+                                    blur.as_deref_mut(),
+                                    &wallpaper_gpu,
+                                    id,
+                                    output_geo,
+                                    out_surface.size,
+                                    scale,
+                                    win_phys_r,
+                                    is_dark_theme,
+                                    |frame| {
+                                        if let Some(point) = cursor_draw_point {
+                                            let size_px = effective_cursor_size * scale;
+                                            draw_pointer(frame, point, &cursor_elems, cursor_hotspot, size_px, themed);
+                                        }
+                                    },
+                                    now,
+                                );
+                                if let Err(error) = recorded {
+                                    warn!("No se pudo grabar la ventana {id}: {error:#}");
+                                }
+                            }
+                        }
+                        if let Some(ref mut session) = state
+                            .active_screen_recording
+                            .as_mut()
+                            .filter(|_| recorded_window.is_none() || window_region.is_some())
+                        {
                             if session.matches_output(&out_name_rec) && session.frame_due(now) {
-                                let crop = session.rect.unwrap_or_else(|| {
+                                let crop = window_region.or(session.rect).unwrap_or_else(|| {
                                     Rectangle::from_size(
                                         (session.frame_width as i32, session.frame_height as i32)
                                             .into(),

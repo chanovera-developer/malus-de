@@ -243,6 +243,18 @@ pub(super) fn draw_glass_backdrop(
     });
 }
 
+/// Oscurece lo que queda fuera de la parte de la pantalla que se está grabando.
+pub(crate) fn draw_recording_scrim(
+    frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+    screen: Size<i32, Physical>,
+    part: Rectangle<i32, Physical>,
+) {
+    let color = smithay::backend::renderer::Color32F::new(0.0, 0.0, 0.0, crate::screenshot_ui::SCRIM_ALPHA as f32);
+    for rect in Rectangle::from_size(screen).subtract_rects([part]) {
+        let _ = frame.draw_solid(rect, &[Rectangle::from_size(rect.size)], color);
+    }
+}
+
 /// La interfaz de captura: el oscurecido y la selección y, encima, cada pieza con su cristal. Así el
 /// cristal recoge lo que tiene debajo, también el de otra pieza.
 pub(crate) fn draw_capture_ui(

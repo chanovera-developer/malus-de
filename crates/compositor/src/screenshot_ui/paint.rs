@@ -25,7 +25,7 @@ use crate::cc_glass::{CanopyGlass, CanopyLook, CanopyShape, Glass, MenuGlass};
 
 const SQUIRCLE_EXPONENT: f64 = 4.2;
 /// Oscurecido alrededor de la selección, y tinte de lo señalado en el modo de ventana.
-const SCRIM_ALPHA: f64 = 0.5;
+pub const SCRIM_ALPHA: f64 = 0.5;
 const TARGET_ALPHA: f64 = 0.30;
 /// Hasta dónde llega [`draw_soft_shadow`] fuera de la pieza.
 const SOFT_SHADOW_EXTENT: f64 = 24.0;
@@ -493,7 +493,7 @@ impl ScreenshotUiState {
 
     /// Lo señalado en el modo de ventana y el radio de sus esquinas.
     fn highlighted(&self) -> Option<((f64, f64, f64, f64), f64)> {
-        let target = self.target.filter(|_| self.mode == ScreenshotUiMode::CaptureWindow)?;
+        let target = self.target.filter(|_| self.mode.picks_window())?;
         let (loc, size) = (target.rect.loc.to_f64(), target.rect.size.to_f64());
         Some(((loc.x, loc.y, size.w, size.h), target.radius))
     }
@@ -711,9 +711,11 @@ fn paint_group(ctx: &Context) {
 }
 
 /// Iconos de los modos, de 27,5 × 21,5: una pantalla, una ventana, un recorte y un visor de texto. Los
-/// de grabación llevan un punto en la esquina.
+/// de grabación llevan un botón de grabar en la esquina.
 fn draw_mode_icon(ctx: &Context, mode: ScreenshotUiMode, cx: f64, cy: f64, is_dark: bool) {
     use ScreenshotUiMode::*;
+    // Con el punto, el dibujo se aparta un poco para que el conjunto quede centrado.
+    let cx = if mode.is_video() { cx - 1.5 } else { cx };
     // En grupo: los huecos de las rayas y del punto no deben vaciar lo que hay debajo.
     ctx.push_group();
     set_foreground(ctx, is_dark, 0.86);
@@ -747,12 +749,10 @@ fn draw_mode_icon(ctx: &Context, mode: ScreenshotUiMode, cx: f64, cy: f64, is_da
             ctx.move_to(cx - hw, cy - 5.9);
             ctx.line_to(cx + hw, cy - 5.9);
             let _ = ctx.stroke();
-            if mode == CaptureFull {
-                path_squircle_rect(ctx, cx - 8.75, cy + 3.3, 17.5, 3.7, 1.2);
-                let _ = ctx.fill();
-            }
+            path_squircle_rect(ctx, cx - 8.75, cy + 3.3, 17.5, 3.7, 1.2);
+            let _ = ctx.fill();
         }
-        CaptureWindow => {
+        CaptureWindow | RecordWindow => {
             for i in 0..3 {
                 ctx.arc(cx - 8.6 + f64::from(i) * 3.35, cy - 5.6, 1.15, 0.0, TAU);
                 let _ = ctx.fill();
@@ -773,13 +773,16 @@ fn draw_mode_icon(ctx: &Context, mode: ScreenshotUiMode, cx: f64, cy: f64, is_da
         OcrArea => {}
     }
     if mode.is_video() {
-        let (dx, dy) = (cx + 9.6, cy + 7.2);
+        let (dx, dy) = (cx + 12.4, cy + 6.8);
         ctx.set_operator(Operator::DestOut);
-        ctx.arc(dx, dy, 7.4, 0.0, TAU);
+        ctx.arc(dx, dy, 7.6, 0.0, TAU);
         let _ = ctx.fill();
         ctx.set_operator(Operator::Over);
+        ctx.arc(dx, dy, 6.2, 0.0, TAU);
+        set_foreground(ctx, is_dark, 0.46);
+        let _ = ctx.fill();
+        ctx.arc(dx, dy, 3.0, 0.0, TAU);
         set_foreground(ctx, is_dark, 0.86);
-        ctx.arc(dx, dy, 5.6, 0.0, TAU);
         let _ = ctx.fill();
     }
     paint_group(ctx);

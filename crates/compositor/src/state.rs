@@ -1,3 +1,4 @@
+use crate::recording::RecordedArea;
 use crate::cpu_priority::FocusCpuPriority;
 use malus_de_common::config::{AppSwitcherStyle, DockConfig};
 use smithay::{
@@ -2162,7 +2163,7 @@ impl MalusState {
         self.start_screen_recording_on_output(
             destination,
             out_name,
-            rect,
+            rect.map_or(RecordedArea::Screen, |(x, y, w, h)| RecordedArea::Part(x, y, w, h)),
             include_audio,
             fps,
             lossless,
@@ -2173,7 +2174,7 @@ impl MalusState {
         &mut self,
         destination: std::path::PathBuf,
         output_name: Option<String>,
-        rect: Option<(i32, i32, i32, i32)>,
+        area: RecordedArea,
         include_audio: bool,
         fps: u32,
         lossless: bool,
@@ -2204,14 +2205,19 @@ impl MalusState {
             })
             .unwrap_or((1920, 1080, 60));
 
-        // Si fps == 0 usamos la frecuencia nativa del monitor (tope 60 fps para máxima fluidez y compatibilidad MP4).
-        let resolved_fps = if fps == 0 {
-            out_refresh_hz.clamp(30, 60)
-        } else {
-            fps.clamp(10, 120)
+        let window = match area {
+            RecordedArea::Window(id) => {
+                let Some(frame) = self.window_by_id(id).and_then(|w| self.window_frame_rect(&w)) else {
+                    tracing::warn!("La ventana {id} ya no está: no se graba");
+                    return;
+                };
+                Some((id, frame.size.to_f64().to_physical(scale).to_i32_round::<i32>()))
+            }
+            _ => None,
         };
-
-        let (width, height, phys_rect) = if let Some((x, y, w, h)) = rect {
+        let (width, height, phys_rect) = if let Some((_, size)) = window {
+            ((size.w & !1).max(2) as u32, (size.h & !1).max(2) as u32, None)
+        } else if let RecordedArea::Part(x, y, w, h) = area {
             let phys_x = ((x as f64 * scale).round() as i32).clamp(0, (out_phys_w - 2).max(0));
             let phys_y = ((y as f64 * scale).round() as i32).clamp(0, (out_phys_h - 2).max(0));
             let max_w = (out_phys_w - phys_x).max(2);
@@ -2226,10 +2232,13 @@ impl MalusState {
             (w, h, None)
         };
 
+        let resolved_fps =
+            if fps == 0 { crate::recording::natural_fps(out_refresh_hz, width, height) } else { fps.clamp(10, 120) };
         match crate::recording::ScreenRecordingSession::start(
             destination.clone(),
             resolved_output_name,
             phys_rect,
+            window.map(|(id, _)| id),
             width,
             height,
             include_audio,
@@ -2262,6 +2271,8 @@ impl MalusState {
     pub fn stop_screen_recording(&mut self) {
         self.screenshot_ui.is_recording = false;
         if let Some(session) = self.active_screen_recording.take() {
+            // Hay que volver a pintar para quitar el oscurecido de lo que no se grababa.
+            self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
             tracing::info!(
                 "⏹ Deteniendo grabación de pantalla en: {}",
                 session.destination.display()
@@ -12401,6 +12412,9 @@ impl XdgShellHandler for MalusState {
         if let Some(window_id) = self.window_ids.remove(surf) {
             self.dock_slots.remove(&window_id);
             self.remove_minimized_thumbnail(window_id);
+            if self.active_screen_recording.as_ref().is_some_and(|s| s.window_id == Some(window_id)) {
+                self.stop_screen_recording();
+            }
         }
         self.active_animations.retain(|a| &a.surface != surf);
         self.notify_minimized_windows();

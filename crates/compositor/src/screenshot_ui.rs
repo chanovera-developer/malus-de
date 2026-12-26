@@ -21,7 +21,7 @@ mod paint;
 #[cfg(test)]
 mod tests;
 
-pub use paint::{path_squircle_rect, CaptureFrame};
+pub use paint::{path_squircle_rect, CaptureFrame, SCRIM_ALPHA};
 
 /// El puntero de cámara no existe en los temas de cursores: usa un nombre que ningún programa pide y el
 /// backend pone en su lugar [`paint::camera_cursor`].
@@ -32,8 +32,9 @@ const TOOLBAR_HEIGHT: f64 = 50.0;
 /// Squircle con la misma curva visible que el radio de 20 px de macOS.
 const TOOLBAR_RADIUS: f64 = 24.0;
 const TOOLBAR_PADDING: f64 = 7.0;
-/// De un icono de modo al siguiente.
+/// De un icono de modo al siguiente; los de grabar van más separados, por el punto de la esquina.
 const MODE_PITCH: f64 = 48.0;
+const RECORD_PITCH: f64 = 56.0;
 const MODE_PLATE: (f64, f64) = (44.0, 36.0);
 const ACTION_WIDTH: f64 = 83.5;
 const TOOLBAR_BOTTOM_MARGIN: f64 = 80.0;
@@ -136,25 +137,32 @@ pub enum ScreenshotUiMode {
     CaptureArea,
     OcrArea,
     RecordFull,
+    RecordWindow,
     RecordArea,
 }
 
 impl ScreenshotUiMode {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::CaptureFull,
         Self::CaptureWindow,
         Self::CaptureArea,
         Self::OcrArea,
         Self::RecordFull,
+        Self::RecordWindow,
         Self::RecordArea,
     ];
 
     pub fn is_video(&self) -> bool {
-        matches!(self, Self::RecordFull | Self::RecordArea)
+        matches!(self, Self::RecordFull | Self::RecordWindow | Self::RecordArea)
     }
 
     pub fn is_area(&self) -> bool {
         matches!(self, Self::CaptureArea | Self::RecordArea | Self::OcrArea)
+    }
+
+    /// Se elige señalando una ventana.
+    pub fn picks_window(&self) -> bool {
+        matches!(self, Self::CaptureWindow | Self::RecordWindow)
     }
 
     pub fn is_ocr(&self) -> bool {
@@ -169,6 +177,7 @@ impl ScreenshotUiMode {
             Self::CaptureArea => "area",
             Self::OcrArea => "ocr",
             Self::RecordFull => "record-full",
+            Self::RecordWindow => "record-window",
             Self::RecordArea => "record-area",
         }
     }
@@ -184,6 +193,7 @@ impl ScreenshotUiMode {
             Self::CaptureArea => "compositor.screenshot.tip_area",
             Self::OcrArea => "compositor.screenshot.tip_ocr",
             Self::RecordFull => "compositor.screenshot.tip_record_full",
+            Self::RecordWindow => "compositor.screenshot.tip_record_window",
             Self::RecordArea => "compositor.screenshot.tip_record_area",
         })
     }
@@ -333,9 +343,10 @@ impl ToolbarLayout {
             items.push((ToolbarItem::StopRecording, first + 21.0, 28.0));
             first + 71.0
         } else {
-            items.push(mode(first + 30.5, RecordFull));
-            items.push(mode(first + 30.5 + MODE_PITCH, RecordArea));
-            first + 61.0 + MODE_PITCH
+            for (i, m) in [RecordFull, RecordWindow, RecordArea].into_iter().enumerate() {
+                items.push(mode(first + 37.5 + RECORD_PITCH * i as f64, m));
+            }
+            first + 69.5 + RECORD_PITCH * 2.0
         };
         items.push((ToolbarItem::Options, second + 7.0, 87.0));
         items.push((ToolbarItem::Action, second + 98.5, ACTION_WIDTH));
@@ -602,9 +613,9 @@ impl ScreenshotUiState {
         }
     }
 
-    /// El botón de capturar solo sobra en el modo de ventana cuando no hay ninguna señalada.
+    /// El botón de capturar solo sobra en los modos de ventana cuando no hay ninguna señalada.
     fn has_action(&self) -> bool {
-        self.mode != ScreenshotUiMode::CaptureWindow || self.target.is_some()
+        !self.mode.picks_window() || self.target.is_some()
     }
 
     fn set_mode(&mut self, mode: ScreenshotUiMode) {
@@ -911,7 +922,7 @@ impl ScreenshotUiState {
         }
         // Sobre la barra sigue señalado lo último: si no, el botón de capturar huiría del puntero.
         if menu.is_none() && toolbar.is_none() {
-            self.target = target.filter(|_| self.mode == ScreenshotUiMode::CaptureWindow);
+            self.target = target.filter(|_| self.mode.picks_window());
         }
         self.action.go(f64::from(u8::from(self.has_action())), now);
     }
@@ -1106,6 +1117,8 @@ impl ScreenshotUiState {
                 match self.mode {
                     ScreenshotUiMode::CaptureArea => self.set_mode(ScreenshotUiMode::CaptureWindow),
                     ScreenshotUiMode::CaptureWindow => self.set_mode(ScreenshotUiMode::CaptureArea),
+                    ScreenshotUiMode::RecordArea => self.set_mode(ScreenshotUiMode::RecordWindow),
+                    ScreenshotUiMode::RecordWindow => self.set_mode(ScreenshotUiMode::RecordArea),
                     _ => {}
                 }
                 self.action.go(f64::from(u8::from(self.has_action())), Instant::now());

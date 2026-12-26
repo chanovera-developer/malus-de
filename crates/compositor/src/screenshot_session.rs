@@ -8,7 +8,7 @@ use malus_de_common::{
 };
 use smithay::{
     backend::input::ButtonState,
-    desktop::{layer_map_for_output, Window},
+    desktop::{layer_map_for_output, PopupManager, Window},
     input::{
         keyboard::{Keysym, ModifiersState},
         pointer::CursorImageStatus,
@@ -16,10 +16,11 @@ use smithay::{
     output::Output,
     reexports::calloop::timer::{TimeoutAction, Timer},
     utils::{Logical, Physical, Point, Rectangle},
-    wayland::seat::WaylandFocus,
+    wayland::{seat::WaylandFocus, shell::wlr_layer::Layer as WlrLayer},
 };
 use std::time::Duration;
 
+use crate::recording::RecordedArea;
 use crate::screenshot_ui::{CaptureTarget, HoveredTarget, ScreenshotPointerResult, ScreenshotUiMode};
 use crate::state::{is_dock_namespace, is_top_bar_namespace, MalusState};
 
@@ -190,6 +191,66 @@ impl MalusState {
             .cloned()
     }
 
+    /// Dónde está en la pantalla la ventana que se graba, si se ve entera y sin nada encima: entonces
+    /// basta con copiarla del fotograma. Si no, la dibuja aparte [`crate::capture::record_window_frame`].
+    pub fn recorded_window_on_screen(&self, output: &Output, window_id: u64) -> Option<Rectangle<i32, Logical>> {
+        let output_geo = self.space.output_geometry(output)?;
+        let window = self.window_by_id(window_id)?;
+        let rect = self.window_frame_rect(&window)?;
+        let moving = self.expose.active
+            || self.show_desktop.is_active()
+            || self.stage.is_animating()
+            || self.workspace_transition.is_some()
+            || self.theme_transition_started_at.is_some()
+            || !self.snap_transitions.is_empty()
+            || !self.active_animations.is_empty();
+        let name = output.name();
+        let covered = self.canopy.should_render_on_output(&name)
+            || self.screenshot_ui.should_render_on_output(&name)
+            || self.snap_layouts.should_render_on_output(&name)
+            || self.media_keys.should_render_on_output(&name)
+            || self.deck_should_render_on_output(&name)
+            || self.app_switcher.bar.needs_frame();
+        if moving || covered || !output_geo.contains_rect(rect) {
+            return None;
+        }
+        // Sus propios menús sí forman parte de la grabación; los de otras, no.
+        let surface = window.wl_surface()?;
+        let own_popups = PopupManager::popups_for_surface(surface.as_ref()).count();
+        if self.active_popups.iter().filter(|popup| popup.alive()).count() > own_popups {
+            return None;
+        }
+        let window_above = self
+            .space
+            .elements()
+            .skip_while(|other| **other != window)
+            .skip(1)
+            .filter_map(|other| self.window_frame_rect(other))
+            .any(|other| other.overlaps(rect));
+        if window_above {
+            return None;
+        }
+        let position = self.dock_position_for_output(output);
+        let layers = layer_map_for_output(output);
+        let layer_above = layers.layers().any(|layer| {
+            if !matches!(layer.layer(), WlrLayer::Top | WlrLayer::Overlay) {
+                return false;
+            }
+            let Some(mut area) = layers.layer_geometry(layer) else {
+                return false;
+            };
+            if is_dock_namespace(layer.namespace()) {
+                let Some(bar) = dock_bar(area, self.dock_blur_headroom, position) else {
+                    return false;
+                };
+                area = bar;
+            }
+            area.loc += output_geo.loc;
+            area.overlaps(rect)
+        });
+        (!layer_above).then_some(Rectangle::new(rect.loc - output_geo.loc, rect.size))
+    }
+
     pub fn start_ocr_screenshot(&mut self) {
         self.open_screenshot_ui(Some(ScreenshotUiMode::OcrArea));
     }
@@ -248,10 +309,14 @@ impl MalusState {
         }
         self.update_ssd_hover(point);
         let geometry = self.screenshot_ui_output_geometry();
-        let target = (self.screenshot_ui.mode == ScreenshotUiMode::CaptureWindow)
+        let mode = self.screenshot_ui.mode;
+        let target = mode
+            .picks_window()
             .then(|| self.screenshot_ui_output())
             .flatten()
-            .and_then(|output| self.screenshot_target_at(&output, point));
+            .and_then(|output| self.screenshot_target_at(&output, point))
+            // Ni el Dock ni el fondo se pueden grabar aparte.
+            .filter(|t| !mode.is_video() || matches!(t.target, CaptureTarget::Window(_)));
         self.screenshot_ui.update_pointer_motion(geometry, point, target);
         self.after_screenshot_input();
         true
@@ -338,15 +403,18 @@ impl MalusState {
         self.screenshot_ui.close();
 
         if mode.is_video() {
-            let crop = mode.is_area().then(|| {
-                (
+            let area = match (mode, target.map(|t| t.target)) {
+                (ScreenshotUiMode::RecordArea, _) => RecordedArea::Part(
                     selection.x.round() as i32,
                     selection.y.round() as i32,
                     selection.width.round() as i32,
                     selection.height.round() as i32,
-                )
-            });
-            self.record_screen_after_timer(&config, destination, output_name, crop);
+                ),
+                (ScreenshotUiMode::RecordWindow, Some(CaptureTarget::Window(id))) => RecordedArea::Window(id),
+                (ScreenshotUiMode::RecordWindow, _) => return,
+                _ => RecordedArea::Screen,
+            };
+            self.record_screen_after_timer(&config, destination, output_name, area);
             return;
         }
 
@@ -408,7 +476,7 @@ impl MalusState {
         config: &ScreenshotConfig,
         destination: ScreenshotDestination,
         output_name: Option<String>,
-        crop: Option<(i32, i32, i32, i32)>,
+        area: RecordedArea,
     ) {
         let Some(directory) = config.directory(destination, true) else {
             return;
@@ -420,7 +488,7 @@ impl MalusState {
         let start = move |state: &mut MalusState| {
             let name = dated_file_name(t("screenshot.filename_recording_prefix"));
             let file = directory.join(format!("{name}.mp4"));
-            state.start_screen_recording_on_output(file, output_name.clone(), crop, microphone, 0, lossless);
+            state.start_screen_recording_on_output(file, output_name.clone(), area, microphone, 0, lossless);
         };
         let timer = Timer::from_duration(Duration::from_secs(u64::from(config.timer_seconds)));
         match self.loop_handle.clone().filter(|_| config.timer_seconds > 0) {

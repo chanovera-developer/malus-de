@@ -34,16 +34,6 @@ window.malus-screenshot-thumbnail.background {
     color: #ffffff;
 }
 
-.thumbnail-video-icon {
-    color: #ffffff;
-}
-
-.thumbnail-video-caption {
-    font-size: 11px;
-    font-weight: 600;
-    color: rgba(255, 255, 255, 0.88);
-}
-
 /* ========================================================================= */
 /* Interfaz 2: Ventana de previsualización idéntica a Quick Look en Branches */
 /* ========================================================================= */
@@ -226,13 +216,68 @@ button.branches-quicklook-open-pill:active {
     border-radius: 0;
 }
 
-.branches-quicklook-video-stage {
-    background-color: transparent;
-    border-radius: 0;
+/* Reproductor: los mandos van sobre la imagen, en una pastilla oscura con cualquier tema. */
+.player-controls {
+    padding: 3px 10px;
+    border-radius: 9999px;
+    background-color: rgba(40, 40, 44, 0.72);
+    color: #ffffff;
+    transition: opacity 220ms ease;
 }
 
-.branches-quicklook-footer {
-    padding: 4px 12px;
+.player-controls.player-hidden {
+    opacity: 0;
+}
+
+button.player-btn,
+menubutton.player-btn > button {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 9999px;
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.92);
+}
+
+button.player-btn:hover,
+menubutton.player-btn > button:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.player-time {
+    margin: 0 6px;
+    font-size: 11.5px;
+    font-feature-settings: "tnum";
+    color: rgba(255, 255, 255, 0.82);
+}
+
+scale.player-slider {
+    padding: 0 4px;
+    min-height: 20px;
+}
+
+scale.player-slider > trough {
+    min-height: 4px;
+    border-radius: 2px;
+    background-color: rgba(255, 255, 255, 0.24);
+}
+
+scale.player-slider > trough > highlight {
+    min-height: 4px;
+    border-radius: 2px;
+    background-color: rgba(255, 255, 255, 0.72);
+}
+
+scale.player-slider > trough > slider {
+    min-width: 14px;
+    min-height: 14px;
+    margin: -5px;
+    border: none;
+    border-radius: 9999px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    background-color: #ffffff;
 }
 
 /* Sub-barra de Marcación y menú Compartir */

@@ -22,6 +22,7 @@ pub mod hw_cursor;
 pub mod idle;
 pub mod magic_lamp;
 pub mod media_keys;
+pub mod nv12;
 pub mod popup_motion;
 pub mod quicklook_zoom;
 pub mod recording;

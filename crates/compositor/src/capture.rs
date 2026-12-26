@@ -309,6 +309,27 @@ fn offscreen_wallpaper(
     Ok(texture)
 }
 
+fn window_bounds(window: &Window, loc: Point<i32, Logical>) -> Rectangle<i32, Logical> {
+    Rectangle::new(loc, window.geometry().size)
+}
+
+/// Las ventanas que hay debajo de `window` en su `area` y, al final, ella misma.
+fn windows_up_to(
+    state: &crate::state::MalusState,
+    window: &Window,
+    area: Rectangle<i32, Logical>,
+) -> Vec<(Window, Point<i32, Logical>)> {
+    let mut found: Vec<_> = state
+        .space
+        .elements()
+        .take_while(|other| *other != window)
+        .filter_map(|other| Some((other.clone(), state.space.element_location(other)?)))
+        .filter(|(other, loc)| window_bounds(other, *loc).overlaps(area))
+        .collect();
+    found.push((window.clone(), area.loc));
+    found
+}
+
 /// Deja en la textura compartida del desenfoque lo que hay detrás de `window`: el fondo de pantalla y
 /// las ventanas de debajo. En pantalla solo está ahí mientras se dibuja su cristal.
 #[allow(clippy::too_many_arguments)]
@@ -325,29 +346,59 @@ fn refresh_window_backdrop(
     win_phys_r: Option<i32>,
     is_dark_theme: bool,
 ) -> Result<()> {
-    let bounds = |window: &Window, loc: Point<i32, Logical>| Rectangle::new(loc, window.geometry().size);
-    let loc = state.space.element_location(window).unwrap_or_default();
-    let area = bounds(window, loc);
-    let below: Vec<(Window, Point<i32, Logical>)> = state
-        .space
-        .elements()
-        .take_while(|other| *other != window)
-        .filter_map(|other| Some((other.clone(), state.space.element_location(other)?)))
-        .filter(|(other, loc)| bounds(other, *loc).overlaps(area))
-        .collect();
+    let area = window_bounds(window, state.space.element_location(window).unwrap_or_default());
+    let mut below = windows_up_to(state, window, area);
+    below.pop();
 
     let mut backdrop = offscreen_wallpaper(renderer, wallpaper, screen_size)?;
     for (other, loc) in below {
-        let Ok(captured) = capture_window_offscreen(
-            renderer, &mut state.ssd, squircle_shader, Some(&mut *blur), &other, loc, output_geo.loc,
-            screen_size, scale, win_phys_r, is_dark_theme, None,
-        ) else {
-            // Una ventana sin contenido todavía no tapa nada.
-            continue;
-        };
-        let origin: Point<i32, Physical> =
-            (captured.win_rect_logical.loc - output_geo.loc).to_physical_precise_round(scale);
-        draw_on_backdrop(renderer, &mut backdrop, screen_size, |frame| {
+        draw_window_on_backdrop(
+            &mut state.ssd, renderer, squircle_shader, Some(&mut *blur), &mut backdrop, &other, loc, output_geo,
+            screen_size, scale, win_phys_r, is_dark_theme,
+        )?;
+    }
+
+    let title = if crate::state::window_uses_ssd(window) { crate::ssd::SSD_TITLEBAR_HEIGHT } else { 0 };
+    let region = Rectangle::new(
+        (area.loc.x - output_geo.loc.x, area.loc.y - output_geo.loc.y - title).into(),
+        (area.size.w, area.size.h + title).into(),
+    )
+    .to_physical_precise_round(scale);
+    draw_on_backdrop(renderer, &mut backdrop, screen_size, |frame| {
+        let projection = *frame.projection();
+        let _ = frame.with_context(|gl| blur.capture_background_region(gl, &projection, screen_size, region));
+    })
+}
+
+/// Dibuja una ventana, con su cristal, sobre lo que ya hay en `backdrop`. Devuelve su imagen y dónde ha
+/// quedado; nada si todavía no tiene contenido.
+#[allow(clippy::too_many_arguments)]
+fn draw_window_on_backdrop(
+    ssd: &mut crate::ssd::SsdManager,
+    renderer: &mut GlesRenderer,
+    squircle_shader: Option<&crate::window_corners::WindowSquircleShader>,
+    mut blur: Option<&mut crate::blur::GaussianBlur>,
+    backdrop: &mut GlesTexture,
+    window: &Window,
+    loc: Point<i32, Logical>,
+    output_geo: Rectangle<i32, Logical>,
+    screen_size: Size<i32, Physical>,
+    scale: f64,
+    win_phys_r: Option<i32>,
+    is_dark_theme: bool,
+) -> Result<Option<(GlesTexture, Rectangle<i32, Physical>)>> {
+    let Ok(captured) = capture_window_offscreen(
+        renderer, ssd, squircle_shader, blur.as_deref_mut(), window, loc, output_geo.loc, screen_size, scale,
+        win_phys_r, is_dark_theme, None,
+    ) else {
+        return Ok(None);
+    };
+    let origin: Point<i32, Physical> =
+        (captured.win_rect_logical.loc - output_geo.loc).to_physical_precise_round(scale);
+    let size = smithay::backend::renderer::Texture::size(&captured.texture);
+    let dst = Rectangle::new(origin, Size::from((size.w, size.h)));
+    draw_on_backdrop(renderer, backdrop, screen_size, |frame| {
+        if let Some(blur) = blur {
             if let Some((rect, tone, glass)) =
                 captured.glass.as_ref().and_then(|glass| Some((glass.rect, glass.tone?, glass)))
             {
@@ -366,32 +417,128 @@ fn refresh_window_backdrop(
                     blur.render_window_glass(gl, &projection, screen_size, &glass);
                 });
             }
-            let size = smithay::backend::renderer::Texture::size(&captured.texture);
-            let dst = Rectangle::new(origin, Size::from((size.w, size.h)));
-            let _ = frame.render_texture_from_to(
-                &captured.texture,
-                Rectangle::from_size(size).to_f64(),
-                dst,
-                &[Rectangle::from_size(dst.size)],
-                &[],
-                Transform::Normal,
-                1.0,
-                None,
-                &[],
-            );
-        })?;
-    }
+        }
+        draw_texture(frame, &captured.texture, Rectangle::from_size(size).to_f64(), dst);
+    })?;
+    Ok(Some((captured.texture, dst)))
+}
 
-    let title = if crate::state::window_uses_ssd(window) { crate::ssd::SSD_TITLEBAR_HEIGHT } else { 0 };
-    let region = Rectangle::new(
-        (area.loc.x - output_geo.loc.x, area.loc.y - output_geo.loc.y - title).into(),
-        (area.size.w, area.size.h + title).into(),
-    )
-    .to_physical_precise_round(scale);
+fn draw_texture(
+    frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+    texture: &GlesTexture,
+    src: Rectangle<f64, BufferCoord>,
+    dst: Rectangle<i32, Physical>,
+) {
+    let _ = frame.render_texture_from_to(
+        texture,
+        src,
+        dst,
+        &[Rectangle::from_size(dst.size)],
+        &[],
+        Transform::Normal,
+        1.0,
+        None,
+        &[],
+    );
+}
+
+/// Dónde se pone en un vídeo de medida fija una ventana que ha podido cambiar de tamaño: centrada y, si
+/// no cabe, reducida. Con un par de píxeles de diferencia, tal cual.
+fn fit_in_video(window: Size<i32, Physical>, video: Size<i32, Physical>) -> Rectangle<i32, Physical> {
+    if (window.w - video.w).abs() <= 2 && (window.h - video.h).abs() <= 2 {
+        return Rectangle::from_size(window);
+    }
+    let (w, h) = (f64::from(window.w.max(1)), f64::from(window.h.max(1)));
+    let fit = (f64::from(video.w) / w).min(f64::from(video.h) / h).min(1.0);
+    let size = Size::from(((w * fit).round().max(1.0) as i32, (h * fit).round().max(1.0) as i32));
+    Rectangle::new(((video.w - size.w) / 2, (video.h - size.h) / 2).into(), size)
+}
+
+/// Graba un fotograma de la ventana sola, aunque haya otras encima o se salga de la pantalla: con lo
+/// que tiene detrás, sus menús y el puntero, que dibuja `pointer` en coordenadas de la pantalla.
+#[allow(clippy::too_many_arguments)]
+pub fn record_window_frame(
+    state: &mut crate::state::MalusState,
+    renderer: &mut GlesRenderer,
+    squircle_shader: Option<&crate::window_corners::WindowSquircleShader>,
+    mut blur: Option<&mut crate::blur::GaussianBlur>,
+    wallpaper: &crate::wallpaper::CompositorWallpaper,
+    window_id: u64,
+    output_geo: Rectangle<i32, Logical>,
+    screen_size: Size<i32, Physical>,
+    scale: f64,
+    win_phys_r: Option<i32>,
+    is_dark_theme: bool,
+    pointer: impl FnOnce(&mut smithay::backend::renderer::gles::GlesFrame<'_, '_>),
+    now: std::time::Instant,
+) -> Result<()> {
+    // Minimizada o en otro escritorio: el vídeo se queda con lo último que se vio.
+    let Some(window) = state.window_by_id(window_id) else {
+        return Ok(());
+    };
+    let mut backdrop = offscreen_wallpaper(renderer, wallpaper, screen_size)?;
+    let area = window_bounds(&window, state.space.element_location(&window).unwrap_or_default());
+    let mut drawn = None;
+    for (other, loc) in windows_up_to(state, &window, area) {
+        drawn = draw_window_on_backdrop(
+            &mut state.ssd, renderer, squircle_shader, blur.as_deref_mut(), &mut backdrop, &other, loc,
+            output_geo, screen_size, scale, win_phys_r, is_dark_theme,
+        )?;
+    }
+    let Some((texture, place)) = drawn else {
+        return Ok(());
+    };
+
+    let mut popups: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
+    if let Some(surface) = window.wl_surface() {
+        let origin = area.loc - output_geo.loc;
+        for (popup, offset) in smithay::desktop::PopupManager::popups_for_surface(surface.as_ref()) {
+            let at = origin + offset - popup.geometry().loc;
+            popups.extend(render_elements_from_surface_tree(
+                renderer,
+                popup.wl_surface(),
+                at.to_physical_precise_round(scale),
+                Scale::from(scale),
+                1.0,
+                Kind::Unspecified,
+            ));
+        }
+    }
     draw_on_backdrop(renderer, &mut backdrop, screen_size, |frame| {
-        let projection = *frame.projection();
-        let _ = frame.with_context(|gl| blur.capture_background_region(gl, &projection, screen_size, region));
-    })
+        let full = [Rectangle::from_size(screen_size)];
+        let _ = smithay::backend::renderer::utils::draw_render_elements(frame, scale, &popups, &full);
+        pointer(frame);
+    })?;
+
+    let Some(session) = state.active_screen_recording.as_mut() else {
+        return Ok(());
+    };
+    let video = Size::<i32, Physical>::from((session.frame_width as i32, session.frame_height as i32));
+    let dst = fit_in_video(place.size, video);
+    let mut picture: GlesTexture = renderer
+        .create_buffer(Fourcc::Abgr8888, Size::from((video.w, video.h)))
+        .map_err(|error| anyhow::anyhow!("No se pudo crear el fotograma: {error:?}"))?;
+    draw_on_backdrop(renderer, &mut picture, video, |frame| {
+        let _ = frame.clear(Color32F::BLACK, &[Rectangle::from_size(video)]);
+        // Lo que se sale de la pantalla solo está en la imagen de la ventana.
+        draw_texture(frame, &texture, Rectangle::from_size((place.size.w, place.size.h).into()).to_f64(), dst);
+        if let Some(seen) = place.intersection(Rectangle::from_size(screen_size)) {
+            let fit = f64::from(dst.size.w) / f64::from(place.size.w);
+            let part: Rectangle<f64, Physical> = Rectangle::new(
+                (seen.loc - place.loc).to_f64().upscale(fit),
+                seen.size.to_f64().upscale(fit),
+            );
+            let mut part: Rectangle<i32, Physical> = part.to_i32_round();
+            part.loc += dst.loc;
+            let src = Rectangle::new((seen.loc.x, seen.loc.y).into(), (seen.size.w, seen.size.h).into());
+            draw_texture(frame, &backdrop, Rectangle::<i32, BufferCoord>::to_f64(src), part);
+        }
+    })?;
+    let target = renderer
+        .bind(&mut picture)
+        .map_err(|error| anyhow::anyhow!("No se pudo enlazar el fotograma: {error:?}"))?;
+    session.capture_frame_async(renderer, &target, Rectangle::from_size((video.w, video.h).into()), now);
+    Ok(())
 }
 
 fn draw_on_backdrop(
@@ -1092,8 +1239,16 @@ pub fn paint_surface_to_png(
 
 #[cfg(test)]
 mod tests {
-    use super::{orient_pixels, unpremultiply_rgba, validate_destination};
-    use smithay::utils::Transform;
+    use super::{fit_in_video, orient_pixels, unpremultiply_rgba, validate_destination};
+    use smithay::utils::{Rectangle, Transform};
+
+    #[test]
+    fn a_resized_window_still_fits_in_its_video() {
+        let fit = |w, h| fit_in_video((w, h).into(), (800, 600).into());
+        assert_eq!(fit(801, 600), Rectangle::from_size((801, 600).into()), "sin reescalar por un píxel");
+        assert_eq!(fit(400, 300), Rectangle::new((200, 150).into(), (400, 300).into()));
+        assert_eq!(fit(1600, 600), Rectangle::new((0, 150).into(), (800, 300).into()));
+    }
 
     #[test]
     fn validates_screen_and_window_screenshot_destinations() {

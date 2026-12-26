@@ -852,6 +852,42 @@ mod tests {
         }
     }
 
+    /// La gráfica con el fondo de pantalla cargado, para dibujar lo que se captura.
+    struct Gpu {
+        renderer: smithay::backend::renderer::gles::GlesRenderer,
+        blur: crate::blur::GaussianBlur,
+        shader: Option<crate::window_corners::WindowSquircleShader>,
+        wallpaper: crate::wallpaper::CompositorWallpaper,
+        geometry: Rectangle<i32, Logical>,
+        screen: smithay::utils::Size<i32, smithay::utils::Physical>,
+        scale: f64,
+    }
+
+    impl Gpu {
+        fn new(rig: &Rig) -> Self {
+            use smithay::backend::allocator::gbm::GbmDevice;
+            use smithay::backend::egl::{EGLContext, EGLDisplay};
+            use smithay::backend::renderer::gles::GlesRenderer;
+
+            let node = std::fs::OpenOptions::new().read(true).write(true).open("/dev/dri/renderD128").unwrap();
+            let display = unsafe { EGLDisplay::new(GbmDevice::new(node).unwrap()) }.unwrap();
+            let mut renderer = unsafe { GlesRenderer::new(EGLContext::new(&display).unwrap()) }.unwrap();
+            let blur = renderer.with_context(crate::blur::GaussianBlur::new).unwrap().unwrap();
+            let shader = crate::window_corners::WindowSquircleShader::new(&mut renderer);
+            let output = rig.state.space.outputs().next().cloned().unwrap();
+            let geometry = rig.state.space.output_geometry(&output).unwrap();
+            let screen = output.current_mode().unwrap().size;
+            let scale = output.current_scale().fractional_scale();
+            let mut wallpaper = crate::wallpaper::CompositorWallpaper::new();
+            let since = Instant::now();
+            while !wallpaper.sync(&mut renderer, 1, false, &[screen]) {
+                assert!(since.elapsed() < Duration::from_secs(20), "no se cargó el fondo");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Self { renderer, blur, shader, wallpaper, geometry, screen, scale }
+        }
+    }
+
     /// Captura una ventana de Branches, que está sobre otra de Vista Previa, como se ve en pantalla: con
     /// el cristal de su barra lateral ya mezclado con lo de detrás y sin nada fuera de sus bordes. La
     /// deja en `MALUS_TEST_OUT`, junto con el fondo solo. `MALUS_TEST_PHOTO`: el fondo y la foto.
@@ -859,9 +895,6 @@ mod tests {
     #[ignore = "necesita un entorno aislado, una gráfica y los binarios de Branches y Vista Previa"]
     fn capturing_a_window_bakes_its_glass() {
         use crate::screenshot_session::PendingWindowCapture;
-        use smithay::backend::allocator::gbm::GbmDevice;
-        use smithay::backend::egl::{EGLContext, EGLDisplay};
-        use smithay::backend::renderer::gles::GlesRenderer;
 
         let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
         let photo = std::env::var("MALUS_TEST_PHOTO").unwrap();
@@ -902,21 +935,7 @@ mod tests {
         let id = rig.state.window_ids[above.toplevel().unwrap().wl_surface()];
         let size = above.geometry().size;
 
-        let node = std::fs::OpenOptions::new().read(true).write(true).open("/dev/dri/renderD128").unwrap();
-        let display = unsafe { EGLDisplay::new(GbmDevice::new(node).unwrap()) }.unwrap();
-        let mut renderer = unsafe { GlesRenderer::new(EGLContext::new(&display).unwrap()) }.unwrap();
-        let mut blur = renderer.with_context(crate::blur::GaussianBlur::new).unwrap().unwrap();
-        let shader = crate::window_corners::WindowSquircleShader::new(&mut renderer);
-        let output = rig.state.space.outputs().next().cloned().unwrap();
-        let geometry = rig.state.space.output_geometry(&output).unwrap();
-        let screen = output.current_mode().unwrap().size;
-        let scale = output.current_scale().fractional_scale();
-        let mut wallpaper = crate::wallpaper::CompositorWallpaper::new();
-        let since = Instant::now();
-        while !wallpaper.sync(&mut renderer, 1, false, &[screen]) {
-            assert!(since.elapsed() < Duration::from_secs(20), "no se cargó el fondo");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let Gpu { mut renderer, mut blur, shader, wallpaper, geometry, screen, scale } = Gpu::new(&rig);
 
         for (name, window_id) in [("window", Some(id)), ("desktop", None)] {
             let destination = runtime.join(format!("malus-screenshot-{name}.png"));
@@ -989,7 +1008,8 @@ mod tests {
         );
         std::fs::copy(runtime.join("malus-screenshot-thumbnail.png"), out.join("thumbnail.png")).unwrap();
         let corner = place.loc + place.size;
-        assert_eq!((place.size.w, place.size.h), (148 + 28, 94 + 28));
+        // El margen, el marco y, dentro, la captura entera.
+        assert!(place.size.w <= 28 + 4 + 144 && place.size.h <= 28 + 4 + 106);
         // Con escala fraccionaria el redondeo puede dejar un punto.
         assert!(geometry.size.w - corner.x <= 1 && geometry.size.h - corner.y <= 1);
         rig.move_to((f64::from(place.loc.x + place.size.w / 2), f64::from(place.loc.y + place.size.h / 2)));
@@ -1010,6 +1030,159 @@ mod tests {
             screen, scale, Some(20), false,
         );
         std::fs::copy(&destination, out.join("editor.png")).unwrap();
+    }
+
+    /// Graba una ventana de Vista Previa medio tapada por otra de Branches, que luego se sale de la
+    /// pantalla: en el vídeo solo está ella, con el puntero. Después abre la miniatura y el reproductor.
+    /// Deja las imágenes en `MALUS_TEST_OUT`. Los binarios tienen que estar junto al de la prueba, o se
+    /// abre el `malus-de-screenshot` instalado.
+    #[test]
+    #[ignore = "necesita un entorno aislado, una gráfica, ffmpeg y los binarios"]
+    fn recording_a_window_leaves_out_what_covers_it() {
+        use crate::recording::RecordedArea;
+        use smithay::backend::renderer::Color32F;
+
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let photo = std::env::var("MALUS_TEST_PHOTO").unwrap();
+        let out = std::path::PathBuf::from(std::env::var("MALUS_TEST_OUT").unwrap());
+        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+        let runtime = std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap());
+        let conf = crate::wallpaper::malus_config_dir();
+        std::fs::create_dir_all(&conf).unwrap();
+        std::fs::write(conf.join("wallpaper.toml"), format!("mode = \"image\"\nimage_path = {photo:?}\n")).unwrap();
+
+        let mut rig = Rig::new(&[("DP-1", 0)]);
+        let start = |rig: &Rig, name: &str, arg: &str| {
+            Killed(
+                Command::new(bin.join(name))
+                    .arg(arg)
+                    .env("WAYLAND_DISPLAY", &rig.state.socket_name)
+                    .env_remove("DISPLAY")
+                    .env("GDK_BACKEND", "wayland")
+                    .env("GSK_RENDERER", "cairo")
+                    .spawn()
+                    .unwrap(),
+            )
+        };
+        let ready = |count: usize| {
+            move |s: &MalusState| s.space.elements().filter(|w| w.geometry().size.w > 100).count() == count
+        };
+        let _below = start(&rig, "malus-de-preview", &photo);
+        rig.until("la ventana de debajo", 10, ready(1));
+        let _above = start(&rig, "malus-de-branches", home.to_str().unwrap());
+        rig.until("la ventana de encima", 10, ready(2));
+        rig.run(Duration::from_secs(1));
+        let windows: Vec<smithay::desktop::Window> = rig.state.space.elements().cloned().collect();
+        rig.state.space.map_element(windows[0].clone(), (60, 60), false);
+        rig.state.space.map_element(windows[1].clone(), (400, 250), true);
+        rig.run(Duration::from_millis(300));
+        let id_of = |rig: &Rig, w: &smithay::desktop::Window| rig.state.window_ids[w.toplevel().unwrap().wl_surface()];
+        let (below, above) = (id_of(&rig, &windows[0]), id_of(&rig, &windows[1]));
+        let output = rig.state.space.outputs().next().cloned().unwrap();
+        assert_eq!(rig.state.recorded_window_on_screen(&output, below), None, "está tapada");
+        assert!(rig.state.recorded_window_on_screen(&output, above).is_some());
+
+        let Gpu { mut renderer, mut blur, shader, wallpaper, geometry, screen, scale } = Gpu::new(&rig);
+        let video = home.join("Grabación de prueba.mp4");
+        rig.state.start_screen_recording_on_output(
+            video.clone(), Some("DP-1".into()), RecordedArea::Window(below), false, 30, false,
+        );
+        let expected: smithay::utils::Size<i32, smithay::utils::Physical> =
+            windows[0].geometry().size.to_f64().to_physical(scale).to_i32_round();
+        let since = Instant::now();
+        let mut costs = Vec::new();
+        let mut moved = false;
+        while since.elapsed() < Duration::from_millis(3500) {
+            if !moved && since.elapsed() > Duration::from_millis(1800) {
+                rig.state.space.map_element(windows[0].clone(), (-300, 60), false);
+                moved = true;
+            }
+            rig.step();
+            let now = Instant::now();
+            if !rig.state.active_screen_recording.as_ref().unwrap().frame_due(now) {
+                continue;
+            }
+            crate::capture::record_window_frame(
+                &mut rig.state, &mut renderer, shader.as_ref(), Some(&mut blur), &wallpaper, below, geometry,
+                screen, scale, Some(20), false,
+                |frame| {
+                    let dot = Rectangle::new((400, 400).into(), (24, 24).into());
+                    let _ = frame.draw_solid(dot, &[Rectangle::from_size(dot.size)], Color32F::new(1.0, 0.0, 0.0, 1.0));
+                },
+                now,
+            )
+            .unwrap();
+            costs.push(now.elapsed().as_secs_f64() * 1000.0);
+        }
+        costs.sort_by(f64::total_cmp);
+        println!("  {} fotogramas, mediana {:.1} ms", costs.len(), costs[costs.len() / 2]);
+        rig.state.stop_screen_recording();
+        rig.until("el vídeo", 20, |_| video.is_file());
+
+        let thumbnail = |s: &MalusState| {
+            let map = layer_map_for_output(s.space.outputs().next()?);
+            let layer = map.layers().find(|l| l.namespace() == "malus-screenshot-thumbnail")?;
+            let surface = layer.wl_surface().clone();
+            with_renderer_surface_state(&surface, |state| state.buffer().is_some())?.then_some(())?;
+            Some((surface, map.layer_geometry(layer)?))
+        };
+        rig.until("la miniatura", 20, |s| thumbnail(s).is_some());
+        for (name, at) in [("covered", "0.8"), ("outside", "2.8")] {
+            let frame = out.join(format!("rec-{name}.png"));
+            let done = Command::new("ffmpeg")
+                .args(["-y", "-loglevel", "error", "-ss", at, "-i"]).arg(&video)
+                .args(["-frames:v", "1"]).arg(&frame).status().unwrap();
+            assert!(done.success());
+            let reader = png::Decoder::new(std::fs::File::open(&frame).unwrap()).read_info().unwrap();
+            assert_eq!((reader.info().width as i32, reader.info().height as i32), (expected.w & !1, expected.h & !1));
+        }
+        rig.run(Duration::from_millis(900));
+        let (surface, place) = thumbnail(&rig.state).unwrap();
+        println!("  miniatura en {place:?}");
+        let shot = runtime.join("malus-screenshot-thumbnail.png");
+        crate::capture::paint_surface_to_png(
+            &mut renderer, &surface, place.size.to_f64().to_physical(scale).to_i32_round(), scale, &shot,
+        );
+        std::fs::copy(&shot, out.join("rec-thumbnail.png")).unwrap();
+
+        rig.move_to((f64::from(place.loc.x + place.size.w / 2), f64::from(place.loc.y + place.size.h / 2)));
+        rig.button(0x110, true);
+        rig.button(0x110, false);
+        rig.until("el reproductor", 10, ready(3));
+        rig.run(Duration::from_millis(1500));
+        let player = rig.state.space.elements().find(|w| !windows.contains(w)).cloned().unwrap();
+        let id = id_of(&rig, &player);
+        let origin = rig.state.space.element_location(&player).unwrap();
+        let size = player.geometry().size;
+        println!("  reproductor de {size:?}");
+        let mut shoot = |rig: &mut Rig, name: &str| {
+            let destination = runtime.join(format!("malus-screenshot-{name}.png"));
+            rig.state.pending_window_screenshot_requests.push_back(crate::screenshot_session::PendingWindowCapture {
+                destination: destination.clone(),
+                window_id: Some(id),
+                output_name: None,
+            });
+            crate::capture::process_window_captures(
+                &mut rig.state, &mut renderer, shader.as_ref(), Some(&mut blur), &wallpaper, "DP-1", geometry,
+                screen, scale, Some(20), false,
+            );
+            std::fs::copy(&destination, out.join(format!("{name}.png"))).unwrap();
+        };
+        let click = |rig: &mut Rig, x: i32, y: i32| {
+            rig.move_to((f64::from(origin.x + x), f64::from(origin.y + y)));
+            rig.button(0x110, true);
+            rig.button(0x110, false);
+        };
+        shoot(&mut rig, "rec-player");
+        // Un clic en la imagen la reproduce, y al acabar vuelve a quedarse parada.
+        click(&mut rig, size.w / 2, size.h / 2);
+        rig.run(Duration::from_millis(1500));
+        shoot(&mut rig, "rec-playing");
+        rig.run(Duration::from_millis(3000));
+        shoot(&mut rig, "rec-ended");
+        click(&mut rig, size.w - 146, 21);
+        rig.run(Duration::from_millis(1200));
+        shoot(&mut rig, "rec-trim");
     }
 
     /// Un monitor que se desconecta y vuelve con la sesión bloqueada (lo hacen muchos DisplayPort
