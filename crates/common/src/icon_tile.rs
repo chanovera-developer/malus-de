@@ -212,6 +212,67 @@ pub fn solid_tile(
     Some(SolidTile { width: bw, height: bh, bgra })
 }
 
+/// Detecta si los píxeles visibles de un icono con fondo transparente son predominantemente claros
+/// (por ejemplo, hojas blancas o símbolos muy pálidos que perderían contraste sobre la baldosa
+/// blanca del modo claro).
+pub fn is_predominantly_light(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    channels: usize,
+    rowstride: usize,
+    has_alpha: bool,
+) -> bool {
+    if channels < 3 || width == 0 || height == 0 {
+        return false;
+    }
+
+    let mut total = 0usize;
+    let mut sum_lum = 0.0_f64;
+    let mut light_pixels = 0usize;
+    let mut pale_pixels = 0usize;
+
+    for y in 0..height {
+        let row_off = y * rowstride;
+        for x in 0..width {
+            let idx = row_off + x * channels;
+            let a = if has_alpha && channels >= 4 {
+                pixels.get(idx + 3).copied().unwrap_or(0)
+            } else {
+                255
+            };
+            if a < 160 {
+                continue;
+            }
+            let r = f64::from(pixels.get(idx).copied().unwrap_or(0));
+            let g = f64::from(pixels.get(idx + 1).copied().unwrap_or(0));
+            let b = f64::from(pixels.get(idx + 2).copied().unwrap_or(0));
+            let lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+            let max_c = r.max(g).max(b);
+            let min_c = r.min(g).min(b);
+            let sat = if max_c > 0.0 { (max_c - min_c) / max_c } else { 0.0 };
+
+            total += 1;
+            sum_lum += lum;
+            if lum >= 0.75 {
+                light_pixels += 1;
+            }
+            if lum >= 0.80 && sat <= 0.28 {
+                pale_pixels += 1;
+            }
+        }
+    }
+
+    if total < 16 {
+        return false;
+    }
+    let avg_lum = sum_lum / total as f64;
+    let light_frac = light_pixels as f64 / total as f64;
+    let pale_frac = pale_pixels as f64 / total as f64;
+
+    (avg_lum >= 0.74 && light_frac >= 0.55) || pale_frac >= 0.48
+}
+
 /// Fondo que llevan los iconos que no son ya una baldosa, según el estilo elegido en Ajustes › Aspecto.
 /// Los colores son RGBA sin premultiplicar.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -226,6 +287,12 @@ pub struct Paper {
 
 impl Paper {
     pub fn current(dark: bool) -> Self {
+        Self::for_icon(dark, false)
+    }
+
+    /// Igual que [`Paper::current`], pero en modo claro predeterminado aplica un fondo azul Malus
+    /// cuando el icono es mayoritariamente claro para mantener contraste legible.
+    pub fn for_icon(dark: bool, predominantly_light: bool) -> Self {
         let plain = |r, g, b| [[r, g, b, 1.0]; 2];
         let (fill, sheen, border) = match crate::config::load_icon_widget_style_index() {
             // Obscuro: baldosa oscura estilo macOS incluso en modo claro.
@@ -252,10 +319,44 @@ impl Paper {
                 let top = [r, g, b].map(|c| (c * 1.12).min(1.0));
                 ([[top[0], top[1], top[2], 1.0], [r * 0.80, g * 0.80, b * 0.80, 1.0]], None, Some(0.26))
             }
-            // Predeterminado: blanco en modo claro, oscuro en modo oscuro.
+            // Predeterminado: azul Malus en modo claro si el icono es predominantemente claro,
+            // blanco para el resto en modo claro y oscuro en modo oscuro.
             _ if dark => (plain(0.06, 0.06, 0.07), None, None),
+            _ if predominantly_light => (
+                [[0.227, 0.710, 1.0, 1.0], [0.098, 0.490, 0.902, 1.0]],
+                None,
+                Some(0.22),
+            ),
             _ => (plain(1.0, 1.0, 1.0), None, None),
         };
         Self { fill, sheen, border }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_rgba_block(width: usize, height: usize, color: [u8; 4]) -> Vec<u8> {
+        let mut buf = vec![0u8; width * height * 4];
+        for y in 4..(height - 4) {
+            for x in 4..(width - 4) {
+                let idx = (y * width + x) * 4;
+                buf[idx..idx + 4].copy_from_slice(&color);
+            }
+        }
+        buf
+    }
+
+    #[test]
+    fn detects_predominantly_light_icons_and_ignores_dark_or_saturated_ones() {
+        let white_doc = make_rgba_block(32, 32, [246, 248, 250, 255]);
+        assert!(is_predominantly_light(&white_doc, 32, 32, 4, 32 * 4, true));
+
+        let dark_logo = make_rgba_block(32, 32, [28, 34, 46, 255]);
+        assert!(!is_predominantly_light(&dark_logo, 32, 32, 4, 32 * 4, true));
+
+        let saturated_orange = make_rgba_block(32, 32, [240, 120, 30, 255]);
+        assert!(!is_predominantly_light(&saturated_orange, 32, 32, 4, 32 * 4, true));
     }
 }

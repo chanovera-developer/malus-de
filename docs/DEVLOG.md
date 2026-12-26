@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Logo del menú principal, icono de Vista Previa y fondo azul automático en modo claro
+
+### Cambios Clave
+- **Logo del menú principal ([`menu-logo.svg`](../data/icons/menu-logo.svg), [`system_menu.rs`](../crates/top-bar/src/ui/system_menu.rs)):** rediseño monocromático estilizado de la semilla de manzana (`24×24`, optimizado para `16×16 px` en la barra superior), con migración automática de instalaciones previas en `~/.config/malus-de/icons/menu-logo.svg`. Aplicado también al sitio web ([`favicon.svg`](../site/favicon.svg), [`favicon-48.png`](../site/favicon-48.png), [`apple-touch-icon.png`](../site/apple-touch-icon.png), [`index.html`](../site/index.html) y [`en/index.html`](../site/en/index.html)).
+- **Icono de Vista Previa ([`preview-logo.svg`](../data/icons/preview-logo.svg)):** pila en abanico de tres documentos e imágenes variados bajo la lupa óptica cenital estilo Braun/Leica, recortado sobre fondo 100 % transparente a tamaño completo (`full-bleed`) con lente translúcida para integrarse con las baldosas adaptables del Dock.
+- **Fondo azul automático para iconos claros en modo claro ([`icon_tile.rs`](../crates/common/src/icon_tile.rs), [`crates/dock/src/lib.rs`](../crates/dock/src/lib.rs), [`app_switcher_bar.rs`](../crates/compositor/src/app_switcher_bar.rs)):** `is_predominantly_light` analiza la luminancia y proporción de tonos claros de los iconos con canal alfa sin baldosa propia; cuando el tema está en modo claro predeterminado (`Paper::for_icon`), les aplica un fondo azul Malus (`#3AB5FF` → `#197DE6`) en lugar de blanco para conservar el contraste, manteniendo la baldosa oscura en modo oscuro y respetando los estilos explícitos (*Obscuro*, *Transparente*, *Teñido*).
+
+### Verificación
+- `cargo test --offline -p malus-de-common icon_tile`: 1 de 1.
+- `cargo test --offline -p malus-de-dock container_backdrop`: 2 de 2.
+- `cargo test --offline -p malus-de-top-bar ui::system_menu`: 3 de 3.
+- `cargo test --offline -p malus-de-compositor canopy_loads_malus_terminal_and_clipboard_svg_icons` y `icons_carry_their_shadow_and_apple_corners`: 2 de 2.
+- Compilación release sin advertencias e instalación en `/usr/local/bin` de `malus-de-shell`, `malus-de-preview` y `malus-de-compositor`, junto con las cachés de `hicolor`.
+
+---
+
 ## [2026-12-26] — Captura de pantalla como la de macOS
 
 - **Barra, menú y selección** rehechos con las medidas de una grabación de macOS 27: barra de 50 pt con cristal propio, ayudas a los 350 ms, menú Opciones sobre la barra, área discontinua con ocho tiradores y medidas solo al cambiar el tamaño, y botón Capturar que se retira cuando no hay ventana señalada. La interfaz se dibuja en dos capas para que el cristal de cada pieza muestre lo que tiene debajo, oscurecido incluido.

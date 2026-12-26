@@ -8410,9 +8410,9 @@ fn start_icon_size_animation(
 }
 
 enum DockIconRenderMode {
-    /// Icono con canal alfa / forma libre (ej. Antigravity, Brave, VS Code):
+    /// Icono con canal alfa / forma libre (ej. Antigravity, Brave, VS Code, Vista Previa):
     /// se dibuja el contenedor squircle del Dock y el icono reducido (`icon_size - 10`) centrado dentro.
-    ContainerBackdrop,
+    ContainerBackdrop { predominantly_light: bool },
     /// Icono que ya posee un bloque con relleno sólido cuadrado/redondeado:
     /// se rellenan los márgenes/esquinas con el color del borde del propio icono y se recorta con la curvatura squircle del Dock.
     FilledSquircle(gtk4::cairo::ImageSurface),
@@ -8427,11 +8427,16 @@ fn resolve_dock_icon_render_mode(
     icon_size: i32,
 ) -> DockIconRenderMode {
     match appearance {
-        DockIconAppearance::DockBackground => DockIconRenderMode::ContainerBackdrop,
+        DockIconAppearance::DockBackground => {
+            let (_, predominantly_light) = inspect_dock_icon_surface(icon_name, icon, icon_size, false);
+            DockIconRenderMode::ContainerBackdrop { predominantly_light }
+        }
         DockIconAppearance::Native => DockIconRenderMode::RawNative,
-        DockIconAppearance::Auto => match inspect_filled_icon_surface(icon_name, icon, icon_size) {
-            Some(filled_surface) => DockIconRenderMode::FilledSquircle(filled_surface),
-            None => DockIconRenderMode::ContainerBackdrop,
+        DockIconAppearance::Auto => match inspect_dock_icon_surface(icon_name, icon, icon_size, true) {
+            (Some(filled_surface), _) => DockIconRenderMode::FilledSquircle(filled_surface),
+            (None, predominantly_light) => {
+                DockIconRenderMode::ContainerBackdrop { predominantly_light }
+            }
         },
     }
 }
@@ -8513,28 +8518,38 @@ fn resolve_icon_file_path(
     None
 }
 
-fn inspect_filled_icon_surface(
+fn inspect_dock_icon_surface(
     icon_name: &str,
     icon: &Image,
     icon_size: i32,
-) -> Option<gtk4::cairo::ImageSurface> {
-    let icon_path = resolve_icon_file_path(icon_name, icon, icon_size)?;
-    let pixbuf = gdk_pixbuf::Pixbuf::from_file_at_scale(&icon_path, 128, 128, true).ok()?;
+    detect_filled_tile: bool,
+) -> (Option<gtk4::cairo::ImageSurface>, bool) {
+    let Some(icon_path) = resolve_icon_file_path(icon_name, icon, icon_size) else {
+        return (None, false);
+    };
+    let Ok(pixbuf) = gdk_pixbuf::Pixbuf::from_file_at_scale(&icon_path, 128, 128, true) else {
+        return (None, false);
+    };
     let bytes = pixbuf.read_pixel_bytes();
     let pixels = bytes.as_ref();
     let channels = pixbuf.n_channels() as usize;
     let rowstride = pixbuf.rowstride() as usize;
     let width = pixbuf.width() as usize;
     let height = pixbuf.height() as usize;
+    let has_alpha = pixbuf.has_alpha();
 
-    analyze_dock_icon_pixels(
-        pixels,
-        width,
-        height,
-        channels,
-        rowstride,
-        pixbuf.has_alpha(),
-    )
+    if detect_filled_tile {
+        if let Some(surface) =
+            analyze_dock_icon_pixels(pixels, width, height, channels, rowstride, has_alpha)
+        {
+            return (Some(surface), false);
+        }
+    }
+
+    let predominantly_light = malus_de_common::icon_tile::is_predominantly_light(
+        pixels, width, height, channels, rowstride, has_alpha,
+    );
+    (None, predominantly_light)
 }
 
 /// La baldosa de un icono que ya tiene relleno sólido, lista para recortar con `squircle_path`; `None` si
@@ -8573,7 +8588,7 @@ fn create_magnifiable_icon(
     let overlay = Overlay::new();
     overlay.set_child(Some(&placeholder));
     match render_mode {
-        DockIconRenderMode::ContainerBackdrop => {
+        DockIconRenderMode::ContainerBackdrop { predominantly_light } => {
             let shadow = DrawingArea::new();
             shadow.add_css_class("dock-icon-shadow");
             shadow.set_size_request(icon_size, icon_size);
@@ -8581,8 +8596,8 @@ fn create_magnifiable_icon(
             shadow.set_valign(gtk4::Align::End);
             shadow.set_can_target(false);
             shadow.set_overflow(gtk4::Overflow::Visible);
-            shadow.set_draw_func(|_, context, width, height| {
-                draw_squircle(context, width as f64, height as f64);
+            shadow.set_draw_func(move |_, context, width, height| {
+                draw_squircle(context, width as f64, height as f64, predominantly_light);
             });
             overlay.add_overlay(&shadow);
             overlay.set_measure_overlay(&shadow, false);
@@ -8644,8 +8659,16 @@ fn dock_squircle_radius(width: f64, height: f64) -> f64 {
     (side * (22.0 / 48.0)).min(side * 0.5)
 }
 
-fn draw_squircle(context: &gtk4::cairo::Context, width: f64, height: f64) {
-    let paper = malus_de_common::icon_tile::Paper::current(adw::StyleManager::default().is_dark());
+fn draw_squircle(
+    context: &gtk4::cairo::Context,
+    width: f64,
+    height: f64,
+    predominantly_light: bool,
+) {
+    let paper = malus_de_common::icon_tile::Paper::for_icon(
+        adw::StyleManager::default().is_dark(),
+        predominantly_light,
+    );
     squircle_path(context, width, height, dock_squircle_radius(width, height));
     let fill = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height);
     for (at, [r, g, b, a]) in [0.0, 1.0].into_iter().zip(paper.fill) {
@@ -10937,7 +10960,7 @@ fn create_dock_item(
     };
     let render_mode =
         resolve_dock_icon_render_mode(app_cfg.icon_appearance, icon_name, &icon, icon_size);
-    if matches!(render_mode, DockIconRenderMode::ContainerBackdrop) {
+    if matches!(render_mode, DockIconRenderMode::ContainerBackdrop { .. }) {
         icon.add_css_class("dock-icon-inset");
         icon.set_pixel_size((icon_size - 10).max(1));
         icon.set_margin_bottom(5);

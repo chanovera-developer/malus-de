@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use cairo::{Context, Format, ImageSurface, LinearGradient};
 use malus_de_common::config::{DockAppConfig, DockIconAppearance};
 use malus_de_common::i18n::{current_language, t};
-use malus_de_common::icon_tile::{solid_tile, Paper};
+use malus_de_common::icon_tile::{is_predominantly_light, solid_tile, Paper};
 use malus_de_common::ipc::AppSwitcherItem;
 use smithay::{
     backend::{
@@ -418,6 +418,7 @@ impl AppSwitcherBar {
             self.apps.clear();
         }
         let paper = Paper::current(dark);
+        let light_paper = Paper::for_icon(dark, true);
         if self.paper != Some(paper) || self.icons.len() > MAX_CACHED {
             self.paper = Some(paper);
             self.icons.clear();
@@ -444,7 +445,13 @@ impl AppSwitcherBar {
         let drawn: Vec<Option<(Vec<u8>, i32)>> = std::thread::scope(|scope| {
             let jobs: Vec<_> = missing
                 .chunks(share)
-                .map(|keys| scope.spawn(move || keys.iter().map(|k| draw_icon(k, unit, &paper)).collect::<Vec<_>>()))
+                .map(|keys| {
+                    scope.spawn(move || {
+                        keys.iter()
+                            .map(|k| draw_icon(k, unit, &paper, &light_paper))
+                            .collect::<Vec<_>>()
+                    })
+                })
                 .collect();
             jobs.into_iter().zip(missing.chunks(share)).flat_map(|(job, keys)| {
                 job.join().unwrap_or_else(|_| keys.iter().map(|_| None).collect())
@@ -534,7 +541,7 @@ fn bgra_surface(data: Vec<u8>, width: i32, height: i32) -> Option<ImageSurface> 
 }
 
 /// Un icono con su baldosa y su sombra. Devuelve los píxeles y el lado de la imagen.
-fn draw_icon(key: &IconKey, unit: f64, paper: &Paper) -> Option<(Vec<u8>, i32)> {
+fn draw_icon(key: &IconKey, unit: f64, paper: &Paper, light_paper: &Paper) -> Option<(Vec<u8>, i32)> {
     let pad = (ICON_PAD * unit).ceil() as i32;
     let size = key.side + pad * 2;
     let side = key.side as f64;
@@ -569,8 +576,19 @@ fn draw_icon(key: &IconKey, unit: f64, paper: &Paper) -> Option<(Vec<u8>, i32)> 
         } else {
             let native = key.appearance == DockIconAppearance::Native as u8 && raw.is_some();
             if !native {
+                let predominantly_light = raw.as_ref().is_some_and(|(px, channels, stride)| {
+                    is_predominantly_light(
+                        px,
+                        w as usize,
+                        h as usize,
+                        *channels,
+                        *stride,
+                        *channels >= 4,
+                    )
+                });
+                let icon_paper = if predominantly_light { light_paper } else { paper };
                 apple_path(&cr, origin, origin, side, radius);
-                paint_paper(&cr, paper, origin, side).ok()?;
+                paint_paper(&cr, icon_paper, origin, side).ok()?;
             }
             if let Some((px, channels, stride)) = raw {
                 let image = bgra_surface(premultiplied(&px, w as usize, h as usize, channels, stride), w, h)?;
@@ -810,7 +828,7 @@ mod tests {
     fn icons_carry_their_shadow_and_apple_corners() {
         let paper = Paper { fill: [[1.0; 4]; 2], sheen: None, border: None };
         let key = IconKey { icon: String::new(), initial: Some('m'), appearance: 0, side: 104 };
-        let (px, size) = draw_icon(&key, 1.0, &paper).unwrap();
+        let (px, size) = draw_icon(&key, 1.0, &paper, &paper).unwrap();
         assert_eq!((size, px.len()), (120, 120 * 120 * 4));
         let at = |x: usize, y: usize| [0, 1, 2, 3].map(|c| px[(y * 120 + x) * 4 + c]);
         assert_eq!(at(60, 12), [255; 4]);
