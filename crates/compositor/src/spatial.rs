@@ -223,6 +223,11 @@ impl SpatialCompositorEngine {
         false
     }
 
+    /// Otro equipo está viendo una pantalla o ventana de este.
+    pub fn is_sharing(&self) -> bool {
+        self.virtual_display.is_some() || self.remote_window.is_some()
+    }
+
     pub fn is_capturing_universal_control(&self) -> bool {
         self.uc_capturing.is_some()
     }
@@ -968,6 +973,7 @@ impl MalusState {
     }
 
     fn inject_spatial_pointer_motion(&mut self, point: Point<f64, Logical>) {
+        self.note_user_activity();
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -994,6 +1000,7 @@ impl MalusState {
     }
 
     fn inject_spatial_pointer_button(&mut self, button: u32, pressed: bool) {
+        self.note_user_activity();
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -1036,6 +1043,7 @@ impl MalusState {
         discrete_x: i32,
         discrete_y: i32,
     ) {
+        self.note_user_activity();
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -1055,6 +1063,7 @@ impl MalusState {
     }
 
     fn inject_spatial_key(&mut self, xkb_keycode: u32, pressed: bool) {
+        self.note_user_activity();
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };

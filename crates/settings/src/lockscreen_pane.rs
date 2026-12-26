@@ -79,7 +79,6 @@ fn make_dropdown_row(
     title: &str,
     options: &[&str],
     selected: u32,
-    pending: bool,
 ) -> (GtkBox, DropDown) {
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -101,15 +100,6 @@ fn make_dropdown_row(
         .xalign(0.0)
         .build();
     left.append(&title_lbl);
-
-    if pending {
-        let badge_row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .halign(Align::Start)
-            .build();
-        badge_row.append(&make_pending_badge());
-        left.append(&badge_row);
-    }
 
     let model = StringList::new(options);
     let dd = DropDown::builder()
@@ -396,19 +386,16 @@ pub fn create_lockscreen_pane(
         t("settings_lockscreen.display_off_battery"),
         &display_labels,
         display_off_index_for_secs(cfg.borrow().battery_display_off_secs),
-        true,
     );
     let (ac_row, ac_dd) = make_dropdown_row(
         t("settings_lockscreen.display_off_ac"),
         &display_labels,
         display_off_index_for_secs(cfg.borrow().ac_display_off_secs),
-        true,
     );
     let (req_pwd_row, req_pwd_dd) = make_dropdown_row(
         t("settings_lockscreen.require_password"),
         &pwd_labels,
         require_password_index_for_secs(cfg.borrow().require_password_after_secs),
-        true,
     );
 
     card1_inner.append(&bat_row);

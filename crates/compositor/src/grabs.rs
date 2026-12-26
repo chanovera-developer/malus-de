@@ -724,23 +724,16 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
                     mode, cur_loc, output_geo, usable_zone
                 );
 
-                let adjusted_zone = if dd_cfg.tiled_windows_have_margins {
-                    Rectangle::new(
-                        (usable_zone.loc.x + 8, usable_zone.loc.y + 8).into(),
-                        (
-                            (usable_zone.size.w - 16).max(200),
-                            (usable_zone.size.h - 16).max(200),
-                        )
-                            .into(),
-                    )
-                } else {
-                    usable_zone
-                };
-                mode.map(|m| (m, adjusted_zone))
+                let margin = if dd_cfg.tiled_windows_have_margins { 8 } else { 0 };
+                mode.map(|mode| crate::snap_refit::SnapPlacement {
+                    mode,
+                    usable: usable_zone,
+                    margin,
+                })
             });
 
-            if let Some((mode, zone)) = snap_action {
-                crate::state::snap_window(data, &self.window, mode, zone);
+            if let Some(placement) = snap_action {
+                crate::state::place_snapped(data, &self.window, placement, true);
             } else if open_expose {
                 data.toggle_expose(crate::expose::ExposeMode::Global);
             } else if let Some(surf) = self.window.wl_surface().filter(|_| !dropped_on_strip) {

@@ -22,6 +22,7 @@ anyhow.workspace = true
 serde_json.workspace = true
 png.workspace = true
 zbus.workspace = true
+futures-lite = "2"
 rustix = { version = "0.38", features = ["event", "fs", "time"] }
 libc = "0.2"
 xcursor = "0.3"

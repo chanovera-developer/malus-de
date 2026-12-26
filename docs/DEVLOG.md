@@ -4,6 +4,42 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Inactividad: atenuar, apagar la pantalla y bloquear (M18)
+
+### Cambios Clave
+- **Secuencia ([`idle.rs`](../crates/compositor/src/idle.rs)):** la pantalla se atenúa como mucho 30 s antes, se apaga a los minutos elegidos en Ajustes → Pantalla bloqueada (con batería o con corriente) y la sesión se bloquea cuando pasa el plazo de la contraseña. Sin configurar nada son 10 min con corriente, 2 con batería, y la contraseña 5 min después. Los cambios se aplican sin reiniciar la sesión, y las tres opciones pierden la etiqueta «por implementar».
+- **Despertar:** cualquier entrada lo deshace. La tecla o el botón que enciende la pantalla no llega a las apps, y un roce del ratón no basta. Volver de una suspensión también la enciende.
+- **No se apaga si hay motivo:** se anuncia `idle-inhibit-unstable-v1`, que solo cuenta con la ventana a la vista, y se atiende `org.freedesktop.ScreenSaver`, que usan los navegadores y también el portal de GTK para las apps Flatpak. Se respetan los inhibidores `idle` de logind, las grabaciones y las pantallas compartidas con otro equipo. Con la sesión bloqueada no cuentan las peticiones de las apps.
+- **`ext-idle-notify-v1`**, para que las apps sepan cuándo el usuario está ausente.
+- **Apagado ([`drm.rs`](../crates/compositor/src/backend/drm.rs)):** se usa la propiedad `DPMS` del conector, que conserva el modo y los planos, en vez de desmontar el CRTC, que puede fallar con el cursor en su plano. Mientras está apagada no se dibuja nada. Si un monitor no admite apagarse, se queda atenuado.
+- **Monitores que se desconectan al dormirse** (frecuente en DisplayPort): los cambios de conexión esperan a que se enciendan, hasta 3 s, para que sus ventanas no salten a otra pantalla.
+- **Límites:** la pantalla de acceso no se apaga, y el equipo no se suspende solo.
+
+### Verificación
+- `cargo test -p malus-de-compositor`: 280 de 280. Son nuevas las de tiempos, fundido, inhibidores y batería.
+- Sin pantalla, con programas reales: una ventana GTK que pide no apagar se respeta, y deja de contar minimizada o cerrada; la tecla que despierta no se entrega; y `malus-de-session-lock` bloquea en su momento.
+- `org.freedesktop.ScreenSaver` en un bus aislado, y un inhibidor real de logind.
+- En la sesión real, con dos pantallas (DisplayPort y HDMI): se atenúa a su hora y vuelve con la entrada.
+- En pantallas reales también se apaga, se enciende y se bloquea, pero la primera vez no se pudo desbloquear (ver abajo).
+
+### Corrección: no se podía desbloquear tras despertar
+- **Qué pasaba:** al encenderse, el monitor DisplayPort se desconectaba a los 0,9 s y volvía 0,5 s después. La pantalla de bloqueo se rehacía cada vez, pero sus ventanas viejas no se cerraban: `connect_close_request` lo impide con la sesión bloqueada. Quedaban 5 donde debía haber 2, y el teclado iba a una oculta.
+- **Pantalla de bloqueo ([`main.rs`](../crates/session-lock/src/main.rs)):** las ventanas viejas se destruyen. La espera tras varios fallos es ahora de cada ventana; antes, al rehacerse durante la espera, el campo podía quedar desactivado.
+- **Monitor que se desconecta al despertar ([`drm.rs`](../crates/compositor/src/backend/drm.rs)):** el margen de 3 s solo cubría a los que seguían apagados. Ahora también espera a los que se desconectan ya encendidos.
+- **Seguridad ([`state.rs`](../crates/compositor/src/state.rs)):** si el programa de bloqueo se caía, el teclado pasaba a la ventana del escritorio hasta que se relanzaba. Con la sesión bloqueada ya no lo recibe ninguna.
+- **Prueba:** `lock_screen_survives_a_monitor_that_drops_and_returns`, con el programa de bloqueo real y una ventana GTK (`--ignored`). Falla sin los arreglos de la pantalla de bloqueo y del teclado, y pasa con ellos.
+- En la sesión real ya se desbloquea. La espera al monitor no llegó a actuar: leía el estado del conector que guarda el núcleo, que no cambia hasta que alguien lo sondea. Ahora lo sondea.
+- **Pantalla de un color liso tras reconectarse:** un monitor recién conectado mide 0×0 para GTK hasta que llegan sus datos, y el fondo, también el del cristal del campo de contraseña, se preparaba a 1×1 píxel. Ahora se espera a que tenga tamaño, un segundo como máximo. La misma prueba lo comprueba.
+- **En la sesión real, ya con el sondeo:** el DisplayPort se desconectó al despertar, el compositor esperó a que volviera (0,6 s) y se pudo desbloquear. El campo se ve normal y la segunda pantalla muestra el fondo.
+
+### Corrección: ventanas maximizadas debajo de la barra y del Dock
+- **Qué pasaba:** al iniciar sesión, VS Code se restauraba y se maximizaba antes de que la barra y el Dock reservaran su sitio, y nadie la recolocaba después.
+- **Ahora ([`snap_refit.rs`](../crates/compositor/src/snap_refit.rs)):** las ventanas maximizadas o acopladas siguen al espacio libre de su pantalla cuando cambia, sin alterar el orden ni el foco. No se tocan las que el usuario movió ni las que están a pantalla completa.
+- **Prueba:** `maximized_window_makes_room_for_the_bar_and_the_dock`, con el shell real (`--ignored`). Falla sin el arreglo.
+- En la sesión real, VS Code se abre entre la barra y el Dock.
+
+---
+
 ## [2026-12-25] — Rediseño del icono predeterminado de Ajustes
 
 ### Cambios Clave

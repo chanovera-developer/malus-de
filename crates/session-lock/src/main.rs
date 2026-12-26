@@ -67,7 +67,6 @@ struct LockSessionState {
     unlocked: Cell<bool>,
     verifying: Cell<bool>,
     revealed: Cell<bool>,
-    cooldown_timer_active: Cell<bool>,
     windows: RefCell<Vec<ApplicationWindow>>,
     backdrop_overlays: RefCell<Vec<Overlay>>,
     primary_entry: RefCell<Option<PasswordEntry>>,
@@ -91,7 +90,6 @@ impl LockSessionState {
             unlocked: Cell::new(false),
             verifying: Cell::new(false),
             revealed: Cell::new(revealed),
-            cooldown_timer_active: Cell::new(false),
             windows: RefCell::new(Vec::new()),
             backdrop_overlays: RefCell::new(Vec::new()),
             primary_entry: RefCell::new(None),
@@ -116,7 +114,9 @@ impl LockSessionState {
     fn close_all_windows(&self) {
         self.backdrop_overlays.borrow_mut().clear();
         for win in self.windows.borrow_mut().drain(..) {
-            win.close();
+            // `close` no sirve: `connect_close_request` lo impide con la sesión bloqueada, y la
+            // ventana vieja seguiría debajo de la nueva, quedándose con el teclado.
+            win.destroy();
         }
         *self.primary_entry.borrow_mut() = None;
         *self.reveal_login_cb.borrow_mut() = None;
@@ -325,14 +325,42 @@ fn build_lock_ui(app: &Application, state: &Rc<LockSessionState>) {
     let app_weak = app.downgrade();
     let state_mon = state.clone();
     let display_mon = display.clone();
+    let waiting = Rc::new(Cell::new(false));
     display.monitors().connect_items_changed(move |_, _, _, _| {
-        if state_mon.unlocked.get() {
+        if state_mon.unlocked.get() || waiting.replace(true) {
             return;
         }
-        if let Some(app) = app_weak.upgrade() {
-            rebuild_lock_windows(&app, &display_mon, &state_mon);
-        }
+        // Un monitor recién conectado mide 0×0 hasta que llegan sus datos: sin esperar, el fondo
+        // se prepararía a 1×1 píxel y la pantalla quedaría de un color liso.
+        let app_weak = app_weak.clone();
+        let state = state_mon.clone();
+        let display = display_mon.clone();
+        let waiting = waiting.clone();
+        let tries = Cell::new(0u32);
+        glib::timeout_add_local(MONITOR_POLL, move || {
+            tries.set(tries.get() + 1);
+            if !monitors_have_size(&display) && tries.get() < MONITOR_POLL_MAX {
+                return ControlFlow::Continue;
+            }
+            waiting.set(false);
+            if let Some(app) = app_weak.upgrade().filter(|_| !state.unlocked.get()) {
+                rebuild_lock_windows(&app, &display, &state);
+            }
+            ControlFlow::Break
+        });
     });
+}
+
+const MONITOR_POLL: Duration = Duration::from_millis(20);
+/// Un segundo.
+const MONITOR_POLL_MAX: u32 = 50;
+
+fn monitors_have_size(display: &gtk4::gdk::Display) -> bool {
+    let (monitors, _) = enumerate_monitors(display);
+    monitors.iter().all(|m| {
+        let size = m.geometry();
+        size.width() > 0 && size.height() > 0
+    })
 }
 
 fn rebuild_lock_windows(
@@ -1719,6 +1747,9 @@ fn build_lock_window(
             let err_lbl = err_lbl_clone.clone();
             let err_flag = err_flag_clone.clone();
             let shell = entry_shell_clone.clone();
+            let win = window.downgrade();
+            // De esta ventana: si se rehace durante la espera, la nueva necesita su propia cuenta.
+            let timer_active = Rc::new(Cell::new(false));
             Rc::new(move || {
                 let rem = intrusion::remaining_cooldown_secs(
                     &st.intrusion.borrow(),
@@ -1739,7 +1770,7 @@ fn build_lock_window(
                     bg.queue_draw();
                 }
 
-                if st.cooldown_timer_active.replace(true) {
+                if timer_active.replace(true) {
                     return;
                 }
                 let st_t = st.clone();
@@ -1748,9 +1779,12 @@ fn build_lock_window(
                 let err_lbl_t = err_lbl.clone();
                 let err_flag_t = err_flag.clone();
                 let shell_t = shell.clone();
+                let win_t = win.clone();
+                let active_t = timer_active.clone();
                 glib::timeout_add_local(Duration::from_secs(1), move || {
-                    if st_t.unlocked.get() || pwd_t.root().is_none() {
-                        st_t.cooldown_timer_active.set(false);
+                    let closed = win_t.upgrade().is_none_or(|w| !w.is_visible());
+                    if st_t.unlocked.get() || closed {
+                        active_t.set(false);
                         return ControlFlow::Break;
                     }
                     let rem = intrusion::remaining_cooldown_secs(
@@ -1758,7 +1792,7 @@ fn build_lock_window(
                         intrusion::now_unix_secs(),
                     );
                     if rem == 0 {
-                        st_t.cooldown_timer_active.set(false);
+                        active_t.set(false);
                         err_flag_t.set(false);
                         err_lbl_t.set_visible(false);
                         if !st_t.verifying.get() {

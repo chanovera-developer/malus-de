@@ -647,6 +647,14 @@ struct DrmOutputSurface {
     last_expose_revision: u64,
     last_workspace_revision: u64,
     hw_gamma_brightness_applied: bool,
+    /// Factor de brillo por inactividad (1 = sin atenuar).
+    idle_dim: f64,
+    /// Apagada por inactividad: no se dibuja en ella.
+    powered_off: bool,
+    /// El monitor o el controlador no admite apagarla: se queda atenuada.
+    power_off_failed: bool,
+    /// Próximo intento de encenderla, si el anterior no pudo ser.
+    power_on_retry_at: Option<Instant>,
 }
 
 fn popup_effect_ids_for(
@@ -695,6 +703,11 @@ impl DrmOutputSurface {
                 && (state.cursor_status != self.last_cursor_status
                     || state.cursor_commit_counter != self.last_cursor_commit
                     || scale_milli != self.last_cursor_scale_milli))
+    }
+
+    /// Apagada por inactividad, o a punto de apagarse cuando termine el fotograma en curso.
+    fn is_asleep(&self, idle: &crate::idle::IdleState) -> bool {
+        self.powered_off || (idle.displays_off() && !self.power_off_failed)
     }
 
     fn is_flip_pending(&self) -> bool {
@@ -1446,6 +1459,10 @@ fn create_drm_output_surface_for_connector(
         last_expose_revision: 0,
         last_workspace_revision: 0,
         hw_gamma_brightness_applied: false,
+        idle_dim: 1.0,
+        powered_off: false,
+        power_off_failed: false,
+        power_on_retry_at: None,
     })
 }
 
@@ -1463,7 +1480,7 @@ fn apply_drm_crtc_brightness_to_surface(
             .unwrap_or(cfg.brightness)
             .clamp(5.0, 100.0)
             / 100.0
-    };
+    } * s.idle_dim;
     let Ok(crtc_info) = drm_device.get_crtc(s.crtc) else {
         s.hw_gamma_brightness_applied = false;
         return false;
@@ -1487,6 +1504,147 @@ fn apply_drm_crtc_brightness_to_surface(
     } else {
         s.hw_gamma_brightness_applied = false;
         false
+    }
+}
+
+/// Tras encender, lo que se espera a que un monitor vuelva a anunciarse antes de darlo por
+/// desconectado: muchos DisplayPort se desconectan al dormirse y tardan en volver.
+const DISPLAY_WAKE_GRACE: Duration = Duration::from_secs(3);
+
+/// Enciende o apaga una pantalla con la propiedad `DPMS`: el modo y los planos se conservan, así
+/// que al volver basta con encenderla.
+fn set_connector_power(
+    drm_device: &DrmDevice,
+    connector: connector::Handle,
+    on: bool,
+) -> std::io::Result<()> {
+    const DPMS_ON: u64 = 0;
+    const DPMS_OFF: u64 = 3;
+    let props = drm_device.get_properties(connector)?;
+    for (&prop, _) in props.iter() {
+        if drm_device.get_property(prop)?.name().to_bytes() == b"DPMS" {
+            let value = if on { DPMS_ON } else { DPMS_OFF };
+            return drm_device.set_property(connector, prop, value);
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "el conector no tiene la propiedad DPMS",
+    ))
+}
+
+/// Muchos DisplayPort se desconectan un momento justo después de encenderse. Esos se vuelven a dar
+/// por apagados y `sync_display_power` los enciende cuando regresan: quitarlos movería sus
+/// ventanas y reharía la pantalla de bloqueo. Devuelve si alguno tiene un fotograma en curso y hay
+/// que repetirlo.
+fn hold_displays_dropped_on_wake(
+    drm_device: &DrmDevice,
+    surfaces: &mut [DrmOutputSurface],
+) -> bool {
+    let mut busy = false;
+    for s in surfaces.iter_mut().filter(|s| !s.powered_off) {
+        // Con sondeo: el estado que guarda el núcleo no cambia hasta que alguien pregunta.
+        let dropped = drm_device
+            .get_connector(s.connector, true)
+            .is_ok_and(|info| info.state() == connector::State::Disconnected);
+        if !dropped {
+            continue;
+        }
+        s.recover_expired_flip();
+        if s.is_flip_pending() {
+            busy = true;
+            continue;
+        }
+        if let Some(hw_cursor) = s.hw_cursor.as_mut() {
+            hw_cursor.hide();
+        }
+        match set_connector_power(drm_device, s.connector, false) {
+            Ok(()) => {
+                info!("⏳ {} se desconectó al despertar; se espera a que vuelva", s.output.name());
+                s.powered_off = true;
+                s.power_on_retry_at = Some(Instant::now());
+            }
+            // Se tratará como una desconexión normal.
+            Err(err) => warn!("No se pudo esperar a {}: {err}", s.output.name()),
+        }
+    }
+    busy
+}
+
+/// Lleva a las pantallas lo que pide la inactividad: atenuarlas, apagarlas o encenderlas.
+fn sync_display_power(
+    drm_device: &DrmDevice,
+    surfaces: &mut [DrmOutputSurface],
+    cfg: &DisplaysConfig,
+    idle: &crate::idle::IdleState,
+    now: Instant,
+) {
+    let full_bufs = if ENABLE_DAMAGE_TRACKING { 3 } else { 1 };
+    let off = idle.displays_off();
+    let dim = idle.brightness(now);
+    for s in surfaces.iter_mut() {
+        if off && !s.powered_off && !s.power_off_failed {
+            s.recover_expired_flip();
+            // El fotograma en curso termina antes.
+            if s.is_flip_pending() {
+                continue;
+            }
+            if let Some(hw_cursor) = s.hw_cursor.as_mut() {
+                hw_cursor.hide();
+            }
+            match set_connector_power(drm_device, s.connector, false) {
+                Ok(()) => {
+                    info!("🌙 Pantalla {} apagada por inactividad", s.output.name());
+                    s.powered_off = true;
+                }
+                Err(err) => {
+                    warn!("No se pudo apagar {}: {err}", s.output.name());
+                    s.power_off_failed = true;
+                }
+            }
+        }
+        if !off {
+            s.power_off_failed = false;
+            if s.powered_off {
+                if s.power_on_retry_at.is_some_and(|at| now < at) {
+                    continue;
+                }
+                // Al reintentar hay que sondear; la primera vez basta lo que sabe el núcleo.
+                let probe = s.power_on_retry_at.is_some();
+                let connected = drm_device
+                    .get_connector(s.connector, probe)
+                    .map_or(true, |info| info.state() == connector::State::Connected);
+                let waited = idle
+                    .since_wake(now)
+                    .is_none_or(|elapsed| elapsed >= DISPLAY_WAKE_GRACE);
+                if !connected && !waited {
+                    s.power_on_retry_at = Some(now + Duration::from_millis(100));
+                    continue;
+                }
+                if let Err(err) = set_connector_power(drm_device, s.connector, true) {
+                    warn!("No se pudo encender {}: {err}; se reintenta", s.output.name());
+                    s.power_on_retry_at = Some(now + Duration::from_millis(500));
+                    continue;
+                }
+                info!("☀️ Pantalla {} encendida", s.output.name());
+                s.powered_off = false;
+                s.power_on_retry_at = None;
+                if let Some(hw_cursor) = s.hw_cursor.as_mut() {
+                    hw_cursor.invalidate();
+                }
+                // Obliga a volver a escribir el brillo.
+                s.idle_dim = 0.0;
+                s.full_damage_buffers = s.full_damage_buffers.max(full_bufs);
+                s.pending_damage_buffers = s.pending_damage_buffers.max(1);
+            }
+        }
+        if !s.powered_off && (s.idle_dim - dim).abs() > 0.001 {
+            s.idle_dim = dim;
+            if !apply_drm_crtc_brightness_to_surface(drm_device, s, cfg) {
+                s.full_damage_buffers = s.full_damage_buffers.max(full_bufs);
+                s.pending_damage_buffers = s.pending_damage_buffers.max(1);
+            }
+        }
     }
 }
 
@@ -2688,6 +2846,10 @@ pub fn run_drm() -> Result<()> {
     let loop_handle = event_loop.handle();
     // Contextos de seguridad de Flatpak (ADR 0024, A2).
     state.enable_security_context(loop_handle.clone());
+    state.enable_idle_notify(loop_handle.clone());
+    if !state.greeter_mode {
+        state.start_idle_dbus();
+    }
 
     if !state.greeter_mode {
         if let Err(err) = crate::backend::xwayland::start(loop_handle.clone(), &state.display_handle)
@@ -2718,6 +2880,7 @@ pub fn run_drm() -> Result<()> {
                     info!("▶️ Sesión TTY reactivada (VT switch back)");
                     session_active_vt.store(true, Ordering::Relaxed);
                     state.pending_drm_hotplug = true;
+                    state.note_user_activity();
                     if let Err(e) = libinput_context.resume() {
                         error!("Error al reanudar libinput tras VT switch: {:?}", e);
                     }
@@ -2854,6 +3017,31 @@ pub fn run_drm() -> Result<()> {
 
     loop_handle.insert_source(libinput_backend, move |event, _, state: &mut MalusState| {
         state.loop_last_activity = Instant::now();
+        // Con la pantalla apagada, la tecla o el botón que la enciende no llega a las apps. Que
+        // aparezca o desaparezca un dispositivo no cuenta: un monitor con USB lo hace al dormirse.
+        let only_wakes = match &event {
+            InputEvent::Keyboard { event } => state.idle_swallows_key(
+                event.key_code().raw(),
+                event.state() == smithay::backend::input::KeyState::Pressed,
+            ),
+            InputEvent::PointerButton { event } => state.idle_swallows_button(
+                event.button_code(),
+                event.state() == ButtonState::Pressed,
+            ),
+            InputEvent::PointerMotion { event } => {
+                state.idle_ignores_motion(event.delta_x(), event.delta_y())
+            }
+            InputEvent::DeviceAdded { .. }
+            | InputEvent::DeviceRemoved { .. }
+            | InputEvent::SwitchToggle { .. } => false,
+            _ => {
+                state.note_user_activity();
+                false
+            }
+        };
+        if only_wakes {
+            return;
+        }
         match event {
             InputEvent::DeviceAdded { mut device } => {
                 apply_libinput_device_config(&mut device, &state.input_cfg);
@@ -3849,6 +4037,7 @@ pub fn run_drm() -> Result<()> {
         state.frame_stats.next_iteration();
         let frame_start = Instant::now();
         state.check_session_lock_liveness();
+        state.tick_idle(frame_start);
         let session_locked_now = state.is_session_locked();
         if session_locked_now != was_session_locked {
             was_session_locked = session_locked_now;
@@ -3866,6 +4055,7 @@ pub fn run_drm() -> Result<()> {
         state.tick_app_switcher(frame_start);
         let show_desktop_dirty = state.tick_show_desktop(frame_start);
         let stage_dirty = state.tick_stage(frame_start);
+        state.tick_snap_refit(frame_start);
         if show_desktop_dirty
             || stage_dirty
             || state.snap_layouts.take_closed_dirty()
@@ -3888,8 +4078,20 @@ pub fn run_drm() -> Result<()> {
             continue;
         }
 
-        // Reconciliación en caliente (hotplug) de monitores conectados/desconectados
-        if state.pending_drm_hotplug {
+        // Reconciliación en caliente (hotplug) de monitores conectados/desconectados. Apagados por
+        // inactividad, algunos se anuncian como desconectados: quitarlos movería sus ventanas.
+        let just_woke = state
+            .idle
+            .since_wake(frame_start)
+            .is_some_and(|elapsed| elapsed < DISPLAY_WAKE_GRACE);
+        let displays_waking = state.idle.displays_off()
+            || (just_woke
+                && shared_surfaces.lock().is_ok_and(|mut surfs| {
+                    let busy = state.pending_drm_hotplug
+                        && hold_displays_dropped_on_wake(&drm_device, &mut surfs);
+                    busy || surfs.iter().any(|s| s.powered_off)
+                }));
+        if state.pending_drm_hotplug && !displays_waking {
             state.pending_drm_hotplug = false;
             if let Some(updated_cfg) = reconcile_drm_outputs(
                 &mut drm_device,
@@ -3904,6 +4106,16 @@ pub fn run_drm() -> Result<()> {
                     .ok();
                 squircle_corner_cache.clear();
             }
+        }
+
+        if let Ok(mut surfs) = shared_surfaces.lock() {
+            sync_display_power(
+                &drm_device,
+                &mut surfs,
+                &current_displays_cfg,
+                &state.idle,
+                frame_start,
+            );
         }
 
         // Hot-reload automático de monitors.toml e input.toml (inmediato vía IPC o cada 250ms por mtime)
@@ -4132,7 +4344,7 @@ pub fn run_drm() -> Result<()> {
         let has_ready_output = if let Ok(mut surfs) = shared_surfaces.lock() {
             surfs.iter_mut().any(|s| {
                 s.recover_expired_flip();
-                if s.is_flip_pending() {
+                if s.is_flip_pending() || s.is_asleep(&state.idle) {
                     return false;
                 }
                 let out_name = s.output.name();
@@ -4175,7 +4387,10 @@ pub fn run_drm() -> Result<()> {
             || state.screenshot_ui.is_open()
             || state.active_screen_recording.is_some()
             || state.pending_displays_reload
-            || state.pending_brightness_reload;
+            || state.pending_brightness_reload
+            || state.idle.is_fading(Instant::now())
+            || state.snap_refit_pending()
+            || displays_waking && !state.idle.displays_off();
         let dispatch_timeout = if has_ready_output {
             Duration::ZERO
         } else if loop_busy {
@@ -4251,7 +4466,7 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             // Lo primero, para que el puntero no espere a los fotogramas de esta vuelta.
-            for s in surfs.iter_mut() {
+            for s in surfs.iter_mut().filter(|s| !s.is_asleep(&state.idle)) {
                 sync_hw_cursor(
                     s,
                     &state,
@@ -4287,6 +4502,9 @@ pub fn run_drm() -> Result<()> {
             let mut ws_transition_drawn = false;
             for out_surface in surfs.iter_mut() {
                 out_surface.recover_expired_flip();
+                if out_surface.is_asleep(&state.idle) {
+                    continue;
+                }
                 let scale = out_surface.output.current_scale().fractional_scale();
                 let output_geo = state
                     .space
@@ -9663,16 +9881,19 @@ pub fn run_drm() -> Result<()> {
                         }
 
                         let output_name = out_surface.output.name();
-                        if !out_surface.hw_gamma_brightness_applied
-                            && !malus_de_common::config::connector_has_hardware_backlight(
+                        if !out_surface.hw_gamma_brightness_applied {
+                            let chosen = if malus_de_common::config::connector_has_hardware_backlight(
                                 &output_name,
-                            )
-                        {
-                            let out_brightness = current_displays_cfg
-                                .find_for_connector(&output_name)
-                                .map(|o| o.brightness)
-                                .unwrap_or(current_displays_cfg.brightness)
-                                .clamp(5.0, 100.0);
+                            ) {
+                                100.0
+                            } else {
+                                current_displays_cfg
+                                    .find_for_connector(&output_name)
+                                    .map(|o| o.brightness)
+                                    .unwrap_or(current_displays_cfg.brightness)
+                                    .clamp(5.0, 100.0)
+                            };
+                            let out_brightness = chosen * out_surface.idle_dim;
                             if out_brightness < 99.9 {
                                 let dim_alpha =
                                     (((100.0 - out_brightness) / 100.0) * 0.85).clamp(0.0, 0.85)
@@ -9851,7 +10072,8 @@ pub fn run_drm() -> Result<()> {
                     s.full_damage_buffers = s.full_damage_buffers.max(full_bufs);
                 }
             }
-            if workspace_switch_pending && (ws_capture_outputs > 0 || surfs.is_empty()) {
+            let no_screen_on = surfs.iter().all(|s| s.is_asleep(&state.idle));
+            if workspace_switch_pending && (ws_capture_outputs > 0 || no_screen_on) {
                 let full_bufs = if ENABLE_DAMAGE_TRACKING { 3 } else { 1 };
                 state.commit_pending_workspace_switch(ws_capture_outputs > 0);
                 for s in surfs.iter_mut() {

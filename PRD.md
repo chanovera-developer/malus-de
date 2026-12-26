@@ -1,6 +1,6 @@
 # Malus DE: requisitos del producto (PRD)
 
-**Versión:** 3.0.1 (2026-12-25)  
+**Versión:** 3.0.2 (2026-12-25)  
 **Estado del proyecto:** prototipo funcional en desarrollo activo, con sesión Wayland propia sobre DRM/KMS  
 **Tecnología:** Rust (edición 2021), Smithay 0.7, GTK4 / Libadwaita con Layer Shell, OpenGL ES, PipeWire, NetworkManager, BlueZ, XWayland  
 **Licencia:** GPL-3.0-or-later
@@ -124,7 +124,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Decoraciones:** semáforo a la izquierda (cerrar, minimizar, maximizar) o a la derecha (minimizar, maximizar, cerrar) para las ventanas que no dibujan su propia barra.
 - **Pantallas:** escala fraccionaria por pantalla, conexión en caliente, disposición en vivo y enlace *TrueSize* 1:1 según la densidad física de cada panel.
 - **Fondo:** imagen, par claro/oscuro, degradado o color sólido. Lo dibuja el propio compositor.
-- **Pendiente:** compartir pantalla (M20), inactividad (M18), Night Shift, VRR y color (M19), métodos de entrada y protocolos para juegos (M21), y los puntos 2–7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
+- **Pendiente:** compartir pantalla (M20), Night Shift, VRR y color (M19), métodos de entrada y protocolos para juegos (M21), y los puntos 2–7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
 
 ### 3.2. Ventanas y espacios (`crates/compositor`)
 
@@ -191,7 +191,8 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - Bloqueo con `ext-session-lock-v1` y PAM. Si el programa de bloqueo falla, la pantalla queda en negro y se relanza: nunca se ve el escritorio.
 - El mismo programa sirve de pantalla de acceso para greetd.
 - Diálogo de autorización propio para polkit, con contraseña o huella. Dice qué se va a hacer y quién lo pide, en el idioma de Malus.
-- **Pendiente:** bloqueo automático por inactividad y al suspender (M18).
+- Se bloquea solo tras un tiempo sin uso, según Ajustes → Pantalla bloqueada.
+- **Pendiente:** bloquear al suspender (M18).
 
 ### 3.11. Branches (`crates/branches`)
 
@@ -283,7 +284,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M15** | Índice reactivo de Canopy | ✅ | |
 | **M16** | Teclas multimedia y OSD | ✅ | |
 | **M17** | Gestos y esquinas activas | ✅ | |
-| **M18** | Energía e inactividad | 🟡 | Hay batería y perfiles; falta todo lo de inactividad, tapa y suspensión. |
+| **M18** | Energía e inactividad | 🟡 | Hay batería, perfiles e inactividad (atenuar, apagar la pantalla y bloquear); faltan la suspensión y la tapa. |
 | **M19** | Night Shift y pantalla | 🟡 | Hay brillo por pantalla; el botón de Night Shift no tiene efecto. |
 | **M20** | Compartir pantalla | 📋 | Sin empezar. |
 | **M21** | Métodos de entrada, emojis y juegos | 📋 | Sin empezar. |
@@ -311,7 +312,7 @@ Esta es la lista única de lo que falta. Los ADR guardan el detalle, y el DEVLOG
 
 El orden es una propuesta: primero lo que impide usar el escritorio a diario, al final lo más grande.
 
-1. **M18, inactividad:** el equipo no se bloquea, no apaga la pantalla ni se suspende solo. Es más pequeño que M20 y afecta a la seguridad. La tapa queda para cuando haya un portátil con el que probarla.
+1. **M18, suspensión:** el equipo no se bloquea al suspenderse, y eso afecta a la seguridad. La tapa queda para cuando haya un portátil con el que probarla.
 2. **M20, compartir pantalla:** sin esto no se puede presentar en una videollamada.
 3. **Probar lo ya hecho:** M26, M27, M29, M31 y M36 dependen de pruebas en equipos reales ([5.10](#510-hecho-pero-sin-probar)).
 4. **M19 y M21:** Night Shift, métodos de entrada, emojis y juegos.
@@ -326,10 +327,13 @@ El orden es una propuesta: primero lo que impide usar el escritorio a diario, al
 
 ### 5.2. Energía e inactividad (M18)
 
-- **Protocolos:** `ext-idle-notify-v1` e `idle-inhibit-unstable-v1`, para no apagar la pantalla durante un vídeo o una llamada.
-- **Secuencia:** atenuar (3–5 min), bloquear (5–10 min), apagar las pantallas (10–15 min) y suspender. Los tiempos se configuran, y cualquier entrada restaura el brillo al instante.
+**Hecho:** atenuar, apagar las pantallas y bloquear con los tiempos de Ajustes → Pantalla bloqueada. Cualquier entrada lo deshace al momento. No se apaga durante un vídeo, una llamada, una grabación o al compartir pantalla con otro equipo. Atenuar, apagar, encender, bloquear y desbloquear ya están probados con dos pantallas reales; falta probar que un vídeo lo evite ([5.10](#510-hecho-pero-sin-probar)).
+
+**Falta:**
+
 - **Tapa** (aplazada: no hay portátil para probarla)**:** bloquear y suspender al cerrarla. Con monitor externo y corriente, apagar solo la pantalla interna.
-- **Suspensión:** bloquear siempre antes de suspender.
+- **Suspensión:** bloquear siempre antes de suspender, y suspender solo tras un tiempo sin uso si el usuario lo elige.
+- **Pantalla de acceso:** no se apaga sola; ahí un fallo al encender dejaría sin entrar.
 - **Perfiles:** pasar a ahorro con batería baja (20 % por defecto) o al desconectar el cargador y, si se quiere, reducir los efectos.
 - Pendientes propios del panel de Batería en el [ADR 0010](docs/decisiones/0010-bateria-pendiente.md).
 
@@ -358,7 +362,7 @@ El orden es una propuesta: primero lo que impide usar el escritorio a diario, al
 
 **Con la etiqueta «por implementar».** Ya avisan; falta hacerlas:
 
-- **Pantalla bloqueada:** tiempo para apagar la pantalla y para pedir la contraseña (dependen de M18), pistas de contraseña, actividades en vivo y forma de la ventana de acceso.
+- **Pantalla bloqueada:** pistas de contraseña, actividades en vivo y forma de la ventana de acceso.
 - **Tiempo de uso:** límites, horario, aplicaciones bloqueadas y restricciones de contenido.
 - **Escritorio y Dock:** widgets, preferir pestañas, preguntar al cerrar documentos, cerrar las ventanas al salir y ajustar ventanas arrastrando con `Opción`.
 - **Mission Control:** espacios separados por pantalla, reordenar espacios, cambiar al espacio de la aplicación y agrupar por aplicación.
@@ -437,6 +441,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Panel Abrir/Guardar:** abrir, guardar y cancelar en Brave, en una app Electron y en una Qt.
 - [ ] **Terminal:** cristal, pestañas, menú global y atajos.
 - [ ] **Organizador visual:** uso normal, con varias aplicaciones.
+- [ ] **Inactividad:** que un vídeo o una llamada eviten el apagado, y que las ventanas sigan en su sitio al despertar.
 - [ ] **Portapapeles:** soltar una imagen y un archivo en ZapFast y en Branches.
 - [ ] **Modales:** en apps GTK 3, Qt, Electron y X11, y con «Reducir movimiento».
 - [ ] **Menú global:** en GIMP y en otras apps GTK y Qt.

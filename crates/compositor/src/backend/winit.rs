@@ -237,6 +237,7 @@ pub fn run_winit() -> Result<()> {
     // (ADR 0024, A2). En el greeter no hay bucle ni apps aisladas.
     if let Some(ref el) = xwayland_loop {
         state.enable_security_context(el.handle());
+        state.enable_idle_notify(el.handle());
     }
 
     info!("============================================================");
@@ -299,6 +300,7 @@ pub fn run_winit() -> Result<()> {
         state.tick_app_switcher(frame_start);
         let _ = state.tick_show_desktop(frame_start);
         let _ = state.tick_stage(frame_start);
+        state.tick_snap_refit(frame_start);
         let _ = state.snap_layouts.take_closed_dirty();
         let _ = state.media_keys.take_closed_dirty();
         let _ = state.take_app_switcher_dirty();
@@ -316,7 +318,9 @@ pub fn run_winit() -> Result<()> {
                     None,
                 );
             }
-            WinitEvent::Input(event) => match event {
+            WinitEvent::Input(event) => {
+                state.note_user_activity();
+                match event {
                 InputEvent::Keyboard { event } => {
                     crate::shortcuts::dispatch_keyboard_input(
                         &mut state,
@@ -1027,7 +1031,8 @@ pub fn run_winit() -> Result<()> {
                     }
                 }
                 _ => {}
-            },
+                }
+            }
             _ => {}
         });
 

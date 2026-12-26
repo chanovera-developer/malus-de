@@ -349,7 +349,8 @@ mod tests {
 
     use super::*;
     use smithay::output::{Mode, PhysicalProperties, Scale, Subpixel};
-    use smithay::reexports::wayland_server::{Display, ListeningSocket};
+    use smithay::reexports::wayland_server::backend::GlobalId;
+    use smithay::reexports::wayland_server::{Display, DisplayHandle, ListeningSocket};
     use smithay::utils::{Rectangle, Transform};
     use std::path::Path;
     use std::process::{Child, Command};
@@ -372,6 +373,38 @@ mod tests {
         started: Instant,
     }
 
+    /// Conecta una pantalla 4K al 175 %.
+    fn plug(
+        display: &DisplayHandle,
+        state: &mut MalusState,
+        name: &str,
+        x: i32,
+    ) -> (Output, GlobalId) {
+        let output = Output::new(
+            name.to_string(),
+            PhysicalProperties {
+                size: (600, 340).into(),
+                subpixel: Subpixel::Unknown,
+                make: "Malus".into(),
+                model: name.to_string(),
+            },
+        );
+        let mode = Mode {
+            size: (3840, 2160).into(),
+            refresh: 60_000,
+        };
+        output.change_current_state(
+            Some(mode),
+            Some(Transform::Normal),
+            Some(Scale::Fractional(1.75)),
+            Some((x, 0).into()),
+        );
+        output.set_preferred(mode);
+        let global = output.create_global::<MalusState>(display);
+        state.space.map_output(&output, (x, 0));
+        (output, global)
+    }
+
     impl Rig {
         fn new(outputs: &[(&str, i32)]) -> Self {
             let display: Display<MalusState> = Display::new().unwrap();
@@ -381,28 +414,7 @@ mod tests {
             state.seat.add_keyboard(Default::default(), 200, 200).unwrap();
             state.seat.add_pointer();
             for (name, x) in outputs {
-                let output = Output::new(
-                    name.to_string(),
-                    PhysicalProperties {
-                        size: (600, 340).into(),
-                        subpixel: Subpixel::Unknown,
-                        make: "Malus".into(),
-                        model: name.to_string(),
-                    },
-                );
-                let mode = Mode {
-                    size: (3840, 2160).into(),
-                    refresh: 60_000,
-                };
-                output.change_current_state(
-                    Some(mode),
-                    Some(Transform::Normal),
-                    Some(Scale::Fractional(1.75)),
-                    Some((*x, 0).into()),
-                );
-                output.set_preferred(mode);
-                output.create_global::<MalusState>(&display.handle());
-                state.space.map_output(&output, (*x, 0));
+                plug(&display.handle(), &mut state, name, *x);
             }
             let socket = ListeningSocket::bind_auto("wayland", 1..33).unwrap();
             state.socket_name = socket.socket_name().unwrap().to_string_lossy().into();
@@ -438,6 +450,8 @@ mod tests {
             self.state.process_ipc_messages();
             self.state.tick_show_desktop(Instant::now());
             self.state.tick_stage(Instant::now());
+            self.state.tick_snap_refit(Instant::now());
+            self.state.update_snap_transitions(Instant::now());
             self.state.space.refresh();
             self.state.popups.cleanup();
             self.state.active_popups.retain(|p| p.alive());
@@ -694,6 +708,170 @@ mod tests {
             rig.run(Duration::from_secs(7));
             assert!(desktop_focused(&rig.state, "DP-1"));
         }
+    }
+
+    /// Inactividad completa (M18) con la pantalla de bloqueo real. Con `MALUS_TEST_INHIBITOR`
+    /// (cliente que pide no apagar la pantalla) prueba también que se le respeta.
+    #[test]
+    #[ignore = "necesita un entorno aislado y el binario de la pantalla de bloqueo"]
+    fn inactivity_turns_the_display_off_and_locks() {
+        let mut rig = Rig::new(&[("DP-1", 0)]);
+        let secs = Duration::from_secs;
+        if let Some(path) = std::env::var_os("MALUS_TEST_INHIBITOR") {
+            println!("1. Una ventana pide no apagar la pantalla");
+            let app = rig.spawn(Path::new(&path));
+            rig.until("ventana", 10, |s| s.space.elements().next().is_some());
+            rig.run(secs(1));
+            rig.state.tick_idle(Instant::now() + secs(5000));
+            assert!(!rig.state.idle.displays_off(), "se ignoró a la aplicación");
+            println!("2. Minimizada deja de contar");
+            let win = rig.state.space.elements().next().unwrap().clone();
+            rig.state.space.unmap_elem(&win);
+            rig.state.note_user_activity();
+            rig.state.tick_idle(Instant::now() + secs(601));
+            assert!(rig.state.idle.displays_off());
+            rig.state.note_user_activity();
+            println!("3. Y cerrada también");
+            rig.state.space.map_element(win, (0, 0), true);
+            drop(app);
+            rig.until("ventana cerrada", 5, |s| s.space.elements().next().is_none());
+        }
+
+        println!("4. Apagar, y encender con una tecla que no llega a las apps");
+        const ENTER: u32 = 28 + 8;
+        rig.state.note_user_activity();
+        rig.state.tick_idle(Instant::now() + secs(571));
+        assert!(!rig.state.idle.displays_off());
+        rig.state.tick_idle(Instant::now() + secs(601));
+        assert!(rig.state.idle.displays_off());
+        assert!(rig.state.idle_ignores_motion(1.0, 0.0));
+        assert!(rig.state.idle.displays_off(), "un roce encendió la pantalla");
+        assert!(rig.state.idle_swallows_key(ENTER, true));
+        assert!(!rig.state.idle.displays_off());
+        assert!(rig.state.idle_swallows_key(ENTER, false));
+        assert!(!rig.state.idle_swallows_key(ENTER, true));
+        assert!(!rig.state.idle_swallows_key(ENTER, false));
+
+        println!("5. Bloquear cinco minutos después de apagar");
+        rig.state.tick_idle(Instant::now() + secs(601));
+        rig.state.tick_idle(Instant::now() + secs(890));
+        rig.run(Duration::from_millis(500));
+        assert!(!rig.state.is_session_locked());
+        rig.state.tick_idle(Instant::now() + secs(902));
+        rig.until("sesión bloqueada", 15, |s| s.is_session_locked());
+        rig.until("pantalla de bloqueo", 10, |s| s.lock_focus_surface().is_some());
+    }
+
+    /// Colores distintos en una muestra de lo que dibujó un cliente.
+    fn distinct_colors(surface: &WlSurface) -> usize {
+        with_renderer_surface_state(surface, |state| {
+            let buffer = state.buffer().expect("sin contenido");
+            smithay::wayland::shm::with_buffer_contents(buffer, |data, len, info| {
+                let data = unsafe { std::slice::from_raw_parts(data, len) };
+                let mut seen = std::collections::HashSet::new();
+                for y in (0..info.height).step_by(40) {
+                    for x in (0..info.width).step_by(40) {
+                        let at = (info.offset + y * info.stride + x * 4) as usize;
+                        seen.insert([data[at], data[at + 1], data[at + 2]]);
+                    }
+                }
+                seen.len()
+            })
+            .unwrap()
+        })
+        .unwrap()
+    }
+
+    /// Una app restaurada al iniciar sesión se maximiza antes de que la barra y el Dock reserven
+    /// su sitio. `MALUS_TEST_MAXIMIZED`: cliente con una ventana maximizada.
+    #[test]
+    #[ignore = "necesita un entorno aislado y el binario del shell"]
+    fn maximized_window_makes_room_for_the_bar_and_the_dock() {
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let app = std::path::PathBuf::from(std::env::var_os("MALUS_TEST_MAXIMIZED").unwrap());
+        let mut rig = Rig::new(&[("DP-1", 0)]);
+        let output = rig.state.space.outputs().next().unwrap().clone();
+        let covers = |s: &MalusState| {
+            let Some(window) = s.space.elements().next() else { return false };
+            let zone = s.usable_zone_for_output(s.space.outputs().next().unwrap());
+            s.space.element_location(window) == Some(zone.loc) && window.geometry().size == zone.size
+        };
+        let _app = rig.spawn(&app);
+        rig.until("maximizada sin barra ni Dock", 10, covers);
+        let before = rig.state.usable_zone_for_output(&output);
+        let _shell = rig.spawn(&bin.join("malus-de-shell"));
+        rig.until("la barra y el Dock reservan su sitio", 20, |s| {
+            s.usable_zone_for_output(&output).size.h < before.size.h
+        });
+        rig.run(Duration::from_secs(4));
+        let zone = rig.state.usable_zone_for_output(&output);
+        println!("  de {before:?} a {zone:?}");
+        assert!(covers(&rig.state), "la ventana quedó debajo de la barra o del Dock");
+    }
+
+    /// Un monitor que se desconecta y vuelve con la sesión bloqueada (lo hacen muchos DisplayPort
+    /// al despertar): queda una sola pantalla de bloqueo por monitor, con el teclado en la
+    /// principal, y en ningún momento lo recibe una ventana del escritorio. Con
+    /// `MALUS_TEST_WINDOW` (cliente con una ventana) comprueba también esto último.
+    #[test]
+    #[ignore = "necesita un entorno aislado y el binario de la pantalla de bloqueo"]
+    fn lock_screen_survives_a_monitor_that_drops_and_returns() {
+        let mut rig = Rig::new(&[("HDMI-A-1", 2194)]);
+        let dh = rig.display.handle();
+        let (mut output, mut global) = plug(&dh, &mut rig.state, "DP-1", 0);
+        let app = std::env::var_os("MALUS_TEST_WINDOW").map(|path| {
+            let app = rig.spawn(Path::new(&path));
+            rig.until("ventana", 10, |s| s.space.elements().next().is_some());
+            app
+        });
+        rig.state.lock_session_with_reason("prueba");
+        let ready = |s: &MalusState, screens: usize| {
+            let focus = s.seat.get_keyboard().and_then(|k| k.current_focus());
+            s.malus_lock_layers.len() == screens
+                && focus.is_some()
+                && focus == s.lock_focus_surface()
+        };
+        rig.until("dos pantallas de bloqueo", 20, |s| ready(s, 2));
+
+        let app_has_keyboard = |s: &MalusState| {
+            let focus = s.seat.get_keyboard().and_then(|k| k.current_focus());
+            focus.is_some_and(|f| s.window_for_surface(&f).is_some())
+        };
+        for round in 1..=2 {
+            println!("{round}. Se desconecta DP-1 y vuelve");
+            for layer in layer_map_for_output(&output).layers() {
+                layer.layer_surface().send_close();
+            }
+            rig.state.space.unmap_output(&output);
+            dh.remove_global::<MalusState>(global);
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_millis(600) {
+                rig.step();
+                assert!(!app_has_keyboard(&rig.state), "el escritorio recibió el teclado");
+            }
+            (output, global) = plug(&dh, &mut rig.state, "DP-1", 0);
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(4) {
+                rig.step();
+                assert!(!app_has_keyboard(&rig.state), "el escritorio recibió el teclado");
+            }
+            assert!(rig.state.is_session_locked());
+            assert_eq!(rig.state.malus_lock_layers.len(), 2, "pantallas de bloqueo de más");
+            assert!(ready(&rig.state, 2), "el teclado no está en la pantalla de bloqueo");
+            for (output, layer) in &rig.state.malus_lock_layers {
+                let shades = distinct_colors(layer.wl_surface());
+                assert!(shades > 50, "{} es de un color liso ({shades})", output.name());
+            }
+        }
+
+        println!("3. El programa de bloqueo se cae");
+        let pid = rig.state.ext_lock_client_pid.unwrap();
+        assert!(Command::new("kill").args(["-9", &pid.to_string()]).status().unwrap().success());
+        rig.until("sin pantallas de bloqueo", 5, |s| s.malus_lock_layers.is_empty());
+        rig.run(Duration::from_millis(200));
+        assert!(rig.state.is_session_locked());
+        assert!(!app_has_keyboard(&rig.state), "el escritorio recibió el teclado");
+        drop(app);
     }
 
     /// Sacar un elemento del menú del portapapeles de la barra: el menú se cierra al empezar y el

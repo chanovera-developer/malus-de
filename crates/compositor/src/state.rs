@@ -757,6 +757,9 @@ pub struct MalusState {
         HashMap<WlSurface, (Vec<crate::black_hole::CachedSurfaceLayer>, Instant)>,
     pub pending_black_holes: Vec<crate::black_hole::PendingBlackHoleClose>,
     pub snap_transitions: HashMap<WlSurface, SnapTransition>,
+    /// Con qué espacio se acopló cada ventana, para recolocarla si cambia.
+    pub snap_placements: HashMap<WlSurface, crate::snap_refit::SnapPlacement>,
+    pub snap_refit: crate::snap_refit::SnapRefit,
     /// Ventanas que encogen con el tamaño nuevo ya pendiente pero aún sin enviar al cliente
     /// (ver [`SnapBufferSync::BeforeEnd`]).
     pub deferred_snap_configures: Vec<ToplevelSurface>,
@@ -878,6 +881,8 @@ pub struct MalusState {
     /// despertando a ritmo de fotograma durante un rato después, por los retardos cortos que
     /// se resuelven por sondeo (esquina activa, autoocultado del Dock, pegado pendiente).
     pub loop_last_activity: Instant,
+    /// Atenuar, apagar las pantallas y bloquear sin entrada del usuario (M18).
+    pub idle: crate::idle::IdleState,
     pub dock_auto_hide_edge_active: bool,
     /// Estado de ocultación automática enviado a cada Dock secundario (por conector).
     pub dock_auto_hide_secondary: HashMap<String, bool>,
@@ -2658,6 +2663,7 @@ impl MalusState {
         let data_control_state = DataControlState::new::<Self, _>(&dh, None, |client| {
             !crate::client_trust::is_sandboxed(client)
         });
+        smithay::wayland::idle_inhibit::IdleInhibitManagerState::new::<Self>(&dh);
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
 
         let ipc_broadcaster = IpcBroadcaster::new();
@@ -2741,6 +2747,8 @@ impl MalusState {
             cached_close_snapshots: HashMap::new(),
             pending_black_holes: Vec::new(),
             snap_transitions: HashMap::new(),
+            snap_placements: HashMap::new(),
+            snap_refit: Default::default(),
             deferred_snap_configures: Vec::new(),
             pending_paste: None,
             desktop_on_demand: Default::default(),
@@ -2824,6 +2832,7 @@ impl MalusState {
             stage: Default::default(),
             hot_corner_hover: None,
             loop_last_activity: Instant::now(),
+            idle: crate::idle::IdleState::new(),
             dock_auto_hide_edge_active: false,
             dock_auto_hide_secondary: HashMap::new(),
             secondary_dock_cache: HashMap::new(),
@@ -5911,6 +5920,10 @@ impl MalusState {
             if !focusing_lock {
                 focus = Some(lock_surf);
             }
+        } else if self.ext_session_locked {
+            // La pantalla de bloqueo se está rehaciendo (p. ej. al cambiar los monitores): lo que
+            // se escriba mientras tanto no puede llegar a una ventana del escritorio.
+            focus = None;
         }
         // Una ventana con una hoja anclada (panel Abrir/Guardar) no recibe el foco: va a la
         // hoja, que vuelve a quedar encima, como en macOS.
@@ -7678,10 +7691,32 @@ pub fn snap_window(
     mode: SnapMode,
     usable_zone: Rectangle<i32, Logical>,
 ) {
+    let placement = crate::snap_refit::SnapPlacement {
+        mode,
+        usable: usable_zone,
+        margin: 0,
+    };
+    place_snapped(state, window, placement, true);
+}
+
+/// Como [`snap_window`], con margen alrededor y, si `raise` es falso, sin activar la ventana.
+pub fn place_snapped(
+    state: &mut MalusState,
+    window: &smithay::desktop::Window,
+    placement: crate::snap_refit::SnapPlacement,
+    raise: bool,
+) {
+    let mode = placement.mode;
+    let usable_zone = crate::snap_refit::zone_with_margin(placement.usable, placement.margin);
     let Some(surface) = window.wl_surface() else {
         return;
     };
     let surface = surface.into_owned();
+    if mode == SnapMode::CenterRestore {
+        state.snap_placements.remove(&surface);
+    } else {
+        state.snap_placements.insert(surface.clone(), placement);
+    }
 
     let cur_loc = state.space.element_location(window).unwrap_or_default();
     let cur_geo = window.geometry();
@@ -7779,8 +7814,10 @@ pub fn snap_window(
         let _ = x11.configure(Some(Rectangle::new(target_loc, final_target_size)));
     }
 
-    state.space.map_element(window.clone(), target_loc, true);
-    state.space.raise_element(window, true);
+    state.space.map_element(window.clone(), target_loc, raise);
+    if raise {
+        state.space.raise_element(window, true);
+    }
 }
 
 /// Calcula el límite máximo de ventanas en mosaico para una pantalla según su resolución lógica.
@@ -10709,6 +10746,7 @@ impl MalusState {
         self.ssd.retain_alive();
         self.window_restore_geometries.retain(|s, _| s.alive());
         self.snap_transitions.retain(|s, _| s.alive());
+        self.snap_placements.retain(|s, _| s.alive());
         self.centered_transient_windows.retain(|s, _| s.alive());
         self.recenter_after_resize.retain(|s| s.alive());
         self.sheet_parents.retain(|s, p| s.alive() && p.alive());
