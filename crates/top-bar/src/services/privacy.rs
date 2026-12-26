@@ -1,0 +1,606 @@
+//! Qué aplicaciones usan ahora la cámara o el micrófono.
+//!
+//! Sin sondeos: el micrófono avisa por `pactl subscribe` y la cámara, por inotify al abrirse o
+//! cerrarse un `/dev/video*`. Aquí no se abre ninguno de los dos.
+
+use malus_de_common::apps::{application_for_window, DesktopAppEntry};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::ffi::CString;
+use std::io::{BufRead, BufReader};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use tracing::{debug, warn};
+
+/// Una aplicación y lo que está usando.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppInUse {
+    pub name: String,
+    pub icon: String,
+    pub microphone: bool,
+    pub camera: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kick {
+    Microphone,
+    Camera,
+}
+
+/// Al buscar cámaras, las apps las abren un instante: solo cuenta la que sigue abierta.
+const CAMERA_SETTLE: Duration = Duration::from_millis(600);
+const MICROPHONE_SETTLE: Duration = Duration::from_millis(200);
+/// Lo que tarda PipeWire en enlazar una cámara recién abierta con quien la pidió.
+const PIPEWIRE_LINK: Duration = Duration::from_millis(1500);
+
+/// Dónde están las cámaras. En compilaciones de desarrollo se puede cambiar para las pruebas.
+fn device_dir() -> PathBuf {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("MALUS_TEST_VIDEO_DIR") {
+        return dir.into();
+    }
+    PathBuf::from("/dev")
+}
+
+/// Avisa por `tx` de la lista completa cada vez que cambia. Vive lo que la barra.
+pub fn watch(tx: async_channel::Sender<Vec<AppInUse>>) {
+    let (kick, kicks) = mpsc::channel();
+    let mic_kick = kick.clone();
+    let spawned = [
+        thread("privacy-mic", move || watch_microphone(&mic_kick)),
+        thread("privacy-cam", move || watch_cameras(&device_dir(), &kick)),
+        thread("privacy", move || collect(&kicks, &tx)),
+    ];
+    for err in spawned.into_iter().filter_map(Result::err) {
+        warn!("Los indicadores de privacidad no pueden arrancar: {err}");
+    }
+}
+
+fn thread(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    std::thread::Builder::new().name(name.into()).stack_size(256 * 1024).spawn(f).map(drop)
+}
+
+/// Junta los avisos seguidos y vuelve a mirar solo lo que ha cambiado.
+fn collect(kicks: &mpsc::Receiver<Kick>, tx: &async_channel::Sender<Vec<AppInUse>>) {
+    let (mut mic, mut cam) = (Vec::new(), Vec::new());
+    let mut last = Vec::new();
+    let mut link_checked = false;
+    let (mut mic_due, mut cam_due): (Option<Instant>, Option<Instant>) = (None, None);
+    loop {
+        let kick = match [mic_due, cam_due].into_iter().flatten().min() {
+            Some(due) => match kicks.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Ok(kick) => Some(kick),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            },
+            None => match kicks.recv() {
+                Ok(kick) => Some(kick),
+                Err(_) => return,
+            },
+        };
+        let now = Instant::now();
+        match kick {
+            Some(Kick::Microphone) => {
+                mic_due.get_or_insert(now + MICROPHONE_SETTLE);
+            }
+            Some(Kick::Camera) => {
+                cam_due.get_or_insert(now + CAMERA_SETTLE);
+                link_checked = false;
+            }
+            None => {}
+        }
+        if mic_due.is_some_and(|due| due <= now) {
+            mic_due = None;
+            mic = microphone_apps();
+        }
+        if cam_due.is_some_and(|due| due <= now) {
+            let (apps, unlinked) = camera_apps(&device_dir());
+            cam = apps;
+            // Una vez más, por si aún no estaba enlazada; no en bucle.
+            cam_due = (unlinked && !link_checked).then(|| now + PIPEWIRE_LINK);
+            link_checked = unlinked;
+        }
+        let apps = merge(&mic, &cam);
+        if apps != last {
+            debug!("Cámara y micrófono en uso: {apps:?}");
+            if tx.send_blocking(apps.clone()).is_err() {
+                return;
+            }
+            last = apps;
+        }
+    }
+}
+
+/// Una fila por aplicación, aunque use las dos cosas o tenga varios flujos.
+fn merge(mic: &[App], cam: &[App]) -> Vec<AppInUse> {
+    let mut out: Vec<AppInUse> = Vec::new();
+    for (app, is_camera) in cam.iter().map(|a| (a, true)).chain(mic.iter().map(|a| (a, false))) {
+        let at = out.iter().position(|o| o.name.eq_ignore_ascii_case(&app.name)).unwrap_or_else(|| {
+            out.push(AppInUse {
+                name: app.name.clone(),
+                icon: app.icon.clone(),
+                microphone: false,
+                camera: false,
+            });
+            out.len() - 1
+        });
+        out[at].camera |= is_camera;
+        out[at].microphone |= !is_camera;
+    }
+    out.sort_by_key(|a| a.name.to_lowercase());
+    out
+}
+
+// ---------------------------------------------------------------- Aplicaciones
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct App {
+    name: String,
+    icon: String,
+}
+
+/// La primera aplicación instalada que responda a una de las `candidates`; si no hay, `fallback`.
+fn resolve_app(candidates: &[String], fallback: &str) -> App {
+    let mut seen = HashSet::new();
+    candidates
+        .iter()
+        .filter(|c| !c.is_empty() && seen.insert(c.to_lowercase()))
+        .find_map(|c| application_for_window(c))
+        .map(|DesktopAppEntry { name, icon, .. }| App { name, icon })
+        .unwrap_or_else(|| App { name: fallback.to_string(), icon: String::new() })
+}
+
+/// Nombres con los que buscar la aplicación de un proceso, del más fiable al menos.
+fn process_candidates(pid: u32) -> Vec<String> {
+    let proc_dir = PathBuf::from(format!("/proc/{pid}"));
+    let mut out = Vec::new();
+    if let Ok(info) = std::fs::read_to_string(proc_dir.join("root/.flatpak-info")) {
+        out.extend(info.lines().find_map(|l| l.strip_prefix("name=")).map(str::to_string));
+    }
+    if let Ok(exe) = std::fs::read_link(proc_dir.join("exe")) {
+        out.extend(executable_candidates(&exe));
+    }
+    out
+}
+
+/// `/opt/google/chrome/chrome` → `chrome`, `google-chrome`: el lanzador no siempre se llama como el
+/// programa, pero sí como su carpeta.
+fn executable_candidates(exe: &Path) -> Vec<String> {
+    let parts: Vec<&str> = exe
+        .iter()
+        .filter_map(|p| p.to_str())
+        .filter(|p| !matches!(*p, "/" | "usr" | "bin" | "sbin" | "lib" | "lib64" | "libexec" | "opt" | "local" | "app"))
+        .map(|p| p.trim_end_matches(" (deleted)"))
+        .collect();
+    let mut out: Vec<String> = parts.last().map(|p| p.to_string()).into_iter().collect();
+    if let [.., folder, _] = parts[..] {
+        out.push(folder.to_string());
+    }
+    if let [.., vendor, folder, _] = parts[..] {
+        out.push(format!("{vendor}-{folder}"));
+    }
+    out
+}
+
+fn process_name(pid: u32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().to_string()
+}
+
+// ---------------------------------------------------------------- Micrófono
+
+fn is_microphone_event(line: &str) -> bool {
+    line.contains(" on source-output ")
+}
+
+/// Sigue los avisos del servidor de sonido y se vuelve a conectar si se reinicia.
+fn watch_microphone(kick: &mpsc::Sender<Kick>) {
+    let mut wait = Duration::from_secs(1);
+    loop {
+        let started = Instant::now();
+        let mut cmd = malus_de_common::audio::pactl_command();
+        cmd.arg("subscribe").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        // Este hilo vive lo que la barra: si ella termina, `pactl` también.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
+        }
+        match cmd.spawn() {
+            Ok(mut child) => {
+                if kick.send(Kick::Microphone).is_err() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return;
+                }
+                if let Some(out) = child.stdout.take() {
+                    for line in BufReader::new(out).lines().map_while(Result::ok) {
+                        if is_microphone_event(&line) && kick.send(Kick::Microphone).is_err() {
+                            break;
+                        }
+                    }
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                // Sin servidor de sonido nadie graba.
+                if kick.send(Kick::Microphone).is_err() {
+                    return;
+                }
+            }
+            Err(err) => {
+                warn!("Sin `pactl` no se puede saber quién usa el micrófono: {err}");
+                return;
+            }
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            wait = Duration::from_secs(1);
+        }
+        std::thread::sleep(wait);
+        wait = (wait * 2).min(Duration::from_secs(30));
+    }
+}
+
+fn run(cmd: &mut Command) -> Option<Vec<u8>> {
+    let out = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+fn microphone_apps() -> Vec<App> {
+    let pactl = malus_de_common::audio::pactl_command;
+    let Some(outputs) = run(pactl().args(["-f", "json", "list", "source-outputs"])) else {
+        return Vec::new();
+    };
+    let outputs: Vec<Value> = serde_json::from_slice(&outputs).unwrap_or_default();
+    if outputs.is_empty() {
+        return Vec::new();
+    }
+    let sources = run(pactl().args(["list", "sources", "short"])).unwrap_or_default();
+    let monitors = monitor_sources(&String::from_utf8_lossy(&sources));
+    outputs.iter().filter(|o| records_microphone(o, &monitors)).map(stream_app).collect()
+}
+
+/// Fuentes que son lo que suena por una salida, no un micrófono.
+fn monitor_sources(short_list: &str) -> HashSet<u64> {
+    short_list
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split('\t');
+            let index = cols.next()?.parse().ok()?;
+            cols.next()?.ends_with(".monitor").then_some(index)
+        })
+        .collect()
+}
+
+fn prop<'a>(props: &'a Value, key: &str) -> &'a str {
+    props.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn records_microphone(output: &Value, monitors: &HashSet<u64>) -> bool {
+    let props = &output["properties"];
+    let node = prop(props, "node.name");
+    !(output["corked"].as_bool().unwrap_or(false)
+        || output["source"].as_u64().is_none_or(|s| monitors.contains(&s))
+        || prop(props, "stream.capture.sink") == "true"
+        // Filtros del sistema (cancelación de eco, EasyEffects): cuenta la app que los usa.
+        || prop(props, "node.virtual") == "true"
+        || node.starts_with("loopback")
+        || node.starts_with("easyeffects_")
+        // Medidores de nivel de los mezcladores: no guardan nada.
+        || prop(props, "media.name") == "Peak detect")
+}
+
+fn stream_app(output: &Value) -> App {
+    let props = &output["properties"];
+    let binary = prop(props, "application.process.binary");
+    let name = [prop(props, "application.name"), binary, prop(props, "node.name")]
+        .into_iter()
+        .find(|n| !malus_de_common::audio::is_null_placeholder(n))
+        .unwrap_or("?");
+    // Chromium se presenta como «Brave input».
+    let name = name.strip_suffix(" input").unwrap_or(name);
+
+    let mut candidates = vec![
+        prop(props, "pipewire.access.portal.app_id").to_string(),
+        prop(props, "application.id").to_string(),
+    ];
+    // En un Flatpak, el número de proceso es el de su propio espacio: puede ser el de otro.
+    if let Ok(pid) = prop(props, "application.process.id").parse::<u32>() {
+        let exe = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default();
+        if !binary.is_empty() && exe.file_name().is_some_and(|f| f == binary) {
+            candidates.extend(process_candidates(pid));
+        }
+    }
+    candidates.extend([binary.to_string(), name.to_string()]);
+    resolve_app(&candidates, name)
+}
+
+// ---------------------------------------------------------------- Cámara
+
+fn is_video_device(name: &[u8]) -> bool {
+    name.strip_prefix(b"video").is_some_and(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit))
+}
+
+/// Avisa cada vez que se abre o se cierra una cámara, también de las que se conecten después.
+fn watch_cameras(dir: &Path, kick: &mpsc::Sender<Kick>) {
+    let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+    if raw < 0 {
+        warn!("Sin inotify no se puede saber quién usa la cámara: {}", std::io::Error::last_os_error());
+        return;
+    }
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    let add = |path: &Path, mask: u32| {
+        CString::new(path.as_os_str().as_bytes())
+            .is_ok_and(|p| unsafe { libc::inotify_add_watch(fd.as_raw_fd(), p.as_ptr(), mask) } >= 0)
+    };
+    // Vigilar dos veces lo mismo no lo duplica. El permiso llega después que el dispositivo, y con
+    // él un IN_ATTRIB.
+    let add_device = |name: &std::ffi::OsStr| {
+        add(&dir.join(name), libc::IN_OPEN | libc::IN_CLOSE_WRITE | libc::IN_CLOSE_NOWRITE)
+    };
+    let hotplug = libc::IN_CREATE | libc::IN_DELETE | libc::IN_ATTRIB;
+    if !add(dir, hotplug) {
+        warn!("No se puede vigilar {}: {}", dir.display(), std::io::Error::last_os_error());
+        return;
+    }
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if is_video_device(entry.file_name().as_bytes()) {
+            add_device(&entry.file_name());
+        }
+    }
+    if kick.send(Kick::Camera).is_err() {
+        return;
+    }
+
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
+        if n <= 0 {
+            return;
+        }
+        let mut relevant = false;
+        for (mask, name) in inotify_events(&buf[..n as usize]) {
+            if name.is_empty() {
+                relevant |= mask & libc::IN_IGNORED == 0;
+            } else if is_video_device(name) {
+                if mask & libc::IN_DELETE == 0 {
+                    add_device(std::ffi::OsStr::from_bytes(name));
+                }
+                relevant = true;
+            }
+        }
+        if relevant && kick.send(Kick::Camera).is_err() {
+            return;
+        }
+    }
+}
+
+/// `(máscara, nombre)` de cada aviso; el nombre viene vacío si el aviso es del propio dispositivo.
+fn inotify_events(mut buf: &[u8]) -> Vec<(u32, &[u8])> {
+    const HEADER: usize = std::mem::size_of::<libc::inotify_event>();
+    let word = |b: &[u8], at: usize| u32::from_ne_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    let mut out = Vec::new();
+    while buf.len() >= HEADER {
+        let (mask, len) = (word(buf, 4), word(buf, 12) as usize);
+        let Some(name) = buf.get(HEADER..HEADER + len) else { break };
+        let end = name.iter().position(|b| *b == 0).unwrap_or(name.len());
+        out.push((mask, &name[..end]));
+        buf = &buf[HEADER + len..];
+    }
+    out
+}
+
+/// Procesos del usuario con una cámara abierta.
+fn camera_holders(dir: &Path) -> Vec<u32> {
+    let uid = unsafe { libc::getuid() };
+    let own = std::process::id();
+    let holds_camera = |pid: &u32| {
+        std::fs::read_dir(format!("/proc/{pid}/fd")).into_iter().flatten().flatten().any(|fd| {
+            std::fs::read_link(fd.path()).is_ok_and(|target| {
+                target.parent() == Some(dir)
+                    && target.file_name().is_some_and(|n| is_video_device(n.as_bytes()))
+            })
+        })
+    };
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.metadata().is_ok_and(|m| m.uid() == uid))
+        .filter_map(|e| e.file_name().to_str()?.parse().ok())
+        .filter(|pid| *pid != own)
+        .filter(holds_camera)
+        .collect()
+}
+
+/// Las aplicaciones que usan una cámara, y si PipeWire tiene una abierta sin nadie enlazado aún.
+fn camera_apps(dir: &Path) -> (Vec<App>, bool) {
+    // Sin ninguna conectada no hace falta recorrer los procesos.
+    let any = std::fs::read_dir(dir)
+        .is_ok_and(|entries| entries.flatten().any(|e| is_video_device(e.file_name().as_bytes())));
+    if !any {
+        return (Vec::new(), false);
+    }
+    let (mut apps, mut unlinked) = (Vec::new(), false);
+    for pid in camera_holders(dir) {
+        let name = process_name(pid);
+        match name.as_str() {
+            // WirePlumber solo las enumera, y scrcpy es quien da la imagen de la del teléfono.
+            "wireplumber" | "scrcpy" => {}
+            "pipewire" => {
+                let dump = run(&mut Command::new("pw-dump")).unwrap_or_default();
+                let dump: Vec<Value> = serde_json::from_slice(&dump).unwrap_or_default();
+                let clients = pipewire_camera_clients(&dump);
+                unlinked = clients.is_empty();
+                apps.extend(clients);
+            }
+            _ => apps.push(resolve_app(&process_candidates(pid), &name)),
+        }
+    }
+    (apps, unlinked)
+}
+
+/// Quién recibe la imagen de una cámara a través de PipeWire, según `pw-dump`.
+fn pipewire_camera_clients(dump: &[Value]) -> Vec<App> {
+    let of_type = |kind: &'static str| {
+        dump.iter().filter(move |o| o["type"].as_str().is_some_and(|t| t.rsplit(':').next() == Some(kind)))
+    };
+    let props = |o: &'_ Value| o["info"]["props"].clone();
+    let by_id = |kind: &'static str, id: u64| of_type(kind).find(|o| o["id"].as_u64() == Some(id)).map(props);
+    of_type("Link")
+        .filter_map(|link| {
+            let source = by_id("Node", link["info"]["output-node-id"].as_u64()?)?;
+            if prop(&source, "media.class") != "Video/Source"
+                || !matches!(prop(&source, "device.api"), "v4l2" | "libcamera")
+            {
+                return None;
+            }
+            let node = by_id("Node", link["info"]["input-node-id"].as_u64()?)?;
+            let client = node["client.id"].as_u64().and_then(|id| by_id("Client", id)).unwrap_or_default();
+            let first = |key: &str| Some([prop(&client, key), prop(&node, key)].into_iter().find(|v| !v.is_empty())?.to_string());
+            let name = first("application.name").or_else(|| first("node.name"))?;
+            let mut candidates: Vec<String> =
+                ["pipewire.access.portal.app_id", "application.id"].iter().filter_map(|k| first(k)).collect();
+            // Este número lo pone el núcleo, así que vale también para un Flatpak.
+            if let Some(pid) = client["pipewire.sec.pid"].as_u64() {
+                candidates.extend(process_candidates(pid as u32));
+            }
+            candidates.extend(first("application.process.binary"));
+            candidates.push(name.clone());
+            Some(resolve_app(&candidates, &name))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn output(source: u64, props: Value) -> Value {
+        json!({ "index": 1, "source": source, "corked": false, "properties": props })
+    }
+
+    #[test]
+    fn only_streams_that_record_a_microphone_count() {
+        let monitors = monitor_sources(
+            "68\tsalida.monitor\tPipeWire\tfloat32le 2ch 48000Hz\tRUNNING\n75\tmicro\tPipeWire\tfloat32le 1ch 48000Hz\tRUNNING\n",
+        );
+        assert_eq!(monitors, HashSet::from([68]));
+        let records = |o: &Value| records_microphone(o, &monitors);
+
+        assert!(records(&output(75, json!({ "application.name": "parec" }))));
+        // Lo que suena por los altavoces no es el micrófono.
+        assert!(!records(&output(68, json!({ "application.name": "OBS" }))));
+        assert!(!records(&output(75, json!({ "stream.capture.sink": "true" }))));
+        assert!(!records(&output(75, json!({ "node.name": "echo-cancel-capture", "node.virtual": "true" }))));
+        assert!(!records(&output(75, json!({ "node.name": "easyeffects_source" }))));
+        assert!(!records(&output(75, json!({ "media.name": "Peak detect" }))));
+        let mut paused = output(75, json!({}));
+        paused["corked"] = json!(true);
+        assert!(!records(&paused));
+    }
+
+    #[test]
+    fn microphone_events_are_told_apart() {
+        assert!(is_microphone_event("Event 'new' on source-output #83"));
+        assert!(!is_microphone_event("Event 'change' on source #75"));
+        assert!(!is_microphone_event("Event 'new' on sink-input #12"));
+        assert!(!is_microphone_event("Event 'new' on client #80"));
+    }
+
+    #[test]
+    fn unknown_apps_keep_the_name_they_give() {
+        let app = stream_app(&output(1, json!({ "application.name": "Inventada input", "application.process.binary": "inventada" })));
+        assert_eq!(app, App { name: "Inventada".into(), icon: String::new() });
+        // Un número de proceso que no es suyo no le pone el nombre de otra.
+        let app = stream_app(&output(1, json!({
+            "application.name": "Inventada",
+            "application.process.binary": "inventada",
+            "application.process.id": std::process::id().to_string(),
+        })));
+        assert_eq!(app.name, "Inventada");
+    }
+
+    #[test]
+    fn executables_give_launcher_names() {
+        let names = |p: &str| executable_candidates(Path::new(p));
+        assert_eq!(names("/usr/bin/zoom"), ["zoom"]);
+        assert_eq!(names("/opt/google/chrome/chrome"), ["chrome", "chrome", "google-chrome"]);
+        assert_eq!(names("/opt/brave.com/brave-origin/brave"), ["brave", "brave-origin", "brave.com-brave-origin"]);
+        assert_eq!(names("/app/bin/obs"), ["obs"]);
+    }
+
+    #[test]
+    fn one_row_per_app() {
+        let app = |n: &str| App { name: n.into(), icon: "x".into() };
+        let rows = merge(&[app("Zoom"), app("zoom"), app("Audacity")], &[app("Zoom")]);
+        let brief: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.microphone, r.camera)).collect();
+        assert_eq!(brief, [("Audacity", true, false), ("Zoom", true, true)]);
+    }
+
+    #[test]
+    fn pipewire_cameras_name_the_app_and_not_a_shared_screen() {
+        let node = |id: u64, props: Value| json!({ "id": id, "type": "PipeWire:Interface:Node", "info": { "props": props } });
+        let link = |from: u64, to: u64| {
+            json!({ "id": 90 + from, "type": "PipeWire:Interface:Link", "info": { "output-node-id": from, "input-node-id": to } })
+        };
+        let client = |id: u64, name: &str| {
+            json!({ "id": id, "type": "PipeWire:Interface:Client", "info": { "props": { "application.name": name } } })
+        };
+        let dump = [
+            node(1, json!({ "media.class": "Video/Source", "device.api": "v4l2" })),
+            node(2, json!({ "media.class": "Video/Source", "node.name": "pantalla" })),
+            node(3, json!({ "client.id": 10 })),
+            node(4, json!({ "client.id": 11 })),
+            client(10, "Videollamada inventada"),
+            client(11, "Grabadora inventada"),
+            link(1, 3),
+            link(2, 4),
+        ];
+        let names: Vec<_> = pipewire_camera_clients(&dump).into_iter().map(|a| a.name).collect();
+        assert_eq!(names, ["Videollamada inventada"]);
+        assert!(pipewire_camera_clients(&dump[..6]).is_empty());
+    }
+
+    /// Con un archivo que hace de cámara: aparece al conectarse, la abre un programa y la suelta.
+    #[test]
+    fn opening_and_closing_a_camera_is_noticed() {
+        let dir = std::env::temp_dir().join(format!("malus-cam-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let watched = dir.clone();
+        std::thread::spawn(move || watch_cameras(&watched, &tx));
+        let next = || rx.recv_timeout(Duration::from_secs(5)).expect("sin aviso");
+        let drain = || while rx.recv_timeout(Duration::from_millis(150)).is_ok() {};
+        next();
+        assert!(camera_apps(&dir).0.is_empty());
+
+        let camera = dir.join("video0");
+        std::fs::write(&camera, "").unwrap();
+        std::fs::write(dir.join("videoteca"), "").unwrap();
+        next();
+        drain();
+
+        let mut app = Command::new("sleep").arg("30").stdin(std::fs::File::open(&camera).unwrap()).spawn().unwrap();
+        next();
+        drain();
+        assert_eq!(camera_holders(&dir), [app.id()]);
+        assert_eq!(camera_apps(&dir).0.len(), 1);
+
+        app.kill().unwrap();
+        app.wait().unwrap();
+        next();
+        assert!(camera_apps(&dir).0.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

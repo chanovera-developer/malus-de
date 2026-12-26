@@ -649,6 +649,8 @@ fn build_ui(app: &Application) {
         }
     });
 
+    ui::privacy_indicator::start();
+
     let primary_monitor = gtk4::gdk::Display::default().and_then(|display| {
         find_primary_gdk_monitor(&display, &malus_de_common::config::DisplaysConfig::load())
     });
@@ -737,13 +739,14 @@ fn build_bar(
         .hexpand(true)
         .build();
 
-    // 3. Zona Derecha: Indicador de grabación + Auto-Tiling + Power Mode + Tray + Clock
+    // 3. Zona Derecha: Indicador de grabación + Cámara y micrófono + Auto-Tiling + Power Mode + Tray + Clock
     let right_box = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .valign(gtk4::Align::Center)
         .spacing(6)
         .build();
     right_box.append(&ui::recording_indicator::create_recording_indicator_widget());
+    right_box.append(&ui::privacy_indicator::create_privacy_indicator_widget());
     right_box.append(&ui::auto_tiling::create_auto_tiling_widget());
     right_box.append(&ui::power_profile::create_power_profile_widget());
     right_box.append(&ui::status_tray::create_status_tray_widget());

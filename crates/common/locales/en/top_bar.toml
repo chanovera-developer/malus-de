@@ -630,3 +630,11 @@ card_in_cc_tooltip = "In Control Center (drag to move to the menu bar)"
 card_in_tray_tooltip = "In the menu bar (click or drag to move to Control Center)"
 card_add_tooltip = "Click to add or drag to Control Center / menu bar"
 preview_not_playing = "Not Playing"
+
+[privacy]
+title = "In Use Now"
+camera = "Camera"
+microphone = "Microphone"
+camera_and_microphone = "Camera and microphone"
+tooltip_line = "{app}: {what}"
+settings = "Privacy Settings…"

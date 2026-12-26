@@ -143,7 +143,8 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Derecha:** bandeja de aplicaciones (StatusNotifierItem), indicadores de estado, Centro de Control y reloj, que abre el Centro de Notificaciones. Qué iconos se muestran se elige en Ajustes.
 - **Menús de estado:** Wi-Fi, Bluetooth, sonido con mezclador por aplicación, batería y perfil de energía, mosaico automático, Malus Link y grabación en curso.
 - **Centro de Control:** cuadrícula editable de controles (Wi-Fi, Bluetooth, Malus Link, reproducción, modo oscuro, Concentración, pantalla, sonido, portapapeles) con subvistas.
-- **Pendiente:** indicadores de cámara, micrófono y pantalla en uso (M23).
+- **Cámara y micrófono en uso:** aviso verde y naranja junto a los iconos de estado. Al pulsarlo dice qué aplicación los usa y lleva a Ajustes → Privacidad.
+- **Pendiente:** el aviso de pantalla compartida, que llegará con M20.
 
 ### 3.4. Dock (`crates/dock`)
 
@@ -289,7 +290,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M20** | Compartir pantalla | 📋 | Sin empezar. |
 | **M21** | Métodos de entrada, emojis y juegos | 📋 | Sin empezar. |
 | **M22** | Concentración y avisos | ✅ | |
-| **M23** | Ajustes completos y privacidad | 🟡 | Hechos los paneles, polkit propio y huella; faltan los indicadores de cámara, micrófono y pantalla. |
+| **M23** | Ajustes completos y privacidad | 🟡 | Hechos los paneles, polkit propio, huella y los avisos de cámara y micrófono en uso; falta el de pantalla compartida, que depende de M20. |
 | **M24** | Accesibilidad | 🟡 | Hechos mezclador, lector de pantalla y reducir transparencia; reducir movimiento es parcial y falta el zoom. |
 | **M25** | Navegador | 📋 | Sin empezar ([Anexo A](#anexo-a-plan-del-navegador-m25)). |
 | **M26** | Graft y continuidad entre equipos | 🟡 | Implementado para dos equipos; falta probarlo en equipos reales y admitir un tercero ([ADR 0018](docs/decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md), [0025](docs/decisiones/0025-continuidad-espacial-control-pantalla-ventana.md)). |
@@ -347,7 +348,7 @@ El orden es una propuesta: primero lo que impide usar el escritorio a diario, al
 - **Métodos de entrada:** `text-input-v3`, `input-method-v2` y `virtual-keyboard-v1`, para IBus y Fcitx5.
 - **Emojis y símbolos:** selector junto al cursor de texto, con búsqueda, símbolos matemáticos, flechas, divisas y kaomojis (`Ctrl + Super + Espacio`).
 - **Juegos y escritorio remoto:** `pointer-constraints-v1` y `relative-pointer-v1`.
-- **Privacidad:** indicadores en la barra cuando la cámara, el micrófono o la pantalla estén en uso.
+- **Privacidad:** aviso en la barra cuando se comparta la pantalla (M20), y también cuando la cámara del teléfono se use sin `v4l2loopback`: esa no pasa por `/dev/video*`.
 - **Accesibilidad:** zoom de pantalla en el compositor y reducir movimiento en todo el sistema. Hoy solo lo respetan los modales, Canopy y el Hoyo Negro. El resto, en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
 
 ### 5.5. Ajustes que se guardan pero no hacen nada
@@ -440,6 +441,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Panel Abrir/Guardar:** abrir, guardar y cancelar en Brave, en una app Electron y en una Qt.
 - [ ] **Terminal:** cristal, pestañas, menú global y atajos.
 - [ ] **Organizador visual:** uso normal, con varias aplicaciones.
+- [ ] **Cámara y micrófono en uso:** una videollamada con una cámara real, en un navegador y en una app de Flatpak.
 - [ ] **Inactividad:** que un vídeo o una llamada eviten el apagado, y que las ventanas sigan en su sitio al despertar.
 - [ ] **Portapapeles:** soltar una imagen y un archivo en ZapFast y en Branches.
 - [ ] **Modales:** en apps GTK 3, Qt, Electron y X11, y con «Reducir movimiento».

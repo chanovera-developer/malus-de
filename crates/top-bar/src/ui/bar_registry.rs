@@ -15,6 +15,7 @@ pub enum Hook {
     Volume,
     KeyboardLabel,
     TrayDropSlot,
+    Privacy,
 }
 
 thread_local! {

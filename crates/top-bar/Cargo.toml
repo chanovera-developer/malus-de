@@ -21,3 +21,4 @@ serde_json.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 serde.workspace = true
+libc = "0.2"

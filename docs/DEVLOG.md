@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-25] — Aviso de cámara y micrófono en uso (M23)
+
+### Cambios Clave
+- **En la barra ([`privacy_indicator.rs`](../crates/top-bar/src/ui/privacy_indicator.rs)):** cámara en verde y micrófono en naranja mientras una aplicación los usa. Al pulsarlo dice cuál y lleva a Ajustes → Privacidad. No se puede ocultar desde Ajustes.
+- **Sin sondeos ([`privacy.rs`](../crates/top-bar/src/services/privacy.rs)):** el micrófono avisa por `pactl subscribe` y la cámara, por inotify en `/dev/video*`. Malus no abre ninguno de los dos.
+- **Qué no cuenta:** grabar lo que suena por los altavoces, los medidores de nivel, los filtros de eco y abrir la cámara menos de 0,6 s, como hacen las apps al buscarlas.
+- **Cámara a través de PipeWire:** quien abre el dispositivo es PipeWire, así que la aplicación se saca de sus enlaces (`pw-dump`).
+
+### Verificación
+- Siete pruebas nuevas en `malus-de-top-bar`; una abre y cierra una cámara simulada.
+- Con la barra real, un PipeWire aislado y una cámara simulada: micrófono, altavoces, cámara, las dos cosas a la vez, apertura breve, reinicio del sonido y cierre forzado de la barra, que no deja `pactl` suelto.
+- **Sin probar:** una cámara real (el equipo no tiene), Flatpak y la cámara a través de PipeWire.
+- **Límite:** la cámara del teléfono sin `v4l2loopback` no se detecta, porque no pasa por `/dev/video*`.
+
+---
+
 ## [2026-12-25] — Web: ficha de Terminal con sus ventajas
 
 - Pasa de 2 a 4 columnas y explica tres ventajas: colorea lo que escribes, completa con tu historial y avisa cuando termina. Al pasar el puntero, una terminal dibujada con CSS las muestra en orden: acepta la sugerencia con `→`, ejecuta el comando y llega el aviso ([`style.css`](../site/style.css)). Con «Reducir movimiento» queda quieta.

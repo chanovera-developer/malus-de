@@ -630,3 +630,11 @@ card_in_cc_tooltip = "En el Centro de Control (arrastra para mover a la barra de
 card_in_tray_tooltip = "En la barra de menús (clic o arrastra para moverlo al Centro de Control)"
 card_add_tooltip = "Clic para añadir o arrastra al Centro de Control / barra de menús"
 preview_not_playing = "Sin reproducción"
+
+[privacy]
+title = "En uso ahora"
+camera = "Cámara"
+microphone = "Micrófono"
+camera_and_microphone = "Cámara y micrófono"
+tooltip_line = "{app}: {what}"
+settings = "Ajustes de Privacidad…"
