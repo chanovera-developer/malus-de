@@ -4,6 +4,12 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — ⌘N abre otra ventana de Branches
+
+El menú Archivo ya anunciaba el atajo, pero nadie lo atendía. Ahora `Super + N` (o `Ctrl + N`) abre una ventana en el sitio elegido en los ajustes de Branches, igual que «Nueva ventana» (`BranchesWindow::open_default`). Comprobado fuera de pantalla, con las dos ventanas agrupadas en Mission Control.
+
+---
+
 ## [2026-12-27] — Escritorio y Dock ordenado y con menos opciones «por implementar»
 
 Comparado con una grabación de la misma sección en macOS.

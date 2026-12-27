@@ -22,7 +22,7 @@ use gtk4::{
     StackTransitionType, ToggleButton, WindowControls, WindowHandle,
 };
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 
 const BRANCHES_SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
@@ -820,6 +820,18 @@ pub struct BranchesWindow {
 }
 
 impl BranchesWindow {
+    /// Abre una ventana en el sitio que se eligió para las nuevas en los ajustes de Branches.
+    pub fn open_default(app: &Application, home: &Path) {
+        let cfg = malus_de_common::config::BranchesConfig::load();
+        let target = crate::settings_window::resolve_new_window_startup_path(&cfg.new_window_target, home);
+        let recents = target.is_none();
+        let window = Self::new(app, target.unwrap_or_else(|| home.to_path_buf()));
+        if recents {
+            window.show_recents();
+        }
+        window.present();
+    }
+
     /// Sincroniza el margen inferior del contenido con la altura del pie translúcido. En vista
     /// dividida el margen va en el `Paned` (como el superior); si no, dentro de cada panel.
     fn apply_bottom_inset_to_tab(&self, tab: &BranchesTab) {
@@ -7006,6 +7018,13 @@ impl BranchesWindow {
 
             if keyval == gdk::Key::Escape && bw.is_search_expanded() {
                 bw.collapse_search(true);
+                return glib::Propagation::Stop;
+            }
+
+            if (is_ctrl || is_command) && !is_alt && !is_shift && matches!(keyval, gdk::Key::n | gdk::Key::N) {
+                if let Some(app) = bw.window.application() {
+                    Self::open_default(&app, &gtk4::glib::home_dir());
+                }
                 return glib::Propagation::Stop;
             }
 

@@ -463,21 +463,6 @@ fn main() {
         None
     };
 
-    let open_default_window = |app: &Application, home_dir: &Path| {
-        let cfg = malus_de_common::config::BranchesConfig::load();
-        match settings_window::resolve_new_window_startup_path(&cfg.new_window_target, home_dir) {
-            Some(path) => {
-                let window = BranchesWindow::new(app, path);
-                window.present();
-            }
-            None => {
-                let window = BranchesWindow::new(app, home_dir.to_path_buf());
-                window.show_recents();
-                window.present();
-            }
-        }
-    };
-
     let mut app_flags = gio::ApplicationFlags::HANDLES_OPEN;
     if args.gapplication_service {
         app_flags |= gio::ApplicationFlags::IS_SERVICE;
@@ -509,7 +494,7 @@ fn main() {
     });
 
     app.connect_activate(move |app| {
-        open_default_window(app, &default_home);
+        BranchesWindow::open_default(app, &default_home);
     });
 
     let open_home = home;
@@ -552,7 +537,7 @@ fn main() {
                     continue;
                 }
                 if action == "new-window" {
-                    open_default_window(app, &open_home);
+                    BranchesWindow::open_default(app, &open_home);
                     continue;
                 }
                 let window = BranchesWindow::new(app, open_home.clone());
