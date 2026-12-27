@@ -2746,6 +2746,10 @@ impl MalusState {
             return Some(anchor);
         }
         let app_id = app_id_for_surface(surface);
+        // Quick Look siempre va centrado: si ya hay otro, es que se está cerrando para dejarle sitio.
+        if app_id.as_deref().is_some_and(|id| is_quicklook_identifier(&id.to_lowercase())) {
+            return None;
+        }
         let is_info = app_id.as_deref().is_some_and(is_get_info_identifier);
         if !is_info && !self.has_other_window_for_same_app(surface) {
             return None;
@@ -8236,6 +8240,9 @@ impl MalusState {
                     .insert(surface, QuickLookZoom::modal_opening(profile, now, is_reduced_motion()));
                 continue;
             }
+            if quick_look {
+                self.close_other_quicklooks(&surface, pid);
+            }
             let origin = match self.pending_quicklook_open {
                 Some(p) if quick_look && pid == Some(p.pid) => {
                     self.pending_quicklook_open = None;
@@ -8248,6 +8255,21 @@ impl MalusState {
         }
         for zoom in self.quicklook_zooms.values_mut() {
             zoom.advance(now);
+        }
+    }
+
+    /// Solo hay un Quick Look a la vez: al aparecer `opened`, pide el cierre de los demás, estén en
+    /// el Space que estén. Los de su mismo proceso ya los cierra el cliente.
+    fn close_other_quicklooks(&self, opened: &WlSurface, pid: Option<i32>) {
+        let hidden = self.workspaces.workspaces.iter().flat_map(|ws| ws.hidden_windows.iter().map(|w| &w.window));
+        let minimized = self.minimized_windows.values().map(|(window, _)| window);
+        for window in self.space.elements().chain(hidden).chain(minimized) {
+            let is_other = window.wl_surface().is_some_and(|s| *s != *opened);
+            if is_other && is_quicklook_window(window) && self.window_client_pid(window) != pid {
+                if let Some(toplevel) = window.toplevel() {
+                    toplevel.send_close();
+                }
+            }
         }
     }
 
@@ -12610,7 +12632,21 @@ impl XdgShellHandler for MalusState {
         }
 
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-        let (_next_win, next_surface) = if destroyed_is_quicklook {
+        // Se cierra porque se ha abierto otro Quick Look: el foco ya es del nuevo.
+        let newer_quicklook = self
+            .seat
+            .get_keyboard()
+            .and_then(|kb| kb.current_focus())
+            .filter(|focus| {
+                destroyed_is_quicklook
+                    && focus != surf
+                    && self.space.elements().any(|w| {
+                        w.wl_surface().as_deref() == Some(focus) && is_quicklook_window(w)
+                    })
+            });
+        let (_next_win, next_surface) = if newer_quicklook.is_some() {
+            (None, newer_quicklook)
+        } else if destroyed_is_quicklook {
             if let Some(layer_surf) = return_layer_focus {
                 (None, Some(layer_surf))
             } else if hidden_desktop.is_some() {

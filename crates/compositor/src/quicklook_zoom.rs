@@ -341,7 +341,9 @@ impl QuickLookZoom {
 
     /// Empieza el cierre desde el fotograma visible ahora mismo (aunque siga abriéndose).
     pub fn begin_close(&mut self, final_rect: ZRect, target: Option<ZRect>, now: Instant) {
-        if self.phase == ZoomPhase::Hidden {
+        // Un cierre en marcha no vuelve a empezar: el aviso de un proceso alcanza a todas sus
+        // ventanas, también a la que ya se iba.
+        if matches!(self.phase, ZoomPhase::Hidden | ZoomPhase::Closing { .. }) {
             return;
         }
         let from = self.frame(final_rect, now).unwrap_or(rest_frame(final_rect));
@@ -365,6 +367,17 @@ mod tests {
         assert!(r.w <= ICON.w + 1e-6 && r.h <= ICON.h + 1e-6);
         assert_eq!(start.alpha, 0.0);
         assert_eq!(open_frame(FINAL, Some(ICON), 1.0), rest_frame(FINAL));
+    }
+
+    #[test]
+    fn a_close_under_way_does_not_start_again() {
+        let t0 = Instant::now();
+        let mut z = QuickLookZoom::opening(Some(ICON), t0);
+        z.begin_close(FINAL, Some(ICON), t0 + OPEN_DURATION);
+        let first = z.phase;
+        z.begin_close(FINAL, None, t0 + OPEN_DURATION + CLOSE_DURATION / 2);
+        assert_eq!(z.phase, first);
+        assert_eq!(z.start, t0 + OPEN_DURATION);
     }
 
     #[test]

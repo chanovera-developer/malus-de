@@ -18,7 +18,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1170,6 +1170,11 @@ pub type NavigateHandler = Rc<dyn Fn(Key) -> bool>;
 /// abrió Quick Look), o `None` si no está visible.
 pub type ZoomSourceProvider = Rc<dyn Fn(&FileItem) -> Option<(f64, f64, f64, f64)>>;
 
+thread_local! {
+    /// El Quick Look abierto en este proceso: solo puede haber uno a la vez.
+    static CURRENT: RefCell<Weak<QuickLook>> = const { RefCell::new(Weak::new()) };
+}
+
 impl QuickLook {
     pub fn new() -> Rc<Self> {
         Rc::new(Self {
@@ -1250,7 +1255,23 @@ impl QuickLook {
         (self.backdrop.borrow().is_some() || self.window.borrow().is_some()) && !self.closing.get()
     }
 
+    /// Pasa a ser el Quick Look abierto y cierra el de otra ventana de este proceso. De los otros
+    /// procesos (el escritorio abre uno por archivo) se encarga el compositor, que pide el cierre
+    /// de la ventana anterior al aparecer la nueva.
+    fn become_current(self: &Rc<Self>) {
+        let previous = CURRENT.with(|c| c.replace(Rc::downgrade(self))).upgrade();
+        if let Some(previous) = previous.filter(|p| !Rc::ptr_eq(p, self)) {
+            previous.close_to(true);
+        }
+    }
+
     pub fn close(self: &Rc<Self>) {
+        self.close_to(false);
+    }
+
+    /// `to_origin`: vuelve al icono desde el que se abrió. El rectángulo del elemento actual se
+    /// mide sobre la ventana de Branches que está delante, que ya puede ser otra.
+    fn close_to(self: &Rc<Self>, to_origin: bool) {
         if self.closing.get() {
             return;
         }
@@ -1281,10 +1302,16 @@ impl QuickLook {
             use malus_de_common::ipc::QuickLookZoomSpace;
             let has_provider = self.zoom_source.borrow().is_some();
             let space = self.zoom_space.get();
-            let rect = self.current_item().and_then(|it| self.zoom_source_rect(&it));
+            let rect = if to_origin {
+                None
+            } else {
+                self.current_item().and_then(|it| self.zoom_source_rect(&it))
+            };
             // El escritorio no siempre conoce el icono del elemento actual: entonces se vuelve
             // al icono desde el que se abrió.
-            let use_origin = !has_provider || (space == QuickLookZoomSpace::DesktopIcons && rect.is_none());
+            let use_origin = to_origin
+                || !has_provider
+                || (space == QuickLookZoomSpace::DesktopIcons && rect.is_none());
             malus_de_ui::quicklook_zoom::notify_close(space, rect, use_origin)
         };
 
@@ -1355,6 +1382,7 @@ impl QuickLook {
         }
 
         let Some(item) = item else { return };
+        self.become_current();
 
         let idx = items
             .iter()
@@ -1694,6 +1722,8 @@ impl QuickLook {
             self.finish_close_immediately();
         }
         let Some(item) = item else { return };
+        // Antes de anunciar la apertura: el aviso de cierre afecta a las ventanas ya abiertas.
+        self.become_current();
         let idx = items.iter().position(|it| it.path == item.path).unwrap_or(0);
         let list = if items.is_empty() { vec![item.clone()] } else { items };
         let rect = self.zoom_source_rect(&item);
@@ -1784,6 +1814,12 @@ impl QuickLook {
 
         let self_destroy = self.clone();
         win.connect_close_request(move |_| {
+            // Lo pide el compositor (se ha abierto otro Quick Look, o un atajo): se cierra con su
+            // animación, que termina en `finish_close_immediately` con la ventana ya suelta.
+            if self_destroy.window.borrow().is_some() {
+                self_destroy.close_to(true);
+                return glib::Propagation::Stop;
+            }
             self_destroy.stop_active_media();
             *self_destroy.container.borrow_mut() = None;
             *self_destroy.window.borrow_mut() = None;

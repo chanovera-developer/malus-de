@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Un solo Quick Look a la vez
+
+Cada ventana de Branches tiene el suyo y el escritorio abre un proceso por archivo, así que se acumulaban.
+
+- **En Branches ([`quick_look.rs`](../crates/branches/src/quick_look.rs), `become_current`):** al abrir uno se cierra el de la otra ventana.
+- **Entre procesos ([`state.rs`](../crates/compositor/src/state.rs), `close_other_quicklooks`):** al aparecer uno, el compositor pide el cierre de los demás, también en otros Spaces o minimizados.
+- **Cierre con animación:** el que pide el compositor se encoge hacia el icono desde el que se abrió, en lugar de desaparecer de golpe.
+- **Foco y sitio:** al destruirse el anterior, el foco volvía al escritorio y se lo quitaba al nuevo; ahora lo conserva. El nuevo sale centrado, no junto al cursor.
+
+### Verificación
+- Pruebas: compositor 323 bien; Branches 131 bien y los dos fallos que ya tenía.
+- Fuera de pantalla: dos archivos del escritorio, con Espacio para cerrar y volver a abrir, y dos ventanas de Branches.
+- **Sin probar:** con el anterior en otro Space o minimizado, y con dos monitores.
+
+---
+
 ## [2026-12-27] — Botones del semáforo con el diseño actual de macOS
 
 Medidos píxel a píxel en una grabación a 2 px por punto.
