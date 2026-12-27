@@ -1,9 +1,10 @@
-use malus_de_ui::{badge, button, popover, surface};
+use malus_de_ui::select::Select;
+use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Adjustment, Align, Box as GtkBox, Button, CheckButton, ColorDialog, DrawingArea,
-    EventControllerScroll, EventControllerScrollFlags, GestureClick, Image, Label, MenuButton,
-    Orientation, PolicyType, Popover, Scale, ScrolledWindow, Stack,
+    EventControllerScroll, EventControllerScrollFlags, GestureClick, Image, Label,
+    Orientation, PolicyType, Scale, ScrolledWindow, Stack,
 };
 use malus_de_ui::switch::MacSwitch as Switch;
 use malus_de_common::config::{
@@ -17,6 +18,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::appearance_art as art;
 use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const ACCENT_COLORS: [(&str, (f64, f64, f64)); 9] = [
@@ -183,7 +185,7 @@ pub fn appearance_subpanel_title(id: &str) -> Option<&'static str> {
 }
 
 /// Devuelve un cargador bajo demanda para `Aspecto` (`"appearance"`) y su subsección
-/// `Temas` (`"appearance-themes"`). Cada vista se construye una sola vez al visitarla
+/// `Personalización` (`"appearance-themes"`). Cada vista se construye una sola vez al visitarla
 /// y queda conservada en el `Stack`.
 pub fn create_appearance_pane_loader(
     stack: &Stack,
@@ -311,19 +313,19 @@ fn build_appearance_main_pane(
             .orientation(Orientation::Vertical)
             .spacing(4)
             .halign(Align::Center)
-            .width_request(74)
             .build();
         let area = DrawingArea::new();
-        area.set_content_width(68);
-        area.set_content_height(44);
+        area.set_content_width(76);
+        area.set_content_height(52);
         area.set_halign(Align::Center);
         area.set_valign(Align::Center);
         area.set_hexpand(false);
         area.set_vexpand(false);
         crate::register_accent_draw_area(&area);
         let sel_c = selected_mode.clone();
+        let mode = [art::Mode::Light, art::Mode::Dark, art::Mode::Auto][idx];
         area.set_draw_func(move |_, cr, w, h| {
-            draw_mode_thumbnail(cr, w as f64, h as f64, idx, sel_c.get() == idx);
+            art::mode_thumbnail(cr, w as f64, h as f64, mode, sel_c.get() == idx, crate::accent_color());
         });
         let lbl = Label::builder()
             .label(title)
@@ -423,7 +425,7 @@ fn build_appearance_main_pane(
         let op_c = glass_op.clone();
         let sc_c = glass_scroll_y.clone();
         let red_c = glass_reduce.clone();
-        glass_preview.set_draw_func(move |_, cr, w, h| {
+        glass_preview.set_draw_func(move |area, cr, w, h| {
             draw_liquid_glass_preview(
                 cr,
                 w as f64,
@@ -431,6 +433,7 @@ fn build_appearance_main_pane(
                 op_c.get(),
                 sc_c.get(),
                 red_c.get(),
+                malus_de_ui::glass::widget_is_dark(area),
             );
         });
     }
@@ -455,22 +458,20 @@ fn build_appearance_main_pane(
         .spacing(8)
         .valign(Align::Center)
         .build();
-    glass_slider_row.append(
-        &Image::builder()
-            .icon_name("window-new-symbolic")
-            .pixel_size(13)
-            .css_classes(["bat-header-sub-icon"])
-            .build(),
-    );
+    let (clear_icon, solid_icon) = (glass_amount_icon(false), glass_amount_icon(true));
+    glass_slider_row.append(&clear_icon);
     let glass_adj = Adjustment::new(glass_op.get(), 0.15, 0.95, 0.05, 0.05, 0.0);
     let glass_slider = Scale::builder()
         .orientation(Orientation::Horizontal)
         .adjustment(&glass_adj)
         .draw_value(false)
         .hexpand(true)
-        .css_classes(["bat-limit-slider"])
+        .css_classes(["bat-limit-slider", "mui-range-dots"])
         .build();
     malus_de_ui::range::style(&glass_slider);
+    // Los extremos y el valor predeterminado.
+    malus_de_ui::range::add_marks(&glass_slider, &[(0.15, None), (0.55, None), (0.95, None)]);
+    malus_de_ui::range::bounce_ends(&glass_slider, &clear_icon, &solid_icon);
     let glass_preview_ref = glass_preview.clone();
     {
         let op_c = glass_op.clone();
@@ -490,13 +491,7 @@ fn build_appearance_main_pane(
         });
     }
     glass_slider_row.append(&glass_slider);
-    glass_slider_row.append(
-        &Image::builder()
-            .icon_name("view-dual-symbolic")
-            .pixel_size(13)
-            .css_classes(["bat-header-sub-icon"])
-            .build(),
-    );
+    glass_slider_row.append(&solid_icon);
     glass_col.append(&glass_slider_row);
 
     glass_row.append(&glass_col);
@@ -565,7 +560,6 @@ fn build_appearance_main_pane(
         .build();
     let swatches_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
-        .spacing(7)
         .build();
     let active_accent = Rc::new(Cell::new(
         prefs.borrow().accent_color_idx.min(CUSTOM_ACCENT_COLOR_IDX),
@@ -576,14 +570,20 @@ fn build_appearance_main_pane(
             &prefs.borrow().custom_accent_hex,
         ))
         .css_classes(["card-section-sub"])
-        .xalign(0.0)
+        .halign(Align::Start)
         .build();
+    place_accent_caption(&accent_caption, active_accent.get());
+    // Al cambiar el texto cambia su ancho: sigue centrado bajo la muestra elegida.
+    {
+        let active = active_accent.clone();
+        accent_caption.connect_label_notify(move |caption| place_accent_caption(caption, active.get()));
+    }
 
     let mut swatch_areas: Vec<DrawingArea> = Vec::new();
     for idx in 0..ACCENT_COLORS.len() {
         let sw_area = DrawingArea::new();
-        sw_area.set_content_width(22);
-        sw_area.set_content_height(22);
+        sw_area.set_content_width(SWATCH_PITCH);
+        sw_area.set_content_height(SWATCH_PITCH);
         sw_area.set_tooltip_text(Some(accent_color_label(idx)));
         crate::register_accent_draw_area(&sw_area);
         let acc_c = active_accent.clone();
@@ -596,8 +596,8 @@ fn build_appearance_main_pane(
 
     // Muestra adicional de color personalizado (abre selector de color GTK4)
     let custom_sw_area = DrawingArea::new();
-    custom_sw_area.set_content_width(22);
-    custom_sw_area.set_content_height(22);
+    custom_sw_area.set_content_width(SWATCH_PITCH);
+    custom_sw_area.set_content_height(SWATCH_PITCH);
     custom_sw_area.set_tooltip_text(Some(t("settings_appearance.custom_color_tooltip")));
     crate::register_accent_draw_area(&custom_sw_area);
     {
@@ -634,9 +634,9 @@ fn build_appearance_main_pane(
         prefs.borrow().highlight_color_idx,
         |idx| {
             if idx == 0 {
-                crate::accent_color()
+                Dot::Blend((0.55, 0.53, 0.84), (1.0, 0.55, 0.53))
             } else {
-                ACCENT_COLORS[idx.min(ACCENT_COLORS.len() - 1)].1
+                Dot::Solid(ACCENT_COLORS[idx.min(ACCENT_COLORS.len() - 1)].1)
             }
         },
         {
@@ -670,8 +670,7 @@ fn build_appearance_main_pane(
 
     let icon_tiles_box = GtkBox::builder()
         .orientation(Orientation::Horizontal)
-        .spacing(2)
-        .homogeneous(true)
+        .spacing(14)
         .halign(Align::End)
         .build();
     let active_icon_style = Rc::new(Cell::new(prefs.borrow().icon_widget_style_idx.min(3)));
@@ -686,11 +685,10 @@ fn build_appearance_main_pane(
             .orientation(Orientation::Vertical)
             .spacing(4)
             .halign(Align::Center)
-            .width_request(86)
             .build();
         let area = DrawingArea::new();
-        area.set_content_width(44);
-        area.set_content_height(44);
+        area.set_content_width(42);
+        area.set_content_height(42);
         area.set_halign(Align::Center);
         area.set_valign(Align::Center);
         area.set_hexpand(false);
@@ -700,7 +698,7 @@ fn build_appearance_main_pane(
         let acc_c = active_accent.clone();
         area.set_draw_func(move |_, cr, w, h| {
             let tint = malus_de_common::config::resolve_accent_color_rgb(acc_c.get());
-            draw_widget_style_tile(cr, w as f64, h as f64, idx, st_c.get() == idx, tint);
+            art::icon_style_tile(cr, w as f64, h as f64, idx, st_c.get() == idx, tint);
         });
         let lbl = Label::builder()
             .label(name)
@@ -845,10 +843,10 @@ fn build_appearance_main_pane(
         ],
         prefs.borrow().folder_color_idx,
         |idx| {
-            malus_de_common::config::resolve_folder_tint_rgb(
+            Dot::Solid(malus_de_common::config::resolve_folder_tint_rgb(
                 idx,
                 malus_de_common::config::load_accent_color_index(),
-            )
+            ))
         },
         {
             let p = prefs.clone();
@@ -859,64 +857,6 @@ fn build_appearance_main_pane(
         },
     ));
     pane.append(&surface::section_card(&icon_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // Subsección "Temas" -> navega a "appearance-themes" (Tema de aplicaciones, Puntero y Superficie de escritorio)
-    let themes_nav_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let themes_nav_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .build();
-    let themes_badge = badge::blue(
-        30,
-        "preferences-desktop-appearance-symbolic",
-        16,
-        WIFI_BADGE_SQUIRCLE_RADIUS,
-    );
-    themes_badge.set_valign(Align::Center);
-    let themes_text = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-    themes_text.append(
-        &Label::builder()
-            .label(t("settings_appearance.themes_title"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    themes_text.append(
-        &Label::builder()
-            .label(t("settings_appearance.themes_nav_subtitle"))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    themes_nav_row.append(&themes_badge);
-    themes_nav_row.append(&themes_text);
-    themes_nav_row.append(
-        &Image::builder()
-            .icon_name("go-next-symbolic")
-            .pixel_size(14)
-            .css_classes(["net-row-chevron"])
-            .valign(Align::Center)
-            .build(),
-    );
-    let themes_nav_btn = Button::builder()
-        .child(&themes_nav_row)
-        .css_classes(["net-service-row"])
-        .has_frame(false)
-        .hexpand(true)
-        .build();
-    let nav_themes = navigate.clone();
-    themes_nav_btn.connect_clicked(move |_| nav_themes("appearance-themes"));
-    themes_nav_card.append(&themes_nav_btn);
-    pane.append(&surface::section_card(
-        &themes_nav_card,
-        WIFI_CARD_SQUIRCLE_RADIUS,
-    ));
 
     // ------------------------------------------------------------------------
     // Sección "Ventanas" (Aspecto.png)
@@ -1052,31 +992,6 @@ fn build_appearance_main_pane(
     win_card1.append(&right_btns_row);
     pane.append(&surface::section_card(&win_card1, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // Curvatura de esquinas del escritorio y de las ventanas
-    let win_corners_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let corner_sync = Rc::new(Cell::new(false));
-    let displays_cfg = DisplaysConfig::load();
-    let (screen_radius_row, screen_radius_slider, screen_radius_lbl) = make_corner_radius_row(
-        t("settings_appearance.screen_corner_radius"),
-        t("settings_appearance.screen_corner_radius_sub"),
-        displays_cfg.screen_corner_radius,
-        24.0,
-        corner_sync.clone(),
-        |cfg, px| cfg.screen_corner_radius = px,
-    );
-    let (window_radius_row, window_radius_slider, window_radius_lbl) = make_corner_radius_row(
-        t("settings_appearance.window_corner_radius"),
-        t("settings_appearance.window_corner_radius_sub"),
-        displays_cfg.window_corner_radius,
-        32.0,
-        corner_sync.clone(),
-        |cfg, px| cfg.window_corner_radius = px,
-    );
-    win_corners_card.append(&screen_radius_row);
-    win_corners_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    win_corners_card.append(&window_radius_row);
-    pane.append(&surface::section_card(&win_corners_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
     // Mostrar barras de desplazamiento + Hacer clic en la barra de desplazamiento
     let win_card2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     let sb_box = GtkBox::builder()
@@ -1155,6 +1070,65 @@ fn build_appearance_main_pane(
     win_card2.append(&sc_box);
     pane.append(&surface::section_card(&win_card2, WIFI_CARD_SQUIRCLE_RADIUS));
 
+    // "Personalización", al fondo: lo que Malus DE añade (curvatura de esquinas, tema de aplicaciones,
+    // puntero y superficie de escritorio), en "appearance-themes".
+    let themes_nav_card = GtkBox::builder().orientation(Orientation::Vertical).build();
+    let themes_nav_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(12)
+        .build();
+    let themes_badge = badge::blue(
+        30,
+        "preferences-desktop-appearance-symbolic",
+        16,
+        WIFI_BADGE_SQUIRCLE_RADIUS,
+    );
+    themes_badge.set_valign(Align::Center);
+    let themes_text = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(2)
+        .hexpand(true)
+        .valign(Align::Center)
+        .build();
+    themes_text.append(
+        &Label::builder()
+            .label(t("settings_appearance.themes_title"))
+            .css_classes(["wifi-row-title"])
+            .xalign(0.0)
+            .build(),
+    );
+    themes_text.append(
+        &Label::builder()
+            .label(t("settings_appearance.themes_nav_subtitle"))
+            .css_classes(["card-section-sub"])
+            .wrap(true)
+            .xalign(0.0)
+            .build(),
+    );
+    themes_nav_row.append(&themes_badge);
+    themes_nav_row.append(&themes_text);
+    themes_nav_row.append(
+        &Image::builder()
+            .icon_name("go-next-symbolic")
+            .pixel_size(14)
+            .css_classes(["net-row-chevron"])
+            .valign(Align::Center)
+            .build(),
+    );
+    let themes_nav_btn = Button::builder()
+        .child(&themes_nav_row)
+        .css_classes(["net-service-row"])
+        .has_frame(false)
+        .hexpand(true)
+        .build();
+    let nav_themes = navigate.clone();
+    themes_nav_btn.connect_clicked(move |_| nav_themes("appearance-themes"));
+    themes_nav_card.append(&themes_nav_btn);
+    pane.append(&surface::section_card(
+        &themes_nav_card,
+        WIFI_CARD_SQUIRCLE_RADIUS,
+    ));
+
     // Pie inferior: [Más en la configuración de Accesibilidad...] [?]
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -1175,25 +1149,11 @@ fn build_appearance_main_pane(
         let sel = selected_mode;
         let prefs_c = prefs.clone();
         let upd = update_mode_thumbs;
-        let c_sync = corner_sync;
-        let s_sld = screen_radius_slider;
-        let s_lbl = screen_radius_lbl;
-        let w_sld = window_radius_slider;
-        let w_lbl = window_radius_lbl;
         Rc::new(move || {
             if prefs_c.borrow().mode_idx != 2 {
                 sel.set(if crate::is_dark_mode_active() { 1 } else { 0 });
             }
             upd();
-            let dcfg = DisplaysConfig::load();
-            let s_px = dcfg.screen_corner_radius.round().clamp(0.0, 48.0);
-            let w_px = dcfg.window_corner_radius.round().clamp(0.0, 48.0);
-            c_sync.set(true);
-            s_sld.set_value(s_px);
-            s_lbl.set_label(&format!("{s_px:.0} px"));
-            w_sld.set_value(w_px);
-            w_lbl.set_label(&format!("{w_px:.0} px"));
-            c_sync.set(false);
         })
     };
 
@@ -1294,7 +1254,8 @@ fn make_corner_radius_row(
 }
 
 // ============================================================================
-// 2. Subsección "Temas" ("appearance-themes") con diseño Apple-like:
+// 2. Subsección "Personalización" ("appearance-themes") con diseño Apple-like:
+//    - Curvatura de esquinas
 //    - Tema de aplicaciones
 //    - Tema y estilo del puntero
 //    - Superficie de escritorio
@@ -1304,7 +1265,41 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
     let (scrolled, pane) = make_scrolled_pane();
 
     // ------------------------------------------------------------------------
-    // A. Tema de aplicaciones (GTK3 / GTK4 / Libadwaita)
+    // A. Curvatura de esquinas del escritorio y de las ventanas
+    // ------------------------------------------------------------------------
+    pane.append(
+        &Label::builder()
+            .label(t("settings_appearance.section_corners"))
+            .css_classes(["wifi-section-title"])
+            .xalign(0.0)
+            .build(),
+    );
+    let win_corners_card = GtkBox::builder().orientation(Orientation::Vertical).build();
+    let corner_sync = Rc::new(Cell::new(false));
+    let displays_cfg = DisplaysConfig::load();
+    let (screen_radius_row, screen_radius_slider, screen_radius_lbl) = make_corner_radius_row(
+        t("settings_appearance.screen_corner_radius"),
+        t("settings_appearance.screen_corner_radius_sub"),
+        displays_cfg.screen_corner_radius,
+        24.0,
+        corner_sync.clone(),
+        |cfg, px| cfg.screen_corner_radius = px,
+    );
+    let (window_radius_row, window_radius_slider, window_radius_lbl) = make_corner_radius_row(
+        t("settings_appearance.window_corner_radius"),
+        t("settings_appearance.window_corner_radius_sub"),
+        displays_cfg.window_corner_radius,
+        32.0,
+        corner_sync.clone(),
+        |cfg, px| cfg.window_corner_radius = px,
+    );
+    win_corners_card.append(&screen_radius_row);
+    win_corners_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    win_corners_card.append(&window_radius_row);
+    pane.append(&surface::section_card(&win_corners_card, WIFI_CARD_SQUIRCLE_RADIUS));
+
+    // ------------------------------------------------------------------------
+    // B. Tema de aplicaciones (GTK3 / GTK4 / Libadwaita)
     // ------------------------------------------------------------------------
     pane.append(
         &Label::builder()
@@ -1325,19 +1320,14 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
         }
         let is_dark_theme = theme_id.contains("Dark");
         let thumb = DrawingArea::new();
-        thumb.set_content_width(48);
-        thumb.set_content_height(32);
+        thumb.set_content_width(56);
+        thumb.set_content_height(40);
         crate::register_accent_draw_area(&thumb);
         let t_id_draw = theme_id.clone();
         thumb.set_draw_func(move |_, cr, w, h| {
             let active = crate::get_current_gtk_theme() == t_id_draw;
-            draw_mode_thumbnail(
-                cr,
-                w as f64,
-                h as f64,
-                if is_dark_theme { 1 } else { 0 },
-                active,
-            );
+            let mode = if is_dark_theme { art::Mode::Dark } else { art::Mode::Light };
+            art::mode_thumbnail(cr, w as f64, h as f64, mode, active, crate::accent_color());
         });
 
         let text_col = GtkBox::builder()
@@ -1675,12 +1665,27 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
 
     // Sincronización reactiva de selección de temas GTK y cursores
     let refresh_themes: Rc<dyn Fn()> = {
+        let c_sync = corner_sync;
+        let s_sld = screen_radius_slider;
+        let s_lbl = screen_radius_lbl;
+        let w_sld = window_radius_slider;
+        let w_lbl = window_radius_lbl;
         let gtk_c = gtk_check_labels.clone();
         let cur_c = cursor_rows.clone();
         let sz_c = size_btns.clone();
         let st_t = state_cursor_theme.clone();
         let st_s = state_cursor_size.clone();
         Rc::new(move || {
+            let dcfg = DisplaysConfig::load();
+            let s_px = dcfg.screen_corner_radius.round().clamp(0.0, 48.0);
+            let w_px = dcfg.window_corner_radius.round().clamp(0.0, 48.0);
+            c_sync.set(true);
+            s_sld.set_value(s_px);
+            s_lbl.set_label(&format!("{s_px:.0} px"));
+            w_sld.set_value(w_px);
+            w_lbl.set_label(&format!("{w_px:.0} px"));
+            c_sync.set(false);
+
             let cur_gtk = crate::get_current_gtk_theme();
             for (id, lbl, area) in gtk_c.borrow().iter() {
                 lbl.set_label(if id == &cur_gtk {
@@ -1764,48 +1769,8 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
 // Primitivas Cairo de previsualización (Aspecto.png y Temas)
 // ============================================================================
 
-const ASPECTO_CLARO_PNG: &[u8] = include_bytes!("../../../assets/screenshots/aspecto-claro.png");
-const ASPECTO_OBSCURO_PNG: &[u8] =
-    include_bytes!("../../../assets/screenshots/aspecto-obscuro.png");
-const ASPECTO_AUTOMATICO_PNG: &[u8] =
-    include_bytes!("../../../assets/screenshots/aspecto-automatico.png");
 const ASPECTO_LIQUID_GLASS_WEBP: &[u8] =
     include_bytes!("../../../assets/screenshots/aspecto-liquid-glass.webp");
-const ASPECTO_ICONOS_PREDETERMINADO_PNG: &[u8] =
-    include_bytes!("../../../assets/screenshots/aspecto-iconos-predeterminado.png");
-const ASPECTO_ICONOS_OBSCURO_PNG: &[u8] =
-    include_bytes!("../../../assets/screenshots/aspecto-iconos-obscuro.png");
-const ASPECTO_ICONOS_TRANSPARENTE_PNG: &[u8] =
-    include_bytes!("../../../assets/screenshots/aspecto-iconos-transparente.png");
-const ASPECTO_ICONOS_TENIDO_PNG: &[u8] =
-    include_bytes!("../../../assets/screenshots/aspecto-iconos-tenido.png");
-
-fn with_icon_style_pixbuf<F: FnOnce(&gdk_pixbuf::Pixbuf)>(style_idx: usize, f: F) -> bool {
-    thread_local! {
-        static ICON_STYLE_PIXBUFS: RefCell<[Option<gdk_pixbuf::Pixbuf>; 4]> =
-            const { RefCell::new([None, None, None, None]) };
-    }
-    let idx = style_idx.min(3);
-    ICON_STYLE_PIXBUFS.with(|cache| {
-        let mut arr = cache.borrow_mut();
-        if arr[idx].is_none() {
-            let bytes = match idx {
-                0 => ASPECTO_ICONOS_PREDETERMINADO_PNG,
-                1 => ASPECTO_ICONOS_OBSCURO_PNG,
-                2 => ASPECTO_ICONOS_TRANSPARENTE_PNG,
-                _ => ASPECTO_ICONOS_TENIDO_PNG,
-            };
-            arr[idx] = load_pixbuf_from_bytes(bytes, "png");
-        }
-        if let Some(pb) = arr[idx].as_ref() {
-            f(pb);
-            true
-        } else {
-            false
-        }
-    })
-}
-
 fn load_pixbuf_from_bytes(bytes: &[u8], image_type: &str) -> Option<gdk_pixbuf::Pixbuf> {
     let loader = gdk_pixbuf::PixbufLoader::with_type(image_type).ok()?;
     loader.write(bytes).ok()?;
@@ -1829,85 +1794,6 @@ fn with_liquid_glass_bg_pixbuf<F: FnOnce(&gdk_pixbuf::Pixbuf)>(f: F) -> bool {
             false
         }
     })
-}
-
-fn with_mode_thumbnail_pixbuf<F: FnOnce(&gdk_pixbuf::Pixbuf)>(mode_idx: usize, f: F) -> bool {
-    thread_local! {
-        static PIXBUFS: RefCell<[Option<gdk_pixbuf::Pixbuf>; 3]> =
-            const { RefCell::new([None, None, None]) };
-    }
-    let idx = mode_idx.min(2);
-    PIXBUFS.with(|cache| {
-        let mut arr = cache.borrow_mut();
-        if arr[idx].is_none() {
-            let bytes = match idx {
-                0 => ASPECTO_CLARO_PNG,
-                1 => ASPECTO_OBSCURO_PNG,
-                _ => ASPECTO_AUTOMATICO_PNG,
-            };
-            arr[idx] = load_pixbuf_from_bytes(bytes, "png");
-        }
-        if let Some(pb) = arr[idx].as_ref() {
-            f(pb);
-            true
-        } else {
-            false
-        }
-    })
-}
-
-fn draw_mode_thumbnail(cr: &gtk4::cairo::Context, w: f64, h: f64, mode_idx: usize, selected: bool) {
-    let _ = cr.save();
-    cr.translate(2.0, 2.0);
-    let iw = (w - 4.0).max(10.0);
-    let ih = (h - 4.0).max(10.0);
-    crate::squircle_path(cr, iw, ih, 8.0);
-    cr.clip();
-
-    let painted = with_mode_thumbnail_pixbuf(mode_idx, |pb| {
-        let sw = pb.width() as f64;
-        let sh = pb.height() as f64;
-        if sw > 0.0 && sh > 0.0 {
-            let scale = (iw / sw).max(ih / sh);
-            let dx = (iw - sw * scale) * 0.5;
-            let dy = (ih - sh * scale) * 0.5;
-            let _ = cr.save();
-            cr.translate(dx, dy);
-            cr.scale(scale, scale);
-            cr.set_source_pixbuf(pb, 0.0, 0.0);
-            cr.source().set_filter(gtk4::cairo::Filter::Bilinear);
-            let _ = cr.paint();
-            let _ = cr.restore();
-        }
-    });
-
-    if !painted {
-        match mode_idx {
-            0 => cr.set_source_rgb(0.45, 0.72, 0.98),
-            1 => cr.set_source_rgb(0.11, 0.16, 0.34),
-            _ => {
-                let g = gtk4::cairo::LinearGradient::new(0.0, 0.0, iw, 0.0);
-                g.add_color_stop_rgb(0.49, 0.45, 0.72, 0.98);
-                g.add_color_stop_rgb(0.51, 0.11, 0.16, 0.34);
-                let _ = cr.set_source(&g);
-            }
-        }
-        let _ = cr.paint();
-    }
-    cr.reset_clip();
-
-    // Anillo de selección azul macOS
-    crate::squircle_path(cr, iw, ih, 8.0);
-    if selected {
-        let (r, g, b) = crate::accent_color();
-        cr.set_source_rgb(r, g, b);
-        cr.set_line_width(2.2);
-    } else {
-        cr.set_source_rgba(0.5, 0.5, 0.54, 0.35);
-        cr.set_line_width(1.0);
-    }
-    let _ = cr.stroke();
-    let _ = cr.restore();
 }
 
 fn load_malus_symbolic_pixbuf(icon_name: &str, px_size: i32) -> Option<gtk4::gdk_pixbuf::Pixbuf> {
@@ -1955,13 +1841,21 @@ fn paint_malus_symbolic_glyph(
             let sw = pb.width() as f64;
             let sh = pb.height() as f64;
             if sw > 0.0 && sh > 0.0 {
+                // El dibujo solo da la forma; el color es el que ya tenga puesto `cr`.
+                let ink = cr.source();
                 let _ = cr.save();
+                cr.push_group();
                 cr.translate(x, y);
                 cr.scale(size / sw, size / sh);
                 cr.set_source_pixbuf(pb, 0.0, 0.0);
                 cr.source().set_filter(gtk4::cairo::Filter::Bilinear);
-                let _ = cr.paint_with_alpha(0.88);
+                let _ = cr.paint();
+                if let Ok(shape) = cr.pop_group() {
+                    let _ = cr.set_source(&ink);
+                    let _ = cr.mask(&shape);
+                }
                 let _ = cr.restore();
+                let _ = cr.set_source(&ink);
             }
         }
     });
@@ -1971,9 +1865,11 @@ fn draw_liquid_glass_article_content(
     cr: &gtk4::cairo::Context,
     w: f64,
     scroll_y: f64,
+    dark: bool,
 ) {
     // Fondo papel del artículo de prueba
-    cr.set_source_rgb(0.968, 0.970, 0.982);
+    let paper = if dark { (0.115, 0.118, 0.130) } else { (0.968, 0.970, 0.982) };
+    cr.set_source_rgb(paper.0, paper.1, paper.2);
     let _ = cr.paint();
 
     let hero_h = 132.0_f64;
@@ -2026,7 +1922,12 @@ fn draw_liquid_glass_article_content(
     let _ = cr.fill();
 
     // Titular y reseña ampliados sobre Malus DE
-    cr.set_source_rgba(0.08, 0.09, 0.12, 0.95);
+    // Tinta del titular, del subtítulo y del texto.
+    let ink = |light: f64, night: f64, a: f64| {
+        let v = if dark { night } else { light };
+        cr.set_source_rgba(v, v, v + 0.02, a);
+    };
+    ink(0.09, 0.95, 0.95);
     cr.select_font_face(
         "Sans",
         gtk4::cairo::FontSlant::Normal,
@@ -2036,7 +1937,7 @@ fn draw_liquid_glass_article_content(
     cr.move_to(14.0, hero_h + 21.5);
     let _ = cr.show_text(t("settings_appearance.preview_title"));
 
-    cr.set_source_rgba(0.36, 0.39, 0.45, 0.92);
+    ink(0.40, 0.66, 0.92);
     cr.select_font_face(
         "Sans",
         gtk4::cairo::FontSlant::Normal,
@@ -2046,7 +1947,7 @@ fn draw_liquid_glass_article_content(
     cr.move_to(14.0, hero_h + 38.5);
     let _ = cr.show_text(t("settings_appearance.preview_subtitle"));
 
-    cr.set_source_rgba(0.15, 0.17, 0.21, 0.92);
+    ink(0.17, 0.84, 0.92);
     cr.set_font_size(10.4);
     let review_lines_1 = [
         t("settings_appearance.preview_p1_line1"),
@@ -2182,6 +2083,25 @@ fn box_blur_argb_strip(
     Some(dst)
 }
 
+/// Tonos del cristal de la vista previa en claro y en oscuro (grises).
+struct Tone {
+    body: f64,
+    ink: f64,
+    edge: f64,
+    /// Fuerza del brillo del filo.
+    shine: f64,
+}
+
+impl Tone {
+    fn of(dark: bool) -> Self {
+        if dark {
+            Self { body: 0.13, ink: 0.97, edge: 1.0, shine: 0.45 }
+        } else {
+            Self { body: 0.97, ink: 0.10, edge: 0.0, shine: 1.0 }
+        }
+    }
+}
+
 fn draw_liquid_glass_preview(
     cr: &gtk4::cairo::Context,
     w: f64,
@@ -2189,6 +2109,7 @@ fn draw_liquid_glass_preview(
     glass_opacity: f64,
     scroll_y: f64,
     reduce_transparency: bool,
+    dark: bool,
 ) {
     let _ = cr.save();
     crate::squircle_path(cr, w, h, 20.0);
@@ -2205,7 +2126,7 @@ fn draw_liquid_glass_preview(
     {
         if let Ok(acr) = gtk4::cairo::Context::new(&article_surface) {
             acr.scale(scale, scale);
-            draw_liquid_glass_article_content(&acr, w, scroll_y);
+            draw_liquid_glass_article_content(&acr, w, scroll_y, dark);
         }
         let _ = cr.save();
         cr.scale(1.0 / scale, 1.0 / scale);
@@ -2215,107 +2136,79 @@ fn draw_liquid_glass_preview(
         let _ = cr.restore();
 
         if !reduce_transparency {
-            blurred_strip = box_blur_argb_strip(&mut article_surface, (48.0 * scale) as i32, 9);
+            // Con más opacidad, el cristal difumina más.
+            let blur = (2.0 + 10.0 * (glass_opacity.clamp(0.15, 0.95) - 0.15) / 0.8).round() as usize;
+            blurred_strip = box_blur_argb_strip(&mut article_surface, (48.0 * scale) as i32, blur as _);
         }
     } else {
-        draw_liquid_glass_article_content(cr, w, scroll_y);
+        draw_liquid_glass_article_content(cr, w, scroll_y, dark);
     }
 
-    // Píldoras superiores Liquid Glass fijas con backdrop blur real + tinte translúcido
-    let alpha = if reduce_transparency {
-        0.98
-    } else {
-        glass_opacity.clamp(0.15, 0.94)
-    };
-    let tint_alpha = if reduce_transparency {
-        0.98
-    } else {
-        (0.12 + (alpha - 0.15) * 0.90).clamp(0.12, 0.92)
-    };
-
-    for (idx, (px, pw)) in [
-        (10.0_f64, 56.0_f64),
-        (72.0, 28.0),
-        (106.0, w - 116.0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        // Sombra suave bajo la píldora de cristal
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.10);
-        let _ = cr.save();
-        cr.translate(px, 11.5);
-        crate::squircle_path(cr, pw, 24.0, 11.0);
-        let _ = cr.restore();
+    // Cápsulas de cristal fijas: lo de detrás, difuminado y curvado en el filo, con un velo que se
+    // cierra al subir la opacidad.
+    let glass = Tone::of(dark);
+    let veil = if reduce_transparency { 0.98 } else { (0.10 + (glass_opacity.clamp(0.15, 0.95) - 0.15) * 0.92).min(0.84) };
+    for (idx, (px, pw)) in [(8.0_f64, 68.0_f64), (83.0, 34.0), (124.0, w - 132.0)].into_iter().enumerate() {
+        const PILL_Y: f64 = 8.0;
+        const PILL_H: f64 = 34.0;
+        let pill = malus_de_ui::lens::Rect::new(px, PILL_Y, pw, PILL_H);
+        let path = |inset: f64| pill.inset(inset).capsule(cr);
+        // Sombra corta alrededor.
+        for i in 0..4 {
+            let k = 0.5 + i as f64;
+            let halo = pill.inset(-k);
+            malus_de_ui::lens::Rect { y: halo.y + 1.0, ..halo }.capsule(cr);
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.022);
+            let _ = cr.fill();
+        }
+        if let Some(ref behind) = blurred_strip {
+            malus_de_ui::lens::refract(cr, pill, scale, 9.0, 8.0, 1.0, |c| {
+                c.scale(1.0 / scale, 1.0 / scale);
+                if c.set_source_surface(behind, 0.0, 0.0).is_ok() {
+                    let _ = c.paint();
+                }
+            });
+        }
+        path(0.0);
+        cr.set_source_rgba(glass.body, glass.body, glass.body + 0.01, veil);
         let _ = cr.fill();
-
-        // Fondo blur + tinte Liquid Glass dentro del squircle de la píldora
-        let _ = cr.save();
-        cr.translate(px, 10.0);
-        crate::squircle_path(cr, pw, 24.0, 11.0);
-        cr.clip();
-
-        if let Some(ref blur_surf) = blurred_strip {
-            let _ = cr.save();
-            cr.translate(-px, -10.0);
-            cr.scale(1.0 / scale, 1.0 / scale);
-            let _ = cr.set_source_surface(blur_surf, 0.0, 0.0);
-            cr.source().set_filter(gtk4::cairo::Filter::Bilinear);
-            let _ = cr.paint();
-            let _ = cr.restore();
-        }
-
-        cr.set_source_rgba(0.96, 0.97, 0.99, tint_alpha);
-        let _ = cr.paint();
-
-        // Reflejo especular sutil superior Liquid Glass
         if !reduce_transparency {
-            let sheen = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, 24.0);
-            sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.34);
-            sheen.add_color_stop_rgba(0.45, 1.0, 1.0, 1.0, 0.06);
-            sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
-            let _ = cr.set_source(&sheen);
-            let _ = cr.paint();
+            let shine = gtk4::cairo::LinearGradient::new(0.0, PILL_Y, 0.0, PILL_Y + PILL_H);
+            for (stop, a) in [(0.0, 0.75), (0.5, 0.12), (1.0, 0.50)] {
+                shine.add_color_stop_rgba(stop, 1.0, 1.0, 1.0, a * glass.shine);
+            }
+            path(1.0);
+            let _ = cr.set_source(&shine);
+            cr.set_line_width(1.0);
+            let _ = cr.stroke();
         }
-        let _ = cr.restore();
-
-        // Borde especular del cristal
-        let _ = cr.save();
-        cr.translate(px, 10.0);
-        crate::squircle_path(cr, pw, 24.0, 11.0);
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.68);
-        cr.set_line_width(1.0);
+        path(0.5);
+        cr.set_source_rgba(glass.edge, glass.edge, glass.edge, 0.16);
+        cr.set_line_width(0.75);
         let _ = cr.stroke();
-        let _ = cr.restore();
 
-        let _ = cr.save();
-        cr.set_source_rgba(0.12, 0.13, 0.16, 0.90);
-        cr.set_line_cap(gtk4::cairo::LineCap::Round);
-        cr.set_line_join(gtk4::cairo::LineJoin::Round);
-        cr.set_line_width(1.25);
-
+        const GLYPH: f64 = 15.0;
+        let gy = PILL_Y + (PILL_H - GLYPH) / 2.0;
+        cr.set_source_rgba(glass.ink, glass.ink, glass.ink, 0.90);
         match idx {
             0 => {
-                paint_malus_symbolic_glyph(cr, "share-symbolic", px + 10.5, 15.5, 13.0);
-                paint_malus_symbolic_glyph(cr, "view-more-symbolic", px + 34.5, 15.5, 13.0);
+                paint_malus_symbolic_glyph(cr, "share-symbolic", px + 12.0, gy, GLYPH);
+                paint_malus_symbolic_glyph(cr, "view-more-symbolic", px + 41.0, gy, GLYPH);
             }
-            1 => {
-                paint_malus_symbolic_glyph(cr, "edit-copy-symbolic", px + 7.5, 15.5, 13.0);
-            }
+            1 => paint_malus_symbolic_glyph(cr, "edit-copy-symbolic", px + (pw - GLYPH) / 2.0, gy, GLYPH),
             _ => {
-                paint_malus_symbolic_glyph(cr, "search-symbolic", px + 9.0, 15.5, 13.0);
-
+                paint_malus_symbolic_glyph(cr, "search-symbolic", px + 11.0, gy, GLYPH - 1.0);
                 cr.select_font_face(
                     "Sans",
                     gtk4::cairo::FontSlant::Normal,
                     gtk4::cairo::FontWeight::Normal,
                 );
-                cr.set_font_size(10.5);
-                cr.move_to(px + 25.0, 25.5);
+                cr.set_font_size(12.5);
+                cr.set_source_rgba(glass.ink, glass.ink, glass.ink, 0.58);
+                cr.move_to(px + 32.0, PILL_Y + PILL_H / 2.0 + 4.5);
                 let _ = cr.show_text(t("settings_appearance.preview_search"));
             }
         }
-        let _ = cr.restore();
     }
 
     // Borde exterior sutil del contenedor del artículo
@@ -2331,189 +2224,119 @@ fn draw_liquid_glass_preview(
     let _ = cr.restore();
 }
 
-fn draw_accent_swatch(cr: &gtk4::cairo::Context, w: f64, h: f64, idx: usize, selected: bool) {
-    let cx = w * 0.5;
-    let cy = h * 0.5;
-    let r = (w.min(h) * 0.5) - 2.0;
+/// Separación entre los centros de dos muestras de color; cada una, con sitio para su anillo.
+const SWATCH_PITCH: i32 = 32;
+/// Radio de una muestra de color.
+const SWATCH_RADIUS: f64 = 11.5;
 
+/// Centra el nombre del color bajo su muestra, sin salirse de la fila.
+fn place_accent_caption(caption: &Label, idx: usize) {
+    let (_, width, _, _) = caption.measure(Orientation::Horizontal, -1);
+    let width = width - caption.margin_start();
+    let row = SWATCH_PITCH * (CUSTOM_ACCENT_COLOR_IDX as i32 + 1);
+    let center = SWATCH_PITCH * idx as i32 + SWATCH_PITCH / 2;
+    caption.set_margin_start((center - width / 2).clamp(0, (row - width).max(0)));
+}
+
+fn draw_accent_swatch(cr: &gtk4::cairo::Context, w: f64, h: f64, idx: usize, selected: bool) {
+    let (cx, cy) = (w * 0.5, h * 0.5);
     if idx == 0 {
-        // Rueda multicolor
-        let slices: [(f64, f64, f64); 6] = [
-            (0.0, 0.48, 1.0),
-            (0.62, 0.30, 0.88),
-            (0.95, 0.28, 0.48),
-            (0.98, 0.56, 0.12),
-            (0.96, 0.82, 0.15),
-            (0.32, 0.76, 0.34),
-        ];
-        let step = std::f64::consts::TAU / slices.len() as f64;
-        for (i, &(cr_r, cr_g, cr_b)) in slices.iter().enumerate() {
-            let a0 = i as f64 * step;
-            let a1 = a0 + step;
-            cr.set_source_rgb(cr_r, cr_g, cr_b);
+        // Rueda de color continua.
+        const SLICES: usize = 60;
+        let step = std::f64::consts::TAU / SLICES as f64;
+        for i in 0..SLICES {
+            let (r, g, b) = wheel_color(i as f64 / SLICES as f64);
+            cr.set_source_rgb(r, g, b);
             cr.move_to(cx, cy);
-            cr.arc(cx, cy, r, a0, a1);
+            // Se solapan un poco para que no se vean las juntas.
+            let from = i as f64 * step - std::f64::consts::FRAC_PI_2;
+            cr.arc(cx, cy, SWATCH_RADIUS, from, from + step * 1.4);
             cr.close_path();
             let _ = cr.fill();
         }
     } else {
-        let (cr_r, cr_g, cr_b) = ACCENT_COLORS[idx].1;
-        cr.set_source_rgb(cr_r, cr_g, cr_b);
-        cr.arc(cx, cy, r, 0.0, std::f64::consts::TAU);
+        let (r, g, b) = ACCENT_COLORS[idx].1;
+        cr.set_source_rgb(r, g, b);
+        cr.arc(cx, cy, SWATCH_RADIUS, 0.0, std::f64::consts::TAU);
         let _ = cr.fill();
     }
+    draw_swatch_edge(cr, cx, cy, selected, crate::accent_color());
+}
 
+/// Color de la rueda multicolor a `t` vueltas (0..1) desde arriba, en el sentido del reloj.
+fn wheel_color(t: f64) -> (f64, f64, f64) {
+    const STOPS: [(f64, f64, f64); 7] = [
+        (0.74, 0.20, 0.80),
+        (0.98, 0.20, 0.42),
+        (0.98, 0.45, 0.13),
+        (0.93, 0.74, 0.12),
+        (0.36, 0.74, 0.30),
+        (0.05, 0.60, 0.86),
+        (0.36, 0.30, 0.90),
+    ];
+    let at = t.rem_euclid(1.0) * STOPS.len() as f64;
+    let (a, b) = (STOPS[at as usize % STOPS.len()], STOPS[(at as usize + 1) % STOPS.len()]);
+    let k = at.fract();
+    (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k, a.2 + (b.2 - a.2) * k)
+}
+
+/// Filo de una muestra de color: el anillo de la elegida, separado por un aro claro, o una línea
+/// tenue.
+fn draw_swatch_edge(cr: &gtk4::cairo::Context, cx: f64, cy: f64, selected: bool, ring: (f64, f64, f64)) {
     if selected {
         cr.set_source_rgb(1.0, 1.0, 1.0);
-        cr.set_line_width(2.0);
-        cr.arc(cx, cy, r - 2.2, 0.0, std::f64::consts::TAU);
-        let _ = cr.stroke();
-
-        let (ar, ag, ab) = crate::accent_color();
-        cr.set_source_rgb(ar, ag, ab);
         cr.set_line_width(1.5);
-        cr.arc(cx, cy, r + 1.0, 0.0, std::f64::consts::TAU);
+        cr.arc(cx, cy, SWATCH_RADIUS + 0.75, 0.0, std::f64::consts::TAU);
         let _ = cr.stroke();
+        cr.set_source_rgb(ring.0, ring.1, ring.2);
+        cr.set_line_width(2.5);
+        cr.arc(cx, cy, SWATCH_RADIUS + 2.75, 0.0, std::f64::consts::TAU);
+    } else {
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.12);
+        cr.set_line_width(1.0);
+        cr.arc(cx, cy, SWATCH_RADIUS - 0.5, 0.0, std::f64::consts::TAU);
     }
+    let _ = cr.stroke();
 }
 
 fn draw_custom_accent_swatch(
     cr: &gtk4::cairo::Context,
     w: f64,
     h: f64,
-    (cr_r, cr_g, cr_b): (f64, f64, f64),
+    (r, g, b): (f64, f64, f64),
     selected: bool,
 ) {
-    let cx = w * 0.5;
-    let cy = h * 0.5;
-    let r = (w.min(h) * 0.5) - 2.0;
-
-    cr.set_source_rgb(cr_r, cr_g, cr_b);
-    cr.arc(cx, cy, r, 0.0, std::f64::consts::TAU);
+    let (cx, cy) = (w * 0.5, h * 0.5);
+    cr.set_source_rgb(r, g, b);
+    cr.arc(cx, cy, SWATCH_RADIUS, 0.0, std::f64::consts::TAU);
     let _ = cr.fill();
 
-    // Glifo '+' centrado con contraste adaptativo para identificar el selector personalizado
-    let luma = 0.299 * cr_r + 0.587 * cr_g + 0.114 * cr_b;
-    if luma > 0.68 {
+    // Un «+» con contraste, para distinguir el selector personalizado.
+    if 0.299 * r + 0.587 * g + 0.114 * b > 0.68 {
         cr.set_source_rgba(0.10, 0.10, 0.12, 0.85);
     } else {
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.92);
     }
     cr.set_line_width(1.5);
     cr.set_line_cap(gtk4::cairo::LineCap::Round);
-    let arm = if selected { 2.8 } else { 3.3 };
+    let arm = 4.0;
     cr.move_to(cx - arm, cy);
     cr.line_to(cx + arm, cy);
     cr.move_to(cx, cy - arm);
     cr.line_to(cx, cy + arm);
     let _ = cr.stroke();
-
-    if selected {
-        cr.set_source_rgb(1.0, 1.0, 1.0);
-        cr.set_line_width(2.0);
-        cr.arc(cx, cy, r - 2.2, 0.0, std::f64::consts::TAU);
-        let _ = cr.stroke();
-
-        cr.set_source_rgb(cr_r, cr_g, cr_b);
-        cr.set_line_width(1.5);
-        cr.arc(cx, cy, r + 1.0, 0.0, std::f64::consts::TAU);
-        let _ = cr.stroke();
-    } else {
-        cr.set_source_rgba(0.5, 0.5, 0.55, 0.35);
-        cr.set_line_width(1.0);
-        cr.arc(cx, cy, r + 0.4, 0.0, std::f64::consts::TAU);
-        let _ = cr.stroke();
-    }
+    draw_swatch_edge(cr, cx, cy, selected, (r, g, b));
 }
 
-fn draw_widget_style_tile(
-    cr: &gtk4::cairo::Context,
-    w: f64,
-    h: f64,
-    style_idx: usize,
-    selected: bool,
-    tint: (f64, f64, f64),
-) {
-    let _ = cr.save();
-    let side = (w.min(h) - 6.0).max(12.0);
-    let ox = (w - side) * 0.5;
-    let oy = (h - side) * 0.5;
-    cr.translate(ox, oy);
-    let iw = side;
-    let ih = side;
-    crate::squircle_path(cr, iw, ih, 10.0);
-    let _ = cr.save();
-    cr.clip();
-
-    let painted = with_icon_style_pixbuf(style_idx, |pb| {
-        let sw = pb.width() as f64;
-        let sh = pb.height() as f64;
-        if sw > 0.0 && sh > 0.0 {
-            // Recortamos levemente los bordes externos de la captura para evitar anillos fijos
-            let crop = if style_idx == 0 { 6.0 } else { 2.5 };
-            let eff_w = (sw - crop * 2.0).max(1.0);
-            let eff_h = (sh - crop * 2.0).max(1.0);
-            let scale = (iw / eff_w).max(ih / eff_h);
-            let dx = (iw - sw * scale) * 0.5;
-            let dy = (ih - sh * scale) * 0.5;
-            let _ = cr.save();
-            cr.translate(dx, dy);
-            cr.scale(scale, scale);
-            cr.set_source_pixbuf(pb, 0.0, 0.0);
-            cr.source().set_filter(gtk4::cairo::Filter::Bilinear);
-            let _ = cr.paint();
-            let _ = cr.restore();
-        }
+/// Icono de un extremo del rango de Liquid Glass.
+fn glass_amount_icon(solid: bool) -> DrawingArea {
+    let area = DrawingArea::builder().content_width(18).content_height(15).valign(Align::Center).build();
+    area.set_draw_func(move |area, cr, w, h| {
+        let fg = area.color();
+        let fg = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
+        art::glass_amount_icon(cr, w as f64, h as f64, fg, solid);
     });
-
-    if !painted {
-        match style_idx {
-            0 => cr.set_source_rgb(0.24, 0.62, 0.98),
-            1 => cr.set_source_rgb(0.14, 0.15, 0.18),
-            2 => cr.set_source_rgba(0.55, 0.56, 0.60, 0.45),
-            _ => cr.set_source_rgb(tint.0, tint.1, tint.2),
-        }
-        let _ = cr.fill();
-
-        // Sol + nube dentro del mosaico (respaldo)
-        if style_idx == 2 {
-            cr.set_source_rgba(0.95, 0.95, 0.97, 0.85);
-        } else {
-            cr.set_source_rgb(0.98, 0.78, 0.18);
-        }
-        cr.arc(iw * 0.40, ih * 0.44, 5.5, 0.0, std::f64::consts::TAU);
-        let _ = cr.fill();
-
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.92);
-        cr.arc(iw * 0.56, ih * 0.56, 5.5, 0.0, std::f64::consts::TAU);
-        cr.arc(iw * 0.42, ih * 0.58, 4.5, 0.0, std::f64::consts::TAU);
-        let _ = cr.fill();
-    }
-    let _ = cr.restore();
-
-    if selected {
-        // Doble anillo macOS: aro blanco interior + borde azul/énfasis exterior
-        crate::squircle_path(cr, iw, ih, 10.0);
-        cr.set_source_rgb(1.0, 1.0, 1.0);
-        cr.set_line_width(2.0);
-        let _ = cr.stroke();
-
-        let _ = cr.save();
-        cr.translate(-1.5, -1.5);
-        crate::squircle_path(cr, iw + 3.0, ih + 3.0, 11.5);
-        let (r, g, b) = crate::accent_color();
-        cr.set_source_rgb(r, g, b);
-        cr.set_line_width(2.0);
-        let _ = cr.stroke();
-        let _ = cr.restore();
-    } else {
-        crate::squircle_path(cr, iw, ih, 10.0);
-        cr.set_source_rgba(0.5, 0.5, 0.54, 0.25);
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
-    }
-
-    let _ = cr.restore();
+    area
 }
 
 fn draw_cursor_preview_badge(
@@ -2630,44 +2453,59 @@ fn switch_row<F: Fn(bool) + 'static>(
     (row, sw)
 }
 
-fn build_color_dot_selector_row<
-    D: Fn(usize) -> (f64, f64, f64) + 'static,
-    F: Fn(usize) + 'static,
->(
-    title: &str,
-    options: &[&str],
-    initial_idx: usize,
-    dot_color: D,
-    on_select: F,
-) -> GtkBox {
-    build_selector_row_inner(title, options, initial_idx, Some(dot_color), on_select)
+/// Punto de color delante del valor de un selector.
+#[derive(Clone, Copy)]
+enum Dot {
+    Solid((f64, f64, f64)),
+    /// Degradado de izquierda a derecha: el color automático del resaltado.
+    Blend((f64, f64, f64), (f64, f64, f64)),
 }
 
-fn build_simple_selector_row<F: Fn(usize) + 'static>(
+fn build_color_dot_selector_row(
     title: &str,
     options: &[&str],
     initial_idx: usize,
-    on_select: F,
+    dot_color: impl Fn(usize) -> Dot + 'static,
+    on_select: impl Fn(usize) + 'static,
 ) -> GtkBox {
-    build_selector_row_inner::<fn(usize) -> (f64, f64, f64), F>(
-        title,
-        options,
-        initial_idx,
-        None,
-        on_select,
-    )
+    let select = Select::new(options, initial_idx.min(options.len().saturating_sub(1)) as u32);
+    let dot = DrawingArea::builder().content_width(16).content_height(16).valign(Align::Center).build();
+    crate::register_accent_draw_area(&dot);
+    let current = Rc::downgrade(&select);
+    dot.set_draw_func(move |_, cr, w, h| {
+        let Some(select) = current.upgrade() else { return };
+        let (cx, cy) = (w as f64 * 0.5, h as f64 * 0.5);
+        cr.arc(cx, cy, cx.min(cy), 0.0, std::f64::consts::TAU);
+        match dot_color(select.selected() as usize) {
+            Dot::Solid((r, g, b)) => cr.set_source_rgb(r, g, b),
+            Dot::Blend(a, b) => {
+                let blend = gtk4::cairo::LinearGradient::new(0.0, 0.0, w as f64, 0.0);
+                blend.add_color_stop_rgb(0.0, a.0, a.1, a.2);
+                blend.add_color_stop_rgb(1.0, b.0, b.1, b.2);
+                let _ = cr.set_source(&blend);
+            }
+        }
+        let _ = cr.fill();
+    });
+    select.prepend(&dot);
+    select.connect_changed(move |idx| {
+        on_select(idx as usize);
+        dot.queue_draw();
+    });
+    selector_row(title, select.widget())
 }
 
-fn build_selector_row_inner<
-    D: Fn(usize) -> (f64, f64, f64) + 'static,
-    F: Fn(usize) + 'static,
->(
+fn build_simple_selector_row(
     title: &str,
     options: &[&str],
     initial_idx: usize,
-    dot_color: Option<D>,
-    on_select: F,
+    on_select: impl Fn(usize) + 'static,
 ) -> GtkBox {
+    let (button, _) = crate::select_row::compact(options, initial_idx, on_select);
+    selector_row(title, &button)
+}
+
+fn selector_row(title: &str, select: &Button) -> GtkBox {
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(12)
@@ -2681,100 +2519,7 @@ fn build_selector_row_inner<
             .hexpand(true)
             .build(),
     );
-
-    let selected = Rc::new(Cell::new(initial_idx.min(options.len().saturating_sub(1))));
-    let opts: Vec<String> = options.iter().map(|s| s.to_string()).collect();
-    let cb = Rc::new(on_select);
-
-    let inner = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .valign(Align::Center)
-        .build();
-    let dot_area = dot_color.map(|color_fn| {
-        let da = DrawingArea::new();
-        da.set_content_width(12);
-        da.set_content_height(12);
-        da.set_valign(Align::Center);
-        da.set_halign(Align::Center);
-        crate::register_accent_draw_area(&da);
-        let sel_d = selected.clone();
-        da.set_draw_func(move |_, cr, w, h| {
-            let (r, g, b) = color_fn(sel_d.get());
-            let cx = w as f64 * 0.5;
-            let cy = h as f64 * 0.5;
-            let rad = (w.min(h) as f64) * 0.5 - 1.5;
-            cr.set_source_rgb(r, g, b);
-            cr.arc(cx, cy, rad, 0.0, std::f64::consts::TAU);
-            let _ = cr.fill();
-        });
-        inner.append(&da);
-        da
-    });
-    let cur_lbl = Label::builder()
-        .label(opts.get(selected.get()).map(String::as_str).unwrap_or(""))
-        .css_classes(["card-section-sub"])
-        .build();
-    inner.append(&cur_lbl);
-    inner.append(
-        &Image::builder()
-            .icon_name("pan-down-symbolic")
-            .pixel_size(12)
-            .build(),
-    );
-
-    let btn = MenuButton::builder()
-        .child(&inner)
-        .has_frame(false)
-        .always_show_arrow(false)
-        .css_classes(["fw-rule-action-btn"])
-        .valign(Align::Center)
-        .build();
-    let pop = Popover::new();
-    btn.set_popover(Some(&pop));
-
-    let rebuild: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let reb_fn: Rc<dyn Fn()> = {
-        let pop_c = pop;
-        let sel_c = selected;
-        let lbl_c = cur_lbl;
-        let dot_c = dot_area;
-        let opts_c = opts;
-        let cb_c = cb;
-        let self_ref = rebuild.clone();
-        Rc::new(move || {
-            let mbox = GtkBox::new(Orientation::Vertical, 0);
-            let cur = sel_c.get();
-            for (idx, opt) in opts_c.iter().enumerate() {
-                let b = button::check_row(opt, idx == cur);
-                let pc = pop_c.clone();
-                let sc = sel_c.clone();
-                let lc = lbl_c.clone();
-                let dc = dot_c.clone();
-                let os = opt.clone();
-                let cbc = cb_c.clone();
-                let rfc = self_ref.clone();
-                b.connect_clicked(move |_| {
-                    pc.popdown();
-                    sc.set(idx);
-                    lc.set_label(&os);
-                    if let Some(ref d) = dc {
-                        d.queue_draw();
-                    }
-                    if let Some(f) = rfc.borrow().as_ref() {
-                        f();
-                    }
-                    cbc(idx);
-                });
-                mbox.append(&b);
-            }
-            popover::set_content(&pop_c, &mbox);
-        })
-    };
-    *rebuild.borrow_mut() = Some(reb_fn.clone());
-    reb_fn();
-
-    row.append(&btn);
+    row.append(select);
     row
 }
 
@@ -2791,7 +2536,7 @@ mod tests {
         assert_eq!(appearance_subpanel_title("appearance"), Some("Aspecto"));
         assert_eq!(
             appearance_subpanel_title("appearance-themes"),
-            Some("Temas")
+            Some("Personalización")
         );
         assert_eq!(ACCENT_COLORS.len(), 9);
     }

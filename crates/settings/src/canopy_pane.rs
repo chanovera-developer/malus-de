@@ -1,7 +1,7 @@
 use malus_de_ui::{badge, button, popover, surface};
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, Label, MenuButton, Orientation, PolicyType, Popover,
+    Align, Box as GtkBox, Button, Label, Orientation, PolicyType, Popover,
     ScrolledWindow,
 };
 use malus_de_common::config::CanopyConfig;
@@ -261,55 +261,15 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     );
 
     let initial_ret_idx = retention_index_for_minutes(cfg.borrow().clipboard_retention_minutes);
-    let ret_lbl = Label::builder()
-        .label(t(RETENTION_OPTIONS[initial_ret_idx].0))
-        .css_classes(["card-section-sub"])
-        .valign(Align::Center)
-        .build();
-    let ret_btn_box = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .valign(Align::Center)
-        .build();
-    ret_btn_box.append(&ret_lbl);
-    ret_btn_box.append(
-        &gtk4::Image::builder()
-            .icon_name("pan-down-symbolic")
-            .pixel_size(12)
-            .css_classes(["net-row-chevron"])
-            .valign(Align::Center)
-            .build(),
-    );
-    let ret_menu_btn = MenuButton::builder()
-        .child(&ret_btn_box)
-        .has_frame(false)
-        .css_classes(["macos-inline-selector-btn"])
-        .valign(Align::Center)
-        .sensitive(cfg.borrow().show_clipboard)
-        .build();
-    let ret_popover = Popover::builder()
-        .autohide(true)
-        .build();
-    let ret_pop_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .build();
-    for &(label_key, minutes) in &RETENTION_OPTIONS {
-        let label = t(label_key);
-        let item_btn = button::menu_row(label);
+    let ret_labels: Vec<&str> = RETENTION_OPTIONS.iter().map(|(key, _)| t(key)).collect();
+    let (ret_menu_btn, set_retention) = crate::select_row::compact(&ret_labels, initial_ret_idx, {
         let c = cfg.clone();
-        let lbl_c = ret_lbl.clone();
-        let pop_c = ret_popover.clone();
-        item_btn.connect_clicked(move |_| {
-            c.borrow_mut().clipboard_retention_minutes = minutes;
+        move |i| {
+            c.borrow_mut().clipboard_retention_minutes = RETENTION_OPTIONS[i].1;
             let _ = c.borrow().save();
-            lbl_c.set_label(label);
-            pop_c.popdown();
-        });
-        ret_pop_box.append(&item_btn);
-    }
-    popover::set_content(&ret_popover, &ret_pop_box);
-    ret_menu_btn.set_popover(Some(&ret_popover));
+        }
+    });
+    ret_menu_btn.set_sensitive(cfg.borrow().show_clipboard);
     ret_row.append(&ret_menu_btn);
     clip_card.append(&ret_row);
 
@@ -379,7 +339,6 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         let f_sw = files_sw;
         let d_sw = folders_sw;
         let cl_sw = clip_sw;
-        let r_lbl = ret_lbl;
         let r_menu = ret_menu_btn;
         let c_btn = clear_btn;
         let c_fb = clear_feedback;
@@ -390,8 +349,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             f_sw.set_active(loaded.show_files);
             d_sw.set_active(loaded.show_folders);
             cl_sw.set_active(loaded.show_clipboard);
-            let idx = retention_index_for_minutes(loaded.clipboard_retention_minutes);
-            r_lbl.set_label(t(RETENTION_OPTIONS[idx].0));
+            set_retention(retention_index_for_minutes(loaded.clipboard_retention_minutes));
             r_menu.set_sensitive(loaded.show_clipboard);
             c_btn.set_sensitive(loaded.show_clipboard);
             c_fb.set_visible(false);

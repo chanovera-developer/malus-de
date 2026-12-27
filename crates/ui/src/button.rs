@@ -81,6 +81,7 @@ pub fn style(button: &Button, look: Look, pad_x: i32, pad_y: i32) {
             } else {
                 alpha::SOFT
             })),
+            Look::Icon if flags.contains(StateFlags::CHECKED) => Some(fg.with_alpha(alpha::ICON_OPEN)),
             Look::Icon if pressed => Some(fg.with_alpha(alpha::ICON_PRESSED)),
             Look::Icon if hover => Some(fg.with_alpha(alpha::ICON_HOVER)),
             Look::MenuRow if hover || pressed => Some(paint::theme_accent(area)),

@@ -3,16 +3,36 @@
 //! GTK `GtkSwitch` fuerza un ancho mínimo de `2 * ancho_del_slider`, lo que
 //! impide mantener una perilla ancha (~65% del track) dentro de un toggle
 //! compacto (~40px). Este widget usa un contenedor `Box` vertical (`mac-switch`)
-//! con un hijo `Box` (`mac-switch-knob`) alineado a inicio/fin y controlado por
-//! `StateFlags::CHECKED`, sin animación de arrastre.
+//! con un hijo `Box` (`mac-switch-knob`) que se coloca y se desliza de un lado a otro;
+//! encendido es `StateFlags::CHECKED`.
+//!
+//! Un clic desliza la perilla, blanca. Si se mantiene pulsado, la perilla se hace lente de cristal
+//! ([`crate::lens`]) y se puede arrastrar; al soltarla, se queda en el lado más cercano.
 
+use crate::lens::{self, LensLayout, Motion, Rect};
+use crate::shape;
+use crate::tokens::Rgba;
+use gtk4::cairo::LinearGradient;
 use gtk4::gdk::Key;
 use gtk4::glib;
 use gtk4::prelude::*;
-use gtk4::{AccessibleRole, Align, Box as GtkBox, EventControllerKey, GestureClick, Orientation, StateFlags};
+use gtk4::{
+    AccessibleRole, Align, Box as GtkBox, DrawingArea, EventControllerKey, EventSequenceState, GestureDrag, Orientation,
+    StateFlags,
+};
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
+use std::time::Duration;
+
+/// Lo que tarda la perilla en ir de un lado al otro, en segundos.
+const SLIDE: f64 = 0.20;
+/// A partir de cuándo un clic es sostenido y la perilla se hace cristal.
+const HOLD: Duration = Duration::from_millis(160);
+/// Lo que hay que mover el puntero para que sea un arrastre, en píxeles.
+const DRAG_THRESHOLD: f64 = 3.0;
+/// Cuánto crece la perilla al hacerse lente (de 21 × 13 a 30 × 19 px en macOS): sobresale del carril.
+const LENS_GROWTH: (f64, f64) = (1.32, 1.42);
 
 type StateSetCallback = Rc<dyn Fn(&MacSwitch, bool) -> glib::Propagation>;
 
@@ -21,8 +41,70 @@ type StateSetCallback = Rc<dyn Fn(&MacSwitch, bool) -> glib::Propagation>;
 pub struct MacSwitch {
     root: GtkBox,
     knob: GtkBox,
+    glass: DrawingArea,
+    slide: Rc<Slide>,
     active: Rc<Cell<bool>>,
     on_state_set: Rc<RefCell<Option<StateSetCallback>>>,
+}
+
+/// Dónde está la perilla y hacia dónde va, de 0 (apagado) a 1 (encendido).
+#[derive(Default)]
+struct Slide {
+    pos: Cell<f64>,
+    from: Cell<f64>,
+    to: Cell<f64>,
+    /// Inicio del deslizamiento en curso (µs del reloj de fotogramas); 0, en el próximo.
+    started: Cell<Option<i64>>,
+    motion: Motion,
+    ticking: Cell<bool>,
+    /// Dónde se pulsó, mientras no se suelte. (`ACTIVE` no sirve: GTK lo quita antes de avisar al gesto.)
+    pressed: Cell<Option<(f64, f64)>>,
+    /// Espera a que el clic sea sostenido.
+    hold: RefCell<Option<glib::SourceId>>,
+    /// Posición de la perilla al empezar a arrastrarla.
+    dragged_from: Cell<Option<f64>>,
+}
+
+impl Slide {
+    fn jump(&self, to: f64) {
+        self.pos.set(to);
+        self.to.set(to);
+        self.started.set(None);
+    }
+
+    fn go(&self, to: f64) {
+        if self.to.get() != to || self.pos.get() != to {
+            self.from.set(self.pos.get());
+            self.to.set(to);
+            self.started.set(Some(0));
+        }
+    }
+
+    /// Avanza el deslizamiento hasta `now`. Devuelve si aún se mueve.
+    fn advance(&self, now: i64, animated: bool) -> bool {
+        let Some(started) = self.started.get() else { return false };
+        if !animated {
+            self.jump(self.to.get());
+            return false;
+        }
+        if started == 0 {
+            self.started.set(Some(now));
+            return true;
+        }
+        let t = ((now - started) as f64 / 1e6 / SLIDE).clamp(0.0, 1.0);
+        let eased = t * t * (3.0 - 2.0 * t);
+        self.pos.set(self.from.get() + (self.to.get() - self.from.get()) * eased);
+        if t >= 1.0 {
+            self.jump(self.to.get());
+        }
+        t < 1.0
+    }
+
+    fn cancel_hold(&self) {
+        if let Some(id) = self.hold.borrow_mut().take() {
+            id.remove();
+        }
+    }
 }
 
 impl Deref for MacSwitch {
@@ -50,17 +132,22 @@ impl MacSwitch {
         let knob = GtkBox::builder()
             .hexpand(false)
             .vexpand(false)
-            .valign(Align::Center)
-            .halign(if active { Align::End } else { Align::Start })
             .can_target(false)
             .css_classes(["mac-switch-knob"])
             .build();
+        // La lente, por encima de la perilla y sobresaliendo del carril.
+        let glass = DrawingArea::builder().can_target(false).visible(false).build();
 
         root.append(&knob);
+        root.append(&glass);
+        let slide = Rc::new(Slide::default());
+        install_layout(&root, &knob, &glass, &slide);
 
         let sw = Self {
             root,
             knob,
+            glass,
+            slide,
             active: Rc::new(Cell::new(active)),
             on_state_set: Rc::new(RefCell::new(None)),
         };
@@ -104,13 +191,56 @@ impl MacSwitch {
 
     fn apply_visual(&self, active: bool) {
         self.active.set(active);
+        self.paint_as(active);
+        let to = if active { 1.0 } else { 0.0 };
+        if self.root.is_mapped() {
+            self.slide.go(to);
+            self.animate();
+        } else {
+            self.slide.jump(to);
+            self.root.queue_allocate();
+        }
+    }
+
+    /// Color del carril: encendido o apagado.
+    fn paint_as(&self, active: bool) {
         if active {
             self.root.set_state_flags(StateFlags::CHECKED, false);
-            self.knob.set_halign(Align::End);
         } else {
             self.root.unset_state_flags(StateFlags::CHECKED);
-            self.knob.set_halign(Align::Start);
         }
+    }
+
+    /// Mueve la perilla fotograma a fotograma hasta que se queda quieta.
+    fn animate(&self) {
+        if self.slide.ticking.replace(true) {
+            return;
+        }
+        self.slide.motion.restart();
+        let (slide, knob, glass) = (self.slide.clone(), self.knob.downgrade(), self.glass.downgrade());
+        self.root.add_tick_callback(move |root, clock| {
+            let (Some(knob), Some(glass)) = (knob.upgrade(), glass.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
+            let animated = lens::animations_enabled(root);
+            let sliding = slide.advance(clock.frame_time(), animated);
+            let travel = f64::from(root.width() - knob.width());
+            let morphing = slide.motion.advance(clock.frame_time(), slide.pos.get() * travel, animated);
+            if slide.motion.is_glass() {
+                knob.add_css_class(lens::HIDDEN_KNOB);
+            } else {
+                knob.remove_css_class(lens::HIDDEN_KNOB);
+            }
+            glass.set_visible(slide.motion.is_glass());
+            root.queue_allocate();
+            glass.queue_draw();
+            // Quieta y sin soltar no hay nada que repintar: el arrastre vuelve a llamar aquí.
+            if sliding || morphing {
+                return glib::ControlFlow::Continue;
+            }
+            slide.ticking.set(false);
+            glib::ControlFlow::Break
+        });
     }
 
     fn user_toggle(&self) {
@@ -128,31 +258,78 @@ impl MacSwitch {
     }
 
     fn install_controllers(&self) {
-        let click = GestureClick::new();
-        click.set_button(1);
+        let press = GestureDrag::new();
+        press.set_button(1);
 
-        let root_p = self.root.clone();
-        click.connect_pressed(move |_, _, _, _| {
-            if root_p.is_sensitive() {
-                root_p.set_state_flags(StateFlags::ACTIVE, false);
+        let sw = self.clone();
+        press.connect_drag_begin(move |_, x, y| {
+            if !sw.root.is_sensitive() {
+                return;
+            }
+            sw.root.set_state_flags(StateFlags::ACTIVE, false);
+            sw.slide.pressed.set(Some((x, y)));
+            sw.slide.cancel_hold();
+            let held = sw.clone();
+            let id = glib::timeout_add_local_once(HOLD, move || {
+                held.slide.hold.borrow_mut().take();
+                held.slide.motion.hold(true);
+                held.animate();
+            });
+            sw.slide.hold.replace(Some(id));
+        });
+
+        let sw = self.clone();
+        press.connect_drag_update(move |press, dx, _| {
+            if sw.slide.pressed.get().is_none() {
+                return;
+            }
+            let from = match sw.slide.dragged_from.get() {
+                Some(from) => from,
+                None if dx.abs() < DRAG_THRESHOLD => return,
+                None => {
+                    // Arrastrar la perilla no desplaza la lista que la contiene.
+                    press.set_state(EventSequenceState::Claimed);
+                    sw.slide.cancel_hold();
+                    sw.slide.motion.hold(true);
+                    let from = sw.slide.pos.get();
+                    sw.slide.dragged_from.set(Some(from));
+                    from
+                }
+            };
+            let travel = f64::from(sw.root.width() - sw.knob.width()).max(1.0);
+            sw.slide.jump((from + dx / travel).clamp(0.0, 1.0));
+            sw.paint_as(sw.slide.pos.get() > 0.5);
+            sw.animate();
+        });
+
+        let sw = self.clone();
+        press.connect_drag_end(move |_, dx, dy| {
+            let Some((x, y)) = sw.release() else { return };
+            if sw.slide.dragged_from.take().is_some() {
+                let active = sw.slide.pos.get() > 0.5;
+                if active == sw.active.get() {
+                    sw.apply_visual(active);
+                } else {
+                    sw.user_toggle();
+                }
+                return;
+            }
+            let (x, y) = (x + dx, y + dy);
+            let (w, h) = (sw.root.width() as f64, sw.root.height() as f64);
+            let edge = TRACK_PADDING;
+            if x >= -edge && y >= -edge && x <= w + edge && y <= h + edge {
+                sw.user_toggle();
             }
         });
 
-        let root_c = self.root.clone();
-        click.connect_cancel(move |_, _| {
-            root_c.unset_state_flags(StateFlags::ACTIVE);
-        });
-
-        let sw_r = self.clone();
-        click.connect_released(move |_, _, x, y| {
-            sw_r.root.unset_state_flags(StateFlags::ACTIVE);
-            let w = sw_r.root.width() as f64;
-            let h = sw_r.root.height() as f64;
-            if x >= 0.0 && y >= 0.0 && x <= w && y <= h {
-                sw_r.user_toggle();
+        let sw = self.clone();
+        press.connect_cancel(move |_, _| {
+            sw.release();
+            if sw.slide.dragged_from.take().is_some() {
+                sw.apply_visual(sw.active.get());
             }
         });
-        self.root.add_controller(click);
+        self.root.add_controller(press);
 
         let key = EventControllerKey::new();
         let sw_k = self.clone();
@@ -166,6 +343,82 @@ impl MacSwitch {
         });
         self.root.add_controller(key);
     }
+
+    /// Suelta la perilla: deja de ser cristal. Devuelve dónde se pulsó, si lo estaba.
+    fn release(&self) -> Option<(f64, f64)> {
+        self.slide.cancel_hold();
+        self.slide.motion.hold(false);
+        if self.slide.motion.is_glass() {
+            self.animate();
+        }
+        self.root.unset_state_flags(StateFlags::ACTIVE);
+        self.slide.pressed.take()
+    }
+}
+
+/// Relleno del carril alrededor de la perilla (`box.mac-switch` en switch.css). Las coordenadas del
+/// widget empiezan por dentro de él.
+const TRACK_PADDING: f64 = 2.0;
+
+/// Coloca la perilla según `slide` y la lente alrededor del carril. El tamaño lo pone la perilla (y el
+/// mínimo de la hoja de estilo).
+fn install_layout(root: &GtkBox, knob: &GtkBox, glass: &DrawingArea, slide: &Rc<Slide>) {
+    let (measured, placed) = (knob.downgrade(), knob.downgrade());
+    let (glass_weak, at) = (glass.downgrade(), slide.clone());
+    root.set_layout_manager(Some(LensLayout::new(
+        move |orientation| {
+            let (min, natural, ..) = measured.upgrade().map_or((0, 0, -1, -1), |k| k.measure(orientation, -1));
+            (min, natural)
+        },
+        move |w, h| {
+            let Some(knob) = placed.upgrade() else { return };
+            let (_, kw, _, _) = knob.measure(Orientation::Horizontal, -1);
+            let (_, kh, _, _) = knob.measure(Orientation::Vertical, -1);
+            let x = f64::from(w - kw) * at.pos.get();
+            // Con decimales: el deslizamiento no va a saltos de un píxel.
+            let shift = gtk4::gsk::Transform::new().translate(&gtk4::graphene::Point::new(x as f32, ((h - kh) / 2) as f32));
+            knob.allocate(kw, kh, -1, Some(shift));
+            if let Some(glass) = glass_weak.upgrade() {
+                lens::place(&glass, w, h);
+            }
+        },
+    )));
+    let (knob, slide) = (knob.downgrade(), slide.clone());
+    glass.set_draw_func(move |area, cr, w, h| {
+        let Some(knob) = knob.upgrade() else { return };
+        let o = f64::from(lens::OVERFLOW);
+        let (w, h) = (f64::from(w) - 2.0 * o, f64::from(h) - 2.0 * o);
+        let (kw, kh) = (f64::from(knob.width()), f64::from(knob.height()));
+        let at = Rect::new(o + (w - kw) * slide.pos.get(), o + (h - kh) / 2.0, kw, kh);
+        paint_lens(cr, at, &slide.motion, crate::glass::widget_is_dark(area));
+    });
+}
+
+/// La perilla hecha lente: deja ver el carril, más claro, y en el filo un aro de cristal con un poco
+/// de irisación.
+fn paint_lens(cr: &gtk4::cairo::Context, knob: Rect, motion: &Motion, dark: bool) {
+    let p = motion.glass();
+    let r = motion.lens_rect(knob, LENS_GROWTH.0, LENS_GROWTH.1);
+    lens::paint_shadow(cr, r, p);
+    let veil = if dark { 0.24 } else { 0.34 };
+    lens::paint_veil(cr, r, p, veil, veil);
+
+    let ring = r.h * 0.14;
+    r.inset(ring / 2.0 + 0.5).capsule(cr);
+    cr.set_line_width(ring);
+    shape::stroke_preserve(cr, Rgba::new(1.0, 1.0, 1.0, if dark { 0.20 } else { 0.46 } * p));
+    cr.new_path();
+
+    let iris = LinearGradient::new(r.x, r.y + r.h, r.x + r.w, r.y);
+    iris.add_color_stop_rgba(0.0, 0.55, 0.92, 1.0, 0.65 * p);
+    iris.add_color_stop_rgba(0.35, 0.55, 0.92, 1.0, 0.0);
+    iris.add_color_stop_rgba(0.70, 1.0, 0.92, 0.72, 0.0);
+    iris.add_color_stop_rgba(1.0, 1.0, 0.92, 0.72, 0.50 * p);
+    r.inset(1.6).capsule(cr);
+    cr.set_line_width(1.0);
+    let _ = cr.set_source(&iris);
+    let _ = cr.stroke();
+    lens::paint_rim(cr, r, p, dark);
 }
 
 /// Builder ergonómico para `MacSwitch`.
@@ -247,3 +500,48 @@ impl MacSwitchBuilder {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_knob_slides_to_the_other_side() {
+        let s = Slide::default();
+        s.go(1.0);
+        let mut now = 1_000_000;
+        let mut last = 0.0;
+        let mut frames = 0;
+        while s.advance(now, true) {
+            assert!(s.pos.get() >= last);
+            last = s.pos.get();
+            now += 16_667;
+            frames += 1;
+            assert!(frames < 60);
+        }
+        assert_eq!(s.pos.get(), 1.0);
+        assert!((11..=14).contains(&frames), "{frames} fotogramas");
+    }
+
+    #[test]
+    fn a_change_halfway_turns_back_from_where_it_is() {
+        let s = Slide::default();
+        s.go(1.0);
+        for i in 0..7 {
+            s.advance(1_000_000 + i * 16_667, true);
+        }
+        let halfway = s.pos.get();
+        assert!(halfway > 0.1 && halfway < 0.9);
+        s.go(0.0);
+        s.advance(2_000_000, true);
+        s.advance(2_016_667, true);
+        assert!((s.pos.get() - halfway).abs() < 0.1);
+    }
+
+    #[test]
+    fn without_animations_it_jumps() {
+        let s = Slide::default();
+        s.go(1.0);
+        assert!(!s.advance(1, false));
+        assert_eq!(s.pos.get(), 1.0);
+    }
+}

@@ -51,7 +51,7 @@ gtk_light_desc = "Estilo macOS Sonoma claro con semáforos integrados y recortes
 
 [settings_appearance]
 title = "Aspecto"
-themes_title = "Temas"
+themes_title = "Personalización"
 color_multicolor = "Multicolor"
 color_blue = "Azul"
 color_purple = "Morado"
@@ -93,7 +93,8 @@ icon_style_tinted = "Teñido"
 folder_color_label = "Color de carpetas"
 folder_color_classic_blue = "Azul clásico"
 folder_color_accent = "Color de énfasis"
-themes_nav_subtitle = "Tema de aplicaciones, tema y estilo del puntero y superficie de escritorio"
+themes_nav_subtitle = "Curvatura de esquinas, tema de aplicaciones, puntero y superficie de escritorio"
+section_corners = "Curvatura de esquinas"
 section_windows = "Ventanas"
 sidebar_icon_size = "Íconos de la barra lateral"
 size_small = "Pequeños"

@@ -1337,6 +1337,21 @@ button.bat-seg-tab-active:hover {
     font-weight: 600;
 }
 
+/* El rango en Ajustes: riel de 6 px y tirador de 20 × 16 px, el tamaño normal de macOS (el
+   fino de range.css es el de las barras de estado). */
+scale.mui-range:not(.vertical) trough,
+scale.mui-range:not(.vertical) trough > highlight {
+    min-height: 6px;
+}
+
+scale.mui-range:not(.vertical) trough > slider {
+    min-width: 20px;
+    min-height: 16px;
+    margin: -5px 0;
+    border: none;
+    box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
 scale.bat-limit-slider {
     padding-top: 6px;
     padding-bottom: 2px;

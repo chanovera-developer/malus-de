@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod accessibility_pane;
 mod accounts_pane;
+mod appearance_art;
 mod appearance_pane;
 mod battery_pane;
 mod biometrics_pane;
@@ -38,6 +39,7 @@ mod notifications_pane;
 mod printers_pane;
 mod privacy_pane;
 mod screentime_pane;
+mod select_row;
 mod sharing;
 mod sharing_details;
 mod sharing_pane;
@@ -356,7 +358,7 @@ fn resolve_panel_id(raw: &str) -> &str {
         | "language-region" => "general-locale",
         "accesibilidad" => "accessibility",
         "aspecto" => "appearance",
-        "temas" | "themes" => "appearance-themes",
+        "temas" | "themes" | "personalizacion" | "personalización" | "customization" => "appearance-themes",
         "pip" => "siri",
         "notificaciones" => "notifications",
         "sonido" | "audio" => "sound",

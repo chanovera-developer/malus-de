@@ -204,6 +204,8 @@ pub fn trigger(leading: Option<&gtk4::Widget>, value: &Label, size: Size) -> But
     content.append(&chevrons);
     let widget = Button::builder().child(&content).has_frame(false).valign(Align::Center).build();
     button::style(&widget, Look::Icon, 4, 2);
+    widget.add_css_class("mui-select");
+    value.add_css_class("mui-select-value");
     // El texto empieza a 12 px del borde, como en macOS (4 del botón + 8).
     value.set_margin_start(8);
     if let Some(leading) = leading {
@@ -211,6 +213,22 @@ pub fn trigger(leading: Option<&gtk4::Widget>, value: &Label, size: Size) -> But
     }
     widget.connect_state_flags_changed(move |_, _| chevrons.queue_draw());
     widget
+}
+
+/// Deja `button` (un [`trigger`]) marcado, con el fondo más oscuro, mientras `popover` está abierto.
+/// [`Menu`] ya lo hace.
+pub fn mark_while_open(button: &Button, popover: &Popover) {
+    let (open, closed) = (button.downgrade(), button.downgrade());
+    popover.connect_show(move |_| {
+        if let Some(button) = open.upgrade() {
+            button.set_state_flags(StateFlags::CHECKED, false);
+        }
+    });
+    popover.connect_closed(move |_| {
+        if let Some(button) = closed.upgrade() {
+            button.unset_state_flags(StateFlags::CHECKED);
+        }
+    });
 }
 
 /// Mete `child` delante del valor de un [`trigger`]; el margen inicial pasa a él.
@@ -236,15 +254,16 @@ fn chevrons(diameter: i32) -> DrawingArea {
         let (w, h) = (w as f64, h as f64);
         let dark = glass::widget_is_dark(area);
         let fg = area.color();
-        let hovered = area
+        // Con el cursor encima o el menú abierto, el fondo es el del botón entero.
+        let filled = area
             .ancestor(Button::static_type())
-            .is_some_and(|b| b.is_sensitive() && b.state_flags().contains(StateFlags::PRELIGHT));
-        if !hovered {
+            .is_some_and(|b| b.is_sensitive() && b.state_flags().intersects(StateFlags::PRELIGHT | StateFlags::ACTIVE | StateFlags::CHECKED));
+        if !filled {
             cr.arc(w / 2.0, h / 2.0, w.min(h) / 2.0, 0.0, std::f64::consts::TAU);
             if dark {
                 cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
             } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.06);
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.08);
             }
             let _ = cr.fill();
         }
@@ -376,6 +395,7 @@ impl Menu {
     fn popup_aligned(self, anchor: &Button, value: &gtk4::Widget, text_inset: i32) {
         let Self { popover, body, checked, .. } = &self;
         popover.set_parent(anchor);
+        mark_while_open(anchor, popover);
         popover.connect_closed(|p| {
             let p = p.clone();
             glib::idle_add_local_once(move || p.unparent());

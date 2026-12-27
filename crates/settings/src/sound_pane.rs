@@ -1,7 +1,7 @@
 use malus_de_ui::{button, popover, surface};
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, CheckButton, Image, Label, MenuButton, Orientation, PolicyType,
+    Align, Box as GtkBox, Button, CheckButton, Image, Label, Orientation, PolicyType,
     Popover, PositionType, Scale, ScrolledWindow,
 };
 use malus_de_common::config::SoundConfig;
@@ -1045,12 +1045,17 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             .valign(Align::Center)
             .build(),
     );
-    let alert_lbl = Label::builder()
-        .label(&cfg.borrow().alert_sound)
-        .css_classes(["wifi-row-title"])
-        .valign(Align::Center)
-        .build();
-    let alert_menu = build_alert_sound_popover(&alert_lbl, &cfg);
+    let sounds: Vec<&str> = malus_de_common::alert_sound::ALERT_SOUNDS.iter().map(|(name, _)| *name).collect();
+    let current = sounds.iter().position(|name| name.eq_ignore_ascii_case(&cfg.borrow().alert_sound)).unwrap_or(0);
+    let (alert_menu, _) = crate::select_row::compact(&sounds, current, {
+        let c = cfg.clone();
+        let sounds = sounds.clone();
+        move |i| {
+            c.borrow_mut().alert_sound = sounds[i].to_string();
+            let _ = c.borrow().save();
+            play_alert_preview(&c.borrow());
+        }
+    });
     alert_row.append(&alert_menu);
 
     let play_btn = Button::builder()
@@ -1106,7 +1111,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .child(&effects_dev_pop_box)
         .build();
     popover::style(&effects_dev_popover);
-    let effects_dev_menu_btn = build_inline_menu_button(&effects_dev_lbl, &effects_dev_popover);
+    let effects_dev_menu_btn = crate::select_row::dropdown(&effects_dev_lbl, &effects_dev_popover);
     effects_dev_row.append(&effects_dev_menu_btn);
     effects_card.append(&effects_dev_row);
     effects_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
@@ -1431,7 +1436,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .child(&profile_pop_box)
         .build();
     popover::style(&profile_popover);
-    let profile_menu_btn = build_inline_menu_button(&profile_val_lbl, &profile_popover);
+    let profile_menu_btn = crate::select_row::dropdown(&profile_val_lbl, &profile_popover);
     profile_row.append(&profile_menu_btn);
     output_controls_card.append(&profile_sep);
     output_controls_card.append(&profile_row);
@@ -2461,7 +2466,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                             });
                             route_pop_box.append(&item_btn);
                         }
-                        let route_btn = build_inline_menu_button(&route_val_lbl, &route_popover);
+                        let route_btn = crate::select_row::dropdown(&route_val_lbl, &route_popover);
                         route_row.append(&route_btn);
                         app_container.append(&route_row);
                     }
@@ -2672,69 +2677,6 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     refresher();
 
     (scrolled, refresher)
-}
-
-fn build_inline_menu_button(value_label: &Label, popover: &Popover) -> MenuButton {
-    let content = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .valign(Align::Center)
-        .build();
-    content.append(value_label);
-
-    let arrows_pill = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .css_classes(["wifi-chevron-pill"])
-        .valign(Align::Center)
-        .halign(Align::Center)
-        .build();
-    arrows_pill.append(
-        &Image::builder()
-            .icon_name("pan-up-symbolic")
-            .pixel_size(11)
-            .css_classes(["wifi-chevron-icon"])
-            .build(),
-    );
-    content.append(&arrows_pill);
-
-    MenuButton::builder()
-        .child(&content)
-        .popover(popover)
-        .css_classes(["wifi-inline-dropdown"])
-        .has_frame(false)
-        .valign(Align::Center)
-        .build()
-}
-
-fn build_alert_sound_popover(value_label: &Label, cfg: &Rc<RefCell<SoundConfig>>) -> MenuButton {
-    let pop_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .build();
-    let popover = Popover::builder()
-        .autohide(true)
-        .child(&pop_box)
-        .build();
-    popover::style(&popover);
-
-    let current = cfg.borrow().alert_sound.clone();
-    for (name, _) in malus_de_common::alert_sound::ALERT_SOUNDS {
-        let is_active = name.eq_ignore_ascii_case(&current);
-        let item_btn = button::check_row(name, is_active);
-        let c = cfg.clone();
-        let lbl = value_label.clone();
-        let pop = popover.clone();
-        item_btn.connect_clicked(move |_| {
-            c.borrow_mut().alert_sound = name.to_string();
-            let _ = c.borrow().save();
-            lbl.set_label(name);
-            pop.popdown();
-            play_alert_preview(&c.borrow());
-        });
-        pop_box.append(&item_btn);
-    }
-
-    build_inline_menu_button(value_label, &popover)
 }
 
 fn make_sound_switch_row(

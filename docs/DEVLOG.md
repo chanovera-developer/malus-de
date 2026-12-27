@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Aspecto: lente de cristal en rangos e interruptores, selectores y Personalización
+
+Medido sobre un vídeo del panel Aspecto de macOS Tahoe.
+
+- **Lente de cristal** ([`lens.rs`](../crates/ui/src/lens.rs)): al coger el tirador de un rango, en 120 ms pasa a ser una lente que refracta el riel en el filo, proyecta sombra y se estira si se mueve deprisa. Con «Reducir transparencia» no hay cristal.
+- **Rango** ([`range.rs`](../crates/ui/src/range.rs)): marcas en forma de punto (`mui-range-dots`) y salto del icono al llegar a un extremo (`bounce_ends`). En Ajustes, riel de 6 px y tirador de 20 × 16.
+- **Interruptor** ([`switch.rs`](../crates/ui/src/switch.rs)): un clic desliza la perilla blanca. Solo un clic sostenido (160 ms) o un arrastre la hace cristal, y al soltarla se queda en el lado más cercano.
+- **Selectores:** texto normal de 13 px, fondo gris al pasar el cursor y más oscuro con el menú abierto. Ajustes deja sus selectores propios (Barra de menús, Dock, Accesibilidad, Batería, Pantallas, Sonido, Notificaciones, Canopy, Concentración y Tiempo en pantalla) por los de `malus-de-ui`, con [`select_row.rs`](../crates/settings/src/select_row.rs).
+- **Dibujos propios** ([`appearance_art.rs`](../crates/settings/src/appearance_art.rs)): miniaturas de Claro, Obscuro y Automático, y la flor de manzano de los cuatro estilos de iconos, en vectores. Sustituyen a los recortes de capturas; los de Obscuro y Automático estaban intercambiados.
+- **Personalización** (antes «Temas»): al final del panel, y reúne también la curvatura de las esquinas del escritorio y de las ventanas.
+
+### Verificación
+- Grabado fuera de pantalla a escala 2, en claro y en oscuro: rango (pulsar, arrastrar y los dos extremos), interruptor (clic, clic sostenido y arrastre), selectores y los paneles cambiados.
+- La grabación destapó un fallo: GTK quita el estado `ACTIVE` antes de avisar al gesto, y el interruptor nuevo no llegaba a encenderse. Ahora guarda él mismo dónde se pulsó.
+- Pruebas: common 186, Ajustes 121, barra superior 66, `malus-de-ui` 50, Vista Previa 72, Tienda 60, Dock 48, Terminal 16 y dialogs 6. Branches, 131 de 133: las dos que ya fallaban.
+- **Sin probar:** la sesión real, los selectores de hora (Concentración y Tiempo en pantalla) y los de dispositivos por app.
+
+---
+
 ## [2026-12-26] — Unificación del squircle de los iconos con el Dock y ajuste de margen interno
 
 ### Cambios Clave

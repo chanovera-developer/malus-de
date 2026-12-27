@@ -79,6 +79,8 @@ pub mod alpha {
     /// Botón de icono: ratón encima, pulsado (normal, sin fondo).
     pub const ICON_HOVER: f64 = 0.08;
     pub const ICON_PRESSED: f64 = 0.14;
+    /// Botón de un selector con su menú abierto.
+    pub const ICON_OPEN: f64 = 0.19;
     /// Fila de lista: ratón encima y seleccionada sin foco.
     pub const ROW_HOVER: f64 = 0.04;
     pub const ROW_SELECTED: f64 = 0.10;

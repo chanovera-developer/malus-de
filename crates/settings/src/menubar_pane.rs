@@ -1,8 +1,8 @@
-use malus_de_ui::{badge, button, popover, surface};
+use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use gtk4::{
-    Adjustment, Align, ApplicationWindow, Box as GtkBox, CheckButton, DrawingArea, Image, Label,
-    MenuButton, Orientation, PolicyType, Popover, Scale, ScrolledWindow,
+    Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, Label,
+    Orientation, PolicyType, Scale, ScrolledWindow,
 };
 use malus_de_common::config::{ControlCenterConfig, MenuBarConfig};
 use malus_de_common::i18n::t;
@@ -1224,96 +1224,6 @@ fn build_switch_row<F: Fn(bool) + 'static>(
     (row, sw)
 }
 
-fn build_compact_dropdown<F: Fn(usize) + 'static>(
-    options: &[&str],
-    initial_idx: usize,
-    on_select: F,
-) -> (MenuButton, Rc<dyn Fn(usize)>) {
-    let selected = Rc::new(Cell::new(initial_idx.min(options.len().saturating_sub(1))));
-    let opts: Vec<String> = options.iter().map(|s| s.to_string()).collect();
-    let cb = Rc::new(on_select);
-
-    let inner = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .valign(Align::Center)
-        .build();
-    let cur_lbl = Label::builder()
-        .label(opts.get(selected.get()).map(String::as_str).unwrap_or(""))
-        .css_classes(["card-section-sub"])
-        .build();
-    inner.append(&cur_lbl);
-    inner.append(
-        &Image::builder()
-            .icon_name("pan-down-symbolic")
-            .pixel_size(12)
-            .build(),
-    );
-
-    let btn = MenuButton::builder()
-        .child(&inner)
-        .has_frame(false)
-        .always_show_arrow(false)
-        .css_classes(["fw-rule-action-btn"])
-        .valign(Align::Center)
-        .build();
-    let pop = Popover::new();
-    btn.set_popover(Some(&pop));
-
-    let rebuild: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let reb_fn: Rc<dyn Fn()> = {
-        let pop_c = pop;
-        let sel_c = selected.clone();
-        let lbl_c = cur_lbl.clone();
-        let opts_c = opts.clone();
-        let cb_c = cb;
-        let self_ref = rebuild.clone();
-        Rc::new(move || {
-            let mbox = GtkBox::new(Orientation::Vertical, 0);
-            let cur = sel_c.get();
-            for (idx, opt) in opts_c.iter().enumerate() {
-                let b = button::check_row(opt, idx == cur);
-                let pc = pop_c.clone();
-                let sc = sel_c.clone();
-                let lc = lbl_c.clone();
-                let os = opt.clone();
-                let cbc = cb_c.clone();
-                let rfc = self_ref.clone();
-                b.connect_clicked(move |_| {
-                    pc.popdown();
-                    sc.set(idx);
-                    lc.set_label(&os);
-                    if let Some(f) = rfc.borrow().as_ref() {
-                        f();
-                    }
-                    cbc(idx);
-                });
-                mbox.append(&b);
-            }
-            popover::set_content(&pop_c, &mbox);
-        })
-    };
-    *rebuild.borrow_mut() = Some(reb_fn.clone());
-    reb_fn();
-
-    let set_selected: Rc<dyn Fn(usize)> = {
-        let sel_c = selected;
-        let lbl_c = cur_lbl;
-        let opts_c = opts;
-        let reb_c = reb_fn;
-        Rc::new(move |idx: usize| {
-            let clamped = idx.min(opts_c.len().saturating_sub(1));
-            sel_c.set(clamped);
-            if let Some(txt) = opts_c.get(clamped) {
-                lbl_c.set_label(txt);
-            }
-            reb_c();
-        })
-    };
-
-    (btn, set_selected)
-}
-
 fn build_dropdown_row<F: Fn(usize) + 'static>(
     title: &str,
     options: &[&str],
@@ -1335,7 +1245,7 @@ fn build_dropdown_row<F: Fn(usize) + 'static>(
             .valign(Align::Center)
             .build(),
     );
-    let (btn, set_selected) = build_compact_dropdown(options, initial_idx, on_select);
+    let (btn, set_selected) = crate::select_row::compact(options, initial_idx, on_select);
     row.append(&btn);
     (row, set_selected)
 }
@@ -1356,7 +1266,7 @@ fn build_control_row(
         .build();
 
     let initial_checked = (spec.get_checked)(&cfg.borrow());
-    let mut mode_widget_for_dim: Option<MenuButton> = None;
+    let mut mode_widget_for_dim: Option<Button> = None;
 
     if spec.has_checkbox {
         let chk = CheckButton::builder()
@@ -1411,7 +1321,7 @@ fn build_control_row(
                 dim_when_unchecked,
             } => {
                 let options: Vec<&str> = option_keys.iter().map(|k| t(k)).collect();
-                let (btn, set_idx) = build_compact_dropdown(&options, get_mode(&cfg.borrow()), {
+                let (btn, set_idx) = crate::select_row::compact(&options, get_mode(&cfg.borrow()), {
                     let cfg_m = cfg.clone();
                     let sync_m = syncing.clone();
                     move |idx| {

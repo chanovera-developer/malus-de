@@ -1,8 +1,8 @@
 use malus_de_ui::{button, popover, surface};
 use gtk4::prelude::*;
 use gtk4::{
-    Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Image, Label,
-    MenuButton, Orientation, PolicyType, Popover, Scale, ScrolledWindow,
+    Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Label,
+    Orientation, PolicyType, Popover, Scale, ScrolledWindow,
 };
 use malus_de_common::i18n::{t, tf};
 use malus_de_ui::switch::MacSwitch as Switch;
@@ -243,7 +243,7 @@ pub fn create_battery_pane(
     let initial_lp_idx = cfg.borrow().low_power.to_index();
     let trigger_reload: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
 
-    let (lp_btn, lp_sync_fn) = make_selector_menu_button(&low_power_options, initial_lp_idx, {
+    let (lp_btn, lp_sync_fn) = crate::select_row::compact(&low_power_options, initial_lp_idx, {
         let cfg_c = cfg.clone();
         let snap_c = latest_snap.clone();
         let ban_c = status_banner.clone();
@@ -596,100 +596,6 @@ pub fn create_battery_pane(
 
     run_reload();
     (scrolled, run_reload)
-}
-
-fn make_selector_menu_button<F: Fn(usize) + 'static>(
-    options: &[&str],
-    initial_idx: usize,
-    on_select: F,
-) -> (MenuButton, Rc<dyn Fn(usize)>) {
-    let selected = Rc::new(Cell::new(initial_idx.min(options.len().saturating_sub(1))));
-    let opts: Vec<String> = options.iter().map(|s| s.to_string()).collect();
-    let cb = Rc::new(on_select);
-
-    let inner = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .valign(Align::Center)
-        .build();
-    let cur_lbl = Label::builder()
-        .label(opts.get(selected.get()).map(String::as_str).unwrap_or(""))
-        .css_classes(["card-section-sub"])
-        .build();
-    let arrows = Image::builder()
-        .icon_name("pan-down-symbolic")
-        .pixel_size(12)
-        .build();
-    inner.append(&cur_lbl);
-    inner.append(&arrows);
-
-    let btn = MenuButton::builder()
-        .child(&inner)
-        .has_frame(false)
-        .always_show_arrow(false)
-        .css_classes(["fw-rule-action-btn"])
-        .valign(Align::Center)
-        .build();
-
-    let pop = Popover::new();
-    btn.set_popover(Some(&pop));
-
-    let rebuild_popover: Rc<dyn Fn()> = {
-        let pop_c = pop.clone();
-        let sel_c = selected.clone();
-        let lbl_c = cur_lbl.clone();
-        let opts_c = opts.clone();
-        let cb_c = cb.clone();
-        let self_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-        let self_slot_c = self_slot.clone();
-
-        let func: Rc<dyn Fn()> = Rc::new(move || {
-            let menu_box = GtkBox::new(Orientation::Vertical, 0);
-            let cur = sel_c.get();
-            for (idx, opt) in opts_c.iter().enumerate() {
-                let item_btn = button::check_row(opt, idx == cur);
-                let p_click = pop_c.clone();
-                let s_click = sel_c.clone();
-                let l_click = lbl_c.clone();
-                let opt_str = opt.clone();
-                let cb_click = cb_c.clone();
-                let reb_click = self_slot_c.clone();
-                item_btn.connect_clicked(move |_| {
-                    p_click.popdown();
-                    s_click.set(idx);
-                    l_click.set_label(&opt_str);
-                    if let Some(f) = reb_click.borrow().as_ref() {
-                        f();
-                    }
-                    cb_click(idx);
-                });
-                menu_box.append(&item_btn);
-            }
-            popover::set_content(&pop_c, &menu_box);
-        });
-        *self_slot.borrow_mut() = Some(func.clone());
-        func
-    };
-    rebuild_popover();
-
-    let sync_fn: Rc<dyn Fn(usize)> = {
-        let sel_s = selected;
-        let lbl_s = cur_lbl;
-        let opts_s = opts;
-        let reb_s = rebuild_popover;
-        Rc::new(move |idx: usize| {
-            let clamped = idx.min(opts_s.len().saturating_sub(1));
-            if sel_s.get() != clamped {
-                sel_s.set(clamped);
-                if let Some(txt) = opts_s.get(clamped) {
-                    lbl_s.set_label(txt);
-                }
-                reb_s();
-            }
-        })
-    };
-
-    (btn, sync_fn)
 }
 
 fn build_battery_help_popover() -> Popover {
@@ -1180,7 +1086,7 @@ fn show_battery_options_dialog(
         WakeForNetworkPolicy::PowerAdapterOnly.label(),
         WakeForNetworkPolicy::Always.label(),
     ];
-    let (wake_btn, _) = make_selector_menu_button(&wake_opts, cur.wake_for_network.to_index(), {
+    let (wake_btn, _) = crate::select_row::compact(&wake_opts, cur.wake_for_network.to_index(), {
         let ws = wake_sel.clone();
         move |idx| ws.set(WakeForNetworkPolicy::from_index(idx))
     });

@@ -2,7 +2,7 @@ use malus_de_ui::{badge, button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
-    Align, Box as GtkBox, Button, DrawingArea, Entry, Image, Label, MenuButton, Orientation,
+    Align, Box as GtkBox, Button, DrawingArea, Entry, Image, Label, Orientation,
     PolicyType, Popover, Scale, ScrolledWindow, SearchEntry, Stack, Window,
 };
 use malus_de_common::apps::{index_applications, resolve_icon_file_path, DesktopAppEntry};
@@ -2271,25 +2271,10 @@ fn show_passcode_modal(
     crate::present_attached_modal(&dialog, parent);
 }
 
-fn build_hour_picker<F>(value_lbl: &Label, on_select: F) -> MenuButton
+fn build_hour_picker<F>(value_lbl: &Label, on_select: F) -> Button
 where
     F: Fn(u8, u8) + 'static,
 {
-    let content = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(4)
-        .valign(Align::Center)
-        .build();
-    content.append(value_lbl);
-    content.append(
-        &Image::builder()
-            .icon_name("pan-down-symbolic")
-            .pixel_size(11)
-            .css_classes(["net-row-chevron"])
-            .valign(Align::Center)
-            .build(),
-    );
-
     let popover = Popover::builder()
         .autohide(true)
         .position(gtk4::PositionType::Bottom)
@@ -2322,12 +2307,7 @@ where
     scroll.set_child(Some(&list));
     popover::set_content(&popover, &scroll);
 
-    MenuButton::builder()
-        .child(&content)
-        .popover(&popover)
-        .css_classes(["flat"])
-        .valign(Align::Center)
-        .build()
+    crate::select_row::dropdown(value_lbl, &popover)
 }
 
 fn load_sorted_unique_apps() -> Vec<DesktopAppEntry> {

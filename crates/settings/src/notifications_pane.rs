@@ -1,9 +1,9 @@
-use malus_de_ui::{badge, button, popover, surface};
+use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
-    Adjustment, Align, Box as GtkBox, Button, Image, Label, MenuButton, Orientation, PolicyType,
-    Popover, Scale, ScrolledWindow, Stack,
+    Adjustment, Align, Box as GtkBox, Button, Image, Label, Orientation, PolicyType,
+    Scale, ScrolledWindow, Stack,
 };
 use malus_de_common::apps::{index_applications, resolve_icon_file_path, DesktopAppEntry};
 use malus_de_common::config::{
@@ -309,18 +309,11 @@ fn build_notifications_main_pane(
             .valign(Align::Center)
             .build(),
     );
-    let preview_lbl = Label::builder()
-        .label(preview_label(cfg.borrow().preview_mode))
-        .css_classes(["card-section-sub"])
-        .valign(Align::Center)
-        .build();
-    let preview_menu = build_inline_popover_menu(&preview_lbl, &PREVIEW_OPTIONS, {
+    let (preview_menu, set_preview) = build_inline_select(preview_label(cfg.borrow().preview_mode), &PREVIEW_OPTIONS, {
         let c = cfg.clone();
-        let lbl = preview_lbl.clone();
-        move |label, mode| {
+        move |mode| {
             c.borrow_mut().preview_mode = mode;
             let _ = c.borrow().save();
-            lbl.set_label(label);
         }
     });
     preview_row.append(&preview_menu);
@@ -750,7 +743,6 @@ fn build_notifications_main_pane(
 
     let refresh: Rc<dyn Fn()> = {
         let c = cfg.clone();
-        let p_lbl = preview_lbl;
         let sums = summary_labels;
         let sc = syncing_appearance;
         let bg_sld = bg_slider;
@@ -763,7 +755,7 @@ fn build_notifications_main_pane(
         Rc::new(move || {
             let loaded = NotificationsConfig::load();
             *c.borrow_mut() = loaded.clone();
-            p_lbl.set_label(preview_label(loaded.preview_mode));
+            set_preview(preview_label(loaded.preview_mode));
             for (name, lbl) in sums.borrow().iter() {
                 lbl.set_label(&loaded.rule_for_app(name).summary_label());
             }
@@ -897,22 +889,15 @@ fn build_app_detail_pane(
                     .valign(Align::Center)
                     .build(),
             );
-            let style_lbl = Label::builder()
-                .label(style_label(current_rule.style))
-                .css_classes(["card-section-sub"])
-                .valign(Align::Center)
-                .build();
-            let style_menu = build_inline_popover_menu(&style_lbl, &STYLE_OPTIONS, {
+            let (style_menu, _) = build_inline_select(style_label(current_rule.style), &STYLE_OPTIONS, {
                 let c = cfg_c.clone();
                 let app_name = app.name.clone();
-                let lbl = style_lbl.clone();
-                move |label, style| {
+                move |style| {
                     let mut guard = c.borrow_mut();
                     let mut rule = guard.rule_for_app(&app_name);
                     rule.style = style;
                     guard.set_rule_for_app(&app_name, rule);
                     let _ = guard.save();
-                    lbl.set_label(label);
                 }
             });
             style_row.append(&style_menu);
@@ -970,22 +955,15 @@ fn build_app_detail_pane(
                     .valign(Align::Center)
                     .build(),
             );
-            let prev_lbl = Label::builder()
-                .label(app_preview_label(current_rule.preview_override))
-                .css_classes(["card-section-sub"])
-                .valign(Align::Center)
-                .build();
-            let prev_menu = build_inline_popover_menu(&prev_lbl, &APP_PREVIEW_OPTIONS, {
+            let (prev_menu, _) = build_inline_select(app_preview_label(current_rule.preview_override), &APP_PREVIEW_OPTIONS, {
                 let c = cfg_c.clone();
                 let app_name = app.name.clone();
-                let lbl = prev_lbl.clone();
-                move |label, ovr| {
+                move |ovr| {
                     let mut guard = c.borrow_mut();
                     let mut rule = guard.rule_for_app(&app_name);
                     rule.preview_override = ovr;
                     guard.set_rule_for_app(&app_name, rule);
                     let _ = guard.save();
-                    lbl.set_label(label);
                 }
             });
             prev_row.append(&prev_menu);
@@ -1135,55 +1113,18 @@ fn make_pending_switch_row(title: &str) -> GtkBox {
     row
 }
 
-fn build_inline_popover_menu<T: Copy + 'static>(
-    value_label: &Label,
-    options: &[(&'static str, T)],
-    on_select: impl Fn(&'static str, T) + 'static,
-) -> MenuButton {
-    let btn_box = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .valign(Align::Center)
-        .build();
-    btn_box.append(value_label);
-    btn_box.append(
-        &Image::builder()
-            .icon_name("pan-down-symbolic")
-            .pixel_size(12)
-            .css_classes(["net-row-chevron"])
-            .valign(Align::Center)
-            .build(),
-    );
-    let menu_btn = MenuButton::builder()
-        .child(&btn_box)
-        .has_frame(false)
-        .css_classes(["macos-inline-selector-btn"])
-        .valign(Align::Center)
-        .build();
-
-    let popover = Popover::builder()
-        .autohide(true)
-        .build();
-    let pop_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .build();
-
-    let cb = Rc::new(on_select);
-    for &(label_key, val) in options {
-        let label = t(label_key);
-        let item_btn = button::menu_row(label);
-        let cb_c = cb.clone();
-        let pop_c = popover.clone();
-        item_btn.connect_clicked(move |_| {
-            cb_c(label, val);
-            pop_c.popdown();
-        });
-        pop_box.append(&item_btn);
-    }
-    popover::set_content(&popover, &pop_box);
-    menu_btn.set_popover(Some(&popover));
-    menu_btn
+/// Selector de `options` (clave del texto y valor) con `current`, un texto ya traducido, elegido. La
+/// función devuelta lo cambia sin avisar.
+fn build_inline_select<T: Copy + 'static>(
+    current: &str,
+    options: &'static [(&'static str, T)],
+    on_select: impl Fn(T) + 'static,
+) -> (Button, impl Fn(&str)) {
+    let labels: Vec<&'static str> = options.iter().map(|(key, _)| t(key)).collect();
+    let index = move |label: &str| labels.iter().position(|l| *l == label).unwrap_or(0);
+    let labels: Vec<&str> = options.iter().map(|(key, _)| t(key)).collect();
+    let (button, set) = crate::select_row::compact(&labels, index(current), move |i| on_select(options[i].1));
+    (button, move |label: &str| set(index(label)))
 }
 
 #[cfg(test)]

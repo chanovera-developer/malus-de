@@ -46,6 +46,7 @@ pub mod glass;
 pub mod icon_selection;
 pub mod image_decode;
 pub mod install_button;
+pub mod lens;
 pub mod lights;
 pub mod list;
 pub mod live_text;

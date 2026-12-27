@@ -561,29 +561,12 @@ fn build_apple_dropdown_row(
         .css_classes(["disp-inline-val"])
         .valign(Align::Center)
         .build();
-    let arrows = Image::builder()
-        .icon_name("pan-down-symbolic")
-        .pixel_size(12)
-        .css_classes(["net-row-chevron"])
-        .valign(Align::Center)
-        .build();
-    let btn_box = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(4)
-        .build();
-    btn_box.append(&val_lbl);
-    btn_box.append(&arrows);
-
-    let trigger = Button::builder()
-        .child(&btn_box)
-        .css_classes(["fw-rule-action-btn"])
-        .has_frame(false)
-        .valign(Align::Center)
-        .sensitive(!pending)
-        .build();
+    let trigger = malus_de_ui::select::trigger(None, &val_lbl, malus_de_ui::select::Size::Regular);
+    trigger.set_sensitive(!pending);
 
     let popover = Popover::new();
     popover.set_parent(&trigger);
+    malus_de_ui::select::mark_while_open(&trigger, &popover);
 
     let pop_box = GtkBox::new(Orientation::Vertical, 0);
 
@@ -1538,27 +1521,10 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .css_classes(["disp-inline-val"])
         .valign(Align::Center)
         .build();
-    let use_as_btn_box = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(4)
-        .build();
-    use_as_btn_box.append(&use_as_val_lbl);
-    use_as_btn_box.append(
-        &Image::builder()
-            .icon_name("pan-down-symbolic")
-            .pixel_size(12)
-            .css_classes(["net-row-chevron"])
-            .valign(Align::Center)
-            .build(),
-    );
-    let use_as_btn = Button::builder()
-        .child(&use_as_btn_box)
-        .css_classes(["fw-rule-action-btn"])
-        .has_frame(false)
-        .valign(Align::Center)
-        .build();
+    let use_as_btn = malus_de_ui::select::trigger(None, &use_as_val_lbl, malus_de_ui::select::Size::Regular);
     let use_as_popover = Popover::new();
     use_as_popover.set_parent(&use_as_btn);
+    malus_de_ui::select::mark_while_open(&use_as_btn, &use_as_popover);
     use_as_row.append(&use_as_btn);
     let use_as_sep = make_card_separator();
     main_card.append(&use_as_row);
@@ -2050,27 +2016,10 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .css_classes(["disp-inline-val"])
         .valign(Align::Center)
         .build();
-    let refresh_btn_box = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(4)
-        .build();
-    refresh_btn_box.append(&refresh_val_lbl);
-    refresh_btn_box.append(
-        &Image::builder()
-            .icon_name("pan-down-symbolic")
-            .pixel_size(12)
-            .css_classes(["net-row-chevron"])
-            .valign(Align::Center)
-            .build(),
-    );
-    let refresh_menu_btn = Button::builder()
-        .child(&refresh_btn_box)
-        .css_classes(["fw-rule-action-btn"])
-        .has_frame(false)
-        .valign(Align::Center)
-        .build();
+    let refresh_menu_btn = malus_de_ui::select::trigger(None, &refresh_val_lbl, malus_de_ui::select::Size::Regular);
     let refresh_popover = Popover::new();
     refresh_popover.set_parent(&refresh_menu_btn);
+    malus_de_ui::select::mark_while_open(&refresh_menu_btn, &refresh_popover);
     refresh_row.append(&refresh_menu_btn);
     display_tech_card.append(&refresh_row);
     display_tech_card.append(&make_card_separator());

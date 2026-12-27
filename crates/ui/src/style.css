@@ -283,3 +283,26 @@ button.mui-segment {
 .mui-segment-selected > button.mui-segment {
     color: @accent_fg_color;
 }
+
+/* Perilla del rango o del interruptor mientras la dibuja la lente de cristal (lens.rs). */
+scale.mui-range trough > slider.mui-lens,
+box.mac-switch > box.mac-switch-knob.mui-lens {
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
+}
+
+/* Marcas del rango en forma de punto, sin rótulo (clase `mui-range-dots`). Va aquí y no en
+   range.css porque la hoja del sistema da a las marcas su propia raya. */
+scale.mui-range.mui-range-dots marks indicator {
+    min-height: 2px;
+    min-width: 2px;
+    border-radius: 999px;
+    background-color: alpha(currentColor, 0.62);
+}
+
+/* Valor de un selector (select::trigger): texto normal, no el de un botón. */
+button.mui-select label.mui-select-value {
+    font-size: 13px;
+    font-weight: 400;
+}

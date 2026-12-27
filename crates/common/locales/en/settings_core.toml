@@ -51,7 +51,7 @@ gtk_light_desc = "Light macOS Sonoma style with integrated traffic lights and Sq
 
 [settings_appearance]
 title = "Appearance"
-themes_title = "Themes"
+themes_title = "Customization"
 color_multicolor = "Multicolor"
 color_blue = "Blue"
 color_purple = "Purple"
@@ -93,7 +93,8 @@ icon_style_tinted = "Tinted"
 folder_color_label = "Folder color"
 folder_color_classic_blue = "Classic Blue"
 folder_color_accent = "Accent Color"
-themes_nav_subtitle = "App theme, pointer theme and style, and desktop surface"
+themes_nav_subtitle = "Corner curvature, app theme, pointer and desktop surface"
+section_corners = "Corner curvature"
 section_windows = "Windows"
 sidebar_icon_size = "Sidebar icon size"
 size_small = "Small"

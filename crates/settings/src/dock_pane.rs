@@ -1,8 +1,8 @@
-use malus_de_ui::{button, popover, surface};
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use gtk4::{
-    Adjustment, Align, ApplicationWindow, Box as GtkBox, CheckButton, Image, Label, MenuButton,
-    Orientation, Popover, PolicyType, Scale, ScrolledWindow,
+    Adjustment, Align, ApplicationWindow, Box as GtkBox, CheckButton, Label, Orientation,
+    PolicyType, Scale, ScrolledWindow,
 };
 use malus_de_common::apps::index_applications;
 use malus_de_common::config::{
@@ -1913,117 +1913,6 @@ fn build_dual_checkbox_row<F1: Fn(bool) + 'static, F2: Fn(bool) + 'static>(
     (row, chk1, chk2)
 }
 
-fn build_compact_dropdown<F: Fn(usize) + 'static>(
-    options: &[&str],
-    icons: Option<&[String]>,
-    initial_idx: usize,
-    on_select: F,
-) -> (MenuButton, Rc<dyn Fn(usize)>) {
-    let selected = Rc::new(Cell::new(initial_idx.min(options.len().saturating_sub(1))));
-    let opts: Vec<String> = options.iter().map(|s| s.to_string()).collect();
-    let icon_list: Vec<String> = icons.map(|s| s.to_vec()).unwrap_or_default();
-    let cb = Rc::new(on_select);
-
-    let inner = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .valign(Align::Center)
-        .build();
-    let leading_img = if let Some(ic) = icon_list.get(selected.get()) {
-        let img = Image::builder().icon_name(ic).pixel_size(14).build();
-        inner.append(&img);
-        Some(img)
-    } else {
-        None
-    };
-    let cur_lbl = Label::builder()
-        .label(opts.get(selected.get()).map(String::as_str).unwrap_or(""))
-        .css_classes(["card-section-sub"])
-        .build();
-    inner.append(&cur_lbl);
-    inner.append(
-        &Image::builder()
-            .icon_name("pan-down-symbolic")
-            .pixel_size(12)
-            .build(),
-    );
-
-    let btn = MenuButton::builder()
-        .child(&inner)
-        .has_frame(false)
-        .always_show_arrow(false)
-        .css_classes(["fw-rule-action-btn"])
-        .valign(Align::Center)
-        .build();
-    let pop = Popover::new();
-    btn.set_popover(Some(&pop));
-
-    let rebuild: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let reb_fn: Rc<dyn Fn()> = {
-        let pop_c = pop;
-        let sel_c = selected.clone();
-        let lbl_c = cur_lbl.clone();
-        let img_c = leading_img.clone();
-        let opts_c = opts.clone();
-        let icons_c = icon_list.clone();
-        let cb_c = cb;
-        let self_ref = rebuild.clone();
-        Rc::new(move || {
-            let mbox = GtkBox::new(Orientation::Vertical, 0);
-            let cur = sel_c.get();
-            for (idx, opt) in opts_c.iter().enumerate() {
-                let b = button::check_row(opt, idx == cur);
-                let pc = pop_c.clone();
-                let sc = sel_c.clone();
-                let lc = lbl_c.clone();
-                let ic = img_c.clone();
-                let ic_name = icons_c.get(idx).cloned();
-                let os = opt.clone();
-                let cbc = cb_c.clone();
-                let rfc = self_ref.clone();
-                b.connect_clicked(move |_| {
-                    pc.popdown();
-                    sc.set(idx);
-                    lc.set_label(&os);
-                    if let (Some(ref img), Some(ref name)) = (&ic, &ic_name) {
-                        img.set_icon_name(Some(name));
-                    }
-                    if let Some(f) = rfc.borrow().as_ref() {
-                        f();
-                    }
-                    cbc(idx);
-                });
-                mbox.append(&b);
-            }
-            popover::set_content(&pop_c, &mbox);
-        })
-    };
-    *rebuild.borrow_mut() = Some(reb_fn.clone());
-    reb_fn();
-
-    let set_selected: Rc<dyn Fn(usize)> = {
-        let sel_c = selected;
-        let lbl_c = cur_lbl;
-        let img_c = leading_img;
-        let opts_c = opts;
-        let icons_c = icon_list;
-        let reb_c = reb_fn;
-        Rc::new(move |idx: usize| {
-            let clamped = idx.min(opts_c.len().saturating_sub(1));
-            sel_c.set(clamped);
-            if let Some(txt) = opts_c.get(clamped) {
-                lbl_c.set_label(txt);
-            }
-            if let (Some(ref img), Some(name)) = (&img_c, icons_c.get(clamped)) {
-                img.set_icon_name(Some(name));
-            }
-            reb_c();
-        })
-    };
-
-    (btn, set_selected)
-}
-
 fn build_dropdown_row<F: Fn(usize) + 'static>(
     title: &str,
     subtitle: Option<&str>,
@@ -2060,7 +1949,7 @@ fn build_dropdown_row<F: Fn(usize) + 'static>(
                 .build(),
         );
     }
-    let (btn, set_selected) = build_compact_dropdown(options, None, initial_idx, on_select);
+    let (btn, set_selected) = crate::select_row::compact(options, initial_idx, on_select);
     row.append(&col);
     row.append(&btn);
     (row, set_selected)
@@ -2088,7 +1977,7 @@ fn build_browser_selector_row<F: Fn(usize) + 'static>(
             .valign(Align::Center)
             .build(),
     );
-    let (btn, set_selected) = build_compact_dropdown(options, Some(icons), initial_idx, on_select);
+    let (btn, set_selected) = crate::select_row::with_icons(options, icons, initial_idx, on_select);
     row.append(&btn);
     (row, set_selected)
 }
