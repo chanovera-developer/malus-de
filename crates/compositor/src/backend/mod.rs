@@ -334,6 +334,7 @@ impl EditorLayer {
     /// `None` mientras no tenga contenido.
     pub fn new(
         state: &mut crate::state::MalusState,
+        output: &str,
         surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
         geo: Rectangle<i32, smithay::utils::Logical>,
         scale: f64,
@@ -345,7 +346,7 @@ impl EditorLayer {
         if !has_content.unwrap_or(false) || geo.size.w < 2 || geo.size.h < 2 {
             return None;
         }
-        let (zoom, alpha) = state.control_gallery_frame(geo, now).map_or((1.0, 1.0), |f| (f.k, f.alpha));
+        let (zoom, alpha) = state.control_gallery_frame(output, geo, now).map_or((1.0, 1.0), |f| (f.k, f.alpha));
         let full: Rectangle<i32, Physical> = geo.to_physical_precise_round(scale);
         let center = full.loc + Point::from((full.size.w / 2, full.size.h / 2));
         // Lo mismo que hace `RescaleRenderElement` con la superficie.
@@ -404,7 +405,7 @@ pub(super) fn draw_editor_panel(
     layer: &EditorLayer,
     scale: f64,
     dark: bool,
-    (cards, lens): (&(Vec<malus_de_common::ipc::GlassRegion>, [i32; 4]), f32),
+    (cards, lens): (&crate::cc_glass::GalleryGlass, f32),
 ) {
     const RADIUS: f64 = 34.0;
     let (rect, alpha) = (layer.rect, layer.alpha);

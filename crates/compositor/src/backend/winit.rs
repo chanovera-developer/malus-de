@@ -1157,7 +1157,7 @@ pub fn run_winit() -> Result<()> {
                         }
                         if namespace == "malus-control-center-editor" {
                             editor_root =
-                                super::EditorLayer::new(&mut state, surface.wl_surface(), geo, 1.0, now);
+                                super::EditorLayer::new(&mut state, &output.name(), surface.wl_surface(), geo, 1.0, now);
                         }
                         if canopy_active && namespace == "malus-canopy-results" {
                             canopy_shadow_rects.push(geo.to_physical_precise_round(1.0));
@@ -1332,7 +1332,7 @@ pub fn run_winit() -> Result<()> {
                     .output_geometry(&output)
                     .unwrap_or_else(|| Rectangle::new((0, 0).into(), (size.w, size.h).into()));
                 // Aquí las ventanas no se funden, como tampoco hay zoom de Quick Look: van y vienen de golpe.
-                let windows_hidden = state.gallery_windows.is_hidden();
+                let windows_hidden = state.gallery_windows.hides_output(&output.name());
                 let stage_frame = crate::stage_draw::prepare(
                     &mut state,
                     renderer,

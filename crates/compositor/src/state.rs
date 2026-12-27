@@ -866,8 +866,8 @@ pub struct MalusState {
     pub control_center_cfg: malus_de_common::config::ControlCenterConfig,
     pub notifications_cfg: malus_de_common::config::NotificationsConfig,
     pub control_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
-    /// Tarjetas de la galería de «Editar controles» y la parte de su lista que se ve.
-    pub control_gallery_glass: (Vec<malus_de_common::ipc::GlassRegion>, [i32; 4]),
+    /// Tarjetas de la galería de «Editar controles».
+    pub control_gallery_glass: crate::cc_glass::GalleryGlass,
     /// Animación de modal de «Editar controles» (`None` hasta que se dibuja) y si se está cerrando.
     pub control_gallery_zoom: Option<crate::quicklook_zoom::QuickLookZoom>,
     pub control_gallery_closing: bool,
@@ -3533,8 +3533,6 @@ impl MalusState {
             .cloned();
 
         if let Some(window) = visible_window {
-            // Ocultas por «Editar controles», aunque ya tenga el foco.
-            self.bring_windows_back(Instant::now(), std::time::Duration::ZERO);
             let is_already_focused = self
                 .seat
                 .get_keyboard()
@@ -3678,6 +3676,7 @@ impl MalusState {
             match msg {
                 IpcMessage::ActivateApp { app_id } => {
                     tracing::info!("📥 IPC ActivateApp recibido para: {}", app_id);
+                    self.end_control_gallery(Instant::now());
                     self.activate_or_restore_app(&app_id);
                 }
                 IpcMessage::CaptureScreenshot { destination, show_pointer } => {
@@ -4113,8 +4112,8 @@ impl MalusState {
                     }
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
-                IpcMessage::SetControlGalleryGlass { regions, clip } => {
-                    self.control_gallery_glass = (regions, clip);
+                IpcMessage::SetControlGalleryGlass { regions, clip, fade } => {
+                    self.control_gallery_glass = (regions, clip, fade);
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
                 IpcMessage::SetControlCenterDragGlass { region } => {
@@ -8508,11 +8507,12 @@ impl MalusState {
             || self.gallery_windows.is_animating()
     }
 
-    /// Fotograma de «Editar controles», que ocupa `rect`: el zoom de los modales (ADR 0021). Es una capa y
+    /// Fotograma de «Editar controles», que ocupa `rect` en la pantalla `output`: el zoom de los modales (ADR 0021). Es una capa y
     /// no una ventana, así que no pasa por `sync_quicklook_zooms`. `None` = en reposo. El primero esconde
-    /// las ventanas.
+    /// las ventanas de esa pantalla.
     pub fn control_gallery_frame(
         &mut self,
+        output: &str,
         rect: Rectangle<i32, Logical>,
         now: Instant,
     ) -> Option<crate::quicklook_zoom::ZoomFrame> {
@@ -8524,7 +8524,7 @@ impl MalusState {
             h: rect.size.h as f64,
         };
         if self.control_gallery_zoom.is_none() && !self.control_gallery_closing {
-            self.hide_windows_for_gallery(now);
+            self.hide_windows_for_gallery(output, now);
         }
         let zoom = self.control_gallery_zoom.get_or_insert_with(|| {
             QuickLookZoom::modal_opening(ZoomProfile::Gallery, now, is_reduced_motion())

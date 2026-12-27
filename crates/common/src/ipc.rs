@@ -548,11 +548,16 @@ pub enum IpcMessage {
     /// La ventana «Editar controles» va a mostrarse o empieza a cerrarse. El compositor la anima y
     /// desvanece las demás; al cerrar, la barra la oculta pasados [`GALLERY_CLOSE_MS`].
     ControlGalleryShown { shown: bool },
+    /// Se ha activado o abierto una ventana con «Editar controles» a la vista: la barra lo cierra.
+    EndControlCenterEditing,
     /// Cristal de las tarjetas de la galería de «Editar controles», relativas a su ventana. `clip`
-    /// (`x`, `y`, ancho y alto) es la parte de la lista que se ve: lo de fuera no se dibuja.
+    /// (`x`, `y`, ancho y alto) es la parte de la lista que se ve: lo de fuera no se dibuja. `fade` es
+    /// lo que tardan en desvanecerse junto a su borde de arriba y al de abajo.
     SetControlGalleryGlass {
         regions: Vec<GlassRegion>,
         clip: [i32; 4],
+        #[serde(default)]
+        fade: [f32; 2],
     },
     /// Cristal del control del Centro de Control que se arrastra, relativo a la esquina del icono de
     /// arrastre (`None` = el icono va sin cristal).

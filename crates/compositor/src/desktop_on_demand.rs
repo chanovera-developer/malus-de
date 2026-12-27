@@ -450,6 +450,7 @@ mod tests {
             self.state.process_ipc_messages();
             self.state.tick_show_desktop(Instant::now());
             self.state.tick_stage(Instant::now());
+            self.state.tick_gallery_windows(Instant::now());
             self.state.tick_snap_refit(Instant::now());
             self.state.update_snap_transitions(Instant::now());
             self.state.space.refresh();
@@ -2052,6 +2053,56 @@ mod tests {
         rig.state.switch_to_window(gallery);
         assert_eq!(in_view(&rig.state), pile, "vuelven las cuatro");
         rig.until("fuera de la pila", 3, |s| !s.stage.is_animating());
+    }
+
+    /// «Editar controles» solo esconde las ventanas de su pantalla.
+    #[test]
+    #[ignore = "necesita un entorno aislado y los binarios"]
+    fn the_control_gallery_only_clears_its_own_screen() {
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let mut rig = Rig::new(&[("DP-1", 0), ("HDMI-A-1", 2194)]);
+        let program = bin.join("malus-de-ui-gallery");
+        let _apps = [rig.spawn(&program), rig.spawn(&program)];
+        rig.until("dos ventanas", 20, |s| {
+            s.space.elements().filter(|w| w.geometry().size.w > 100).count() == 2
+        });
+        rig.run(Duration::from_millis(700));
+        let windows: Vec<_> = rig.state.space.elements().cloned().collect();
+        let surface = |i: usize| windows[i].toplevel().unwrap().wl_surface().clone();
+        for (window, x) in windows.iter().zip([200, 2400]) {
+            rig.state.space.map_element(window.clone(), (x, 200), false);
+        }
+        let points: [Point<f64, Logical>; 2] = [(400.0, 400.0).into(), (2600.0, 400.0).into()];
+        let alphas = |s: &MalusState| [0, 1].map(|i| s.gallery_windows.window_alpha(&surface(i), Instant::now()));
+        let reachable = |s: &MalusState| points.map(|p| s.window_under(p).is_some());
+        let focus = |rig: &mut Rig, i: usize| {
+            rig.state.set_keyboard_focus_with_sync(Some(surface(i)), SERIAL_COUNTER.next_serial());
+            rig.run(Duration::from_millis(50));
+        };
+        let open = |rig: &mut Rig| {
+            rig.state.set_keyboard_focus_with_sync(None, SERIAL_COUNTER.next_serial());
+            rig.state.hide_windows_for_gallery("DP-1", Instant::now());
+            rig.run(Duration::from_millis(300));
+            assert_eq!(alphas(&rig.state), [0.0, 1.0]);
+            assert_eq!(reachable(&rig.state), [false, true]);
+        };
+
+        println!("1. Usar la de la otra pantalla no la cierra");
+        assert_eq!(reachable(&rig.state), [true, true]);
+        open(&mut rig);
+        focus(&mut rig, 1);
+        assert_eq!(alphas(&rig.state), [0.0, 1.0]);
+
+        println!("2. Activar una escondida, sí");
+        focus(&mut rig, 0);
+        rig.until("de vuelta", 2, |s| !s.gallery_windows.is_active());
+        assert_eq!((alphas(&rig.state), reachable(&rig.state)), ([1.0, 1.0], [true, true]));
+
+        println!("3. Y abrir una nueva");
+        open(&mut rig);
+        let _late = rig.spawn(&program);
+        rig.until("de vuelta", 20, |s| !s.gallery_windows.is_active());
+        assert_eq!(alphas(&rig.state), [1.0, 1.0]);
     }
 
     /// Cerrar escritorios desde Mission Control no pierde ventanas, ni siquiera las minimizadas.

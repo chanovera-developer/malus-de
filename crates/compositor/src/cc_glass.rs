@@ -179,6 +179,10 @@ pub struct Tile {
     pub material: GlassMaterial,
 }
 
+/// Las tarjetas de la galería de «Editar controles», la parte de su lista que se ve y lo que se desvanecen
+/// junto a sus bordes de arriba y de abajo; en píxeles lógicos, relativos a la ventana.
+pub type GalleryGlass = (Vec<GlassRegion>, [i32; 4], [f32; 2]);
+
 /// Todo lo que hace falta para dibujar un fotograma del Centro de Control.
 #[derive(Debug, Clone)]
 pub struct Scene {
@@ -203,6 +207,8 @@ pub struct Scene {
     /// Galería de «Editar controles»: la parte de la lista que se ve. Sus tarjetas van sobre papel
     /// claro, así que además acotan su brillo para que se lea el texto blanco.
     pub gallery: Option<Rectangle<i32, Physical>>,
+    /// En cuántos píxeles se desvanecen sus tarjetas junto al borde de arriba y al de abajo.
+    pub gallery_fade: [f32; 2],
 }
 
 fn build_tile(
@@ -266,6 +272,7 @@ impl Scene {
             dark: false,
             opacity: 1.0,
             gallery: None,
+            gallery_fade: [0.0; 2],
         })
     }
 
@@ -328,6 +335,7 @@ impl Scene {
             dark,
             opacity: 1.0,
             gallery: None,
+            gallery_fade: [0.0; 2],
         })
     }
 
@@ -367,6 +375,7 @@ impl Scene {
             dark,
             opacity,
             gallery: None,
+            gallery_fade: [0.0; 2],
         })
     }
 
@@ -408,13 +417,14 @@ impl Scene {
             dark: false,
             opacity: 1.0,
             gallery: None,
+            gallery_fade: [0.0; 2],
         }
     }
 
     /// Las tarjetas de la galería sobre el cristal de su ventana (`panel`), ya dibujado y capturado.
     pub fn gallery(
         panel: Rectangle<i32, Physical>,
-        (regions, clip): &(Vec<GlassRegion>, [i32; 4]),
+        (regions, clip, fade): &GalleryGlass,
         alpha: f32,
         scale: f64,
         lens: f32,
@@ -431,6 +441,7 @@ impl Scene {
         scene.menu_bar_h = 0;
         scene.zone = Some(panel);
         scene.gallery = Some(shown);
+        scene.gallery_fade = fade.map(|v| v * scale as f32);
         Some(scene)
     }
 
@@ -978,7 +989,6 @@ uniform vec4 u_tile;
 uniform float u_radius;
 uniform float u_exponent;
 uniform float u_scale;
-uniform float u_alpha;
 uniform float u_panel;
 uniform float u_hover;
 uniform float u_press;
@@ -990,6 +1000,10 @@ uniform float u_opacity;
 // Zona visible (x0, y0, x1, y1) y si hay que acotar el brillo para el texto blanco (galería).
 uniform vec4 u_clip;
 uniform float u_tame;
+// Opacidad pedida, y en cuántos píxeles se desvanece la galería por arriba y por abajo.
+uniform float u_opaque;
+uniform vec2 u_fade;
+float u_alpha;
 
 vec3 backdrop(vec2 px) {
     vec2 t = (px - u_region.xy) / u_region.zw;
@@ -1022,6 +1036,10 @@ void main() {
     if (any(lessThan(v_px, u_clip.xy)) || any(greaterThan(v_px, u_clip.zw))) {
         discard;
     }
+    // Las mismas rampas que lo que va dibujado encima (`FrostedHeaderOverlay`).
+    float top = clamp((v_px.y - u_clip.y) / max(u_fade.x, 1e-3), 0.0, 1.0);
+    float low = clamp((u_clip.w - v_px.y) / max(u_fade.y, 1e-3), 0.0, 1.0);
+    u_alpha = u_opaque * top * (low < 0.5 ? low * 0.5 : low * 1.5 - 0.5);
     vec2 half_size = u_tile.zw * 0.5;
     vec2 p = v_px - (u_tile.xy + half_size);
     vec2 sp = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
@@ -2089,6 +2107,7 @@ impl ControlCenterGlass {
             let [x, y, w, h] = rect_f(scene.gallery.unwrap_or(everywhere));
             p.f4(gl, c"u_clip", [x, y, x + w, y + h]);
             p.f1(gl, c"u_tame", if scene.gallery.is_some() { 1.0 } else { 0.0 });
+            gl.Uniform2f(p.loc(gl, c"u_fade"), scene.gallery_fade[0], scene.gallery_fade[1]);
             for t in scene.tiles.iter().filter(|t| t.alpha > 0.002) {
                 gl.BindTexture(
                     ffi::TEXTURE_2D,
@@ -2105,7 +2124,7 @@ impl ControlCenterGlass {
                 p.f4(gl, c"u_tile", r);
                 p.f1(gl, c"u_radius", t.radius);
                 p.f1(gl, c"u_exponent", t.exponent.clamp(1.5, 8.0));
-                p.f1(gl, c"u_alpha", t.alpha.clamp(0.0, 1.0));
+                p.f1(gl, c"u_opaque", t.alpha.clamp(0.0, 1.0));
                 p.f1(gl, c"u_panel", t.panel.clamp(0.0, 1.0));
                 p.f1(gl, c"u_hover", t.hover.clamp(0.0, 1.0));
                 p.f1(gl, c"u_press", t.press.clamp(0.0, 1.0));
@@ -2730,6 +2749,7 @@ mod tests {
             dark: false,
             opacity: 1.0,
             gallery: None,
+            gallery_fade: [0.0; 2],
         }
     }
 
@@ -2934,13 +2954,14 @@ mod tests {
         let panel = Rectangle::new(Point::from((800, 80)), Size::from((1472, 1500)));
         let card = |y: i32| GlassRegion { x: 260, y, width: 64, height: 64, radius: 32.0, ..Default::default() };
         let clip = [246, 0, 490, 677];
-        let scene = |cards: Vec<GlassRegion>| Scene::gallery(panel, &(cards, clip), 1.0, 2.0, 1.0);
+        let scene = |cards: Vec<GlassRegion>| Scene::gallery(panel, &(cards, clip, [10.0, 16.0]), 1.0, 2.0, 1.0);
         // La primera ya salió por arriba y la última aún no ha entrado por abajo.
         let shown = scene([-80, -30, 200, 660, 690].map(card).into()).expect("hay tarjetas a la vista");
         assert_eq!(shown.tiles.len(), 3);
         assert_eq!(shown.tiles[1].rect.loc, Point::from((800 + 520, 80 + 400)));
         assert_eq!(shown.gallery, Some(Rectangle::new(Point::from((1292, 80)), Size::from((980, 1354)))));
         assert_eq!((shown.zone, shown.veil), (Some(panel), 0.0));
+        assert_eq!(shown.gallery_fade, [20.0, 32.0]);
         assert!(scene(vec![card(-80)]).is_none() && scene(Vec::new()).is_none());
     }
 

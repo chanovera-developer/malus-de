@@ -1218,7 +1218,6 @@ impl MalusState {
             && !self.app_switcher.is_active
             && !self.canopy.is_open()
             && !self.screenshot_ui.is_open()
-            && !self.gallery_windows.is_hidden()
     }
 
     /// Miniatura bajo el puntero, si no la tapan la barra, el Dock o un menú.
@@ -1226,6 +1225,9 @@ impl MalusState {
         let output = self.space.outputs().find(|o| {
             self.space.output_geometry(o).is_some_and(|g| g.to_f64().contains(point))
         })?;
+        if self.gallery_windows.hides_output(&output.name()) {
+            return None;
+        }
         let origin = self.space.output_geometry(output)?.loc.to_f64();
         let id = self.stage.thumb_at(&output.name(), point - origin)?;
         let above = crate::backend::drm::find_layer_under(self, point).is_some()

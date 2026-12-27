@@ -4908,7 +4908,7 @@ pub fn run_drm() -> Result<()> {
                         }
                         if namespace == "malus-control-center-editor" {
                             editor_root =
-                                super::EditorLayer::new(&mut state, surface.wl_surface(), geo, scale, now);
+                                super::EditorLayer::new(&mut state, &out_surface.output.name(), surface.wl_surface(), geo, scale, now);
                         }
                         if canopy_active && namespace == "malus-canopy-results" {
                             canopy_shadow_rects.push(geo.to_physical_precise_round(scale));
@@ -5078,7 +5078,7 @@ pub fn run_drm() -> Result<()> {
 
                 let is_dark_theme = crate::state::is_dark_color_scheme();
                 state.sync_quicklook_zooms(now);
-                let windows_alpha = state.gallery_windows.alpha(now);
+                let stage_alpha = state.gallery_windows.output_alpha(&out_surface.output.name(), now);
                 let stage_frame = {
                     let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
                     crate::stage_draw::prepare(
@@ -5093,7 +5093,7 @@ pub fn run_drm() -> Result<()> {
                             scale,
                             radius: win_phys_r,
                             dark: is_dark_theme,
-                            alpha: windows_alpha,
+                            alpha: stage_alpha,
                         },
                     )
                 };
@@ -5138,7 +5138,8 @@ pub fn run_drm() -> Result<()> {
                         } else {
                             None
                         };
-                        // «Editar controles» desvanece las ventanas (`gallery_windows`).
+                        // «Editar controles» desvanece las de su pantalla (`gallery_windows`).
+                        let windows_alpha = state.gallery_windows.window_alpha(main_surface.as_ref(), now);
                         let ql_zoom = if windows_alpha < 1.0 {
                             let (f, rect) = ql_zoom
                                 .unwrap_or((crate::quicklook_zoom::rest_frame(final_rect), final_rect));

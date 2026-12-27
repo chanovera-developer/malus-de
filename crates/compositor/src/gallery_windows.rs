@@ -1,8 +1,8 @@
-//! «Editar controles» deja el escritorio despejado, como en macOS: las ventanas se desvanecen al
-//! abrirse la galería y vuelven al cerrarse.
+//! «Editar controles» deja el escritorio despejado, como en macOS: las ventanas de su pantalla se
+//! desvanecen al abrirse la galería y vuelven al cerrarse. Las de las demás pantallas no se tocan.
 //!
-//! Siguen en su sitio en `Space`: solo dejan de dibujarse y de recibir el puntero. Si se activa o se
-//! abre una con la galería a la vista, vuelven todas.
+//! Siguen en su sitio en `Space`: solo dejan de dibujarse y de recibir el puntero. Si se activa una de
+//! ellas, o se abre otra, la galería se cierra y vuelven todas.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -28,6 +28,9 @@ struct Fade {
 pub struct GalleryWindows {
     hidden: bool,
     fade: Option<Fade>,
+    /// La pantalla de la galería y sus ventanas, hasta que terminan de volver.
+    output: String,
+    windows: HashSet<WlSurface>,
     /// Las que había al ocultarlas: una nueva las trae de vuelta.
     known: HashSet<WlSurface>,
     /// Quién tenía el teclado en el último fotograma.
@@ -40,6 +43,26 @@ impl GalleryWindows {
         self.hidden
     }
 
+    /// `window` está oculta, o de camino.
+    pub fn hides(&self, window: &WlSurface) -> bool {
+        self.hidden && self.windows.contains(window)
+    }
+
+    /// Las de la pantalla `output` están ocultas, o de camino.
+    pub fn hides_output(&self, output: &str) -> bool {
+        self.hidden && self.output == output
+    }
+
+    /// Opacidad de una ventana.
+    pub fn window_alpha(&self, window: &WlSurface, now: Instant) -> f32 {
+        if self.windows.contains(window) { self.alpha(now) } else { 1.0 }
+    }
+
+    /// Opacidad de la franja del Organizador visual de la pantalla `output`.
+    pub fn output_alpha(&self, output: &str, now: Instant) -> f32 {
+        if self.output == output { self.alpha(now) } else { 1.0 }
+    }
+
     /// Alguna ventana no se ve del todo.
     pub fn is_active(&self) -> bool {
         self.hidden || self.fade.is_some()
@@ -49,8 +72,8 @@ impl GalleryWindows {
         self.fade.is_some()
     }
 
-    /// Opacidad de las ventanas.
-    pub fn alpha(&self, now: Instant) -> f32 {
+    /// Opacidad de las que se esconden.
+    fn alpha(&self, now: Instant) -> f32 {
         let (goal, length) = if self.hidden { (0.0, FADE_OUT) } else { (1.0, FADE_IN) };
         let Some(fade) = &self.fade else { return goal };
         let t = crate::quicklook_zoom::progress(fade.start, now, length) as f32;
@@ -70,6 +93,10 @@ impl GalleryWindows {
         let length = if self.hidden { FADE_OUT } else { FADE_IN };
         if now.saturating_duration_since(fade.start) >= length {
             self.fade = None;
+            if !self.hidden {
+                self.windows.clear();
+                self.output.clear();
+            }
         }
         true
     }
@@ -80,8 +107,15 @@ impl MalusState {
         self.seat.get_keyboard().and_then(|k| k.current_focus())
     }
 
-    /// Desvanece las ventanas: la galería empieza a verse.
-    pub fn hide_windows_for_gallery(&mut self, now: Instant) {
+    /// Desvanece las ventanas de la pantalla `output`: la galería empieza a verse en ella.
+    pub fn hide_windows_for_gallery(&mut self, output: &str, now: Instant) {
+        self.gallery_windows.windows = self
+            .space
+            .elements()
+            .filter(|w| self.origin_output_for_window(w).is_some_and(|o| o.name() == output))
+            .filter_map(|w| w.wl_surface().map(|s| s.into_owned()))
+            .collect();
+        self.gallery_windows.output = output.to_string();
         self.gallery_windows.known =
             self.space.elements().filter_map(|w| w.wl_surface().map(|s| s.into_owned())).collect();
         self.gallery_windows.focus = self.keyboard_surface();
@@ -93,14 +127,23 @@ impl MalusState {
         self.bring_windows_back(now, AFTER_GALLERY);
     }
 
-    /// Devuelve las ventanas a la vista pasado `wait`. Sin efecto si no están ocultas.
-    pub fn bring_windows_back(&mut self, now: Instant, wait: Duration) {
+    /// Se activa una app con la galería a la vista: la barra la cierra y las ventanas vuelven.
+    pub fn end_control_gallery(&mut self, now: Instant) {
+        if self.gallery_windows.is_hidden() {
+            self.ipc_broadcaster.broadcast(&malus_de_common::ipc::IpcMessage::EndControlCenterEditing);
+            // Mission Control las necesita ya.
+            let wait = if self.expose.active { Duration::ZERO } else { AFTER_GALLERY };
+            self.bring_windows_back(now, wait);
+        }
+    }
+
+    fn bring_windows_back(&mut self, now: Instant, wait: Duration) {
         self.gallery_windows.turn(false, now, wait);
         self.gallery_windows.known.clear();
         self.gallery_windows.focus = None;
     }
 
-    /// Avanza el fundido y devuelve las ventanas si se activa o se abre una. `true` si hay que repintar.
+    /// Avanza el fundido y cierra la galería si se activa una de sus ventanas o se abre otra. `true` si hay que repintar.
     pub fn tick_gallery_windows(&mut self, now: Instant) -> bool {
         if !self.gallery_windows.is_active() {
             return false;
@@ -112,10 +155,13 @@ impl MalusState {
                 .any(|w| w.wl_surface().is_some_and(|s| !self.gallery_windows.known.contains(s.as_ref())));
             let focus = self.keyboard_surface();
             let activated = focus != self.gallery_windows.focus
-                && focus.as_ref().is_some_and(|s| self.window_for_surface(s).is_some());
+                && focus
+                    .as_ref()
+                    .and_then(|s| self.window_for_surface(s)?.wl_surface().map(|s| s.into_owned()))
+                    .is_some_and(|s| self.gallery_windows.hides(&s));
             self.gallery_windows.focus = focus;
             if opened || activated || self.expose.active || self.is_session_locked() {
-                self.bring_windows_back(now, Duration::ZERO);
+                self.end_control_gallery(now);
             }
         }
         self.gallery_windows.advance(now)

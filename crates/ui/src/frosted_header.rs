@@ -161,13 +161,15 @@ const GLASS_FADE_PX: f32 = 16.0;
 const GLASS_RIM_PX: f32 = 2.0;
 
 /// Tramo `(inicio, fin)` en el que el contenido pasa de opaco a invisible junto al borde inferior.
-/// `remaining` es lo que queda por desplazar: al final de la lista la última fila se ve entera.
-pub fn glass_bottom_fade_range(total_h: f32, remaining: f32) -> (f32, f32) {
+/// `remaining` es lo que queda por desplazar: al final de la lista la última fila se ve entera. `fade` es
+/// el alto del desvanecido.
+pub fn glass_bottom_fade_range(total_h: f32, remaining: f32, fade: f32) -> (f32, f32) {
     let end = (total_h - GLASS_RIM_PX).max(0.0);
-    ((end - remaining.clamp(0.0, GLASS_FADE_PX)).max(0.0), end)
+    ((end - remaining.clamp(0.0, fade)).max(0.0), end)
 }
 
-const SIDEBAR_SCROLL_RAMP_PX: f64 = 20.0;
+/// Desplazamiento (px) en el que el velo y el desenfoque de una barra lateral llegan a su máximo.
+pub const SIDEBAR_SCROLL_RAMP_PX: f64 = 20.0;
 
 /// Desplazamiento (px) en el que el filete bajo la cabecera pasa de invisible a visible.
 const CONTENT_HAIRLINE_RAMP_PX: f64 = 8.0;
@@ -214,10 +216,14 @@ mod imp {
         pub glasses: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, Rc<GlassSlot>, fn(f64) -> f64)>>,
         /// Barra de cristal: el contenido se desvanece antes del borde inferior.
         pub glass_fade: Cell<bool>,
+        /// Alto de ese desvanecido.
+        pub bottom_fade: Cell<f32>,
         /// Recorte squircle (`n = 4.2`) opcional de las esquinas superiores de todo el widget.
         pub top_squircle: RefCell<Option<TopRadiusFn>>,
         /// Si el recorte squircle redondea también las esquinas inferiores.
         pub squircle_bottom: Cell<bool>,
+        /// Esquina squircle de la ventana que toca el velo: radio y si es la izquierda.
+        pub veil_corner: Cell<Option<(f32, bool)>>,
     }
 
     impl Default for FrostedHeaderOverlay {
@@ -240,8 +246,10 @@ mod imp {
                 backdrops: RefCell::new(Vec::new()),
                 glasses: RefCell::new(Vec::new()),
                 glass_fade: Cell::new(false),
+                bottom_fade: Cell::new(GLASS_FADE_PX),
                 top_squircle: RefCell::new(None),
                 squircle_bottom: Cell::new(false),
+                veil_corner: Cell::new(None),
             }
         }
     }
@@ -619,7 +627,7 @@ mod imp {
                     .downcast_ref::<gtk4::ScrolledWindow>()
                     .map(|sw| sw.vadjustment())
                     .map_or(0.0, |a| a.upper() - a.value() - a.page_size());
-                append_bottom_fade(snapshot, &node, glass_bottom_fade_range(h, remaining as f32), w);
+                append_bottom_fade(snapshot, &node, glass_bottom_fade_range(h, remaining as f32, self.bottom_fade.get()), w);
             }
         }
 
@@ -742,12 +750,31 @@ mod imp {
                             let (r, g, b) = view_background(bar, is_dark(bar));
                             snapshot.append_color(&gdk::RGBA::new(r as f32, g as f32, b as f32, 1.0), &rect);
                         }
-                    } else if strength < 0.999 {
-                        snapshot.push_opacity(strength as f64);
-                        obj.snapshot_child(veil, snapshot);
-                        snapshot.pop();
                     } else {
-                        obj.snapshot_child(veil, snapshot);
+                        let corner = self.veil_corner.get();
+                        if let Some((radius, left)) = corner {
+                            let (vw, vh) = (w, veil.height() as f32);
+                            snapshot.push_mask(gtk4::gsk::MaskMode::Alpha);
+                            let cr = snapshot.append_cairo(&gtk4::graphene::Rect::new(0.0, 0.0, vw, vh));
+                            // Más alto que el velo: el radio no se recorta a la mitad de su altura.
+                            let (vw, r) = (f64::from(vw), f64::from(radius));
+                            let tall = f64::from(vh).max(2.0 * r);
+                            crate::icon_selection::squircle_path_4corners(&cr, 0.0, 0.0, vw, tall, r, left, !left, false, false);
+                            cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+                            let _ = cr.fill();
+                            drop(cr);
+                            snapshot.pop();
+                        }
+                        if strength < 0.999 {
+                            snapshot.push_opacity(strength as f64);
+                            obj.snapshot_child(veil, snapshot);
+                            snapshot.pop();
+                        } else {
+                            obj.snapshot_child(veil, snapshot);
+                        }
+                        if corner.is_some() {
+                            snapshot.pop();
+                        }
                     }
                 }
             }
@@ -1035,6 +1062,19 @@ impl FrostedHeaderOverlay {
         self.queue_draw();
     }
 
+    /// Alto del desvanecido de abajo en una barra de cristal, si el contenido es más grande que unas filas.
+    pub fn set_bottom_fade(&self, height: f32) {
+        self.imp().bottom_fade.set(height.max(0.0));
+        self.queue_draw();
+    }
+
+    /// El velo llega a una esquina superior de la ventana, la izquierda (`left`) o la derecha: lo recorta
+    /// con su squircle de radio `radius`.
+    pub fn set_veil_corner(&self, radius: f32, left: bool) {
+        self.imp().veil_corner.set(Some((radius, left)));
+        self.queue_draw();
+    }
+
     /// Dibuja filetes de 1 px bajo la cabecera y sobre el pie (separadores estilo Finder) cuando
     /// hay contenido desplazado por debajo de cada uno.
     pub fn set_hairlines(&self, enabled: bool) {
@@ -1071,6 +1111,10 @@ impl FrostedHeaderOverlay {
 mod tests {
     use super::*;
 
+    fn bottom_range(total_h: f32, remaining: f32) -> (f32, f32) {
+        glass_bottom_fade_range(total_h, remaining, GLASS_FADE_PX)
+    }
+
     #[test]
     fn progressive_blur_band_and_radii_increase_monotonically() {
         assert_eq!(compute_progressive_blur_band(0.0, 5.0, 600.0), None);
@@ -1098,9 +1142,9 @@ mod tests {
 
     #[test]
     fn glass_fade_keeps_text_off_the_bottom_rim_and_spares_the_last_row() {
-        assert_eq!(glass_bottom_fade_range(600.0, 300.0), (582.0, 598.0));
-        assert_eq!(glass_bottom_fade_range(600.0, 5.0), (593.0, 598.0));
+        assert_eq!(bottom_range(600.0, 300.0), (582.0, 598.0));
+        assert_eq!(bottom_range(600.0, 5.0), (593.0, 598.0));
         // Final de la lista, o lista que cabe entera: sin desvanecido.
-        assert_eq!(glass_bottom_fade_range(600.0, 0.0), (598.0, 598.0));
+        assert_eq!(bottom_range(600.0, 0.0), (598.0, 598.0));
     }
 }

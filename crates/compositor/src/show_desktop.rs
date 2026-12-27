@@ -432,16 +432,16 @@ impl MalusState {
 
     /// En este punto se ve el escritorio, aunque en `Space` haya una ventana.
     pub fn desktop_shown_at(&self, point: Point<f64, Logical>) -> bool {
-        if self.gallery_windows.is_hidden() {
-            return true;
-        }
-        self.show_desktop.is_open()
+        (self.show_desktop.is_open() || self.gallery_windows.is_hidden())
             && !self.space.elements().any(|w| {
-                let moved = w
-                    .wl_surface()
-                    .and_then(|s| self.window_ids.get(s.as_ref()).copied())
-                    .is_some_and(|id| self.show_desktop.moves(id));
-                !moved
+                let away = w.wl_surface().is_some_and(|s| {
+                    self.gallery_windows.hides(s.as_ref())
+                        || self
+                            .window_ids
+                            .get(s.as_ref())
+                            .is_some_and(|&id| self.show_desktop.is_open() && self.show_desktop.moves(id))
+                });
+                !away
                     && self.window_frame_rect(w).is_some_and(|mut r| {
                         // Incluye la franja exterior desde la que se redimensiona.
                         r.loc -= (8, 8).into();

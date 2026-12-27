@@ -576,6 +576,9 @@ fn build_ui(app: &Application) {
                 | malus_de_common::ipc::IpcMessage::HideControlCenter => {
                     ui::control_center::close_control_center_if_not_editing();
                 }
+                malus_de_common::ipc::IpcMessage::EndControlCenterEditing => {
+                    ui::control_center::end_control_center_editing();
+                }
                 malus_de_common::ipc::IpcMessage::EditControlCenter => {
                     ui::control_center::edit_control_center();
                 }

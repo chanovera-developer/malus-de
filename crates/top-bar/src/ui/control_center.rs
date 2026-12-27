@@ -243,6 +243,19 @@ pub fn close_control_center_if_not_editing() {
     }
 }
 
+/// Sale de «Editar controles» y cierra el Centro de Control: se ha activado otra ventana.
+pub fn end_control_center_editing() {
+    let toggle = CC_RUNTIME.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .filter(|rt| rt.edit_mode.get() && !rt.is_dragging.get())
+            .map(|rt| rt.toggle_btn.clone())
+    });
+    if let Some(toggle) = toggle {
+        toggle.set_active(false);
+    }
+}
+
 /// Sincroniza el tema claro/oscuro en el Centro de Control y su ventana «Editar controles».
 pub fn sync_control_center_theme(is_dark: bool) {
     let handles = CC_RUNTIME.with(|cell| {
@@ -1602,7 +1615,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                     *ed_opt = Some(handle);
                 }
                 if let Some(ref handle) = *ed_opt {
-                    handle.show();
+                    handle.show(CC_TARGET.with(|c| c.borrow().as_ref().map(|(monitor, _)| monitor.clone())));
                 }
             } else if let Some(ref handle) = *ed_c.borrow() {
                 handle.hide();

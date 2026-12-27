@@ -13,6 +13,9 @@ use malus_de_common::config::{
 };
 use malus_de_common::i18n::t;
 use malus_de_common::ipc::{IpcClient, IpcMessage, GALLERY_CLOSE_MS};
+use malus_de_ui::frosted_header::{
+    glass_bottom_fade_range, scroll_frost_strength, FrostedHeaderKind, FrostedHeaderOverlay, SIDEBAR_SCROLL_RAMP_PX,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -40,6 +43,12 @@ const INSET: i32 = 20;
 const FIELD_HEIGHT: i32 = 28;
 const FOOTER_HEIGHT: i32 = 73;
 const FIELD_RADIUS: f64 = RADIUS - INSET as f64;
+/// Franjas de arriba y de abajo en las que se desvanecen los controles al desplazar la lista, y lo que baja
+/// además el velo de arriba. Con el desenfoque, son las de las barras laterales de Ajustes y Branches.
+const TOP_FADE: i32 = 44;
+const BOTTOM_FADE: f32 = 36.0;
+const FADE_FEATHER: f32 = 4.0;
+const FADE_BLUR: f32 = 24.0;
 /// Lo que asoma la marca «+» de la esquina de una tarjeta.
 const BADGE_OUTSET: i32 = 4;
 /// Lado de una celda y separación, como en el Centro de Control.
@@ -86,6 +95,7 @@ fn badge_look(category: ControlCategory) -> (Glyph, f64, Rgb) {
 
 pub struct ControlCenterEditorHandle {
     pub window: Window,
+    search: SearchEntry,
     refresh_cards: Rc<dyn Fn()>,
     /// Oculta la ventana cuando el compositor termina de animar su cierre.
     closing: Rc<RefCell<Option<glib::SourceId>>>,
@@ -96,13 +106,20 @@ fn announce(shown: bool) {
 }
 
 impl ControlCenterEditorHandle {
-    pub fn show(&self) {
+    /// Se abre en `monitor`, el del Centro de Control.
+    pub fn show(&self, monitor: Option<gtk4::gdk::Monitor>) {
         if let Some(timer) = self.closing.take() {
             timer.remove();
         }
         (self.refresh_cards)();
         announce(true);
+        // Ya a la vista, cambiarla de pantalla la volvería a crear.
+        if let Some(monitor) = monitor.filter(|_| !self.window.is_visible() && gtk4_layer_shell::is_supported()) {
+            self.window.set_monitor(&monitor);
+        }
         self.window.present();
+        // Listo para escribir: sin esto, el foco iría a la primera categoría.
+        self.search.grab_focus();
     }
 
     pub fn hide(&self) {
@@ -196,11 +213,9 @@ pub fn create_control_center_editor_window(
         .margin_bottom(9)
         .vexpand(false)
         .build();
-    search.set_child(Some(&search_face()));
+    search.set_child(Some(&search_face(&search_entry)));
     search.add_overlay(&search_entry);
     search.set_measure_overlay(&search_entry, true);
-    sidebar.append(&search);
-    sidebar.append(&GtkBox::builder().css_classes(["cc-editor-separator"]).height_request(1).build());
 
     let cat_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
@@ -217,7 +232,18 @@ pub fn create_control_center_editor_window(
         .margin_bottom(INSET)
         .build();
     cat_scroll.set_child(Some(&cat_list));
-    sidebar.append(&cat_scroll);
+    // La lista pasa por debajo del buscador, como en las barras laterales de Ajustes y Branches.
+    let sidebar_frosted =
+        FrostedHeaderOverlay::new(&cat_scroll, &search, FADE_BLUR, FADE_FEATHER, FrostedHeaderKind::GlassSidebar);
+    let list = cat_list.clone();
+    sidebar_frosted.connect_header_height_changed(move |height| {
+        if height > 0 && list.margin_top() != height {
+            list.set_margin_top(height);
+        }
+    });
+    sidebar_frosted.add_backdrop(&search, FIELD_RADIUS as f32);
+    sidebar_frosted.set_veil_corner(RADIUS as f32, true);
+    sidebar.append(&sidebar_frosted);
 
     // ==========================================
     // Panel derecho (Novedades + galería + barra inferior)
@@ -241,7 +267,18 @@ pub fn create_control_center_editor_window(
         .css_classes(["cc-editor-content"])
         .build();
     content_scroll.set_child(Some(&content_box));
-    right_col.append(&content_scroll);
+    // Sin nada encima, la cabecera solo marca hasta dónde llega el degradado.
+    let top_edge = GtkBox::builder().height_request(TOP_FADE).can_target(false).build();
+    let content_frosted = FrostedHeaderOverlay::new(
+        &content_scroll,
+        &top_edge,
+        FADE_BLUR,
+        FADE_FEATHER,
+        FrostedHeaderKind::GlassSidebar,
+    );
+    content_frosted.set_bottom_fade(BOTTOM_FADE);
+    content_frosted.set_veil_corner(RADIUS as f32, false);
+    right_col.append(&content_frosted);
 
     // Barra inferior con texto de ayuda y botón azul "Listo"
     let footer = GtkBox::builder()
@@ -387,12 +424,13 @@ pub fn create_control_center_editor_window(
     // En captura: el buscador tiene el foco y se quedaría con Escape. Con algo escrito, primero lo borra.
     let key_ctrl = EventControllerKey::new();
     key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let search = search_entry.clone();
     key_ctrl.connect_key_pressed(move |_, key, _, _| {
         if key == gtk4::gdk::Key::Escape {
-            if search_entry.text().is_empty() {
+            if search.text().is_empty() {
                 on_done();
             } else {
-                search_entry.set_text("");
+                search.set_text("");
             }
             return glib::Propagation::Stop;
         }
@@ -404,6 +442,7 @@ pub fn create_control_center_editor_window(
 
     ControlCenterEditorHandle {
         window,
+        search: search_entry,
         refresh_cards,
         closing: Rc::default(),
     }
@@ -424,15 +463,27 @@ fn is_dark() -> bool {
     malus_de_common::config::is_dark_mode_active()
 }
 
-/// Fondo del buscador: más claro que la ventana, con un filo de luz por dentro y otro oscuro por fuera.
-fn search_face() -> DrawingArea {
+/// Fondo del buscador: más claro que la ventana, con un filo de luz por dentro y otro oscuro por fuera. Con
+/// el foco, en su lugar, el anillo de acento de los demás buscadores.
+fn search_face(entry: &SearchEntry) -> DrawingArea {
     let face = DrawingArea::builder().can_target(false).hexpand(true).vexpand(true).build();
-    face.set_draw_func(|_, cr, w, h| {
+    let redraw = face.downgrade();
+    entry.connect_state_flags_changed(move |_, _| {
+        if let Some(face) = redraw.upgrade() {
+            face.queue_draw();
+        }
+    });
+    let entry = entry.downgrade();
+    face.set_draw_func(move |_, cr, w, h| {
         let (w, h) = (f64::from(w), f64::from(h));
         let (fill, dark, light) = if is_dark() { (0.10, 0.34, 0.20) } else { (0.34, 0.22, 0.55) };
         squircle_path(cr, 0.0, 0.0, w, h, FIELD_RADIUS);
         cr.set_source_rgba(1.0, 1.0, 1.0, fill);
         let _ = cr.fill();
+        if entry.upgrade().is_some_and(|e| e.state_flags().contains(gtk4::StateFlags::FOCUS_WITHIN)) {
+            malus_de_ui::glass::paint_glass_input_outline(cr, w, h, FIELD_RADIUS, is_dark(), true);
+            return;
+        }
         cr.set_line_width(0.5);
         squircle_path(cr, 0.25, 0.25, w - 0.5, h - 0.5, FIELD_RADIUS - 0.25);
         cr.set_source_rgba(0.0, 0.0, 0.0, dark);
@@ -453,7 +504,7 @@ fn search_face() -> DrawingArea {
 /// Manda al compositor el cristal de las tarjetas a la vista cada vez que cambia algo: al colocarlas, al
 /// desplazar la lista y al pulsarlas.
 fn send_glass_while_shown(window: &Window, gallery: &Rc<Gallery>) {
-    let last: RefCell<(Vec<_>, [i32; 4])> = RefCell::default();
+    let last: RefCell<GalleryGlass> = RefCell::default();
     let (win, weak) = (window.downgrade(), Rc::downgrade(gallery));
     let send: Rc<dyn Fn()> = Rc::new(move || {
         let now = win
@@ -464,9 +515,9 @@ fn send_glass_while_shown(window: &Window, gallery: &Rc<Gallery>) {
         if *last.borrow() == now {
             return;
         }
-        let (regions, clip) = now.clone();
+        let (regions, clip, fade) = now.clone();
         last.replace(now);
-        let _ = IpcClient::send_command(IpcMessage::SetControlGalleryGlass { regions, clip });
+        let _ = IpcClient::send_command(IpcMessage::SetControlGalleryGlass { regions, clip, fade });
     });
     on_glass_change(send.clone());
     let clock: Rc<RefCell<Option<(gtk4::gdk::FrameClock, glib::SignalHandlerId)>>> = Rc::default();
@@ -565,6 +616,9 @@ fn category_row(look: Option<(Glyph, f64, Rgb)>, name: &str) -> Button {
     row
 }
 
+/// Cristal de las tarjetas a la vista, rectángulo de la lista y lo que se desvanecen junto a sus bordes.
+type GalleryGlass = (Vec<malus_de_common::ipc::GlassRegion>, [i32; 4], [f32; 2]);
+
 /// Qué se está enseñando: categoría, búsqueda y si van las sugerencias.
 type Shown = (Option<ControlCategory>, String, bool);
 
@@ -639,8 +693,8 @@ fn slots(kinds: &[ControlWidgetKind], pairs: bool) -> Vec<&[ControlWidgetKind]> 
 }
 
 impl Gallery {
-    /// Cristal de las tarjetas a la vista y rectángulo de la lista, en coordenadas de la ventana.
-    fn glass(&self, window: &Window) -> (Vec<malus_de_common::ipc::GlassRegion>, [i32; 4]) {
+    /// Lo que dibuja el compositor, en coordenadas de la ventana.
+    fn glass(&self, window: &Window) -> GalleryGlass {
         let bounds = |w: &gtk4::Widget| {
             w.compute_bounds(window).map(|b| MorphRect {
                 x: b.x() as f64,
@@ -664,7 +718,12 @@ impl Gallery {
                 seen.then(|| glass_region(Some(button), rect, shape, 1.0, 0.0)).flatten()
             })
             .collect();
-        (regions, [list.x, list.y, list.w, list.h].map(|v| v.round() as i32))
+        // El cristal se desvanece donde lo hace lo que lleva encima (`FrostedHeaderOverlay`).
+        let scroll = self.scroll.vadjustment();
+        let top = (TOP_FADE as f32 + FADE_FEATHER) * scroll_frost_strength(scroll.value(), SIDEBAR_SCROLL_RAMP_PX);
+        let remaining = scroll.upper() - scroll.value() - scroll.page_size();
+        let (start, end) = glass_bottom_fade_range(list.h as f32, remaining as f32, BOTTOM_FADE);
+        (regions, [list.x, list.y, list.w, list.h].map(|v| v.round() as i32), [top, end - start])
     }
 
     fn refresh(self: &Rc<Self>) {

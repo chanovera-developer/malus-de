@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — «Editar controles»: solo despeja su pantalla, se cierra al activar una app y usa los degradados de las barras laterales
+
+- **Solo su pantalla:** se esconden las ventanas de la pantalla donde se abre la galería ([`gallery_windows.rs`](../crates/compositor/src/gallery_windows.rs)). Las de las demás se ven y se usan sin cerrarla. La galería se abre siempre en la pantalla del Centro de Control; antes no la pedía.
+- **Cierre:** al activar una app desde el Dock, activar una ventana escondida o abrir una nueva, el compositor avisa con `EndControlCenterEditing` y la barra cierra la galería y el Centro de Control. Antes volvían las ventanas y la galería se quedaba encima.
+- **Buscador:** con el foco lleva el anillo de acento de 2,5 px de los demás buscadores, sin el filo de debajo, y ya no hay línea entre él y la lista. Tiene el foco al abrirse.
+- **Degradados:** la lista y los controles usan `FrostedHeaderOverlay`, como Ajustes y Branches: velo y desenfoque arriba, y desvanecido abajo (16 px en la lista y 36 en los controles, que son más grandes). El velo se recorta con la esquina de la ventana (`set_veil_corner`). El cristal de las tarjetas lo dibuja el compositor, así que se desvanece en su shader con las mismas rampas (`fade` en `SetControlGalleryGlass`).
+
+### Verificación
+- Pruebas: common 189, compositor 305, ui 51 y barra superior 80. Nueva, con ventanas reales y dos pantallas: `the_control_gallery_only_clears_its_own_screen`.
+- Fuera de pantalla, en claro y en oscuro: lista y controles al principio, a medias y al final; Ajustes activado y Portapapeles abierto desde el Dock.
+- **Sin probar:** en la sesión real.
+
+---
+
 ## [2026-12-27] — «Editar controles» despeja el escritorio, con cierre visible y esmerilado hasta el borde
 
 - **Las demás ventanas desaparecen**, como en macOS ([`gallery_windows.rs`](../crates/compositor/src/gallery_windows.rs)): se desvanecen en 180 ms al abrirse la galería y vuelven cuando casi se ha cerrado. No se minimizan ni se mueven: solo dejan de dibujarse y de recibir el puntero, en todas las pantallas y también en la franja del Organizador visual. Si se activa o se abre una ventana con la galería a la vista, vuelven todas; también si la barra se cierra sin avisar.
