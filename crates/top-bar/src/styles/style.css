@@ -609,6 +609,19 @@ button.mui-menu-row:active image {
     color: #ffffff;
 }
 
+/* Un submenú que cuelga de su propia fila (el del menú contextual de la barra): mientras se usa, esa
+   fila sigue resaltada y las reglas de arriba le alcanzaban, así que en claro sus opciones salían en
+   blanco. Cada una sigue solo a su propio resaltado. */
+button.popover-menu-item>popover.malus-popover-menu button.popover-menu-item:not(:hover):not(:active) label.menu-row-label,
+button.popover-menu-item>popover.malus-popover-menu button.popover-menu-item:not(:hover):not(:active) image.menu-item-icon {
+    color: #f4f4f5;
+}
+
+button.popover-menu-item>popover.malus-popover-menu.light-popover button.popover-menu-item:not(:hover):not(:active) label.menu-row-label,
+button.popover-menu-item>popover.malus-popover-menu.light-popover button.popover-menu-item:not(:hover):not(:active) image.menu-item-icon {
+    color: #1d1d1f;
+}
+
 /* Interruptor (MacSwitch): la hoja es la de malus-de-ui; aquí solo su variante de cristal
    oscuro, más marcada sobre el desenfoque, y la vuelta al gris claro en los menús claros.
    Como esta hoja va por encima de la del crate, el encendido se repite. */
