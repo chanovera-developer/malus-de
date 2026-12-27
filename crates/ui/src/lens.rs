@@ -13,6 +13,7 @@ use std::cell::Cell;
 
 /// Lo que tarda la perilla en hacerse cristal, y en volver, en segundos.
 const MORPH: f64 = 0.12;
+const UNMORPH: f64 = 0.20;
 /// Lo que puede sobresalir la lente (con su sombra) de su perilla, en píxeles.
 pub(crate) const OVERFLOW: i32 = 16;
 /// Clase de la perilla mientras la dibuja la lente: deja sin fondo la de CSS (style.css).
@@ -91,9 +92,8 @@ impl Motion {
             self.progress.set(target);
             self.stretch.set(0.0);
         } else if dt > 0.0 {
-            let step = dt / MORPH;
             let p = self.progress.get();
-            self.progress.set(if p < target { (p + step).min(1.0) } else { (p - step).max(target) });
+            self.progress.set(if p < target { (p + dt / MORPH).min(1.0) } else { (p - dt / UNMORPH).max(target) });
             let speed = if self.held.get() { ((x - last_x).abs() / dt / FULL_STRETCH_SPEED).min(1.0) } else { 0.0 };
             let s = self.stretch.get();
             self.stretch.set(s + (speed - s) * (1.0 - (-dt * 14.0).exp()));
@@ -227,6 +227,74 @@ pub fn refract(cr: &Context, r: Rect, scale: f64, rim: f64, bend: f64, alpha: f6
     if cr.set_source_surface(&out, 0.0, 0.0).is_ok() {
         cr.source().set_filter(Filter::Bilinear);
         let _ = cr.paint_with_alpha(alpha);
+    }
+    let _ = cr.restore();
+}
+
+/// Dibuja en la cápsula `r` lo que pinta `scene` (opaca, en las mismas coordenadas), visto `zoom` veces
+/// más pequeño desde el centro: el cristal del interruptor. Lleva un brillo arriba y abajo, franjas
+/// cian y amarillas en las curvas y un filo fino, que aparecen con `p`.
+pub(crate) fn minify(cr: &Context, r: Rect, scale: f64, zoom: f64, p: f64, dark: bool, scene: impl FnOnce(&Context)) {
+    let (w, h) = ((r.w * scale).ceil() as i32, (r.h * scale).ceil() as i32);
+    // Lo que abarca la lente, con un margen para el muestreo.
+    let seen = r.grown(1.0 / zoom, 1.0 / zoom).inset(-1.0);
+    let (sw, sh) = ((seen.w * scale).ceil() as i32, (seen.h * scale).ceil() as i32);
+    if w < 2 || h < 2 {
+        return;
+    }
+    let (Ok(mut src), Ok(mut out)) = (ImageSurface::create(Format::ARgb32, sw, sh), ImageSurface::create(Format::ARgb32, w, h)) else {
+        return;
+    };
+    {
+        let Ok(c) = Context::new(&src) else { return };
+        c.scale(scale, scale);
+        c.translate(-seen.x, -seen.y);
+        scene(&c);
+    }
+    src.flush();
+    let (from_stride, to_stride) = (src.stride() as usize, out.stride() as usize);
+    let (glare, ink) = if dark { (0.16, 255.0) } else { (0.90, 0.0) };
+    {
+        let (Ok(from), Ok(mut to)) = (src.data(), out.data()) else { return };
+        for py in 0..h {
+            for px in 0..w {
+                let (x, y) = ((px as f64 + 0.5) / scale, (py as f64 + 0.5) / scale);
+                let (depth, nx, ny) = capsule_depth(x, y, r.w, r.h);
+                let cover = (depth * scale + 0.5).clamp(0.0, 1.0);
+                if cover <= 0.0 {
+                    continue;
+                }
+                let sx = seen.w / 2.0 + (x - r.w / 2.0) / zoom;
+                let sy = seen.h / 2.0 + (y - r.h / 2.0) / zoom;
+                let mut pixel = bilinear(&from, from_stride, sw, sh, sx * scale - 0.5, sy * scale - 0.5);
+                // El cristal quita algo de luz, más hacia abajo.
+                let shade = 1.0 - (0.01 + 0.05 * y / r.h) * p;
+                // La luz se separa en las curvas: cian arriba a la derecha y abajo a la izquierda,
+                // amarillo en las otras dos.
+                let band = (1.0 - (depth - 1.7).abs() / 1.4).clamp(0.0, 1.0);
+                let fringe = band * (2.0 * (nx * ny).abs()).sqrt().min(1.0) * p;
+                let tint = if nx * ny < 0.0 { [1.0, 0.95, 0.56] } else { [0.78, 0.96, 1.0] };
+                let shine = |near: f64, most: f64| most * (1.0 - near / (0.20 * r.h)).clamp(0.0, 1.0);
+                let light = glare * p * shine(y, 1.0).max(shine(r.h - y, 0.6));
+                let edge = (1.2 - depth).clamp(0.0, 1.0) * (0.25 + 0.20 * nx.abs()) * p;
+                for (value, t) in pixel.iter_mut().zip(tint) {
+                    *value *= shade * (1.0 + (t - 1.0) * fringe);
+                    *value += (255.0 - *value) * light;
+                    *value += (ink - *value) * edge;
+                }
+                let at = py as usize * to_stride + px as usize * 4;
+                for (byte, value) in to[at..at + 4].iter_mut().zip(pixel) {
+                    *byte = (value * cover).round() as u8;
+                }
+            }
+        }
+    }
+    let _ = cr.save();
+    cr.translate(r.x, r.y);
+    cr.scale(1.0 / scale, 1.0 / scale);
+    if cr.set_source_surface(&out, 0.0, 0.0).is_ok() {
+        cr.source().set_filter(Filter::Good);
+        let _ = cr.paint();
     }
     let _ = cr.restore();
 }
@@ -372,6 +440,30 @@ mod tests {
         assert!(blue(13, 4) < 40, "encima de la franja no hay nada");
         assert!(blue(2, 5) > 60, "junto al filo la franja sube");
         assert_eq!(blue(0, 0), 0, "fuera de la lente no se pinta");
+    }
+
+    /// El carril se ve entero y más pequeño dentro de la lente, con el fondo alrededor.
+    #[test]
+    fn the_switch_glass_shows_a_smaller_track() {
+        let lens = Rect::new(0.0, 0.0, 36.0, 24.0);
+        let mut target = ImageSurface::create(Format::ARgb32, 36, 24).unwrap();
+        {
+            let cr = Context::new(&target).unwrap();
+            minify(&cr, lens, 4.0, 0.74, 1.0, false, |c| {
+                c.set_source_rgb(1.0, 1.0, 1.0);
+                let _ = c.paint();
+                c.set_source_rgb(0.0, 0.0, 1.0);
+                c.rectangle(-20.0, 2.5, 80.0, 19.0);
+                let _ = c.fill();
+            });
+        }
+        let stride = target.stride() as usize;
+        let data = target.data().unwrap();
+        let red = |x: usize, y: usize| data[y * stride + x * 4 + 2];
+        assert!(red(18, 12) < 30, "el carril, en el centro");
+        assert!(red(18, 6) < 30 && red(18, 17) < 30, "mide 14 px de alto");
+        assert!(red(18, 3) > 200 && red(18, 20) > 200, "el fondo, por encima y por debajo");
+        assert_eq!(data[3], 0, "fuera de la lente no se pinta");
     }
 
     #[test]

@@ -4,6 +4,14 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Interruptor: el cristal, medido de cerca, y Personalización sin repetidos
+
+- **Cristal del interruptor** ([`lens.rs`](../crates/ui/src/lens.rs), `minify`): la primera versión se midió a mitad de la transición y quedó lechosa. Con el clic sostenido hasta el final, el cristal de macOS es casi transparente: muestra el carril al 74 %, con el fondo alrededor, brillo arriba y abajo, franjas cian y amarillas en las curvas y un filo fino. Vuelve a ser blanco en 200 ms (se forma en 120) y sobresale unos 2 px del carril.
+- **Límite:** GTK no deja leer lo que hay detrás del widget. El fondo de alrededor es el de una tarjeta de Ajustes, clara u oscura.
+- **Personalización › Superficie de escritorio:** fuera «Mostrar archivos en el escritorio» (es «Mostrar elementos» de Escritorio y Dock) y el botón de Fondo de pantalla (está en la barra lateral).
+
+---
+
 ## [2026-12-26] — Compositor: sin glitches con la gráfica saturada
 
 - **Síntoma:** parpadeos y restos de fotogramas mientras otro programa cargaba la gráfica (aquí, grabaciones de Malus DE fuera de pantalla). En la sesión: 2906 «Page flip commit failed (ResourceBusy)» y 57 «Timeout de VBlank», todos en los minutos de esas grabaciones y ninguno mientras solo se compilaba.

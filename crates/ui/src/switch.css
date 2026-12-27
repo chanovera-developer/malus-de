@@ -19,6 +19,9 @@ box.mac-switch {
 box.mac-switch:hover:not(:checked):not(:disabled) {
     background-color: alpha(currentColor, 0.20);
 }
+box.mac-switch:active:not(:checked):not(:disabled) {
+    background-color: alpha(currentColor, 0.24);
+}
 box.mac-switch:checked {
     background-color: @accent_bg_color;
     background-image: none;

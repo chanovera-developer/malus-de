@@ -219,7 +219,7 @@ pub fn create_appearance_pane_loader(
         "appearance-themes" => {
             let mut just_created = false;
             if stack_c.child_by_name("appearance-themes").is_none() {
-                let (themes_pane, rf) = build_appearance_themes_subpane(&navigate);
+                let (themes_pane, rf) = build_appearance_themes_subpane();
                 crate::configure_right_pane_widget(themes_pane.upcast_ref());
                 stack_c.add_named(&themes_pane, Some("appearance-themes"));
                 *refresh_themes.borrow_mut() = Some(rf);
@@ -1261,7 +1261,7 @@ fn make_corner_radius_row(
 //    - Superficie de escritorio
 // ============================================================================
 
-fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWindow, Rc<dyn Fn()>) {
+fn build_appearance_themes_subpane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     let (scrolled, pane) = make_scrolled_pane();
 
     // ------------------------------------------------------------------------
@@ -1525,18 +1525,6 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
     let desk_card = GtkBox::builder().orientation(Orientation::Vertical).build();
 
     desk_card.append(&apple_switch_row(
-        t("settings_appearance.show_desktop_files"),
-        Some(t("settings_appearance.show_desktop_files_sub")),
-        desk_cfg.show_icons,
-        |active| {
-            let mut cfg = DesktopIconsConfig::load();
-            cfg.show_icons = active;
-            let _ = cfg.save();
-        },
-    ));
-    desk_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    desk_card.append(&apple_switch_row(
         t("settings_appearance.use_desktop_stacks"),
         Some(t("settings_appearance.use_desktop_stacks_sub")),
         desk_cfg.use_stacks,
@@ -1626,40 +1614,6 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
     icon_sz_row.append(&icon_sz_lbl);
     icon_sz_row.append(&icon_sz_slider);
     desk_card.append(&icon_sz_row);
-    desk_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    let wp_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    let wp_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .build();
-    wp_col.append(
-        &Label::builder()
-            .label(t("settings_appearance.desktop_wallpaper"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    wp_col.append(
-        &Label::builder()
-            .label(t("settings_appearance.desktop_wallpaper_sub"))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    let (wp_btn_wrap, wp_btn) =
-        button::pill(t("settings_appearance.wallpaper_btn"), surface::Pill::Soft);
-    let nav_wp = navigate.clone();
-    wp_btn.connect_clicked(move |_| nav_wp("wallpaper"));
-    wp_row.append(&wp_col);
-    wp_row.append(&wp_btn_wrap);
-    desk_card.append(&wp_row);
 
     pane.append(&surface::section_card(&desk_card, WIFI_CARD_SQUIRCLE_RADIUS));
 

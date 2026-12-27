@@ -12,7 +12,6 @@
 use crate::lens::{self, LensLayout, Motion, Rect};
 use crate::shape;
 use crate::tokens::Rgba;
-use gtk4::cairo::LinearGradient;
 use gtk4::gdk::Key;
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -31,8 +30,12 @@ const SLIDE: f64 = 0.20;
 const HOLD: Duration = Duration::from_millis(160);
 /// Lo que hay que mover el puntero para que sea un arrastre, en píxeles.
 const DRAG_THRESHOLD: f64 = 3.0;
-/// Cuánto crece la perilla al hacerse lente (de 21 × 13 a 30 × 19 px en macOS): sobresale del carril.
-const LENS_GROWTH: (f64, f64) = (1.32, 1.42);
+/// Cuánto crece la perilla al hacerse lente: sobresale unos 2 px del carril, como en macOS.
+const LENS_GROWTH: (f64, f64) = (1.40, 1.55);
+/// Tamaño al que se ve el carril a través de la lente.
+const LENS_ZOOM: f64 = 0.74;
+/// Lo que tarda el carril en cambiar de color, en segundos (la transición de switch.css).
+const TINT: f64 = 0.14;
 
 type StateSetCallback = Rc<dyn Fn(&MacSwitch, bool) -> glib::Propagation>;
 
@@ -55,6 +58,9 @@ struct Slide {
     to: Cell<f64>,
     /// Inicio del deslizamiento en curso (µs del reloj de fotogramas); 0, en el próximo.
     started: Cell<Option<i64>>,
+    /// Color del carril visto por la lente: de 0 (apagado) a 1 (acento).
+    tint: Cell<f64>,
+    tinted_at: Cell<i64>,
     motion: Motion,
     ticking: Cell<bool>,
     /// Dónde se pulsó, mientras no se suelte. (`ACTIVE` no sirve: GTK lo quita antes de avisar al gesto.)
@@ -98,6 +104,16 @@ impl Slide {
             self.jump(self.to.get());
         }
         t < 1.0
+    }
+
+    /// Acerca el color del carril al de `on`. Devuelve si aún cambia.
+    fn advance_tint(&self, now: i64, on: bool, animated: bool) -> bool {
+        let dt = ((now - self.tinted_at.replace(now)) as f64 / 1e6).clamp(0.0, 0.05);
+        let (tint, to) = (self.tint.get(), if on { 1.0 } else { 0.0 });
+        // Sin cristal no se ve: que empiece ya con el color del carril.
+        let step = if animated && self.motion.is_glass() { dt / TINT } else { 1.0 };
+        self.tint.set(if tint < to { (tint + step).min(to) } else { (tint - step).max(to) });
+        self.tint.get() != to
     }
 
     fn cancel_hold(&self) {
@@ -225,6 +241,7 @@ impl MacSwitch {
             let animated = lens::animations_enabled(root);
             let sliding = slide.advance(clock.frame_time(), animated);
             let travel = f64::from(root.width() - knob.width());
+            let tinting = slide.advance_tint(clock.frame_time(), root.state_flags().contains(StateFlags::CHECKED), animated);
             let morphing = slide.motion.advance(clock.frame_time(), slide.pos.get() * travel, animated);
             if slide.motion.is_glass() {
                 knob.add_css_class(lens::HIDDEN_KNOB);
@@ -235,7 +252,7 @@ impl MacSwitch {
             root.queue_allocate();
             glass.queue_draw();
             // Quieta y sin soltar no hay nada que repintar: el arrastre vuelve a llamar aquí.
-            if sliding || morphing {
+            if sliding || morphing || tinting {
                 return glib::ControlFlow::Continue;
             }
             slide.ticking.set(false);
@@ -390,35 +407,32 @@ fn install_layout(root: &GtkBox, knob: &GtkBox, glass: &DrawingArea, slide: &Rc<
         let (w, h) = (f64::from(w) - 2.0 * o, f64::from(h) - 2.0 * o);
         let (kw, kh) = (f64::from(knob.width()), f64::from(knob.height()));
         let at = Rect::new(o + (w - kw) * slide.pos.get(), o + (h - kh) / 2.0, kw, kh);
-        paint_lens(cr, at, &slide.motion, crate::glass::widget_is_dark(area));
+        let track = Rect::new(o, o, w, h).inset(-TRACK_PADDING);
+        paint_lens(cr, area, at, track, &slide);
     });
 }
 
-/// La perilla hecha lente: deja ver el carril, más claro, y en el filo un aro de cristal con un poco
-/// de irisación.
-fn paint_lens(cr: &gtk4::cairo::Context, knob: Rect, motion: &Motion, dark: bool) {
-    let p = motion.glass();
-    let r = motion.lens_rect(knob, LENS_GROWTH.0, LENS_GROWTH.1);
+/// La perilla hecha lente: deja ver el carril reducido, con el fondo alrededor.
+fn paint_lens(cr: &gtk4::cairo::Context, area: &DrawingArea, knob: Rect, track: Rect, slide: &Slide) {
+    let dark = crate::glass::widget_is_dark(area);
+    let p = slide.motion.glass();
+    let r = slide.motion.lens_rect(knob, LENS_GROWTH.0, LENS_GROWTH.1);
     lens::paint_shadow(cr, r, p);
-    let veil = if dark { 0.24 } else { 0.34 };
-    lens::paint_veil(cr, r, p, veil, veil);
 
-    let ring = r.h * 0.14;
-    r.inset(ring / 2.0 + 0.5).capsule(cr);
-    cr.set_line_width(ring);
-    shape::stroke_preserve(cr, Rgba::new(1.0, 1.0, 1.0, if dark { 0.20 } else { 0.46 } * p));
-    cr.new_path();
-
-    let iris = LinearGradient::new(r.x, r.y + r.h, r.x + r.w, r.y);
-    iris.add_color_stop_rgba(0.0, 0.55, 0.92, 1.0, 0.65 * p);
-    iris.add_color_stop_rgba(0.35, 0.55, 0.92, 1.0, 0.0);
-    iris.add_color_stop_rgba(0.70, 1.0, 0.92, 0.72, 0.0);
-    iris.add_color_stop_rgba(1.0, 1.0, 0.92, 0.72, 0.50 * p);
-    r.inset(1.6).capsule(cr);
-    cr.set_line_width(1.0);
-    let _ = cr.set_source(&iris);
-    let _ = cr.stroke();
-    lens::paint_rim(cr, r, p, dark);
+    // El fondo real no se puede leer: el de una tarjeta, que es donde van los interruptores.
+    let (ground, ink) = if dark { (0.19, 1.0) } else { (0.98, 0.0) };
+    let accent = crate::paint::theme_accent(area);
+    let device = f64::from(area.scale_factor()).max(1.0) * 2.0;
+    lens::minify(cr, r, device, LENS_ZOOM, p, dark, |c| {
+        c.set_source_rgb(ground, ground, ground);
+        let _ = c.paint();
+        track.capsule(c);
+        shape::fill(c, Rgba::new(ink, ink, ink, 0.22));
+        track.capsule(c);
+        shape::fill(c, Rgba { a: accent.a * slide.tint.get(), ..accent });
+    });
+    // El blanco de la perilla, que se va aclarando.
+    lens::paint_veil(cr, r, p, 0.0, 0.0);
 }
 
 /// Builder ergonómico para `MacSwitch`.
