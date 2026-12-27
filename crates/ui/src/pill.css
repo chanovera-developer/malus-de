@@ -6,8 +6,10 @@ button.mui-pill,
 button.mui-pill:hover,
 button.mui-pill:active,
 button.mui-pill:focus,
+button.mui-pill:focus-visible,
 button.mui-pill:disabled {
     background: transparent;
+    outline: none;
     border: none;
     box-shadow: none;
     border-radius: 0;

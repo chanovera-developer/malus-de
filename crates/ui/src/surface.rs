@@ -280,6 +280,14 @@ pub fn pill(control: &impl IsA<gtk4::Widget>, look: Pill) -> Overlay {
                 fill_and_stroke(cr, fill, ink(dark, stroke));
             }
         }
+        if flags.contains(StateFlags::FOCUS_VISIBLE) {
+            // En acento sobre acento no se vería.
+            let ring = match look {
+                Pill::Accent | Pill::Destructive => Rgba::new(1.0, 1.0, 1.0, 0.7),
+                _ => crate::tokens::accent(),
+            };
+            shape::focus_ring(cr, 0.0, 0.0, w, h, pill_radius(h), shape::FOCUS_RING_WIDTH, ring);
+        }
     });
     {
         let bg = bg.clone();

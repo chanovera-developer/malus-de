@@ -129,7 +129,8 @@ impl Tray {
     }
 
     fn update_visibility(&self, container: &GtkBox) {
-        let any = self.buttons.borrow().values().any(|b| b.button.is_visible());
+        // `is_visible` también cuenta a los padres, y la caja está oculta hasta el primer icono.
+        let any = self.buttons.borrow().values().any(|b| b.button.get_visible());
         container.set_visible(any);
     }
 }
