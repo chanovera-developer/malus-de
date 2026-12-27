@@ -58,7 +58,7 @@ use tracing::{error, info, warn};
 use crate::backend::winit::send_frames_surface_tree;
 use crate::state::MalusState;
 use malus_de_common::config::{DisplayModeConfig, DisplayOutputConfig, DisplaysConfig};
-use malus_de_common::ipc::IpcMessage;
+use malus_de_common::ipc::{DockPopupKind, IpcMessage};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::render_elements;
@@ -622,6 +622,8 @@ struct DrmOutputSurface {
     dock_stack_popup_opened_at:
         std::collections::HashMap<smithay::backend::renderer::element::Id, Instant>,
     popup_motion: crate::popup_motion::PopupMotion,
+    /// Menús contextuales del Dock que se abren o se cierran.
+    dock_menu_motion: crate::popup_motion::PopupMotion,
     last_popup_count: usize,
     last_dock_rect: Option<Rectangle<i32, Physical>>,
     dock_redraw_buffers: usize,
@@ -1534,6 +1536,7 @@ fn create_drm_output_surface_for_connector(
         popup_effect_ids: std::collections::HashMap::new(),
         dock_stack_popup_opened_at: std::collections::HashMap::new(),
         popup_motion: Default::default(),
+        dock_menu_motion: Default::default(),
         last_popup_count: 0,
         last_dock_rect: None,
         dock_redraw_buffers: if ENABLE_DAMAGE_TRACKING { 3 } else { 0 },
@@ -4432,6 +4435,7 @@ pub fn run_drm() -> Result<()> {
                 compositor_anim_active
                     || dock_stack_opening
                     || s.popup_motion.is_animating()
+                    || s.dock_menu_motion.is_animating()
                     || state.active_screen_recording.as_ref().is_some_and(|rec| {
                         rec.matches_output(&out_name) && rec.needs_render_wakeup(Instant::now())
                     })
@@ -4661,6 +4665,7 @@ pub fn run_drm() -> Result<()> {
                         || state.stage.is_animating()
                         || state.dock_folder_popup_closing.is_some()
                         || out_surface.popup_motion.is_animating()
+                        || out_surface.dock_menu_motion.is_animating()
                         || out_surface
                             .dock_stack_popup_opened_at
                             .values()
@@ -5006,7 +5011,8 @@ pub fn run_drm() -> Result<()> {
                                         layer_loc + offset,
                                         popup_geometry.size.to_physical_precise_round(scale),
                                     );
-                                    dock_popups.push((elems, popup_rect, is_submenu, glass_menu));
+                                    let kind = state.dock_popup_kind(popup.wl_surface());
+                                    dock_popups.push((elems, popup_rect, is_submenu, glass_menu, kind));
                                 }
                             } else if matches!(
                                 surface.namespace(),
@@ -5734,7 +5740,7 @@ pub fn run_drm() -> Result<()> {
                             tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
                         }
                     }
-                    for (popups, popup_rect, is_submenu, _) in dock_popups.iter().rev() {
+                    for (popups, popup_rect, is_submenu, _, kind) in dock_popups.iter().rev() {
                         let base_blur_rect = if *is_submenu {
                             super::dock_submenu_blur_rect(*popup_rect, scale)
                         } else {
@@ -5746,13 +5752,9 @@ pub fn run_drm() -> Result<()> {
                             .unwrap_or_else(smithay::backend::renderer::element::Id::new);
                         live_popup_keys.insert(popup_key.clone());
 
-                        let logical_blur_w = base_blur_rect.size.w as f64 / scale.max(1.0);
+                        let is_folder_stack = !*is_submenu && *kind == Some(DockPopupKind::Folder);
                         let is_wide_stack =
-                            !*is_submenu && logical_blur_w >= super::DOCK_FOLDER_GRID_MIN_WIDTH_LOGICAL;
-                        let is_folder_stack = !*is_submenu
-                            && (is_wide_stack
-                                || state.dock_folder_popup_open
-                                || state.dock_folder_popup_closing.is_some());
+                            is_folder_stack && super::is_dock_folder_grid(base_blur_rect, *kind, scale);
                         let is_frameless_fan =
                             is_folder_stack && state.dock_folder_popup_frameless;
                         let (blur_rect, shadow_rect, anim_transform, show_popup) = if is_folder_stack {
@@ -5846,7 +5848,7 @@ pub fn run_drm() -> Result<()> {
                                 .min(blur_rect.size.w as f32 * 0.5)
                                 .min(blur_rect.size.h as f32 * 0.5)
                         } else {
-                            super::dock_popover_corner_radius(blur_rect, scale)
+                            super::dock_popover_corner_radius(blur_rect, *kind, scale)
                         };
                         let (blur_id, shadow_id, effect_commit) = popup_effect_ids_for(
                             &mut out_surface.popup_effect_ids,
@@ -6248,10 +6250,36 @@ pub fn run_drm() -> Result<()> {
                                 elems,
                                 body: *body,
                                 arrow,
+                                dock: None,
                             })
                         })
                     }),
                     |root| window_render_data.iter().any(|(id, ..)| id == root),
+                );
+                out_surface.dock_menu_motion.track(
+                    popup_now,
+                    scale,
+                    dock_popups.iter().filter_map(|(elems, rect, is_submenu, glass, kind)| {
+                        if *is_submenu || *kind != Some(DockPopupKind::Menu) {
+                            return None;
+                        }
+                        let body = super::dock_popover_blur_rect(*rect, scale);
+                        Some(crate::popup_motion::Popup {
+                            root: elems.first()?.id(),
+                            elems,
+                            body,
+                            arrow: super::PopupArrowDraw {
+                                strip: Rectangle::new(body.loc, (0, 0).into()),
+                                radius: super::dock_popover_corner_radius(body, *kind, scale),
+                                outline: state
+                                    .dock_popup_tail_for(body, scale)
+                                    .and_then(|tail| tail.shadow_outline(body, scale)),
+                                glass: *glass,
+                            },
+                            dock: Some(dock_position),
+                        })
+                    }),
+                    |_| true,
                 );
 
                 // Verificación y sincronización por monitor (evita que commits de una pantalla redibujen la otra)
@@ -6362,6 +6390,7 @@ pub fn run_drm() -> Result<()> {
                     || workspace_rev_changed
                     || popup_count_changed
                     || out_surface.popup_motion.is_animating()
+                    || out_surface.dock_menu_motion.is_animating()
                     || state.canopy.has_active_drag_or_poof()
                     || state
                         .dock_folder_popup_closing
@@ -8913,7 +8942,25 @@ pub fn run_drm() -> Result<()> {
                                 }
                             }
                             let mut live_dock_stack_keys = std::collections::HashSet::new();
-                            for (popup_elems, popup_rect, is_submenu, glass) in &dock_popups {
+                            let draw_moving_dock_menu =
+                                |frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+                                 menu: &crate::popup_motion::Drawn<'_>| {
+                                    let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                    super::draw_moving_dock_menu(
+                                        frame,
+                                        blur.as_deref_mut(),
+                                        shadow_pipeline.as_deref(),
+                                        &projection,
+                                        out_surface.size,
+                                        menu,
+                                        scale,
+                                        is_dark_theme,
+                                    );
+                                };
+                            for menu in out_surface.dock_menu_motion.closing(popup_now) {
+                                draw_moving_dock_menu(&mut frame, &menu);
+                            }
+                            for (popup_elems, popup_rect, is_submenu, glass, kind) in &dock_popups {
                                 let popup_key = popup_elems
                                     .first()
                                     .map(|elem| elem.id().clone())
@@ -8923,19 +8970,28 @@ pub fn run_drm() -> Result<()> {
                                 if !damage.iter().any(|d| d.overlaps(*popup_rect)) {
                                     continue;
                                 }
+                                // El nombre del icono espera a que el menú acabe de volver al Dock.
+                                if *kind == Some(DockPopupKind::Label)
+                                    && out_surface.dock_menu_motion.closing(popup_now).next().is_some()
+                                {
+                                    continue;
+                                }
+                                if let Some(menu) =
+                                    out_surface.dock_menu_motion.opening(popup_elems, popup_now)
+                                {
+                                    draw_moving_dock_menu(&mut frame, &menu);
+                                    continue;
+                                }
 
                                 let base_blur_rect = if *is_submenu {
                                     super::dock_submenu_blur_rect(*popup_rect, scale)
                                 } else {
                                     super::dock_popover_blur_rect(*popup_rect, scale)
                                 };
-                                let logical_blur_w = base_blur_rect.size.w as f64 / scale.max(1.0);
-                                let is_wide_stack = !*is_submenu
-                                    && logical_blur_w >= super::DOCK_FOLDER_GRID_MIN_WIDTH_LOGICAL;
-                                let is_folder_stack = !*is_submenu
-                                    && (is_wide_stack
-                                        || state.dock_folder_popup_open
-                                        || state.dock_folder_popup_closing.is_some());
+                                let is_folder_stack =
+                                    !*is_submenu && *kind == Some(DockPopupKind::Folder);
+                                let is_wide_stack = is_folder_stack
+                                    && super::is_dock_folder_grid(base_blur_rect, *kind, scale);
                                 let is_frameless_fan =
                                     is_folder_stack && state.dock_folder_popup_frameless;
 
@@ -9048,7 +9104,7 @@ pub fn run_drm() -> Result<()> {
                                         .min(blur_rect.size.w as f32 * 0.5)
                                         .min(blur_rect.size.h as f32 * 0.5)
                                 } else {
-                                    super::dock_popover_corner_radius(blur_rect, scale)
+                                    super::dock_popover_corner_radius(blur_rect, *kind, scale)
                                 };
 
                                 // Cola del globo (la anuncia el Dock): se sombrea con el cuerpo y se
@@ -10035,6 +10091,7 @@ pub fn run_drm() -> Result<()> {
                     state.frame_stats.frame_presented();
                     state.frame_stats.glass(out_surface.glass_cache.take_counts());
                     out_surface.popup_motion.presented(popup_now);
+                    out_surface.dock_menu_motion.presented(popup_now);
                     out_surface.last_commit_counter = state.surface_commit_counter;
                     out_surface.last_output_commit_counter = current_output_commit_counter;
                     out_surface.last_cursor_draw_point = cursor_draw_point;

@@ -1,10 +1,11 @@
 //! Animación de los globos y menús de cristal de las ventanas, medida en el Finder de macOS Tahoe: un
 //! globo crece desde la punta de su pico y se encoge hacia ella; un menú sin pico aparece de golpe y al
-//! cerrarse se desvanece.
+//! cerrarse se desvanece. Los menús del Dock salen de él y vuelven a él, como las carpetas.
 //!
 //! Al cerrarse, el cliente ya ha retirado su superficie: se sigue dibujando la última textura que mostró.
 
-use crate::backend::PopupArrowDraw;
+use crate::backend::{dock_stack_anim_state, PopupArrowDraw, DOCK_STACK_ANIM_DURATION_MS};
+use malus_de_common::config::DockPosition;
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, WaylandSurfaceTexture};
 use smithay::backend::renderer::element::{Element, Id};
 use smithay::backend::renderer::gles::{GlesFrame, GlesRenderer, GlesTexture};
@@ -18,11 +19,26 @@ const CLOSE_MENU: Duration = Duration::from_millis(150);
 /// Lo que se espera a que el cliente diga dónde cae el pico antes de abrir un globo desde su centro.
 const TIP_WAIT: Duration = Duration::from_millis(60);
 
+/// Lo que tarda en abrirse o cerrarse un menú del Dock: lo mismo que una carpeta.
+const DOCK: Duration = Duration::from_millis(DOCK_STACK_ANIM_DURATION_MS as u64);
+/// Fracción de la apertura en la que un menú del Dock aún no se ve.
+const DOCK_HIDDEN: f64 = 0.03;
+
 /// Tamaño (desde el punto de anclaje) y opacidad de un globo en un fotograma.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
     pub scale: f64,
     pub alpha: f32,
+    /// Lo que se hunde hacia el Dock, en px lógicos.
+    pub sink: f64,
+}
+
+/// Cómo se mueve un globo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Style {
+    Bubble,
+    Menu,
+    Dock,
 }
 
 fn progress(elapsed: Duration, total: Duration) -> f64 {
@@ -30,27 +46,42 @@ fn progress(elapsed: Duration, total: Duration) -> f64 {
 }
 
 /// Pose al abrirse; `None` cuando ya está en su sitio.
-fn opening(elapsed: Duration, bubble: bool) -> Option<Pose> {
-    if !bubble || elapsed >= OPEN {
-        return None;
+fn opening(elapsed: Duration, style: Style) -> Option<Pose> {
+    match style {
+        Style::Bubble if elapsed < OPEN => {
+            let k = 1.0 - (1.0 - progress(elapsed, OPEN)).powi(2);
+            Some(Pose { scale: k, alpha: k as f32, sink: 0.0 })
+        }
+        Style::Dock if elapsed < DOCK => Some(dock_pose(progress(elapsed, DOCK))),
+        _ => None,
     }
-    let k = 1.0 - (1.0 - progress(elapsed, OPEN)).powi(2);
-    Some(Pose { scale: k, alpha: k as f32 })
 }
 
 /// Pose al cerrarse; `None` cuando ya no se ve.
-fn closing(elapsed: Duration, bubble: bool) -> Option<Pose> {
-    let total = if bubble { CLOSE_BUBBLE } else { CLOSE_MENU };
+fn closing(elapsed: Duration, style: Style) -> Option<Pose> {
+    let total = match style {
+        Style::Bubble => CLOSE_BUBBLE,
+        Style::Menu => CLOSE_MENU,
+        Style::Dock => DOCK,
+    };
     if elapsed >= total {
         return None;
     }
     let t = progress(elapsed, total);
-    Some(if bubble {
-        let k = 1.0 - t * t;
-        Pose { scale: k, alpha: k as f32 }
-    } else {
-        Pose { scale: 1.0, alpha: (1.0 - t) as f32 }
+    Some(match style {
+        Style::Bubble => {
+            let k = 1.0 - t * t;
+            Pose { scale: k, alpha: k as f32, sink: 0.0 }
+        }
+        Style::Menu => Pose { scale: 1.0, alpha: (1.0 - t) as f32, sink: 0.0 },
+        Style::Dock => dock_pose(1.0 - t),
     })
+}
+
+/// Un menú del Dock abierto en la fracción `t`, con la curva de las carpetas.
+fn dock_pose(t: f64) -> Pose {
+    let (scale, sink) = dock_stack_anim_state(t);
+    Pose { scale, alpha: if t < DOCK_HIDDEN { 0.0 } else { 1.0 }, sink }
 }
 
 /// `rect` a escala `k` alrededor de `anchor`.
@@ -76,16 +107,16 @@ struct Shown {
     pieces: Vec<Piece>,
     body: Rectangle<i32, Physical>,
     arrow: PopupArrowDraw,
+    /// Lado del Dock del que sale, si es suyo.
+    dock: Option<DockPosition>,
+    /// Escala de la pantalla.
+    scale: f64,
 }
 
 impl Shown {
-    fn new(
-        elems: &[WaylandSurfaceRenderElement<GlesRenderer>],
-        body: Rectangle<i32, Physical>,
-        arrow: PopupArrowDraw,
-        scale: f64,
-    ) -> Self {
-        let pieces = elems
+    fn new(popup: &Popup<'_>, scale: f64) -> Self {
+        let pieces = popup
+            .elems
             .iter()
             .rev()
             .filter_map(|e| match e.texture() {
@@ -98,23 +129,33 @@ impl Shown {
                 WaylandSurfaceTexture::SolidColor(_) => None,
             })
             .collect();
-        Self { pieces, body, arrow }
+        Self { pieces, body: popup.body, arrow: popup.arrow, dock: popup.dock, scale }
     }
 
-    fn is_bubble(&self) -> bool {
-        is_bubble(&self.arrow)
+    fn style(&self) -> Style {
+        match self.dock {
+            Some(_) => Style::Dock,
+            None if self.arrow.strip.size.h > 0 => Style::Bubble,
+            None => Style::Menu,
+        }
     }
 
-    /// La punta del pico; si no se sabe dónde cae, el centro del borde superior.
+    /// La punta del pico; si no se sabe dónde cae, el centro del borde superior. En los del Dock, el
+    /// centro del borde que mira hacia él.
     fn anchor(&self) -> Point<f64, Physical> {
+        if let Some(side) = self.dock {
+            let (loc, size) = (self.body.loc.to_f64(), self.body.size.to_f64());
+            return match side {
+                DockPosition::Bottom => (loc.x + size.w * 0.5, loc.y + size.h),
+                DockPosition::Left => (loc.x, loc.y + size.h * 0.5),
+                DockPosition::Right => (loc.x + size.w, loc.y + size.h * 0.5),
+            }
+            .into();
+        }
         let tip = self.arrow.outline.map(|o| o[o.len() / 2]);
         let [x, y] = tip.unwrap_or([self.body.size.w as f32 * 0.5, -(self.arrow.strip.size.h as f32)]);
         (f64::from(self.body.loc.x) + f64::from(x), f64::from(self.body.loc.y) + f64::from(y)).into()
     }
-}
-
-fn is_bubble(arrow: &PopupArrowDraw) -> bool {
-    arrow.strip.size.h > 0
 }
 
 #[derive(Debug)]
@@ -129,15 +170,17 @@ struct Live {
     settled: bool,
 }
 
-/// Un globo de cristal de este fotograma.
+/// Un globo de este fotograma.
 pub struct Popup<'a> {
     pub root: &'a Id,
     pub elems: &'a [WaylandSurfaceRenderElement<GlesRenderer>],
     pub body: Rectangle<i32, Physical>,
     pub arrow: PopupArrowDraw,
+    /// Lado de la pantalla en el que está el Dock, si el globo es suyo.
+    pub dock: Option<DockPosition>,
 }
 
-/// Globos de las ventanas de una pantalla que se abren o se cierran.
+/// Globos de una pantalla que se abren o se cierran.
 #[derive(Debug, Default)]
 pub struct PopupMotion {
     live: HashMap<Id, Live>,
@@ -157,13 +200,14 @@ impl PopupMotion {
         let mut before = std::mem::take(&mut self.live);
         for popup in popups {
             let Some(id) = popup.elems.first().map(|e| e.id().clone()) else { continue };
-            let shown = Shown::new(popup.elems, popup.body, popup.arrow, scale);
+            let shown = Shown::new(&popup, scale);
+            let style = shown.style();
             let old = before.remove(&id);
             let seen_at = old.as_ref().map_or(now, |l| l.seen_at);
-            let ready = !shown.is_bubble() || shown.arrow.outline.is_some() || now.duration_since(seen_at) >= TIP_WAIT;
+            let ready = style != Style::Bubble || shown.arrow.outline.is_some() || now.duration_since(seen_at) >= TIP_WAIT;
             let live = Live {
                 opened_at: old.as_ref().and_then(|l| l.opened_at).or(ready.then_some(now)),
-                settled: old.as_ref().map_or(!shown.is_bubble(), |l| l.settled),
+                settled: old.as_ref().map_or(style == Style::Menu, |l| l.settled),
                 shown,
                 root: popup.root.clone(),
                 seen_at,
@@ -182,17 +226,17 @@ impl PopupMotion {
     /// El fotograma de `now` ya va a la pantalla: olvida lo que haya terminado en él.
     pub fn presented(&mut self, now: Instant) {
         for live in self.live.values_mut() {
-            live.settled |= live.opened_at.is_some_and(|t| opening(now.duration_since(t), live.shown.is_bubble()).is_none());
+            live.settled |= live.opened_at.is_some_and(|t| opening(now.duration_since(t), live.shown.style()).is_none());
         }
-        self.closing.retain(|(shown, at)| closing(now.duration_since(*at), shown.is_bubble()).is_some());
+        self.closing.retain(|(shown, at)| closing(now.duration_since(*at), shown.style()).is_some());
     }
 
     /// Si el globo de `elems` se está abriendo, cómo dibujarlo ahora.
     pub fn opening(&self, elems: &[WaylandSurfaceRenderElement<GlesRenderer>], now: Instant) -> Option<Drawn<'_>> {
         let live = self.live.get(elems.first()?.id()).filter(|l| !l.settled)?;
         let pose = match live.opened_at {
-            Some(at) => opening(now.duration_since(at), live.shown.is_bubble())?,
-            None => Pose { scale: 0.0, alpha: 0.0 },
+            Some(at) => opening(now.duration_since(at), live.shown.style())?,
+            None => Pose { scale: 0.0, alpha: 0.0, sink: 0.0 },
         };
         Some(Drawn { shown: &live.shown, pose })
     }
@@ -200,7 +244,7 @@ impl PopupMotion {
     /// Los que se están cerrando, del más antiguo al más reciente.
     pub fn closing(&self, now: Instant) -> impl Iterator<Item = Drawn<'_>> {
         self.closing.iter().filter_map(move |(shown, at)| {
-            closing(now.duration_since(*at), shown.is_bubble()).map(|pose| Drawn { shown, pose })
+            closing(now.duration_since(*at), shown.style()).map(|pose| Drawn { shown, pose })
         })
     }
 }
@@ -221,8 +265,31 @@ impl Drawn<'_> {
         self.pose.alpha
     }
 
+    /// El cristal (relleno, filo y sombra) lo dibuja el compositor, no el cliente.
+    pub fn has_glass(&self) -> bool {
+        self.shown.arrow.glass
+    }
+
+    /// Intensidad de la sombra de un menú del Dock: crece con él.
+    pub fn shadow(&self) -> f32 {
+        ((self.pose.scale - 0.18) / 0.82).clamp(0.0, 1.0) as f32
+    }
+
     pub fn body(&self) -> Rectangle<i32, Physical> {
-        scale_rect(self.shown.body, self.shown.anchor(), self.pose.scale)
+        self.place(self.shown.body)
+    }
+
+    /// `rect` con el tamaño y en el sitio de este fotograma.
+    fn place(&self, rect: Rectangle<i32, Physical>) -> Rectangle<i32, Physical> {
+        let mut rect = scale_rect(rect, self.shown.anchor(), self.pose.scale);
+        let sink = (self.pose.sink * self.shown.scale).round() as i32;
+        match self.shown.dock {
+            Some(DockPosition::Bottom) => rect.loc.y += sink,
+            Some(DockPosition::Left) => rect.loc.x -= sink,
+            Some(DockPosition::Right) => rect.loc.x += sink,
+            None => {}
+        }
+        rect
     }
 
     pub fn radius(&self) -> f32 {
@@ -237,9 +304,8 @@ impl Drawn<'_> {
 
     /// Dibuja el contenido del globo (el cristal va antes).
     pub fn draw_content(&self, frame: &mut GlesFrame<'_, '_>) {
-        let anchor = self.shown.anchor();
         for piece in &self.shown.pieces {
-            let dst = scale_rect(piece.dst, anchor, self.pose.scale);
+            let dst = self.place(piece.dst);
             let _ = frame.render_texture_from_to(
                 &piece.texture,
                 piece.src,
@@ -266,26 +332,64 @@ mod tests {
         // Ancho del globo de Compartir respecto al final, fotograma a fotograma (60 Hz).
         let measured = [0.11, 0.24, 0.37, 0.51, 0.62, 0.72, 0.80, 0.87, 0.91, 0.945, 0.97, 0.985];
         for (i, want) in measured.into_iter().enumerate() {
-            let got = opening(Duration::from_secs_f64((i + 1) as f64 / 60.0), true).unwrap().scale;
+            let got = opening(Duration::from_secs_f64((i + 1) as f64 / 60.0), Style::Bubble).unwrap().scale;
             assert!((got - want).abs() < 0.06, "fotograma {}: {got:.2} y en Finder {want}", i + 1);
         }
-        assert_eq!(opening(OPEN, true), None);
+        assert_eq!(opening(OPEN, Style::Bubble), None);
         let mut last = 1.0;
         for ms in (0..120).step_by(16) {
-            let pose = closing(MS(ms), true).unwrap();
+            let pose = closing(MS(ms), Style::Bubble).unwrap();
             assert!(pose.scale <= last && pose.scale > 0.0);
             last = pose.scale;
         }
-        assert_eq!(closing(CLOSE_BUBBLE, true), None);
+        assert_eq!(closing(CLOSE_BUBBLE, Style::Bubble), None);
     }
 
     #[test]
     fn a_plain_menu_opens_at_once_and_only_fades_out() {
-        assert_eq!(opening(MS(0), false), None);
-        let half = closing(CLOSE_MENU / 2, false).unwrap();
+        assert_eq!(opening(MS(0), Style::Menu), None);
+        let half = closing(CLOSE_MENU / 2, Style::Menu).unwrap();
         assert_eq!(half.scale, 1.0);
         assert!((half.alpha - 0.5).abs() < 0.01);
-        assert_eq!(closing(CLOSE_MENU, false), None);
+        assert_eq!(closing(CLOSE_MENU, Style::Menu), None);
+    }
+
+    #[test]
+    fn a_dock_menu_moves_like_a_folder() {
+        for ms in [16, 60, 120, 200] {
+            let t = ms as f64 / DOCK_STACK_ANIM_DURATION_MS;
+            let open = opening(MS(ms), Style::Dock).unwrap();
+            assert_eq!((open.scale, open.sink), dock_stack_anim_state(t));
+            // Se cierra por el mismo camino, al revés.
+            let close = closing(DOCK - MS(ms), Style::Dock).unwrap();
+            assert!((close.scale - open.scale).abs() < 1e-6 && (close.sink - open.sink).abs() < 1e-6);
+        }
+        assert_eq!(opening(MS(0), Style::Dock).unwrap().alpha, 0.0);
+        assert_eq!(opening(DOCK, Style::Dock), None);
+        assert_eq!(closing(DOCK, Style::Dock), None);
+    }
+
+    #[test]
+    fn a_dock_menu_comes_out_of_its_side() {
+        let body = Rectangle::new((500, 300).into(), (400, 200).into());
+        for side in [DockPosition::Bottom, DockPosition::Left, DockPosition::Right] {
+            let arrow = PopupArrowDraw {
+                strip: Rectangle::new(body.loc, (0, 0).into()),
+                radius: 44.0,
+                outline: None,
+                glass: true,
+            };
+            let shown = Shown { pieces: Vec::new(), body, arrow, dock: Some(side), scale: 2.0 };
+            for t in [0.1, 0.5, 0.9] {
+                let drawn = Drawn { shown: &shown, pose: dock_pose(t) };
+                let (s, sink) = dock_stack_anim_state(t);
+                let want = crate::backend::animate_dock_stack_blur_rect(body, s, sink * 2.0, side);
+                let (got, near) = (drawn.body(), |a: i32, b: i32| (a - b).abs() <= 1);
+                assert!(near(got.loc.x, want.loc.x) && near(got.loc.y, want.loc.y), "{side:?} {t}: {got:?} {want:?}");
+                assert!(near(got.size.w, want.size.w) && near(got.size.h, want.size.h));
+                assert!((drawn.radius() - 44.0 * s as f32).abs() < 0.01);
+            }
+        }
     }
 
     #[test]

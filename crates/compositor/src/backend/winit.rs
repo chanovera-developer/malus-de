@@ -1275,7 +1275,8 @@ pub fn run_winit() -> Result<()> {
                                         layer_loc + offset,
                                         popup_geometry.size.to_physical_precise_round(1.0),
                                     );
-                                    dock_popups.push((elems, popup_rect, is_submenu, glass_menu));
+                                    let kind = state.dock_popup_kind(popup.wl_surface());
+                                    dock_popups.push((elems, popup_rect, is_submenu, glass_menu, kind));
                                 }
                             } else if matches!(
                                 surface.namespace(),
@@ -3138,7 +3139,7 @@ pub fn run_winit() -> Result<()> {
                                 });
                             }
                         }
-                        for (popup_elems, popup_rect, is_submenu, glass) in &dock_popups {
+                        for (popup_elems, popup_rect, is_submenu, glass, kind) in &dock_popups {
                             let is_frameless_fan = !*is_submenu
                                 && (state.dock_folder_popup_open
                                     || state.dock_folder_popup_closing.is_some())
@@ -3152,7 +3153,7 @@ pub fn run_winit() -> Result<()> {
                                 let dock_popup_radius = if *is_submenu {
                                     super::dock_submenu_corner_radius(blur_rect, 1.0)
                                 } else {
-                                    super::dock_popover_corner_radius(blur_rect, 1.0)
+                                    super::dock_popover_corner_radius(blur_rect, *kind, 1.0)
                                 };
                                 if *glass {
                                     let tail = (!*is_submenu)

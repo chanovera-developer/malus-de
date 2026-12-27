@@ -211,6 +211,17 @@ pub struct GtkMenuAddress {
 
 /// Mensajes IPC transmitidos por Unix Domain Socket entre el compositor y los clientes shell
 
+/// Globos que abre el Dock (ver [`IpcMessage::DockPopupKind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DockPopupKind {
+    /// Menú contextual.
+    Menu,
+    /// Contenido de una carpeta.
+    Folder,
+    /// Nombre de una app al pasar el puntero.
+    Label,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum IpcMessage {
     /// Invocación de Canopy (abrir / cerrar modal)
@@ -586,6 +597,13 @@ pub enum IpcMessage {
         body_w: f64,
         body_h: f64,
         tail: Option<(crate::popup_arrow::Side, f64, f64, f64)>,
+    },
+    /// Qué es el globo del Dock de `pid` cuya `wl_surface` es la número `surface`. El Dock lo manda en
+    /// cada apertura; de ello dependen su radio y su animación en el compositor.
+    DockPopupKind {
+        pid: u32,
+        surface: u32,
+        kind: DockPopupKind,
     },
     /// Acción enviada desde la barra de menús superior hacia la ventana activa de Branches
     BranchesMenuAction {

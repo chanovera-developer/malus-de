@@ -42,13 +42,24 @@ pub(super) fn window_popup_corner_radius(
         .min(popup_rect.size.h as f32 * 0.5)
 }
 
+/// Una carpeta del Dock abierta en cuadrícula. Solo las carpetas: un menú contextual puede ser igual de
+/// ancho si el título de una ventana es largo.
+pub(super) fn is_dock_folder_grid(
+    body: Rectangle<i32, Physical>,
+    kind: Option<malus_de_common::ipc::DockPopupKind>,
+    scale: f64,
+) -> bool {
+    kind == Some(malus_de_common::ipc::DockPopupKind::Folder)
+        && body.size.w as f64 / scale.max(1.0) >= DOCK_FOLDER_GRID_MIN_WIDTH_LOGICAL
+}
+
 pub(super) fn dock_popover_corner_radius(
     blur_rect: Rectangle<i32, Physical>,
+    kind: Option<malus_de_common::ipc::DockPopupKind>,
     scale: f64,
 ) -> f32 {
     let scale = scale.max(1.0);
-    let logical_w = blur_rect.size.w as f64 / scale;
-    let base = if logical_w >= DOCK_FOLDER_GRID_MIN_WIDTH_LOGICAL {
+    let base = if is_dock_folder_grid(blur_rect, kind, scale) {
         DOCK_FOLDER_GRID_CORNER_RADIUS_LOGICAL
     } else {
         DOCK_POPOVER_CORNER_RADIUS_LOGICAL
@@ -210,6 +221,36 @@ pub(super) fn draw_menu_glass(
             shadow.render_menu_shadow_alpha(gl, projection, rect, radius, scale, shadow_alpha * alpha);
         }
     });
+}
+
+/// Dibuja un menú del Dock que se abre o se cierra: cristal, sombra y contenido.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_moving_dock_menu(
+    frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+    blur: Option<&mut crate::blur::GaussianBlur>,
+    shadow: Option<&crate::shadow::WindowShadowPipeline>,
+    projection: &[f32; 9],
+    screen: Size<i32, Physical>,
+    menu: &crate::popup_motion::Drawn<'_>,
+    scale: f64,
+    dark: bool,
+) {
+    if menu.is_hidden() {
+        return;
+    }
+    let (body, radius, tail) = (menu.body(), menu.radius(), menu.outline());
+    if menu.has_glass() {
+        draw_menu_glass(frame, blur, shadow, projection, screen, body, radius, tail, scale, dark, menu.shadow(), 1.0);
+    } else {
+        // Con «Reducir transparencia» el relleno lo pinta el Dock.
+        let _ = frame.with_context(|gl| {
+            if let Some(shadow) = shadow {
+                let tail = tail.as_ref().map_or(&[][..], |t| &t[..]);
+                shadow.render_menu_shadow_with_arrow(gl, projection, body, radius, 4.2, scale, menu.shadow(), tail);
+            }
+        });
+    }
+    menu.draw_content(frame);
 }
 
 /// Dibuja el fondo de Canopy, de la captura de pantalla o de Snap Layouts: sus piezas de cristal o, si
@@ -426,7 +467,7 @@ pub fn dock_submenu_blur_rect(
 }
 
 /// Duración simétrica (ms) de la animación de apertura y cierre de la burbuja de carpeta del Dock.
-pub(super) const DOCK_STACK_ANIM_DURATION_MS: f64 = 210.0;
+pub const DOCK_STACK_ANIM_DURATION_MS: f64 = 210.0;
 
 /// Evalúa `(scale, extra_shift_logical)` para la burbuja de carpeta del Dock en `t_open ∈ [0.0, 1.0]`
 /// (`0.0` = colapsada dentro del icono del Dock, `1.0` = abierta por completo).
@@ -1026,10 +1067,15 @@ mod tests {
 
     #[test]
     fn dock_popover_corner_radius_uses_larger_radius_for_folder_grid() {
-        let ctx_rect = Rectangle::new((0, 0).into(), (240, 300).into());
-        let grid_rect = Rectangle::new((0, 0).into(), (510, 420).into());
-        assert_eq!(dock_popover_corner_radius(ctx_rect, 1.0), 22.0);
-        assert_eq!(dock_popover_corner_radius(grid_rect, 1.0), 56.0);
+        use malus_de_common::ipc::DockPopupKind::{Folder, Menu};
+        let narrow = Rectangle::new((0, 0).into(), (240, 300).into());
+        let wide = Rectangle::new((0, 0).into(), (510, 420).into());
+        assert_eq!(dock_popover_corner_radius(narrow, Some(Folder), 1.0), 22.0);
+        assert_eq!(dock_popover_corner_radius(wide, Some(Folder), 1.0), 56.0);
+        // Un menú con el título de una ventana largo es ancho, pero no es una carpeta.
+        assert_eq!(dock_popover_corner_radius(wide, Some(Menu), 1.0), 22.0);
+        assert_eq!(dock_popover_corner_radius(wide, Some(Menu), 2.0), 44.0);
+        assert_eq!(dock_popover_corner_radius(wide, None, 1.0), 22.0);
     }
 
     #[test]

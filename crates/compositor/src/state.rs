@@ -181,6 +181,8 @@ pub struct DockPopupTail {
 
 /// Colas del Dock que se recuerdan a la vez (menú, pila, etiqueta...): las más antiguas se olvidan.
 const DOCK_POPUP_TAILS_MAX: usize = 16;
+/// Globos del Dock de los que se recuerda qué son: uno por icono, menú y etiqueta.
+const DOCK_POPUP_KINDS_MAX: usize = 256;
 /// Diferencia de tamaño (px lógicos) entre el cuerpo que anuncia el Dock y el que deduce el
 /// compositor (`dock_popover_blur_rect`, con medio píxel de redondeo en el margen inferior).
 const DOCK_POPUP_TAIL_SIZE_TOLERANCE: f64 = 2.0;
@@ -789,6 +791,8 @@ pub struct MalusState {
     /// Colas de los globos del Dock, la más reciente al final. Se emparejan con sus popups por
     /// el tamaño del cuerpo (ver [`DockPopupTail`]).
     pub dock_popup_tails: Vec<DockPopupTail>,
+    /// Qué es cada globo del Dock, por proceso y número de `wl_surface` (`IpcMessage::DockPopupKind`).
+    dock_popup_kinds: Vec<(i32, u32, malus_de_common::ipc::DockPopupKind)>,
     pub snap_preview: Option<Rectangle<i32, Logical>>,
     pub moving_window_surface: Option<WlSurface>,
     /// Última posición conocida del puntero; evita leer `PointerHandle::current_location()`
@@ -2443,6 +2447,7 @@ impl MalusState {
             pending_glass_popups: Vec::new(),
             pending_popup_arrow_tip: None,
             dock_popup_tails: Vec::new(),
+            dock_popup_kinds: Vec::new(),
             snap_preview: None,
             moving_window_surface: None,
             last_pointer_location: None,
@@ -3709,6 +3714,9 @@ impl MalusState {
                 }
                 IpcMessage::DockPopupTail { body_w, body_h, tail } => {
                     self.handle_dock_popup_tail(body_w, body_h, tail);
+                }
+                IpcMessage::DockPopupKind { pid, surface, kind } => {
+                    self.handle_dock_popup_kind(pid as i32, surface, kind);
                 }
                 IpcMessage::StopScreenRecording => {
                     tracing::info!("📥 Solicitud IPC de parada de grabación recibida");
@@ -8344,6 +8352,24 @@ impl MalusState {
             self.dock_popup_tails.remove(0);
         }
         self.dock_popup_tails.push(DockPopupTail { body_w, body_h, side, center, half, height });
+    }
+
+    /// El Dock lo repite en cada apertura, así que un número reutilizado siempre llega al día.
+    fn handle_dock_popup_kind(&mut self, pid: i32, surface: u32, kind: malus_de_common::ipc::DockPopupKind) {
+        self.dock_popup_kinds.retain(|(p, s, _)| (*p, *s) != (pid, surface));
+        if self.dock_popup_kinds.len() >= DOCK_POPUP_KINDS_MAX {
+            self.dock_popup_kinds.remove(0);
+        }
+        self.dock_popup_kinds.push((pid, surface, kind));
+    }
+
+    /// Qué globo del Dock es `surface`, si lo ha anunciado.
+    pub fn dock_popup_kind(&self, surface: &WlSurface) -> Option<malus_de_common::ipc::DockPopupKind> {
+        let id = surface.id().protocol_id();
+        let mut same_id = self.dock_popup_kinds.iter().filter(|(_, s, _)| *s == id).peekable();
+        same_id.peek()?;
+        let pid = self.surface_client_pid(surface)?;
+        same_id.find(|(p, ..)| *p == pid).map(|(.., kind)| *kind)
     }
 
     /// Cola anunciada para un globo del Dock cuyo cuerpo (px físicos) es `body`.

@@ -3815,7 +3815,7 @@ fn create_submenu_surface(menu_box: &GtkBox) -> Overlay {
     bg.set_can_target(false);
     bg.set_hexpand(true);
     bg.set_vexpand(false);
-    let glass = crate::delegate_bubble_glass(&bg, crate::SUBMENU_RADIUS);
+    let glass = crate::delegate_bubble_glass(&bg, crate::SUBMENU_RADIUS, None);
     bg.set_draw_func(move |_area, cr, width, height| {
         if width <= 4 || height <= 4 || glass.get() {
             return;

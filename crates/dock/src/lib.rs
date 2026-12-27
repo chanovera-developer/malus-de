@@ -1837,6 +1837,18 @@ enum TahoeBubbleKind {
     FolderStack,
 }
 
+impl TahoeBubbleKind {
+    /// Cómo se le anuncia al compositor.
+    fn announced(self) -> malus_de_common::ipc::DockPopupKind {
+        use malus_de_common::ipc::DockPopupKind;
+        match self {
+            Self::TooltipPill => DockPopupKind::Label,
+            Self::ContextMenu => DockPopupKind::Menu,
+            Self::FolderStack => DockPopupKind::Folder,
+        }
+    }
+}
+
 const POPOVER_BODY_BOTTOM_INSET: f64 = 34.5;
 const POPOVER_SHADOW_GUTTER: i32 = 32;
 const SQUIRCLE_EXPONENT: f64 = 4.2;
@@ -2923,16 +2935,23 @@ pub(crate) fn bubbles_use_compositor_glass() -> bool {
 
 /// Pide al compositor el cristal del globo de `background` cada vez que se abre. Mientras la celda
 /// valga `true`, el globo no pinta relleno ni reflejo: cuerpo y cola los dibuja el compositor.
-pub(crate) fn delegate_bubble_glass(background: &DrawingArea, radius: f64) -> Rc<Cell<bool>> {
+/// De paso le dice qué globo es (`kind`; los submenús no lo necesitan).
+pub(crate) fn delegate_bubble_glass(
+    background: &DrawingArea,
+    radius: f64,
+    kind: Option<malus_de_common::ipc::DockPopupKind>,
+) -> Rc<Cell<bool>> {
     let glass = Rc::new(Cell::new(false));
     let by_compositor = glass.clone();
     background.connect_map(move |area| {
         // El compositor solo recuerda las últimas colas: en cada apertura se le repite la suya.
         SENT_DOCK_TAILS.with(|sent| sent.borrow_mut().clear());
-        let on = area
-            .ancestor(Popover::static_type())
-            .and_downcast::<Popover>()
-            .is_some_and(|popover| malus_de_ui::bubble::request_compositor_glass(&popover, radius));
+        let popover = area.ancestor(Popover::static_type()).and_downcast::<Popover>();
+        let surface = popover.as_ref().and_then(malus_de_ui::bubble::wayland_surface_id);
+        if let (Some(kind), Some(surface)) = (kind, surface) {
+            let _ = send_ipc_message(&IpcMessage::DockPopupKind { pid: std::process::id(), surface, kind });
+        }
+        let on = popover.is_some_and(|popover| malus_de_ui::bubble::request_compositor_glass(&popover, radius));
         by_compositor.set(on);
         if COMPOSITOR_GLASS.replace(on) != on {
             folders::refresh_stack_veil_css();
@@ -3228,7 +3247,7 @@ fn create_dock_submenu_surface(menu_box: &GtkBox) -> Overlay {
     background.set_can_target(false);
     background.set_hexpand(true);
     background.set_vexpand(false);
-    let glass = delegate_bubble_glass(&background, SUBMENU_RADIUS);
+    let glass = delegate_bubble_glass(&background, SUBMENU_RADIUS, None);
     background.set_draw_func(move |_, cr, w, h| {
         if !glass.get() {
             draw_tahoe_submenu_surface(cr, w, h);
@@ -3296,7 +3315,7 @@ fn create_popover_surface_with_kind(
     background.set_vexpand(false);
 
     let anchor_weak = anchor.map(glib::object::ObjectExt::downgrade);
-    let glass = delegate_bubble_glass(&background, CONTEXT_MENU_RADIUS);
+    let glass = delegate_bubble_glass(&background, CONTEXT_MENU_RADIUS, Some(kind.announced()));
     background.set_draw_func(move |area, cr, width, height| {
         let anchor_ref = anchor_weak.as_ref().and_then(|w| w.upgrade());
         let tail_anchor = tail_anchor_cell
@@ -3514,7 +3533,11 @@ fn attach_dock_hover_tooltip(anchor: &Button, label_text: &str) -> Popover {
     background.set_can_target(false);
     background.set_hexpand(true);
     background.set_vexpand(false);
-    let glass = delegate_bubble_glass(&background, CONTEXT_MENU_RADIUS);
+    let glass = delegate_bubble_glass(
+        &background,
+        CONTEXT_MENU_RADIUS,
+        Some(TahoeBubbleKind::TooltipPill.announced()),
+    );
     background.set_draw_func(move |area, cr, width, height| {
         draw_tahoe_bubble_surface(
             area,
