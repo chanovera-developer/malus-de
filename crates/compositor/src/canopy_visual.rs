@@ -56,6 +56,11 @@ pub const MODE_BTN_GAP: f64 = 8.0;
 pub const CARD_RADIUS: f64 = 30.0;
 pub const SQUIRCLE_EXPONENT: f64 = 4.2;
 pub const CANOPY_TOP_MARGIN: i32 = 160;
+/// Botones de categoría y resultados, desde el borde de arriba de la tarjeta.
+const CHIPS_TOP: f64 = 64.0;
+const CHIP_H: f64 = 26.0;
+const CHIP_GAP: f64 = 8.0;
+const RESULTS_TOP: f64 = 102.0;
 /// Radio con que dobla la lente las esquinas de la tarjeta desplegada, el de los menús.
 const GLASS_LENS_RADIUS: f64 = 24.0;
 /// Alcance de la fusión de los botones al recogerse, en radios: con ella los huecos entre ellos se
@@ -1046,7 +1051,7 @@ impl CanopyState {
         let ly = pointer_loc.y - canvas.loc.y as f64;
 
         let pose = self.hit_pose_at(now);
-        let (cap_x, cap_y, cap_w, cap_h, _) = self.capsule_rect_at(&pose);
+        let (cap_x, cap_y, cap_w, ..) = self.capsule_rect_at(&pose);
 
         if !self.is_expanded() {
             // En modo compacto, el ancho total ocupado es siempre CONTENT_W (al pasar el cursor se divide sin crecer)
@@ -1080,59 +1085,60 @@ impl CanopyState {
             self.hovered_row = None;
             self.hovered_filter = None;
         } else {
-            // En modo expandido, detectar hover sobre chips de filtro y sobre filas o celdas de apps
             self.hovered_button = None;
-            let chips = self.mode.filter_chips();
-            let mut filter_hit = None;
-            if (60.0..=96.0).contains(&ly) {
-                let mut chip_x = GUTTER + 20.0;
-                for (idx, label) in chips.iter().enumerate() {
-                    let chip_w = (label.len() as f64 * 7.6 + 24.0).max(48.0);
-                    if lx >= chip_x && lx <= chip_x + chip_w {
-                        filter_hit = Some(idx);
-                        break;
-                    }
-                    chip_x += chip_w + 8.0;
-                }
-            }
-            self.hovered_filter = filter_hit;
-
-            let content_top = GUTTER + 104.0;
-            let content_bottom = cap_y + cap_h - 12.0;
-            if lx >= GUTTER + 14.0
-                && lx <= GUTTER + CONTENT_W - 14.0
-                && ly >= content_top
-                && ly <= content_bottom
-            {
-                let rel_y = ly - content_top + self.scroll_offset;
-                if self.mode == CanopyMode::Applications {
-                    let col_w = (CONTENT_W - 36.0) / 5.0;
-                    let col = ((lx - (GUTTER + 18.0)) / col_w).floor() as isize;
-                    let row = (rel_y / 98.0).floor() as isize;
-                    if (0..5).contains(&col) && row >= 0 {
-                        let idx = (row as usize) * 5 + (col as usize);
-                        let apps_len = self.filtered_apps().len();
-                        if idx < apps_len {
-                            self.hovered_row = Some(idx);
-                            self.selected_index = idx;
-                        } else {
-                            self.hovered_row = None;
-                        }
-                    }
-                } else {
-                    let idx = (rel_y / 56.0).floor() as isize;
-                    let rows_len = self.current_rows().len();
-                    if idx >= 0 && (idx as usize) < rows_len {
-                        self.hovered_row = Some(idx as usize);
-                        self.selected_index = idx as usize;
-                    } else {
-                        self.hovered_row = None;
-                    }
-                }
-            } else {
-                self.hovered_row = None;
+            (self.hovered_filter, self.hovered_row) = self.card_hit(lx, ly, &pose);
+            if let Some(idx) = self.hovered_row {
+                self.selected_index = idx;
             }
         }
+    }
+
+    /// Botones de categoría de la tarjeta que empieza en `(cap_x, cap_y)`: texto, posición y ancho.
+    /// La usan el dibujo y el cursor, para que coincidan.
+    fn chips_at(&self, cap_x: f64, cap_y: f64) -> Vec<(&'static str, f64, f64, f64)> {
+        let mut x = cap_x + 20.0;
+        self.mode
+            .filter_chips()
+            .into_iter()
+            .map(|label| {
+                let w = (label.chars().count() as f64 * 7.6 + 24.0).max(48.0);
+                let chip = (label, x, cap_y + CHIPS_TOP, w);
+                x += w + CHIP_GAP;
+                chip
+            })
+            .collect()
+    }
+
+    /// Botón de categoría y resultado que hay en un punto de la tarjeta.
+    fn card_hit(&self, lx: f64, ly: f64, pose: &Pose) -> (Option<usize>, Option<usize>) {
+        let (cap_x, cap_y, cap_w, cap_h, _) = self.capsule_rect_at(pose);
+        // La separación se reparte entre los vecinos: al recorrerlos no hay huecos muertos.
+        let slack = CHIP_GAP * 0.5;
+        let chip = self.chips_at(cap_x, cap_y).into_iter().position(|(_, x, y, w)| {
+            (x - slack..x + w + slack).contains(&lx) && (y - slack..y + CHIP_H + slack).contains(&ly)
+        });
+        if chip.is_some() {
+            return (chip, None);
+        }
+
+        let top = cap_y + RESULTS_TOP;
+        if !(top..=cap_y + cap_h - 12.0).contains(&ly) {
+            return (None, None);
+        }
+        let rel_y = ly - top + self.scroll_offset;
+        let (idx, count) = if self.mode == CanopyMode::Applications {
+            let col = ((lx - (cap_x + 18.0)) / ((cap_w - 36.0) / 5.0)).floor();
+            if !(0.0..5.0).contains(&col) {
+                return (None, None);
+            }
+            ((rel_y / 98.0).floor() as usize * 5 + col as usize, self.filtered_apps().len())
+        } else {
+            if !(cap_x + 14.0..=cap_x + cap_w - 14.0).contains(&lx) {
+                return (None, None);
+            }
+            ((rel_y / 56.0).floor() as usize, self.current_rows().len())
+        };
+        (None, (idx < count).then_some(idx))
     }
 
     /// Los botones ya se pueden pulsar: se están separando y han salido de la barra.
@@ -1216,6 +1222,9 @@ impl CanopyState {
             self.reset_to_compact_search(now);
             return true;
         }
+
+        // Al escribir cambia lo que hay bajo el cursor sin que se mueva: se mira otra vez.
+        (self.hovered_filter, self.hovered_row) = self.card_hit(lx, ly, &pose);
 
         // Comprobar clic en chips de filtro
         if let Some(filter_idx) = self.hovered_filter {
@@ -2776,18 +2785,14 @@ impl CanopyState {
         let _ = ctx.stroke();
 
         // Barra de chips de filtro y título de modo
-        let chips = self.mode.filter_chips();
-        let mut chip_x = cap_x + 20.0;
-        let chip_y = cap_y + 64.0;
         ctx.set_font_size(12.5);
-        for (idx, label) in chips.iter().enumerate() {
-            let chip_w = (label.len() as f64 * 7.6 + 24.0).max(48.0);
+        for (idx, (label, chip_x, chip_y, chip_w)) in self.chips_at(cap_x, cap_y).into_iter().enumerate() {
             let is_active = self.active_filter == idx;
             let is_hovered = self.hovered_filter == Some(idx);
 
-            path_squircle_rect(ctx, chip_x, chip_y, chip_w, 26.0, 10.0);
+            path_squircle_rect(ctx, chip_x, chip_y, chip_w, CHIP_H, 10.0);
             if is_active {
-                ctx.set_source_rgba(0.24, 0.53, 0.97, 0.82 * alpha);
+                ctx.set_source_rgba(0.24, 0.53, 0.97, (if is_hovered { 0.94 } else { 0.82 }) * alpha);
                 let _ = ctx.fill();
                 ctx.set_source_rgba(1.0, 1.0, 1.0, 0.96 * alpha);
             } else {
@@ -2805,11 +2810,10 @@ impl CanopyState {
                 ctx.move_to(chip_x + (chip_w - ext.width()) * 0.5, chip_y + 17.5);
                 let _ = ctx.show_text(label);
             }
-            chip_x += chip_w + 8.0;
         }
 
         // Recorte para el área desplazable de resultados
-        let content_top = cap_y + 102.0;
+        let content_top = cap_y + RESULTS_TOP;
         let content_h = (cap_h - 114.0).max(0.0);
         ctx.rectangle(cap_x + 10.0, content_top, cap_w - 20.0, content_h);
         ctx.clip();
@@ -5007,6 +5011,30 @@ mod tests {
         assert!(canopy.query.is_empty());
         assert_eq!(canopy.pose_at(Instant::now()).bubbles, BubblePose::rest(false));
         assert_eq!(canopy.hovered_button, None);
+    }
+
+    #[test]
+    fn category_chips_answer_all_over_their_drawing() {
+        let mut canopy = CanopyState::new();
+        let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
+        canopy.open();
+        canopy.query.push_str("term");
+        let canvas = canopy.canvas_logical_rect(output_geo).loc.to_f64();
+        for mode in [CanopyMode::Search, CanopyMode::Applications, CanopyMode::Files, CanopyMode::Actions] {
+            canopy.set_mode(mode, Instant::now());
+            for (idx, (_, x, y, w)) in canopy.chips_at(GUTTER, GUTTER).into_iter().enumerate() {
+                for (px, py) in [(x + 1.0, y + 1.0), (x + w * 0.5, y + CHIP_H * 0.5), (x + w - 1.0, y + CHIP_H - 1.0)] {
+                    canopy.update_pointer_motion(output_geo, canvas + Point::from((px, py)));
+                    assert_eq!(canopy.hovered_filter, Some(idx), "{mode:?} {px},{py}");
+                    assert_eq!(canopy.hovered_row, None);
+                }
+                // Pulsar sin haber movido el cursor desde que salieron.
+                canopy.hovered_filter = None;
+                let center = canvas + Point::from((x + w * 0.5, y + CHIP_H * 0.5));
+                assert!(canopy.handle_pointer_button(output_geo, center, 0x110));
+                assert_eq!(canopy.active_filter, idx, "{mode:?}");
+            }
+        }
     }
 
     #[test]

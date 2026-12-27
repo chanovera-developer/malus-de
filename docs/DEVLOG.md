@@ -4,6 +4,18 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Los botones de categoría de Canopy responden al cursor
+
+Los botones que salen al escribir (Todo, Apps, Archivos…) se dibujaban entre 92 y 118 px y el cursor los buscaba entre 60 y 96: solo respondían en los 4 px de arriba.
+
+- **Una sola geometría** para el dibujo y el cursor (`chips_at` y `card_hit`, en [`canopy_visual.rs`](../crates/compositor/src/canopy_visual.rs)). Vale para los cinco modos y para los resultados, que iban 2 px desplazados.
+- **Sin huecos entre botones**, y el seleccionado también se aclara al pasar por encima.
+- **Al pulsar** se vuelve a mirar qué hay debajo: antes, un botón que salía bajo el cursor quieto no respondía.
+
+Pruebas del compositor: 322 bien, con una nueva que recorre los botones de cuatro modos. Comprobado también fuera de pantalla.
+
+---
+
 ## [2026-12-27] — Conectarse a otra red Wi-Fi desde Malus
 
 Las redes se veían, pero solo se podía cambiar a otra con `nmcli`.
