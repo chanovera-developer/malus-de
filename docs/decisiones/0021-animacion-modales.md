@@ -57,7 +57,7 @@ El criterio actual de `is_dialog_or_modal_window` también da por modal cualquie
 - **Quick Look:** zoom desde el icono de origen.
 - **Hojas ancladas y panel Abrir/Guardar:** su zoom y su recolocación actuales. La hoja es un modal, pero ya tiene animación propia y la conserva.
 - **Alerta de vaciar el basurero** (2026-12-26): perfil `ZoomProfile::Alert`, medido en macOS. Rebote desde el centro de 0,2 a 1,19 y a 1 en 300 ms, con fundido de 0,22 a 1, y cierre inmediato, sin animación. El compositor la coloca centrada, con una cuarta parte del espacio vertical libre por encima (`alert_location`), y la reconoce por el título, porque el Dock y la barra la abren sin padre.
-- **«Editar controles»** (2026-12-26): usa el perfil `Modal`, pero es una capa y no un toplevel. La barra avisa con `ControlGalleryShown` al abrir y al cerrar, y mantiene la ventana hasta que acaba el cierre; por eso no necesita instantánea (`control_gallery_frame`).
+- **«Editar controles»** (2026-12-26): es una capa y no un toplevel. Desde el 2026-12-27 tiene su perfil, `ZoomProfile::Gallery`: se abre como un modal y se cierra en 220 ms (`GALLERY_CLOSE_MS`) hasta 0,92, encogiéndose antes de desvanecerse. Con el cierre de los modales, una ventana tan grande ya era transparente cuando empezaba a encogerse. La barra avisa con `ControlGalleryShown` al abrir y al cerrar, y mantiene la ventana hasta que acaba el cierre; por eso no necesita instantánea (`control_gallery_frame`).
 - **Popups y menús** (`xdg_popup`): no son toplevels y no entran.
 - **Exposé, cambio de escritorio y ventanas minimizadas:** no se anima el modal mientras dure su transición, igual que hoy con Quick Look (`!is_transitioning`).
 

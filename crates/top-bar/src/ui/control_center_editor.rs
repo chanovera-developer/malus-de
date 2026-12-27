@@ -12,7 +12,7 @@ use malus_de_common::config::{
     ControlCategory, ControlCenterConfig, ControlWidgetKind, MenuBarConfig, SUGGESTED_CONTROLS,
 };
 use malus_de_common::i18n::t;
-use malus_de_common::ipc::{IpcClient, IpcMessage, MODAL_CLOSE_MS};
+use malus_de_common::ipc::{IpcClient, IpcMessage, GALLERY_CLOSE_MS};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -112,7 +112,7 @@ impl ControlCenterEditorHandle {
         announce(false);
         let (window, closing) = (self.window.clone(), self.closing.clone());
         // Un par de fotogramas de más: hasta que se oculta, el compositor la mantiene invisible.
-        let wait = std::time::Duration::from_millis(MODAL_CLOSE_MS + 30);
+        let wait = std::time::Duration::from_millis(GALLERY_CLOSE_MS + 30);
         self.closing.replace(Some(glib::timeout_add_local_once(wait, move || {
             closing.take();
             window.set_visible(false);

@@ -11048,14 +11048,17 @@ fn create_dock_item(
                 .borrow()
                 .iter()
                 .any(|identity| matches_dock_app(&matchers, &name, identity));
-            if active_app_matches && !has_minimized_for_app {
-                info!("{} ya tiene el foco; no se envía acción de dock", name);
-                return;
-            }
-
             let running = cache.borrow();
             let matched_running = find_matching_running_app(&running, &matchers, &name);
             drop(running);
+
+            if active_app_matches && !has_minimized_for_app {
+                // Sus ventanas pueden estar ocultas por «Editar controles»: el compositor lo sabe.
+                if let Some(app_id) = matched_running {
+                    let _ = send_ipc_message(&IpcMessage::ActivateApp { app_id });
+                }
+                return;
+            }
 
             if let Some(running_id) = matched_running.or_else(|| has_minimized_for_app.then(|| name.clone())) {
                 info!(

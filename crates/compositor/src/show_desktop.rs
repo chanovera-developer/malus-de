@@ -432,6 +432,9 @@ impl MalusState {
 
     /// En este punto se ve el escritorio, aunque en `Space` haya una ventana.
     pub fn desktop_shown_at(&self, point: Point<f64, Logical>) -> bool {
+        if self.gallery_windows.is_hidden() {
+            return true;
+        }
         self.show_desktop.is_open()
             && !self.space.elements().any(|w| {
                 let moved = w

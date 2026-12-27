@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — «Editar controles» despeja el escritorio, con cierre visible y esmerilado hasta el borde
+
+- **Las demás ventanas desaparecen**, como en macOS ([`gallery_windows.rs`](../crates/compositor/src/gallery_windows.rs)): se desvanecen en 180 ms al abrirse la galería y vuelven cuando casi se ha cerrado. No se minimizan ni se mueven: solo dejan de dibujarse y de recibir el puntero, en todas las pantallas y también en la franja del Organizador visual. Si se activa o se abre una ventana con la galería a la vista, vuelven todas; también si la barra se cierra sin avisar.
+- **Cierre:** el de los modales no se notaba en una ventana tan grande, porque ya era transparente cuando empezaba a encogerse. Ahora tiene el suyo, de 220 ms (ADR 0021).
+- **Borde:** llevaba la lente del Dock, que en los 12,5 pt exteriores enseña el fondo doblado y casi nítido. `CanopyLook::Window` la quita y el esmerilado llega hasta el filo. La captura de pantalla la conserva.
+- **Dock:** pulsar la app que ya estaba activa no avisaba al compositor, así que su ventana oculta no volvía. Ahora avisa y, si la app tiene varias ventanas, se queda en la que estaba activa.
+
+### Verificación
+- Pruebas: common 189, compositor 305, Dock 48 y barra superior 80.
+- Fuera de pantalla, fotograma a fotograma: cierre con «Listo» y con Escape, en claro y en oscuro; reapertura a mitad del cierre; Ajustes activado desde el Dock y Portapapeles abierto con la galería a la vista.
+- **Sin probar:** en la sesión real, con dos pantallas, con el Organizador visual, con «Reducir movimiento» y en el modo anidado (winit), donde las ventanas se van de golpe.
+
+---
+
 ## [2026-12-26] — «Novedades» completa, medida en una grabación de dos vueltas
 
 La animación de la galería ([`cc_novelties.rs`](../crates/top-bar/src/ui/cc_novelties.rs)) tenía un final propio porque el primer vídeo se cortaba. Ahora sigue entera la de macOS Tahoe:

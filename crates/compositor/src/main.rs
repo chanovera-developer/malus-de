@@ -15,6 +15,7 @@ mod cpu_priority;
 pub mod desktop_on_demand;
 pub mod expose;
 pub mod frame_stats;
+pub mod gallery_windows;
 pub mod genie;
 pub mod glass_cache;
 pub mod grabs;

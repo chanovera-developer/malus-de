@@ -1218,6 +1218,7 @@ impl MalusState {
             && !self.app_switcher.is_active
             && !self.canopy.is_open()
             && !self.screenshot_ui.is_open()
+            && !self.gallery_windows.is_hidden()
     }
 
     /// Miniatura bajo el puntero, si no la tapan la barra, el Dock o un menú.

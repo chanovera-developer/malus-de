@@ -300,6 +300,7 @@ pub fn run_winit() -> Result<()> {
         state.tick_app_switcher(frame_start);
         let _ = state.tick_show_desktop(frame_start);
         let _ = state.tick_stage(frame_start);
+        let _ = state.tick_gallery_windows(frame_start);
         state.tick_snap_refit(frame_start);
         let _ = state.snap_layouts.take_closed_dirty();
         let _ = state.media_keys.take_closed_dirty();
@@ -1330,6 +1331,8 @@ pub fn run_winit() -> Result<()> {
                     .space
                     .output_geometry(&output)
                     .unwrap_or_else(|| Rectangle::new((0, 0).into(), (size.w, size.h).into()));
+                // Aquí las ventanas no se funden, como tampoco hay zoom de Quick Look: van y vienen de golpe.
+                let windows_hidden = state.gallery_windows.is_hidden();
                 let stage_frame = crate::stage_draw::prepare(
                     &mut state,
                     renderer,
@@ -1342,9 +1345,10 @@ pub fn run_winit() -> Result<()> {
                         scale: 1.0,
                         radius: win_phys_r,
                         dark: is_dark_theme,
+                        alpha: if windows_hidden { 0.0 } else { 1.0 },
                     },
                 );
-                for window in state.space.elements() {
+                for window in state.space.elements().filter(|_| !windows_hidden) {
                     if let Some(loc) = state.space.element_location(window) {
                         let geo = window.geometry();
                         let Some(main_surface) = window.wl_surface() else {

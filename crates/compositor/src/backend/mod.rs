@@ -391,7 +391,7 @@ impl EditorLayer {
     }
 }
 
-/// Dibuja el cuerpo de «Editar controles», que llega sin relleno: el mismo cristal que Canopy o, sin
+/// Dibuja el cuerpo de «Editar controles», que llega sin relleno: el cristal de Canopy sin lente o, sin
 /// los shaders o con «Reducir transparencia», el desenfoque teñido. Encima van las tarjetas de la
 /// galería (`cards`), que deforman ese cristal como las del Centro de Control el fondo.
 #[allow(clippy::too_many_arguments)]
@@ -428,7 +428,7 @@ pub(super) fn draw_editor_panel(
                     origin: rect.loc,
                     scale: scale as f32,
                     dark,
-                    look: crate::cc_glass::CanopyLook::Dock,
+                    look: crate::cc_glass::CanopyLook::Window,
                     // En claro el papel del Dock blanquea demasiado una ventana tan grande.
                     opacity: opacity as f32 * if dark { 1.0 } else { 0.55 },
                     alpha,

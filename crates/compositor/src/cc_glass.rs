@@ -568,8 +568,10 @@ impl CanopyShape {
 pub enum CanopyLook {
     /// Canopy: material, lente y filo de los menús.
     Menu,
-    /// Captura y «Editar controles»: lente nítida del Dock, más papel y trazo oscuro.
+    /// Captura: lente nítida del Dock, más papel y trazo oscuro.
     Dock,
+    /// «Editar controles»: como el del Dock, pero sin lente. Una ventana grande va esmerilada hasta el filo.
+    Window,
 }
 
 /// Cristal de Canopy, en una salida.
@@ -1359,9 +1361,9 @@ void main() {
 
 /// Canopy: la barra (o la tarjeta de resultados) y sus cuatro botones como un solo cristal, el de los
 /// menús: en las grabaciones de Spotlight, su material y su lente aciertan el color con menos de un 1 %
-/// de error. La captura y «Editar controles» (`u_menu` a 0) llevan la lente del Dock
-/// (`REFRACT_FRAG_SRC`), que deja ver el fondo doblado y casi nítido, y algo más de papel. `u_sharp` es
-/// la pantalla capturada entera.
+/// de error. La captura y «Editar controles» (`u_menu` a 0) llevan algo más de papel. La captura, además,
+/// la lente del Dock (`u_lens`, `REFRACT_FRAG_SRC`), que deja ver el fondo doblado y casi nítido. `u_sharp`
+/// es la pantalla capturada entera.
 const CANOPY_FRAG_SRC: &str = concat!(
     r#"#version 300 es
 precision highp float;
@@ -1387,6 +1389,7 @@ uniform vec3 u_button[4];
 uniform float u_blend;
 uniform float u_buttons;
 uniform float u_menu;
+uniform float u_lens;
 
 // Ancho de la lente del borde (px lógicos) y papel que se añade al material de los menús.
 const float LENS_PT = 12.5;
@@ -1478,7 +1481,7 @@ void main() {
         return;
     }
     menu_frosted(v_px, near, c);
-    float bend = clamp(1.0 - max(d_pt, 0.0) / LENS_PT, 0.0, 1.0);
+    float bend = clamp(1.0 - max(d_pt, 0.0) / LENS_PT, 0.0, 1.0) * u_lens;
     if (bend > 0.0) {
         vec2 px = v_px - normal(v_px, u_corner.z, 2.0) * 1.44 * LENS_PT * bend * bend * u_scale;
         vec3 seen = sharp(px, 1.8 * u_scale);
@@ -2466,6 +2469,7 @@ impl ControlCenterGlass {
             p.f4(gl, c"u_card", [cx, cy, half[0] * scale, half[1] * scale]);
             gl.Uniform3f(p.loc(gl, c"u_corner"), s.radius * scale, s.exponent, s.lens_radius * scale);
             p.f1(gl, c"u_menu", if glass.look == CanopyLook::Menu { 1.0 } else { 0.0 });
+            p.f1(gl, c"u_lens", if glass.look == CanopyLook::Dock { 1.0 } else { 0.0 });
             p.f1(gl, c"u_buttons", if s.buttons.is_some() { 1.0 } else { 0.0 });
             if let Some(buttons) = s.buttons {
                 let px = buttons.map(|[x, y, r]| {

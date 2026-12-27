@@ -382,6 +382,8 @@ pub struct Canvas<'a> {
     /// Radio de las esquinas de las ventanas.
     pub radius: Option<i32>,
     pub dark: bool,
+    /// Opacidad de todas las ventanas.
+    pub alpha: f32,
 }
 
 /// Fotografía lo que haga falta y calcula dónde va cada ventana.
@@ -394,7 +396,7 @@ pub fn prepare(
 ) -> StageFrame {
     let mut painted = StageFrame::default();
     let order = state.stage.draw_order(canvas.output);
-    if order.is_empty() {
+    if order.is_empty() || canvas.alpha <= 0.001 {
         return painted;
     }
     if state.stage.painter.program.is_none() {
@@ -410,7 +412,7 @@ pub fn prepare(
         let Some(shot) = sprite.shot.clone() else { continue };
         let (pose, size, far) = (sprite.pose(&camera, hidden), sprite.size, sprite.far.x);
         let scale = canvas.scale;
-        let alpha = sprite.show.x.clamp(0.0, 1.0);
+        let alpha = sprite.show.x.clamp(0.0, 1.0) * f64::from(canvas.alpha);
         let lit = Light { far, shade: sprite.turn.x.clamp(0.0, 1.0) * (1.0 - sprite.hover.x), alpha };
         let quad = card(&shot, &pose, size, &camera, lit, scale, canvas.radius);
         let fade = (1.0 - far / ICON_FADE).clamp(0.0, 1.0) * alpha;

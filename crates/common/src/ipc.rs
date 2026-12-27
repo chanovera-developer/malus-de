@@ -94,6 +94,9 @@ impl GlassRegion {
 /// Lo que tarda en cerrarse un modal (ADR 0021), en milisegundos.
 pub const MODAL_CLOSE_MS: u64 = 150;
 
+/// Lo que tarda en cerrarse «Editar controles», en milisegundos.
+pub const GALLERY_CLOSE_MS: u64 = 220;
+
 /// Cristal de un globo de notificación: sus tarjetas, de la de más atrás a la de delante, relativas a
 /// la capa cuya `wl_surface` es la número `surface`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -542,8 +545,8 @@ pub enum IpcMessage {
         #[serde(default)]
         editing: f32,
     },
-    /// La ventana «Editar controles» va a mostrarse o empieza a cerrarse. El compositor la anima como un
-    /// modal; al cerrar, la barra la oculta pasados [`MODAL_CLOSE_MS`].
+    /// La ventana «Editar controles» va a mostrarse o empieza a cerrarse. El compositor la anima y
+    /// desvanece las demás; al cerrar, la barra la oculta pasados [`GALLERY_CLOSE_MS`].
     ControlGalleryShown { shown: bool },
     /// Cristal de las tarjetas de la galería de «Editar controles», relativas a su ventana. `clip`
     /// (`x`, `y`, ancho y alto) es la parte de la lista que se ve: lo de fuera no se dibuja.

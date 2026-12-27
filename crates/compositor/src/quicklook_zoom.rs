@@ -25,6 +25,13 @@ const MODAL_SCALE: f64 = 0.96;
 /// Parte de la apertura en la que la opacidad llega a 1.
 const MODAL_FADE_END: f64 = 0.6;
 
+/// «Editar controles»: ventana grande, cuyo cierre de modal no se nota porque se vuelve transparente
+/// antes de encogerse. El suyo encoge desde el principio y se desvanece después.
+pub const GALLERY_CLOSE_DURATION: Duration = Duration::from_millis(malus_de_common::ipc::GALLERY_CLOSE_MS);
+const GALLERY_CLOSE_SCALE: f64 = 0.92;
+/// Parte del cierre en la que empieza a desvanecerse.
+const GALLERY_FADE_START: f64 = 0.2;
+
 /// Alertas de macOS, medidas en una grabación: crecen desde muy pequeñas, se pasan de tamaño y se
 /// asientan, mientras la opacidad sube todo el rato.
 pub const ALERT_OPEN_DURATION: Duration = Duration::from_millis(300);
@@ -43,13 +50,15 @@ pub enum ZoomProfile {
     Modal,
     /// Aviso con rebote. Al cerrarse desaparece sin animación.
     Alert,
+    /// «Editar controles»: se abre como un modal y tiene su propio cierre.
+    Gallery,
 }
 
 impl ZoomProfile {
     pub fn open_duration(self) -> Duration {
         match self {
             Self::QuickLook => OPEN_DURATION,
-            Self::Modal => MODAL_OPEN_DURATION,
+            Self::Modal | Self::Gallery => MODAL_OPEN_DURATION,
             Self::Alert => ALERT_OPEN_DURATION,
         }
     }
@@ -58,12 +67,13 @@ impl ZoomProfile {
         match self {
             Self::QuickLook => CLOSE_DURATION,
             Self::Modal | Self::Alert => MODAL_CLOSE_DURATION,
+            Self::Gallery => GALLERY_CLOSE_DURATION,
         }
     }
 
     /// Modal, de cualquier tipo: se anima desde su centro cada vez que aparece.
     pub fn is_modal(self) -> bool {
-        matches!(self, Self::Modal | Self::Alert)
+        matches!(self, Self::Modal | Self::Alert | Self::Gallery)
     }
 }
 
@@ -231,6 +241,18 @@ pub fn modal_close_frame(final_rect: ZRect, from: ZoomFrame, t: f64) -> ZoomFram
     }
 }
 
+/// Cierre de «Editar controles»: se encoge con arranque y frenado suaves mientras todavía se ve.
+pub fn gallery_close_frame(final_rect: ZRect, from: ZoomFrame, t: f64) -> ZoomFrame {
+    let (cx, cy) = final_rect.center();
+    let e = smoothstep(0.0, 1.0, t);
+    ZoomFrame {
+        k: lerp(from.k, GALLERY_CLOSE_SCALE, e),
+        cx: lerp(from.cx, cx, e),
+        cy: lerp(from.cy, cy, e),
+        alpha: (from.alpha as f64 * (1.0 - smoothstep(GALLERY_FADE_START, 1.0, t))) as f32,
+    }
+}
+
 /// «Reducir movimiento»: el mismo fotograma sin escala, solo con su opacidad.
 pub fn without_motion(frame: ZoomFrame) -> ZoomFrame {
     ZoomFrame { k: 1.0, ..frame }
@@ -276,14 +298,16 @@ impl QuickLookZoom {
                 let t = progress(self.start, now, self.profile.open_duration());
                 (t < 1.0).then(|| match self.profile {
                     ZoomProfile::QuickLook => open_frame(final_rect, self.origin, t),
-                    ZoomProfile::Modal => modal_open_frame(final_rect, t),
+                    ZoomProfile::Modal | ZoomProfile::Gallery => modal_open_frame(final_rect, t),
                     ZoomProfile::Alert => alert_open_frame(final_rect, t),
                 })
             }
             ZoomPhase::Shown => None,
             ZoomPhase::Closing { from, target } => {
                 let t = progress(self.start, now, self.profile.close_duration());
-                let mut frame = if modal {
+                let mut frame = if self.profile == ZoomProfile::Gallery {
+                    gallery_close_frame(final_rect, from, t)
+                } else if modal {
                     modal_close_frame(final_rect, from, t)
                 } else {
                     close_frame(final_rect, from, target, t)
@@ -419,6 +443,23 @@ mod tests {
         assert!((end.k - 0.96).abs() < 1e-9);
         assert_eq!((end.cx, end.cy), FINAL.center());
         assert_eq!(end.alpha, 0.0);
+    }
+
+    /// A mitad del cierre tiene que verse encogida: si ya es transparente, parece que no hay animación.
+    #[test]
+    fn gallery_shrinks_while_it_is_still_visible() {
+        let t0 = Instant::now();
+        let mut z = QuickLookZoom::modal_opening(ZoomProfile::Gallery, t0, false);
+        assert_eq!(z.frame(FINAL, t0 + MODAL_OPEN_DURATION / 2).unwrap(), modal_open_frame(FINAL, 0.5));
+        z.advance(t0 + MODAL_OPEN_DURATION);
+        let t1 = t0 + MODAL_OPEN_DURATION * 2;
+        z.begin_close(FINAL, None, t1);
+        assert_eq!(z.frame(FINAL, t1).unwrap(), rest_frame(FINAL));
+        let mid = z.frame(FINAL, t1 + GALLERY_CLOSE_DURATION / 2).unwrap();
+        assert!(mid.k < 0.965 && mid.alpha > 0.65, "{mid:?}");
+        z.advance(t1 + GALLERY_CLOSE_DURATION);
+        assert_eq!(z.phase, ZoomPhase::Hidden);
+        assert_eq!(z.frame(FINAL, t1 + GALLERY_CLOSE_DURATION).unwrap().alpha, 0.0);
     }
 
     #[test]

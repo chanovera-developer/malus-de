@@ -4148,9 +4148,11 @@ pub fn run_drm() -> Result<()> {
         state.tick_app_switcher(frame_start);
         let show_desktop_dirty = state.tick_show_desktop(frame_start);
         let stage_dirty = state.tick_stage(frame_start);
+        let gallery_dirty = state.tick_gallery_windows(frame_start);
         state.tick_snap_refit(frame_start);
         if show_desktop_dirty
             || stage_dirty
+            || gallery_dirty
             || state.snap_layouts.take_closed_dirty()
             || state.media_keys.take_closed_dirty()
             || state.take_app_switcher_dirty()
@@ -5076,6 +5078,7 @@ pub fn run_drm() -> Result<()> {
 
                 let is_dark_theme = crate::state::is_dark_color_scheme();
                 state.sync_quicklook_zooms(now);
+                let windows_alpha = state.gallery_windows.alpha(now);
                 let stage_frame = {
                     let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
                     crate::stage_draw::prepare(
@@ -5090,6 +5093,7 @@ pub fn run_drm() -> Result<()> {
                             scale,
                             radius: win_phys_r,
                             dark: is_dark_theme,
+                            alpha: windows_alpha,
                         },
                     )
                 };
@@ -5119,13 +5123,13 @@ pub fn run_drm() -> Result<()> {
                         // Zoom de apertura/cierre de Quick Look y de aparición del panel
                         // Abrir/Guardar (solo ellos están en `quicklook_zooms`):
                         // (fotograma, rectángulo visible).
+                        let final_rect = crate::quicklook_zoom::ZRect {
+                            x: loc.x as f64,
+                            y: loc.y as f64,
+                            w: geo.size.w as f64,
+                            h: geo.size.h as f64,
+                        };
                         let ql_zoom = if !is_transitioning {
-                            let final_rect = crate::quicklook_zoom::ZRect {
-                                x: loc.x as f64,
-                                y: loc.y as f64,
-                                w: geo.size.w as f64,
-                                h: geo.size.h as f64,
-                            };
                             state
                                 .quicklook_zooms
                                 .get(main_surface.as_ref())
@@ -5133,6 +5137,17 @@ pub fn run_drm() -> Result<()> {
                                 .map(|f| (f, crate::quicklook_zoom::frame_rect(final_rect, f)))
                         } else {
                             None
+                        };
+                        // «Editar controles» desvanece las ventanas (`gallery_windows`).
+                        let ql_zoom = if windows_alpha < 1.0 {
+                            let (f, rect) = ql_zoom
+                                .unwrap_or((crate::quicklook_zoom::rest_frame(final_rect), final_rect));
+                            Some((
+                                crate::quicklook_zoom::ZoomFrame { alpha: f.alpha * windows_alpha, ..f },
+                                rect,
+                            ))
+                        } else {
+                            ql_zoom
                         };
                         if ql_zoom.is_some_and(|(f, _)| f.alpha <= 0.001) {
                             continue;
@@ -5265,6 +5280,10 @@ pub fn run_drm() -> Result<()> {
                                 raw_popups,
                                 |(popup, _)| super::popup_nesting_depth(popup),
                             ) {
+                                // Los globos no se funden: vuelven con la ventana ya opaca.
+                                if windows_alpha < 1.0 {
+                                    break;
+                                }
                                 let popup_geometry = popup.geometry();
                                 let popup_rect = Rectangle::new(
                                     phys_loc
@@ -6450,6 +6469,7 @@ pub fn run_drm() -> Result<()> {
 
                 let wallpaper_occluded = !state.expose.active
                     && app_switcher_deck_frame.is_none()
+                    && !state.gallery_windows.is_active()
                     && occluders.iter().any(|occ| occ.contains_rect(screen_bounds));
 
                 let age_to_use = if out_surface.full_damage_buffers > 0 {

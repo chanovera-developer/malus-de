@@ -871,6 +871,8 @@ pub struct MalusState {
     /// Animación de modal de «Editar controles» (`None` hasta que se dibuja) y si se está cerrando.
     pub control_gallery_zoom: Option<crate::quicklook_zoom::QuickLookZoom>,
     pub control_gallery_closing: bool,
+    /// Las demás ventanas, ocultas mientras se ve.
+    pub gallery_windows: crate::gallery_windows::GalleryWindows,
     /// Presencia del modo «Editar controles»: atenúa toda la pantalla.
     pub control_center_editing: f32,
     /// Animación por capas del Centro de Control (`SetControlCenterReveal`): opacidad del telón,
@@ -2517,6 +2519,7 @@ impl MalusState {
             control_gallery_glass: Default::default(),
             control_gallery_zoom: None,
             control_gallery_closing: false,
+            gallery_windows: Default::default(),
             control_center_editing: 0.0,
             control_center_reveal: (1.0, 1.0, 1.0),
             cc_glass_ready: false,
@@ -3512,21 +3515,26 @@ impl MalusState {
             }
         }
 
-        // 2. Verificar si está entre las ventanas activas en Space
+        // 2. Verificar si está entre las ventanas activas en Space. Si la activa ya es suya, es esa.
+        let focus = self.seat.get_keyboard().and_then(|kb| kb.current_focus());
+        let active = self.effective_active_window_surface(focus.as_ref());
+        let matches = |w: &&smithay::desktop::Window| {
+            w.wl_surface().is_some_and(|surf| {
+                let (app_id, title) = toplevel_info(&surf);
+                matches_app_target(&target_lower, app_id.as_deref(), title.as_deref())
+            })
+        };
         let visible_window = self
             .space
             .elements()
-            .find(|w| {
-                if let Some(surf) = w.wl_surface() {
-                    let (app_id, title) = toplevel_info(&surf);
-                    matches_app_target(&target_lower, app_id.as_deref(), title.as_deref())
-                } else {
-                    false
-                }
-            })
+            .filter(|w| active.is_some() && w.wl_surface().as_deref() == active.as_ref())
+            .find(matches)
+            .or_else(|| self.space.elements().find(matches))
             .cloned();
 
         if let Some(window) = visible_window {
+            // Ocultas por «Editar controles», aunque ya tenga el foco.
+            self.bring_windows_back(Instant::now(), std::time::Duration::ZERO);
             let is_already_focused = self
                 .seat
                 .get_keyboard()
@@ -4100,6 +4108,8 @@ impl MalusState {
                     self.control_gallery_closing = !shown;
                     if shown {
                         self.control_gallery_zoom = None;
+                    } else {
+                        self.show_windows_after_gallery(Instant::now());
                     }
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
@@ -8495,10 +8505,12 @@ impl MalusState {
 
     pub fn quicklook_zoom_animating(&self) -> bool {
         self.quicklook_zooms.values().chain(&self.control_gallery_zoom).any(|z| z.is_animating())
+            || self.gallery_windows.is_animating()
     }
 
     /// Fotograma de «Editar controles», que ocupa `rect`: el zoom de los modales (ADR 0021). Es una capa y
-    /// no una ventana, así que no pasa por `sync_quicklook_zooms`. `None` = en reposo.
+    /// no una ventana, así que no pasa por `sync_quicklook_zooms`. `None` = en reposo. El primero esconde
+    /// las ventanas.
     pub fn control_gallery_frame(
         &mut self,
         rect: Rectangle<i32, Logical>,
@@ -8511,8 +8523,11 @@ impl MalusState {
             w: rect.size.w as f64,
             h: rect.size.h as f64,
         };
+        if self.control_gallery_zoom.is_none() && !self.control_gallery_closing {
+            self.hide_windows_for_gallery(now);
+        }
         let zoom = self.control_gallery_zoom.get_or_insert_with(|| {
-            QuickLookZoom::modal_opening(ZoomProfile::Modal, now, is_reduced_motion())
+            QuickLookZoom::modal_opening(ZoomProfile::Gallery, now, is_reduced_motion())
         });
         if self.control_gallery_closing && !matches!(zoom.phase, ZoomPhase::Closing { .. }) {
             zoom.begin_close(rect, None, now);
@@ -12958,6 +12973,7 @@ impl WlrLayerShellHandler for MalusState {
         self.session_locked_flag
             .store(self.is_session_locked(), Ordering::SeqCst);
         let mut notif_black_hole_rect: Option<(Point<i32, Logical>, Size<i32, Logical>)> = None;
+        let mut gallery_gone = false;
         let was_desktop = self.desktop_focus_of(&destroyed_wl).is_some();
         for output in self.space.outputs() {
             let mut map = layer_map_for_output(output);
@@ -12983,6 +12999,7 @@ impl WlrLayerShellHandler for MalusState {
                         }
                     }
                 }
+                gallery_gone |= layer.namespace() == "malus-control-center-editor";
                 map.unmap_layer(&layer);
                 tracing::info!(
                     "🧹 Layer surface desmapeada de LayerMap: namespace={}",
@@ -13035,6 +13052,10 @@ impl WlrLayerShellHandler for MalusState {
             }
         }
         self.cached_close_snapshots.remove(&destroyed_wl);
+        // Aunque la barra se cierre sin avisar, las ventanas vuelven.
+        if gallery_gone {
+            self.show_windows_after_gallery(Instant::now());
+        }
         // Sus ventanas minimizadas vuelven al Dock principal.
         if was_secondary_dock {
             self.notify_minimized_windows();
