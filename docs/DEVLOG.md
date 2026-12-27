@@ -4,6 +4,17 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Tamaño del puntero con el control segmentado squircle
+
+- **Personalización › Tema y estilo del puntero:** los botones de «Tamaño del puntero» y su contenedor estaban hechos a mano, con esquinas circulares de CSS. Ahora usan [`segmented`](../crates/ui/src/segmented.rs), el de Tienda y Elementos de inicio.
+- **`segmented::with_setter`:** permite cambiar la opción elegida sin avisar a `on_change`, para cuando el valor cambia fuera del control. Con un tamaño distinto de 24, 32 o 48 no se marca ninguna.
+- **Margen interior** de 12 px a los lados de cada segmento: los textos largos tocaban el borde.
+
+### Verificación
+- Pruebas de `malus-de-ui` y `malus-de-settings`. Fuera de pantalla, en claro y oscuro: cada clic mueve la selección y guarda el tamaño.
+
+---
+
 ## [2026-12-26] — Interruptor: el cristal, medido de cerca, y Personalización sin repetidos
 
 - **Cristal del interruptor** ([`lens.rs`](../crates/ui/src/lens.rs), `minify`): la primera versión se midió a mitad de la transición y quedó lechosa. Con el clic sostenido hasta el final, el cristal de macOS es casi transparente: muestra el carril al 74 %, con el fondo alrededor, brillo arriba y abajo, franjas cian y amarillas en las curvas y un filo fino. Vuelve a ser blanco en 200 ms (se forma en 120) y sobresale unos 2 px del carril.

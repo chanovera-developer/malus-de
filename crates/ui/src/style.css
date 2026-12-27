@@ -277,6 +277,7 @@ label.mui-toast-label { font-weight: 600; font-size: 13px; }
 
 /* Opción de un control segmentado (segmented.rs); la elegida va sobre el acento. */
 button.mui-segment {
+    padding: 0 12px;
     font-size: 13px;
     font-weight: 400;
 }

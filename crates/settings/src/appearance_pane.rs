@@ -1,5 +1,5 @@
 use malus_de_ui::select::Select;
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, segmented, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Adjustment, Align, Box as GtkBox, Button, CheckButton, ColorDialog, DrawingArea,
@@ -1486,25 +1486,27 @@ fn build_appearance_themes_subpane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             .hexpand(true)
             .build(),
     );
-    let size_seg = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(2)
-        .css_classes(["bat-segmented-track"])
-        .build();
-    let size_btns: Rc<RefCell<Vec<(u32, Button)>>> = Rc::new(RefCell::new(Vec::new()));
-    for (sz, txt) in [
+    let cursor_sizes = [
         (24u32, t("settings_appearance.pointer_size_standard")),
         (32, t("settings_appearance.pointer_size_medium")),
         (48, t("settings_appearance.pointer_size_large")),
-    ] {
-        let b = Button::builder()
-            .label(txt)
-            .has_frame(false)
-            .css_classes(["bat-seg-tab"])
-            .build();
-        size_seg.append(&b);
-        size_btns.borrow_mut().push((sz, b));
-    }
+    ];
+    // Con un tamaño puesto a mano fuera de estos tres no se marca ninguno.
+    let size_index =
+        move |px: u32| cursor_sizes.iter().position(|(size, _)| *size == px).unwrap_or(usize::MAX);
+    let (size_seg, select_size) = {
+        let (theme, size) = (state_cursor_theme.clone(), state_cursor_size.clone());
+        segmented::with_setter(
+            &cursor_sizes.map(|(_, text)| text),
+            size_index(state_cursor_size.get()),
+            move |index| {
+                size.set(cursor_sizes[index].0);
+                let theme = theme.borrow().clone();
+                crate::set_cursor_theme_and_size(&theme, size.get());
+            },
+        )
+    };
+    size_seg.set_valign(Align::Center);
     size_row.append(&size_seg);
     cursor_card.append(&size_row);
     pane.append(&surface::section_card(&cursor_card, WIFI_CARD_SQUIRCLE_RADIUS));
@@ -1626,7 +1628,6 @@ fn build_appearance_themes_subpane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         let w_lbl = window_radius_lbl;
         let gtk_c = gtk_check_labels.clone();
         let cur_c = cursor_rows.clone();
-        let sz_c = size_btns.clone();
         let st_t = state_cursor_theme.clone();
         let st_s = state_cursor_size.clone();
         Rc::new(move || {
@@ -1661,13 +1662,7 @@ fn build_appearance_themes_subpane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                 });
                 area.queue_draw();
             }
-            for (sz, btn) in sz_c.borrow().iter() {
-                if *sz == cur_size {
-                    btn.add_css_class("bat-seg-tab-active");
-                } else {
-                    btn.remove_css_class("bat-seg-tab-active");
-                }
-            }
+            select_size(size_index(cur_size));
         })
     };
 
@@ -1699,18 +1694,6 @@ fn build_appearance_themes_subpane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         let rf = refresh_themes.clone();
         btn.connect_clicked(move |_| {
             crate::set_cursor_theme_and_size(&target, st_s.get());
-            rf();
-        });
-    }
-
-    // Conectar clics de tamaño de cursor
-    for (sz, btn) in size_btns.borrow().iter() {
-        let target_sz = *sz;
-        let st_t = state_cursor_theme.clone();
-        let rf = refresh_themes.clone();
-        btn.connect_clicked(move |_| {
-            let cur_t = st_t.borrow().clone();
-            crate::set_cursor_theme_and_size(&cur_t, target_sz);
             rf();
         });
     }
