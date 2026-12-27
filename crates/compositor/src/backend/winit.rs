@@ -3098,6 +3098,12 @@ pub fn run_winit() -> Result<()> {
                                     editor_root.as_ref().filter(|(id, _)| id == elem.id()),
                                     blur_pipeline.as_mut(),
                                 ) {
+                                    let cards = crate::cc_glass::Scene::gallery(
+                                        *rect,
+                                        &state.control_gallery_glass,
+                                        1.0,
+                                        state.control_center_cfg.clamped_refraction_intensity() / 0.65,
+                                    );
                                     super::draw_editor_panel(
                                         &mut frame,
                                         blur,
@@ -3107,12 +3113,16 @@ pub fn run_winit() -> Result<()> {
                                         *rect,
                                         1.0,
                                         is_dark_theme,
+                                        cards.as_ref(),
                                     );
                                 }
                                 // Sin máscara: el cliente pinta el fondo del Dock ya en squircle.
                                 let vibrant = cc_text_shader
                                     .as_ref()
-                                    .filter(|_| cc_root_id.as_ref() == Some(elem.id()));
+                                    .filter(|_| {
+                                        cc_root_id.as_ref() == Some(elem.id())
+                                            || editor_root.as_ref().is_some_and(|(id, _)| id == elem.id())
+                                    });
                                 if let Some(shader) = vibrant {
                                     shader.apply(&mut frame);
                                 }

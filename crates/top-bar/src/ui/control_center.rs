@@ -26,7 +26,7 @@ use crate::ui::cc_canvas::{
 use crate::ui::{cc_control_panels as control_panels, cc_controls};
 use crate::ui::cc_dnd::{
     active_drag_hotspot, active_drag_payload, apply_glass_fill_button, attach_drag_source_with_preview, glass_anim,
-    set_glass_notify, unpin_widget_from_tray, DragPayload, GlassShape,
+    on_glass_change, unpin_widget_from_tray, DragPayload, GlassShape,
 };
 use crate::ui::cc_glyphs::Glyph;
 use crate::ui::cc_grid::{nearest_cell, CcGrid};
@@ -149,6 +149,7 @@ pub fn redraw_control_center_surfaces() {
         if let Some(ref ed) = *editor.borrow() {
             ed.window.queue_draw();
         }
+        crate::ui::cc_dnd::notify_glass();
     }
 }
 
@@ -975,7 +976,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             });
         })
     };
-    set_glass_notify(send_glass_now.clone());
+    on_glass_change(send_glass_now.clone());
     canvas.connect_panel_resized(send_glass_now.clone());
     grid.connect_layout(send_glass_now.clone());
 
@@ -2855,7 +2856,7 @@ async fn refresh_volume_ui_async(card: &SoundTile, is_updating: &Rc<RefCell<bool
 }
 
 /// Región de cristal de `w` (o suelta), con su iluminación actual. `panel` = cuánto tiene de submenú.
-fn glass_region(
+pub(crate) fn glass_region(
     w: Option<&gtk4::Widget>,
     rect: MorphRect,
     shape: GlassShape,

@@ -1095,21 +1095,22 @@ window.cc-floating-window.light-mode .cc-pill-btn:hover {
     background: transparent;
     background-color: transparent;
     border: none;
-    padding: 14px 12px;
+    padding: 0;
 }
 
+/* El fondo squircle se pinta en Cairo */
 entry.cc-editor-search {
-    background-color: rgba(255, 255, 255, 0.12);
+    background: none;
     border: none;
-    border-radius: 9999px;
+    outline: none;
     box-shadow: none;
-    min-height: 30px;
+    min-height: 0;
     padding: 0 10px;
+    font-size: 13px;
     color: #ffffff;
 }
 
 window.cc-editor-window.light-mode entry.cc-editor-search {
-    background-color: rgba(0, 0, 0, 0.07);
     color: #1d1d1f;
 }
 
@@ -1130,6 +1131,15 @@ button.cc-editor-cat-btn:active {
     color: #ffffff;
 }
 
+.cc-editor-cat-plain,
+.cc-editor-cat-label {
+    color: #f4f4f5;
+}
+
+window.cc-editor-window.light-mode .cc-editor-cat-plain {
+    color: #1d1d1f;
+}
+
 .cc-editor-cat-label {
     font-size: 13px;
     font-weight: 500;
@@ -1141,7 +1151,7 @@ window.cc-editor-window.light-mode .cc-editor-cat-label {
 }
 
 .cc-editor-content {
-    padding: 18px 22px;
+    padding: 20px 18px 0 17px;
 }
 
 .cc-editor-banner-title {
@@ -1152,7 +1162,8 @@ window.cc-editor-window.light-mode .cc-editor-cat-label {
 
 .cc-editor-banner-body {
     font-size: 12px;
-    color: rgba(255, 255, 255, 0.78);
+    line-height: 15px;
+    color: rgba(255, 255, 255, 0.86);
 }
 
 window.cc-editor-window.light-mode .cc-editor-banner-title {
@@ -1160,17 +1171,17 @@ window.cc-editor-window.light-mode .cc-editor-banner-title {
 }
 
 window.cc-editor-window.light-mode .cc-editor-banner-body {
-    color: rgba(29, 29, 31, 0.76);
+    color: rgba(0, 0, 0, 0.84);
 }
 
 .cc-editor-section-title {
     font-size: 13px;
     font-weight: 700;
-    color: rgba(255, 255, 255, 0.86);
+    color: rgba(255, 255, 255, 0.55);
 }
 
 window.cc-editor-window.light-mode .cc-editor-section-title {
-    color: rgba(29, 29, 31, 0.86);
+    color: rgba(0, 0, 0, 0.50);
 }
 
 .cc-editor-separator {
@@ -1180,26 +1191,6 @@ window.cc-editor-window.light-mode .cc-editor-section-title {
 
 window.cc-editor-window.light-mode .cc-editor-separator {
     background-color: rgba(0, 0, 0, 0.10);
-}
-
-/* La muestra se pinta en Cairo; el texto es blanco también en claro */
-button.cc-editor-preview-tile,
-button.cc-editor-preview-tile:hover,
-button.cc-editor-preview-tile:active {
-    background: none;
-    border: none;
-    box-shadow: none;
-    padding: 0;
-    margin: 0;
-    min-width: 0;
-    min-height: 0;
-    color: #ffffff;
-}
-
-.cc-editor-preview-title {
-    font-size: 11px;
-    font-weight: 700;
-    color: #ffffff;
 }
 
 .cc-editor-card-caption {
@@ -1222,7 +1213,7 @@ window.cc-editor-window.light-mode .cc-editor-empty {
 }
 
 .cc-editor-footer {
-    padding: 12px 20px 14px 20px;
+    padding: 0 20px 0 19px;
     border: none;
     background: transparent;
     background-color: transparent;
@@ -1757,6 +1748,15 @@ window.cc-floating-window .cct-compact:not(.cct-toggle) .cct-circle > * {
 
 window.cc-floating-window .cct-toggle:not(.cct-compact) .cct-circle > * {
     transform: scale(0.74);
+}
+
+/* Los que solo hacen algo llevan el glifo suelto, a su tamaño. */
+window.cc-floating-window .cct-toggle.cct-bare .cct-circle {
+    background: transparent;
+}
+
+window.cc-floating-window .cct-toggle.cct-bare:not(.cct-compact) .cct-circle > * {
+    transform: none;
 }
 
 /* Botones 1×1: el relleno blanco de «activo» lo pone el cristal. */

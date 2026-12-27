@@ -5,6 +5,7 @@ use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, Image, Label, Orientation, Overlay, Scale,
 };
+use malus_de_common::config::ControlWidgetKind;
 use malus_de_common::i18n::t;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,7 +15,8 @@ use crate::ui::cc_dnd::{
 };
 use crate::ui::cc_art::Art;
 use crate::ui::cc_glyphs::{CcGlyph, Glyph};
-use crate::ui::cc_grid::TileBody;
+use crate::ui::cc_controls;
+use crate::ui::cc_grid::{tile_shape, TileBody};
 use crate::ui::cc_panel::circle;
 use crate::ui::control_center::disable_scale_scroll;
 
@@ -270,6 +272,8 @@ pub struct CircleTile {
     circle: GtkBox,
     sub: Label,
     active: Rc<Cell<bool>>,
+    /// Solo hace algo, sin activarse: al lado del nombre va el glifo suelto, sin círculo.
+    bare: Rc<Cell<bool>>,
 }
 
 impl CircleTile {
@@ -290,7 +294,7 @@ impl CircleTile {
             .child(&body)
             .build();
         apply_glass_fill_button(&button, GlassShape::CAPSULE);
-        Self { body, button, circle: icon, sub: text.sub, active: Rc::default() }
+        Self { body, button, circle: icon, sub: text.sub, active: Rc::default(), bare: Rc::default() }
     }
 
     pub fn set_active(&self, on: bool) {
@@ -300,6 +304,7 @@ impl CircleTile {
     /// Estado (`None` si no es de activar y desactivar) y, si dice algo más, su segunda línea.
     pub fn show(&self, on: Option<bool>, detail: Option<&str>) {
         self.active.set(on == Some(true));
+        self.bare.set(on.is_none());
         let state = on.map(|on| t(if on { "control_center.on" } else { "control_center.off" }));
         let sub = detail.or(state);
         self.sub.set_label(sub.unwrap_or_default());
@@ -323,6 +328,7 @@ impl CircleTile {
         };
         set(self.button.upcast_ref(), "cc-glass-circle-active", on && compact);
         set(self.circle.upcast_ref(), "cct-circle-on", on && !compact);
+        set(self.body.upcast_ref(), "cct-bare", self.bare.get() && !compact);
     }
 }
 
@@ -355,6 +361,7 @@ pub fn volume_glyphs(volume: f64, muted: bool) -> (Glyph, Glyph) {
 #[derive(Clone)]
 pub struct SliderTile {
     pub surface: Overlay,
+    body: TileBody,
     /// Título: abre el panel y es de donde se arrastra la tarjeta.
     pub header: GtkBox,
     pub scale: Scale,
@@ -386,14 +393,15 @@ fn slider_tile(title: &str, row: &GtkBox, scale: &Scale) -> SliderTile {
         .build();
     card.append(&header);
     card.append(row);
-    let surface = wrap_glass_container(&TileBody::fill(&card), GlassShape::SLIDER);
+    let body = TileBody::fill(&card);
+    let surface = wrap_glass_container(&body, GlassShape::SLIDER);
     surface.add_css_class("cct-slider-tile");
     follow_hover(&surface, &chevron, None);
     if let Some(anim) = glass_anim(surface.upcast_ref()) {
         // Al arrastrar la barra el cristal apenas se aclara, y no crece.
         anim.set_press_strength(0.35);
     }
-    SliderTile { surface, header, scale: scale.clone() }
+    SliderTile { surface, body, header, scale: scale.clone() }
 }
 
 pub fn slider_icon(glyph: Glyph) -> CcGlyph {
@@ -558,6 +566,7 @@ pub fn recording_pill() -> Button {
 /// Tarjeta de reproducción, de 2×2 o 4×2.
 pub struct MediaTile {
     pub surface: Overlay,
+    body: TileBody,
     pub art: Image,
     pub title: Label,
     pub artist: Label,
@@ -640,6 +649,67 @@ pub fn media_tile() -> MediaTile {
         controls.append(b);
     }
     card.append(&controls);
-    let surface = wrap_glass_container(&TileBody::fill(&card), GlassShape::MEDIA);
-    MediaTile { surface, art, title, artist, prev, play, play_glyph, next }
+    let body = TileBody::fill(&card);
+    let surface = wrap_glass_container(&body, GlassShape::MEDIA);
+    MediaTile { surface, body, art, title, artist, prev, play, play_glyph, next }
+}
+
+/// Muestra de un control en la galería: la misma tarjeta que en el Centro de Control, pero toda ella
+/// es un botón, y lo de dentro no se toca.
+pub fn gallery_tile(kind: ControlWidgetKind, span: (u8, u8), (width, height): (i32, i32)) -> Button {
+    use ControlWidgetKind::*;
+    // Las que no son un botón cambian su cristal por el del botón que las envuelve.
+    let wrap = |surface: &Overlay, body: &TileBody| {
+        surface.remove_overlay(body);
+        let button = Button::builder()
+            .css_classes(["cct-plain"])
+            .has_frame(false)
+            .focus_on_click(false)
+            .child(body)
+            .build();
+        apply_glass_fill_button(&button, GlassShape::CAPSULE);
+        button
+    };
+    let glyph = cc_controls::glyph(kind);
+    let name = kind.tile_name(malus_de_common::is_spanish_locale());
+    let button = match kind {
+        NowPlaying => {
+            let tile = media_tile();
+            wrap(&tile.surface, &tile.body)
+        }
+        Display | KeyboardBrightness => {
+            let tile = if kind == Display { display_tile(70.0) } else { keyboard_tile(60.0) };
+            wrap(&tile.surface, &tile.body)
+        }
+        Sound => {
+            let tile = sound_tile();
+            tile.set_span(span);
+            wrap(&tile.tile.surface, &tile.tile.body)
+        }
+        Wifi | Bluetooth | AirDrop | Focus | Clipboard | PowerProfile | Battery => {
+            let linked = matches!(kind, Wifi | Bluetooth | AirDrop);
+            let tile = ButtonTile::new(glyph, name, if linked { t("control_center.on") } else { "" });
+            let scale = if matches!(kind, PowerProfile | Battery) { 0.8 } else { 1.0 };
+            tile.set_icon(&CcGlyph::new(glyph, scale).area, linked, false);
+            tile.sub.set_visible(linked);
+            tile.body.set_span(span);
+            tile.button
+        }
+        _ => {
+            let tile = CircleTile::new(glyph, name, "");
+            tile.show(cc_controls::state(kind).on.map(|_| false), None);
+            tile.sub.set_visible(false);
+            tile.set_span(span);
+            tile.button
+        }
+    };
+    if let Some(inside) = button.child() {
+        inside.set_can_target(false);
+        inside.set_can_focus(false);
+    }
+    if let Some(anim) = glass_anim(button.upcast_ref()) {
+        anim.set_shape(tile_shape(kind, height as f64));
+    }
+    button.set_size_request(width, height);
+    button
 }

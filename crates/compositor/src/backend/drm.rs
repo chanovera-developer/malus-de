@@ -8911,6 +8911,12 @@ pub fn run_drm() -> Result<()> {
                                             .filter(|_| damage.iter().any(|d| d.overlaps(area)))
                                             .and_then(|b| b.lock().ok())
                                         {
+                                            let cards = crate::cc_glass::Scene::gallery(
+                                                *rect,
+                                                &state.control_gallery_glass,
+                                                scale,
+                                                state.control_center_cfg.clamped_refraction_intensity() / 0.65,
+                                            );
                                             super::draw_editor_panel(
                                                 &mut frame,
                                                 &mut blur,
@@ -8920,6 +8926,7 @@ pub fn run_drm() -> Result<()> {
                                                 *rect,
                                                 scale,
                                                 is_dark_theme,
+                                                cards.as_ref(),
                                             );
                                         }
                                     }
@@ -8928,7 +8935,10 @@ pub fn run_drm() -> Result<()> {
                                     // iconos ampliados que sobresalen por encima del Dock.
                                     let vibrant = cc_text_shader
                                         .as_ref()
-                                        .filter(|_| cc_root_id.as_ref() == Some(elem.id()));
+                                        .filter(|_| {
+                                            cc_root_id.as_ref() == Some(elem.id())
+                                                || editor_root.as_ref().is_some_and(|(id, _)| id == elem.id())
+                                        });
                                     if let Some(shader) = vibrant {
                                         shader.apply(&mut frame);
                                     }

@@ -321,7 +321,9 @@ pub(crate) fn draw_capture_ui(
 pub(super) const EDITOR_SHADOW_PAD: f64 = 56.0;
 
 /// Dibuja el cuerpo de «Editar controles», que llega sin relleno: el mismo cristal que Canopy o, sin
-/// los shaders o con «Reducir transparencia», el desenfoque teñido.
+/// los shaders o con «Reducir transparencia», el desenfoque teñido. Encima van las tarjetas de la
+/// galería (`cards`), que deforman ese cristal como las del Centro de Control el fondo.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_editor_panel(
     frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
     blur: &mut crate::blur::GaussianBlur,
@@ -331,6 +333,7 @@ pub(super) fn draw_editor_panel(
     rect: Rectangle<i32, Physical>,
     scale: f64,
     dark: bool,
+    cards: Option<&crate::cc_glass::Scene>,
 ) {
     const RADIUS: f64 = 34.0;
     let opacity = malus_de_common::config::current_liquid_glass_scale();
@@ -350,10 +353,15 @@ pub(super) fn draw_editor_panel(
                     scale: scale as f32,
                     dark,
                     look: crate::cc_glass::CanopyLook::Dock,
-                    opacity: opacity as f32,
+                    // En claro el papel del Dock blanquea demasiado una ventana tan grande.
+                    opacity: opacity as f32 * if dark { 1.0 } else { 0.55 },
                     alpha: 1.0,
                 },
             );
+            if let Some(cards) = cards {
+                blur.capture_background_region(gl, projection, screen, rect);
+                blur.render_control_center(gl, projection, screen, cards);
+            }
             return;
         }
         let radius = (RADIUS * scale) as f32;

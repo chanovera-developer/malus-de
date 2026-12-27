@@ -200,6 +200,9 @@ pub struct Scene {
     pub dark: bool,
     /// Opacidad de las tarjetas de notificación (`1` = macOS; menos, más transparentes).
     pub opacity: f32,
+    /// Galería de «Editar controles»: la parte de la lista que se ve. Sus tarjetas van sobre papel
+    /// claro, así que además acotan su brillo para que se lea el texto blanco.
+    pub gallery: Option<Rectangle<i32, Physical>>,
 }
 
 fn build_tile(
@@ -262,6 +265,7 @@ impl Scene {
             look: CONTROL_CENTER_VEIL,
             dark: false,
             opacity: 1.0,
+            gallery: None,
         })
     }
 
@@ -323,6 +327,7 @@ impl Scene {
             look: NOTIFICATIONS_VEIL,
             dark,
             opacity: 1.0,
+            gallery: None,
         })
     }
 
@@ -361,6 +366,7 @@ impl Scene {
             look: NOTIFICATIONS_VEIL,
             dark,
             opacity,
+            gallery: None,
         })
     }
 
@@ -401,7 +407,30 @@ impl Scene {
             look: CONTROL_CENTER_VEIL,
             dark: false,
             opacity: 1.0,
+            gallery: None,
         }
+    }
+
+    /// Las tarjetas de la galería sobre el cristal de su ventana (`panel`), ya dibujado y capturado.
+    pub fn gallery(
+        panel: Rectangle<i32, Physical>,
+        (regions, clip): &(Vec<GlassRegion>, [i32; 4]),
+        scale: f64,
+        lens: f32,
+    ) -> Option<Self> {
+        let to_px = |v: i32| (v as f64 * scale).round() as i32;
+        let [x, y, w, h] = clip.map(to_px);
+        let shown = Rectangle::new(panel.loc + Point::from((x, y)), Size::from((w, h)))
+            .intersection(panel)?;
+        let mut scene = Self::build(panel, regions, (0.0, 1.0, 1.0), 1.0, scale, lens)?;
+        scene.tiles.retain(|t| t.alpha > 0.002 && t.rect.overlaps(shown));
+        if scene.tiles.is_empty() {
+            return None;
+        }
+        scene.menu_bar_h = 0;
+        scene.zone = Some(panel);
+        scene.gallery = Some(shown);
+        Some(scene)
     }
 
     /// El control que se arrastra: `region` relativa a la esquina del icono (`origin`, en px físicos).
@@ -955,6 +984,9 @@ uniform float u_lens;
 uniform float u_material;
 uniform float u_dark;
 uniform float u_opacity;
+// Zona visible (x0, y0, x1, y1) y si hay que acotar el brillo para el texto blanco (galería).
+uniform vec4 u_clip;
+uniform float u_tame;
 
 vec3 backdrop(vec2 px) {
     vec2 t = (px - u_region.xy) / u_region.zw;
@@ -984,6 +1016,9 @@ vec2 rim_light(float d) {
 }
 
 void main() {
+    if (any(lessThan(v_px, u_clip.xy)) || any(greaterThan(v_px, u_clip.zw))) {
+        discard;
+    }
     vec2 half_size = u_tile.zw * 0.5;
     vec2 p = v_px - (u_tile.xy + half_size);
     vec2 sp = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
@@ -1100,6 +1135,9 @@ void main() {
     float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
     col = mix(0.69, 0.63, u_panel) * mix(vec3(luma), col, mix(1.79, 1.70, u_panel))
         + vec3(mix(0.1055, 0.1008, u_panel));
+    float bright = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    vec3 calm = vec3(min(bright, 0.16 + 0.5 * bright)) + (col - vec3(bright)) * 1.25;
+    col = mix(col, calm, u_tame * smoothstep(0.32, 0.45, bright));
 
     // Halo y filo de luz: fuertes arriba y abajo, nulos en los lados.
     float ny = pow(abs(n.y), 2.2);
@@ -1745,10 +1783,10 @@ pub struct ControlCenterGlass {
     copy: Program,
     tile: Program,
     frost: Program,
-    /// Destinos de las dos pasadas del telón: los del Centro de Control, los de las tarjetas sueltas
-    /// y los del Centro de Notificaciones. Los dos primeros se usan a la vez al arrastrar un control,
-    /// y así no se recrean en cada fotograma.
-    targets: [VeilTargets; 3],
+    /// Destinos de las dos pasadas del telón: los del Centro de Control, los de las tarjetas sueltas,
+    /// los del Centro de Notificaciones y los de la galería. Al arrastrar un control se usan varios a la
+    /// vez, y así no se recrean en cada fotograma.
+    targets: [VeilTargets; 4],
     /// Telón de las notificaciones reducido y esmerilado.
     frost_targets: VeilTargets,
     menu: Program,
@@ -1827,7 +1865,7 @@ impl ControlCenterGlass {
                 warn!("⚠️ [CcGlass] Shaders del Centro de Control no disponibles; se dibujará sin cristal.");
                 return None;
             };
-            let mut targets = [VeilTargets::default(); 3];
+            let mut targets = [VeilTargets::default(); 4];
             let mut frost_targets = VeilTargets::default();
             let mut menu_targets = [[VeilTargets::default(); 2]; MENU_TARGETS];
             let mut window_targets = [[VeilTargets::default(); 2]; WINDOW_TARGETS];
@@ -1958,6 +1996,7 @@ impl ControlCenterGlass {
             gl.Disable(ffi::BLEND);
             gl.ActiveTexture(ffi::TEXTURE0);
             let slot = match (scene.zone, scene.look == NOTIFICATIONS_VEIL) {
+                _ if scene.gallery.is_some() => 3,
                 (Some(_), _) => 1,
                 (None, true) => 2,
                 (None, false) => 0,
@@ -2042,6 +2081,10 @@ impl ControlCenterGlass {
             p.f1(gl, c"u_lens", scene.lens.clamp(0.0, 1.5));
             p.f1(gl, c"u_dark", if scene.dark { 1.0 } else { 0.0 });
             p.f1(gl, c"u_opacity", scene.opacity);
+            let everywhere = Rectangle::from_size(screen);
+            let [x, y, w, h] = rect_f(scene.gallery.unwrap_or(everywhere));
+            p.f4(gl, c"u_clip", [x, y, x + w, y + h]);
+            p.f1(gl, c"u_tame", if scene.gallery.is_some() { 1.0 } else { 0.0 });
             for t in scene.tiles.iter().filter(|t| t.alpha > 0.002) {
                 gl.BindTexture(
                     ffi::TEXTURE_2D,
@@ -2681,6 +2724,7 @@ mod tests {
             look: CONTROL_CENTER_VEIL,
             dark: false,
             opacity: 1.0,
+            gallery: None,
         }
     }
 
@@ -2878,6 +2922,21 @@ mod tests {
         assert_eq!(glass.region(screen), rect(0, 702, 156, 378));
         glass.src = rect(3000, 0, 358, 900);
         assert_eq!(glass.region(screen).size, Size::from((0, 0)));
+    }
+
+    #[test]
+    fn gallery_cards_stay_inside_the_visible_list() {
+        let panel = Rectangle::new(Point::from((800, 80)), Size::from((1472, 1500)));
+        let card = |y: i32| GlassRegion { x: 260, y, width: 64, height: 64, radius: 32.0, ..Default::default() };
+        let clip = [246, 0, 490, 677];
+        let scene = |cards: Vec<GlassRegion>| Scene::gallery(panel, &(cards, clip), 2.0, 1.0);
+        // La primera ya salió por arriba y la última aún no ha entrado por abajo.
+        let shown = scene([-80, -30, 200, 660, 690].map(card).into()).expect("hay tarjetas a la vista");
+        assert_eq!(shown.tiles.len(), 3);
+        assert_eq!(shown.tiles[1].rect.loc, Point::from((800 + 520, 80 + 400)));
+        assert_eq!(shown.gallery, Some(Rectangle::new(Point::from((1292, 80)), Size::from((980, 1354)))));
+        assert_eq!((shown.zone, shown.veil), (Some(panel), 0.0));
+        assert!(scene(vec![card(-80)]).is_none() && scene(Vec::new()).is_none());
     }
 
     #[test]

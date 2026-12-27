@@ -207,15 +207,20 @@ impl GlassAnim {
 fn refresh_glass(area: &DrawingArea) {
     area.queue_draw();
     if compositor_glass() {
-        if let Some(f) = GLASS_NOTIFY.with(|c| c.borrow().clone()) {
-            f();
-        }
+        notify_glass();
     }
 }
 
-/// Función que reenvía al compositor las regiones de cristal del Centro de Control.
-pub fn set_glass_notify(f: Rc<dyn Fn()>) {
-    GLASS_NOTIFY.with(|c| *c.borrow_mut() = Some(f));
+/// Reenvía al compositor las regiones de cristal que hayan cambiado.
+pub fn notify_glass() {
+    for f in GLASS_NOTIFY.with(|c| c.borrow().clone()) {
+        f();
+    }
+}
+
+/// Añade una función que manda al compositor las regiones de cristal de una ventana.
+pub fn on_glass_change(f: Rc<dyn Fn()>) {
+    GLASS_NOTIFY.with(|c| c.borrow_mut().push(f));
 }
 
 fn register_glass_anim(widget: &gtk4::Widget, anim: &Rc<GlassAnim>) {
@@ -286,7 +291,7 @@ thread_local! {
     static CC_GLASS_AREAS: RefCell<Vec<glib::WeakRef<DrawingArea>>> = const { RefCell::new(Vec::new()) };
     /// Estados animados del cristal, por widget.
     static GLASS_ANIMS: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, Rc<GlassAnim>)>> = const { RefCell::new(Vec::new()) };
-    static GLASS_NOTIFY: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+    static GLASS_NOTIFY: RefCell<Vec<Rc<dyn Fn()>>> = const { RefCell::new(Vec::new()) };
     static CC_VIBRANT_READY: Cell<bool> = const { Cell::new(false) };
     static CC_EDITING: Cell<bool> = const { Cell::new(false) };
     static CC_TEXT_CONTRAST_WIDGETS: RefCell<Vec<glib::WeakRef<gtk4::Widget>>> = const { RefCell::new(Vec::new()) };
@@ -304,7 +309,10 @@ fn cc_transparency_pct(opacity: f32) -> f32 {
 fn apply_cc_text_contrast(widget: &gtk4::Widget) {
     ensure_cc_appearance_loaded();
     let opacity = CC_BG_OPACITY.with(|c| c.get());
-    if cc_transparency_pct(opacity) < CC_SOLID_TEXT_BELOW_TRANSPARENCY_PCT {
+    // Con «Reducir transparencia» el relleno es opaco, sea cual sea la opacidad elegida.
+    if load_reduce_transparency()
+        || cc_transparency_pct(opacity) < CC_SOLID_TEXT_BELOW_TRANSPARENCY_PCT
+    {
         widget.add_css_class("cc-solid-text");
     } else {
         widget.remove_css_class("cc-solid-text");
@@ -679,6 +687,13 @@ fn draw_glass_surface(
 
     if compositor_glass() {
         return;
+    }
+    if load_reduce_transparency() && !dark {
+        // Opaca y clara: sin este trazo no se distinguiría sobre una ventana clara.
+        shape.path(cr, 0.5, 0.5, wf - 1.0, hf - 1.0);
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.10);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
     }
 
     // Tinte de legibilidad, independiente de la opacidad del fondo (con «Reducir transparencia»

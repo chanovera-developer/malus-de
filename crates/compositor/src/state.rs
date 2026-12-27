@@ -866,6 +866,8 @@ pub struct MalusState {
     pub control_center_cfg: malus_de_common::config::ControlCenterConfig,
     pub notifications_cfg: malus_de_common::config::NotificationsConfig,
     pub control_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
+    /// Tarjetas de la galería de «Editar controles» y la parte de su lista que se ve.
+    pub control_gallery_glass: (Vec<malus_de_common::ipc::GlassRegion>, [i32; 4]),
     /// Presencia del modo «Editar controles»: atenúa toda la pantalla.
     pub control_center_editing: f32,
     /// Animación por capas del Centro de Control (`SetControlCenterReveal`): opacidad del telón,
@@ -2509,6 +2511,7 @@ impl MalusState {
             control_center_cfg: malus_de_common::config::ControlCenterConfig::load(),
             notifications_cfg: malus_de_common::config::NotificationsConfig::load(),
             control_center_glass_regions: Vec::new(),
+            control_gallery_glass: Default::default(),
             control_center_editing: 0.0,
             control_center_reveal: (1.0, 1.0, 1.0),
             cc_glass_ready: false,
@@ -4086,6 +4089,10 @@ impl MalusState {
                     }
                     self.control_center_glass_regions = regions;
                     self.control_center_editing = editing.clamp(0.0, 1.0);
+                    self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+                }
+                IpcMessage::SetControlGalleryGlass { regions, clip } => {
+                    self.control_gallery_glass = (regions, clip);
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
                 IpcMessage::SetControlCenterDragGlass { region } => {

@@ -640,11 +640,10 @@ footer_hint = "Drag a control to place it in Control Center or the menu bar..."
 done = "Done"
 empty = "No controls found"
 whats_new_title = "What's New"
-whats_new_body = "Control Center is more flexible than ever: you can customize it around your priorities by rearranging items. You can also drag your favorite controls to the menu bar and back."
+whats_new_body = "Control Center is more flexible than ever: you can customize it around your priorities by resizing and rearranging items. You can also add your favorite controls to the menu bar."
 card_in_cc_tooltip = "In Control Center (drag to move to the menu bar)"
 card_in_tray_tooltip = "In the menu bar (click or drag to move to Control Center)"
 card_add_tooltip = "Click or drag it to add it"
-preview_not_playing = "Not Playing"
 
 [privacy]
 title = "In Use Now"

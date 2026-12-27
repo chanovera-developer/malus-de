@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — «Editar controles»: tarjetas con el cristal del Centro de Control y «Novedades» medida
+
+- **Tarjetas de la galería** ([`gallery_tile`](../crates/top-bar/src/ui/cc_tiles.rs)): son las del Centro de Control, no una imitación pintada. La ventana manda sus rectángulos con `SetControlGalleryGlass` al colocarlas, desplazar la lista o pulsarlas, y el compositor las dibuja sobre el cristal del panel ([`Scene::gallery`](../crates/compositor/src/cc_glass.rs)). Como la ventana es clara, su brillo se acota para que se lea el texto blanco. Al arrastrar una, la copia también es de cristal.
+- **Recorte de la lista:** se descarta en el shader (`u_clip`), sin `glScissor`.
+- **Buscador y «Listo»:** squircle de 14 px, los 34 de la ventana menos los 20 de separación.
+- **«Novedades»** ([`cc_novelties.rs`](../crates/top-bar/src/ui/cc_novelties.rs)): sin borde y con un velo un 5 % más oscuro que la ventana. Geometría, colores y tiempos de la animación medidos en el vídeo hasta que aparece la galería; el arrastre y la vuelta al principio siguen siendo propios.
+- **Ventana:** en claro deja pasar más fondo; la barra lateral y el pie ya no llevan relleno propio. Las sugerencias van en tres columnas, con dos redondos por hueco. Con pocos resultados, las filas ya no se separan.
+- **En el Centro de Control:** los controles que solo hacen algo muestran en 2×1 el glifo suelto, sin círculo, como en macOS. Con «Reducir transparencia» en claro el texto era blanco sobre blanco; ahora es oscuro.
+
+### Verificación
+- Pruebas: common 192 (con `dbus`), compositor 302, Ajustes 121, barra superior 80, `malus-de-ui` 51 y Dock 48.
+- Fuera de pantalla: claro, oscuro y «Reducir transparencia»; desplazar, pulsar, arrastrar al Centro de Control, una categoría y una vuelta entera de la animación.
+- **Sin probar:** en la sesión real y en el modo anidado (winit), que solo se ha compilado.
+
+---
+
 ## [2026-12-26] — Barra de menús: galería de controles, 61 controles nuevos y rendimiento del procesador
 
 Hecho sobre un vídeo de Ajustes › Barra de menús y de «Editar controles» en macOS Tahoe.

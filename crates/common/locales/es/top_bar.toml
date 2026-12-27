@@ -640,11 +640,10 @@ footer_hint = "Arrastra un control para colocarlo en el centro de control o en l
 done = "Listo"
 empty = "No se encontraron controles"
 whats_new_title = "Novedades"
-whats_new_body = "El centro de control es más flexible que nunca: puedes personalizarlo de acuerdo a tus prioridades cambiando el orden de los elementos. También puedes arrastrar tus controles favoritos a la barra de menús y viceversa."
+whats_new_body = "El centro de control es más flexible que nunca: puedes personalizarlo de acuerdo a tus prioridades al cambiar el tamaño y el orden de los elementos. También puedes agregar tus controles favoritos a la barra de menús."
 card_in_cc_tooltip = "En el Centro de Control (arrastra para mover a la barra de menús)"
 card_in_tray_tooltip = "En la barra de menús (clic o arrastra para moverlo al Centro de Control)"
 card_add_tooltip = "Haz clic o arrástralo para añadirlo"
-preview_not_playing = "Sin reproducción"
 
 [privacy]
 title = "En uso ahora"

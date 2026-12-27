@@ -539,6 +539,12 @@ pub enum IpcMessage {
         #[serde(default)]
         editing: f32,
     },
+    /// Cristal de las tarjetas de la galería de «Editar controles», relativas a su ventana. `clip`
+    /// (`x`, `y`, ancho y alto) es la parte de la lista que se ve: lo de fuera no se dibuja.
+    SetControlGalleryGlass {
+        regions: Vec<GlassRegion>,
+        clip: [i32; 4],
+    },
     /// Cristal del control del Centro de Control que se arrastra, relativo a la esquina del icono de
     /// arrastre (`None` = el icono va sin cristal).
     SetControlCenterDragGlass {

@@ -1,35 +1,50 @@
 //! La animación de «Novedades» de la galería: un escritorio en miniatura donde se abre el Centro de
-//! Control, se pulsa «Editar controles» y se arrastra un control de la galería a un hueco.
+//! Control, se pulsa «Editar controles» y se arrastra un control de la galería a un hueco. Medidas,
+//! colores y tiempos salen de una grabación de macOS Tahoe, que llega hasta que aparece la galería: el
+//! arrastre y la vuelta al principio son nuestros.
 
-use gtk4::cairo::{Context, LinearGradient};
+use gtk4::cairo::{Context, LineJoin, LinearGradient, Operator};
 use gtk4::prelude::*;
 use gtk4::{Align, DrawingArea};
 use std::cell::Cell;
 use std::f64::consts::TAU;
 use std::rc::Rc;
 
-use crate::ui::cc_dnd::{capsule_path, squircle_path};
+use crate::ui::cc_dnd::{capsule_path, superellipse_path};
 
 pub const WIDTH: i32 = 200;
 pub const HEIGHT: i32 = 129;
 /// Duración de una vuelta, en segundos.
-const LOOP: f64 = 8.8;
+const LOOP: f64 = 10.0;
 /// Fotograma que la representa entera cuando no debe haber movimiento.
 const STILL: f64 = 5.0;
 
 /// Rejilla del Centro de Control en miniatura: esquina, paso y lado de la celda.
-const GRID: (f64, f64) = (153.0, 7.5);
+const GRID: (f64, f64) = (153.6, 7.5);
 const STRIDE: f64 = 11.5;
 const CELL: f64 = 10.0;
 /// Hueco donde cae lo que se arrastra (columna y fila).
 const SLOT: (f64, f64) = (0.0, 6.0);
-/// Control de la galería que se arrastra: esquina de su círculo.
-const PICKED: (f64, f64) = (110.0, 52.0);
+/// Ventana de la galería: `x`, `y`, ancho y alto.
+const GALLERY: (f64, f64, f64, f64) = (50.8, 16.3, 98.2, 95.2);
+/// Control de la galería que se arrastra: centro de su círculo, y diámetro de los de la galería.
+const PICKED: (f64, f64) = (116.6, 65.5);
+const SMALL: f64 = 7.0;
 
-/// Avance suave de 0 a 1 entre `from` y `to`.
+/// Lo que hay entre `from` y `to`, de 0 a 1.
+fn part(t: f64, from: f64, to: f64) -> f64 {
+    ((t - from) / (to - from)).clamp(0.0, 1.0)
+}
+
+/// Fundido suave entre `from` y `to`.
 fn ease(t: f64, from: f64, to: f64) -> f64 {
-    let p = ((t - from) / (to - from)).clamp(0.0, 1.0);
+    let p = part(t, from, to);
     p * p * (3.0 - 2.0 * p)
+}
+
+/// El puntero arranca deprisa y frena al llegar.
+fn glide(t: f64, from: f64, to: f64) -> f64 {
+    1.0 - (1.0 - part(t, from, to)).powi(3)
 }
 
 fn mix(a: (f64, f64), b: (f64, f64), p: f64) -> (f64, f64) {
@@ -40,44 +55,57 @@ fn mix(a: (f64, f64), b: (f64, f64), p: f64) -> (f64, f64) {
 #[derive(Debug, PartialEq)]
 struct Scene {
     cursor: (f64, f64),
-    pressed: bool,
+    /// Cuánto se ha encogido el puntero al pulsar (`0`–`1`).
+    pressed: f64,
     /// Opacidades de `0` a `1`.
     panel: f64,
     editing: f64,
-    /// Esquina del control que se arrastra; `None` si sigue en la galería o ya cayó.
-    dragged: Option<(f64, f64)>,
+    /// Ratón encima de «Editar controles».
+    hover: f64,
+    /// Centro y diámetro del control que se arrastra; `None` si sigue en la galería o ya cayó.
+    dragged: Option<((f64, f64), f64)>,
     dropped: bool,
 }
 
-fn slot_corner() -> (f64, f64) {
-    (GRID.0 + SLOT.0 * STRIDE, GRID.1 + SLOT.1 * STRIDE)
+fn slot_center() -> (f64, f64) {
+    (GRID.0 + SLOT.0 * STRIDE + CELL / 2.0, GRID.1 + SLOT.1 * STRIDE + CELL / 2.0)
 }
 
 fn scene(t: f64) -> Scene {
-    const HOME: (f64, f64) = (147.0, 14.0);
-    const ICON: (f64, f64) = (176.0, 5.0);
-    const EDIT: (f64, f64) = (176.0, 78.0);
-    // Agarra el círculo por su centro.
-    let half = CELL / 2.0;
-    let pick = (PICKED.0 + half, PICKED.1 + half);
-    let slot = slot_corner();
-    let drop = (slot.0 + half, slot.1 + half);
-    let stops = [(ICON, 0.9, 1.35), (EDIT, 3.25, 3.6), (pick, 4.8, 5.25), (drop, 5.7, 6.4), (HOME, 7.9, 8.4)];
-    let cursor = stops.iter().fold(HOME, |at, &(to, a, b)| mix(at, to, ease(t, a, b)));
-    let leaving = 1.0 - ease(t, 7.6, 7.9);
-    let dragging = (5.55..6.6).contains(&t);
+    const HOME: (f64, f64) = (146.0, 13.5);
+    const ICON: (f64, f64) = (178.0, 5.5);
+    const EDIT: (f64, f64) = (176.0, 80.0);
+    let drop = slot_center();
+    let stops = [(ICON, 1.05, 1.47), (EDIT, 3.35, 3.8), (PICKED, 5.2, 5.75), (HOME, 9.05, 9.6)];
+    let mut cursor = stops[..3].iter().fold(HOME, |at, &(to, a, b)| mix(at, to, glide(t, a, b)));
+    // Con el control agarrado va más despacio que suelto.
+    let carried = ease(t, 6.2, 7.1);
+    cursor = mix(cursor, drop, carried);
+    let (home, a, b) = stops[3];
+    cursor = mix(cursor, home, glide(t, a, b));
+    let press = |from: f64, to: f64| ease(t, from - 0.04, from) * (1.0 - ease(t, to, to + 0.05));
+    let leaving = 1.0 - ease(t, 8.6, 8.85);
     Scene {
         cursor,
-        pressed: (1.68..1.84).contains(&t) || (3.93..4.09).contains(&t) || dragging,
-        panel: ease(t, 1.9, 2.1) * leaving,
-        editing: ease(t, 4.2, 4.4) * leaving,
-        dragged: dragging.then_some((cursor.0 - half, cursor.1 - half)),
-        dropped: t >= 6.6,
+        pressed: press(1.72, 1.92).max(press(4.0, 4.2)).max(press(6.0, 7.25)),
+        panel: ease(t, 1.97, 2.22) * leaving,
+        editing: ease(t, 4.25, 4.47) * leaving,
+        hover: ease(t, 3.72, 3.84),
+        dragged: (6.0..7.25).contains(&t).then_some((cursor, SMALL + (CELL - SMALL) * carried)),
+        dropped: t >= 7.25,
     }
 }
 
-fn white(cr: &Context, alpha: f64) {
-    cr.set_source_rgba(1.0, 1.0, 1.0, alpha);
+/// Suma luz al fondo, que es de lo que están hechos los cristales claros de la escena.
+fn light(cr: &Context, amount: f64) {
+    cr.set_operator(Operator::Add);
+    cr.set_source_rgb(amount, amount, amount);
+}
+
+/// Oscurece el fondo.
+fn shade(cr: &Context, alpha: f64) {
+    cr.set_operator(Operator::Over);
+    cr.set_source_rgba(0.07, 0.02, 0.12, alpha);
 }
 
 fn pill(cr: &Context, x: f64, y: f64, w: f64, h: f64) {
@@ -85,150 +113,176 @@ fn pill(cr: &Context, x: f64, y: f64, w: f64, h: f64) {
     let _ = cr.fill();
 }
 
-fn disc(cr: &Context, x: f64, y: f64, d: f64) {
-    cr.arc(x + d / 2.0, y + d / 2.0, d / 2.0, 0.0, TAU);
+/// Rectángulo de esquinas continuas: a este tamaño el squircle de las ventanas parecería cuadrado.
+fn card_path(cr: &Context, x: f64, y: f64, w: f64, h: f64, radius: f64) {
+    superellipse_path(cr, x, y, w, h, radius, 2.5);
+}
+
+fn card(cr: &Context, x: f64, y: f64, w: f64, h: f64, radius: f64) {
+    card_path(cr, x, y, w, h, radius);
     let _ = cr.fill();
 }
 
-fn desktop(cr: &Context) {
+fn disc(cr: &Context, (x, y): (f64, f64), d: f64) {
+    cr.arc(x, y, d / 2.0, 0.0, TAU);
+    let _ = cr.fill();
+}
+
+fn desktop(cr: &Context, scene: &Scene) {
     let sky = LinearGradient::new(0.0, 0.0, 0.0, HEIGHT as f64);
-    sky.add_color_stop_rgb(0.0, 0.345, 0.608, 0.784);
-    sky.add_color_stop_rgb(0.55, 0.490, 0.392, 0.627);
-    sky.add_color_stop_rgb(1.0, 0.561, 0.294, 0.549);
+    for (y, (r, g, b)) in [
+        (0.0, (84.0, 160.0, 200.0)),
+        (10.0, (97.0, 149.0, 194.0)),
+        (30.0, (111.0, 130.0, 181.0)),
+        (50.0, (121.0, 116.0, 167.0)),
+        (70.0, (128.0, 100.0, 159.0)),
+        (90.0, (133.0, 94.0, 153.0)),
+        (110.0, (140.0, 84.0, 149.0)),
+        (HEIGHT as f64, (143.0, 77.0, 143.0)),
+    ] {
+        sky.add_color_stop_rgb(y / HEIGHT as f64, r / 255.0, g / 255.0, b / 255.0);
+    }
     if cr.set_source(&sky).is_ok() {
         let _ = cr.paint();
     }
-    white(cr, 0.75);
-    for (x, w) in [(4.0, 3.0), (10.0, 12.0), (25.0, 8.0), (36.0, 8.0), (47.0, 15.0), (171.0, 3.0), (177.0, 3.0), (183.0, 16.0)] {
-        pill(cr, x, 3.5, w, 2.0);
+    if scene.panel > 0.0 {
+        light(cr, 0.15 * scene.panel);
+        pill(cr, 175.0, 2.5, 5.6, 4.1);
     }
-    white(cr, 0.22);
-    squircle_path(cr, 58.0, 115.0, 83.0, 11.0, 3.6);
-    let _ = cr.fill();
-    white(cr, 0.55);
-    for i in 0..9 {
-        squircle_path(cr, 61.0 + f64::from(i) * 8.7, 117.0, 7.0, 7.0, 1.9);
-        let _ = cr.fill();
+    cr.set_operator(Operator::Over);
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.97);
+    disc(cr, (4.7, 4.5), 1.9);
+    for (from, to) in [
+        (8.4, 16.8), (19.1, 24.2), (25.9, 31.0), (32.9, 38.0), (40.3, 43.8), (45.9, 55.5), (57.6, 62.2),
+        (171.4, 174.2), (176.5, 179.3), (181.5, 184.3), (186.6, 196.7),
+    ] {
+        pill(cr, from, 3.7, to - from, 1.6);
     }
+    light(cr, 0.11);
+    card(cr, 58.0, 116.0, 84.0, 11.0, 4.6);
 }
 
 /// Las tarjetas del panel; al editar, además, dos filas de huecos.
 fn control_center(cr: &Context, scene: &Scene) {
     let at = |col: f64, row: f64| (GRID.0 + col * STRIDE, GRID.1 + row * STRIDE);
+    let middle = |col: f64, row: f64| {
+        let (x, y) = at(col, row);
+        (x + CELL / 2.0, y + CELL / 2.0)
+    };
     let wide = STRIDE + CELL;
-    white(cr, 0.52 * scene.panel);
+    light(cr, 0.152 * scene.panel);
     for (col, row) in [(0.0, 0.0), (0.0, 1.0), (0.0, 2.0), (2.0, 3.0)] {
         let (x, y) = at(col, row);
         pill(cr, x, y, wide, CELL);
     }
     let (x, y) = at(2.0, 0.0);
-    squircle_path(cr, x, y, wide, wide, 5.2);
-    let _ = cr.fill();
+    card(cr, x, y, wide, wide, 5.6);
     for (col, row) in [(2.0, 2.0), (3.0, 2.0), (0.0, 3.0), (1.0, 3.0)] {
-        let (x, y) = at(col, row);
-        disc(cr, x, y, CELL);
+        disc(cr, middle(col, row), CELL);
     }
     for row in [4.0, 5.0] {
         let (x, y) = at(0.0, row);
-        squircle_path(cr, x, y, 3.0 * STRIDE + CELL, CELL, 4.4);
-        let _ = cr.fill();
+        card(cr, x, y, 3.0 * STRIDE + CELL, CELL, 4.8);
     }
-    // «Editar controles», que se va al empezar a editar.
-    white(cr, 0.52 * scene.panel * (1.0 - scene.editing));
-    pill(cr, 167.0, 77.0, 16.0, 4.0);
+    // «Editar controles», que se aclara al llegar el ratón y se va al empezar a editar.
+    light(cr, (0.11 + 0.10 * scene.hover) * scene.panel * (1.0 - scene.editing));
+    pill(cr, 167.6, 77.5, 16.0, 4.0);
     for row in [6.0, 7.0] {
         for col in 0..4 {
             let col = f64::from(col);
             let filled = scene.dropped && (col, row) == SLOT;
-            white(cr, scene.editing * if filled { 0.52 } else { 0.16 });
-            let (x, y) = at(col, row);
-            disc(cr, x, y, CELL);
+            light(cr, scene.editing * if filled { 0.152 } else { 0.06 });
+            disc(cr, middle(col, row), CELL);
         }
     }
 }
 
 fn gallery(cr: &Context, scene: &Scene) {
     let a = scene.editing;
-    cr.set_source_rgba(0.93, 0.94, 0.97, 0.62 * a);
-    squircle_path(cr, 51.0, 11.0, 97.0, 93.0, 7.0);
-    let _ = cr.fill();
+    let (left, top, w, h) = GALLERY;
     let _ = cr.save();
-    squircle_path(cr, 51.0, 11.0, 97.0, 93.0, 7.0);
+    card_path(cr, left, top, w, h, 5.2);
     cr.clip();
-    white(cr, 0.30 * a);
-    cr.rectangle(51.0, 11.0, 32.0, 93.0);
+    light(cr, 0.142 * a);
+    let _ = cr.paint();
+
+    // Barra lateral: buscador, fila elegida y categorías.
+    shade(cr, 0.17 * a);
+    cr.rectangle(83.5, top, 0.4, h);
     let _ = cr.fill();
+    cr.set_line_width(0.4);
+    card_path(cr, 54.4, 19.9, 26.6, 3.3, 1.6);
+    let _ = cr.stroke();
+    shade(cr, 0.13 * a);
+    card(cr, 53.4, 26.4, 28.6, 5.6, 1.5);
+    let widths = [11.7, 5.8, 4.2, 9.1, 16.0, 15.4, 4.2, 4.2, 8.4, 9.3, 4.7, 9.0, 10.5];
+    for (i, width) in widths.into_iter().enumerate() {
+        let y = 34.7 + i as f64 * 5.83;
+        card(cr, 54.5, y, 3.5, 3.5, 1.1);
+        pill(cr, 59.7, y + 1.1, width, 1.3);
+    }
+
+    // Títulos y pies de las secciones.
+    for (x, y, width) in [
+        (86.5, 21.0, 9.5), (86.5, 56.9, 11.4), (86.5, 79.0, 7.5),
+        (92.7, 71.4, 8.4), (111.3, 71.4, 10.5), (132.0, 71.4, 7.9),
+        (91.7, 93.5, 10.5), (113.2, 93.5, 6.3), (132.7, 93.5, 6.1),
+    ] {
+        pill(cr, x, y, width, 1.4);
+    }
+
+    let tile = |k: f64| shade(cr, 0.20 * k * a);
+    tile(1.0);
+    for (x, y, width, height) in [
+        (89.0, 24.9, 16.0, 16.0), (128.0, 34.0, 16.0, 16.0),
+        (89.0, 99.9, 16.0, 16.0), (108.4, 99.9, 16.0, 16.0), (128.0, 99.9, 16.0, 16.0),
+    ] {
+        card(cr, x, y, width, height, 3.9);
+    }
+    for (x, y) in [(128.0, 24.9), (108.4, 34.0), (108.4, 43.1), (128.0, 62.0), (108.4, 83.9), (128.0, 83.9)] {
+        pill(cr, x, y, 16.0, SMALL);
+    }
+    for at in [(111.9, 28.4), (121.0, 28.4), (92.5, 46.6), (101.5, 46.6), (97.0, 65.5), (97.0, 87.4)] {
+        disc(cr, at, SMALL);
+    }
+    // Lo que se arrastra deja su sitio más claro.
+    tile(if scene.dragged.is_some() { 0.4 } else { 1.0 });
+    disc(cr, PICKED, SMALL);
     let _ = cr.restore();
-    let ink = |alpha: f64| cr.set_source_rgba(0.28, 0.28, 0.40, alpha * a);
-    ink(0.16);
-    pill(cr, 55.0, 16.0, 24.0, 4.6);
-    for i in 0..8 {
-        let y = 26.0 + f64::from(i) * 9.0;
-        ink(0.42);
-        squircle_path(cr, 55.0, y, 4.0, 4.0, 1.2);
-        let _ = cr.fill();
-        ink(0.24);
-        pill(cr, 61.5, y + 1.1, [15.0, 11.0, 13.0, 9.0][i as usize % 4], 1.8);
-    }
-    ink(0.34);
-    pill(cr, 89.0, 17.0, 18.0, 2.0);
-    pill(cr, 89.0, 45.0, 14.0, 2.0);
-    pill(cr, 89.0, 73.0, 18.0, 2.0);
-    let tile = |cr: &Context| cr.set_source_rgba(0.42, 0.42, 0.55, 0.62 * a);
-    tile(cr);
-    for (row, wide) in [(24.0, 2), (52.0, 0), (80.0, 1)] {
-        for (col, x) in [89.0, 110.0, 131.0].into_iter().enumerate() {
-            if (x, row) == PICKED {
-                // Lo que se arrastra deja su sitio más claro.
-                cr.set_source_rgba(0.42, 0.42, 0.55, if scene.dragged.is_some() { 0.26 } else { 0.62 } * a);
-                disc(cr, x, row, CELL);
-                tile(cr);
-            } else if col == wide {
-                pill(cr, x - 1.5, row, 16.0, CELL);
-            } else {
-                disc(cr, x, row, CELL);
-            }
-            pill(cr, x + 1.0, row + 13.0, CELL - 2.0, 1.4);
-        }
-    }
 }
 
-fn pointer(cr: &Context, (x, y): (f64, f64), pressed: bool) {
+/// La flecha del puntero, con la punta en `at`.
+fn pointer(cr: &Context, at: (f64, f64), pressed: f64) {
     let _ = cr.save();
-    cr.translate(x, y);
-    let k = if pressed { 0.68 } else { 0.78 };
+    cr.set_operator(Operator::Over);
+    cr.translate(at.0, at.1);
+    let k = 0.68 - 0.14 * pressed;
     cr.scale(k, k);
-    for (i, &(x, y)) in
-        [(0.0, 0.0), (0.0, 11.4), (2.7, 8.9), (4.6, 13.0), (6.5, 12.1), (4.7, 8.2), (8.2, 8.0)].iter().enumerate()
-    {
-        if i == 0 {
-            cr.move_to(x, y);
-        } else {
-            cr.line_to(x, y);
-        }
+    for (x, y) in [(0.0, 0.0), (0.0, 11.4), (2.7, 8.9), (4.6, 13.0), (6.5, 12.1), (4.7, 8.2), (8.2, 8.0)] {
+        cr.line_to(x, y);
     }
     cr.close_path();
-    cr.set_line_join(gtk4::cairo::LineJoin::Round);
-    white(cr, 0.95);
-    cr.set_line_width(1.8);
+    cr.set_line_join(LineJoin::Round);
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.97);
+    cr.set_line_width(1.7);
     let _ = cr.stroke_preserve();
-    cr.set_source_rgb(0.05, 0.05, 0.06);
+    cr.set_source_rgb(0.0, 0.0, 0.0);
     let _ = cr.fill();
     let _ = cr.restore();
 }
 
 fn draw(cr: &Context, t: f64) {
     let scene = scene(t);
-    desktop(cr);
+    desktop(cr, &scene);
     if scene.panel > 0.0 {
         control_center(cr, &scene);
     }
     if scene.editing > 0.0 {
         gallery(cr, &scene);
     }
-    if let Some((x, y)) = scene.dragged {
-        white(cr, 0.85);
-        disc(cr, x, y, CELL);
+    if let Some((at, side)) = scene.dragged {
+        light(cr, 0.19);
+        disc(cr, at, side);
     }
     pointer(cr, scene.cursor, scene.pressed);
 }
@@ -244,7 +298,7 @@ pub fn widget() -> DrawingArea {
     let time = Rc::new(Cell::new(STILL));
     let shown = time.clone();
     area.set_draw_func(move |_, cr, w, h| {
-        squircle_path(cr, 0.0, 0.0, w as f64, h as f64, 14.0);
+        card_path(cr, 0.0, 0.0, w as f64, h as f64, 4.2);
         cr.clip();
         cr.scale(w as f64 / WIDTH as f64, h as f64 / HEIGHT as f64);
         draw(cr, shown.get());
@@ -289,8 +343,8 @@ mod tests {
         let editing = scene(STILL);
         assert_eq!((editing.panel, editing.editing), (1.0, 1.0));
         assert!(editing.dragged.is_none());
-        assert!(scene(6.0).dragged.is_some());
-        let dropped = scene(7.0);
+        assert!(scene(6.5).dragged.is_some());
+        let dropped = scene(8.0);
         assert!(dropped.dropped && dropped.dragged.is_none());
         let end = scene(LOOP);
         assert_eq!((end.panel, end.editing, end.cursor), (0.0, 0.0, idle.cursor));
@@ -298,9 +352,9 @@ mod tests {
 
     #[test]
     fn what_is_dragged_lands_on_its_slot() {
-        let (x, y) = scene(6.59).dragged.expect("arrastrando");
-        let slot = slot_corner();
-        assert!((x - slot.0).abs() < 0.01 && (y - slot.1).abs() < 0.01);
+        let ((x, y), side) = scene(7.2).dragged.expect("arrastrando");
+        let slot = slot_center();
+        assert!((x - slot.0).abs() < 0.01 && (y - slot.1).abs() < 0.01 && side == CELL);
     }
 
     #[test]

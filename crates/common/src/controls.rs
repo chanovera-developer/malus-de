@@ -244,7 +244,7 @@ impl ControlWidgetKind {
     }
 }
 
-/// Lo que la galería propone bajo «Sugerencias».
+/// Lo que la galería propone bajo «Sugerencias», en tres columnas: dos redondos seguidos comparten una.
 pub const SUGGESTED_CONTROLS: &[ControlWidgetKind] = &[
     ControlWidgetKind::PowerProfile,
     ControlWidgetKind::Alarm,
@@ -254,6 +254,7 @@ pub const SUGGESTED_CONTROLS: &[ControlWidgetKind] = &[
     ControlWidgetKind::QuickNote,
     ControlWidgetKind::NightShift,
     ControlWidgetKind::SleepDisplays,
+    ControlWidgetKind::TileQuarters,
 ];
 
 #[cfg(test)]
