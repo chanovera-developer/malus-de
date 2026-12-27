@@ -10,6 +10,7 @@ use malus_de_common::config::{next_local_hour_unix, DisplaysConfig, FocusConfig}
 use malus_de_common::i18n::t;
 use malus_de_common::ipc::{IpcClient, IpcMessage};
 use malus_de_common::night_shift::NightShiftConfig;
+use malus_de_ui::range_bar::RangeBar;
 use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -25,7 +26,7 @@ use crate::ui::cc_glyphs::{CcGlyph, Glyph};
 use crate::ui::cc_panel::{
     circle, disclosure, list_box, note, row, section_label, separator, text_row, ListIcon, Panel,
 };
-use crate::ui::cc_tiles::{slider, slider_icon, volume_glyphs};
+use crate::ui::cc_tiles::{slider, slider_bar, slider_icon};
 use crate::ui::clipboard_tray;
 use crate::ui::control_center::{build_per_app_mixer_row, set_focus_mode_active, unix_now};
 use crate::ui::link_panel;
@@ -660,11 +661,13 @@ impl Quick {
 }
 
 /// Barra igual que la de la tarjeta (comparten el valor), con el tirador siempre a la vista.
-fn panel_slider(main: &Scale) -> Scale {
+fn panel_slider(main: &Scale, low: &CcGlyph, high: &CcGlyph) -> RangeBar {
     let s = slider(0.0, 100.0, 0.0);
     s.set_adjustment(&main.adjustment());
     s.add_css_class("cct-slider-panel");
-    s
+    let bar = slider_bar(&s, low, high);
+    bar.show_knob(1.0);
+    bar
 }
 
 pub fn display(popover: &Window, brightness: &Scale, dark_btn: &Button) -> Subview {
@@ -676,9 +679,10 @@ pub fn display(popover: &Window, brightness: &Scale, dark_btn: &Button) -> Subvi
         .margin_start(15)
         .margin_end(15)
         .build();
-    bar.append(&slider_icon(Glyph::SunSmall).area);
-    bar.append(&panel_slider(brightness));
-    bar.append(&slider_icon(Glyph::SunBig).area);
+    let (low, high) = (slider_icon(Glyph::SunSmall), slider_icon(Glyph::SunBig));
+    bar.append(&low.area);
+    bar.append(&panel_slider(brightness, &low, &high));
+    bar.append(&high.area);
     panel.body.append(&bar);
 
     let dark = Quick::new(
@@ -916,19 +920,12 @@ pub fn sound(stack: &Stack, popover: &Window, volume: &Scale, on_volume: Action)
         .margin_bottom(7)
         .build();
     let (low, high) = (slider_icon(Glyph::Speaker), slider_icon(Glyph::SpeakerWaves(3)));
-    let scale = panel_slider(volume);
+    let scale = panel_slider(volume, &low, &high);
     scale.set_margin_start(8);
     scale.set_margin_end(6);
     bar.append(&low.area);
     bar.append(&scale);
     bar.append(&high.area);
-    let show = move |v: f64| {
-        let (l, h) = volume_glyphs(v, false);
-        low.set(l);
-        high.set(h);
-    };
-    show(volume.value());
-    scale.connect_value_changed(move |s| show(s.value()));
     panel.body.append(&bar);
     panel.body.append(&separator());
     let state = Rc::new(SoundPanel {

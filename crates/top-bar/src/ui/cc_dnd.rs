@@ -7,6 +7,7 @@ use malus_de_common::config::{
     MenuBarConfig, DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY,
 };
 use malus_de_common::ipc::{GlassRegion, IpcClient, IpcMessage};
+use malus_de_ui::tween::Tween;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -18,7 +19,13 @@ const SQUIRCLE_EXPONENT: f64 = 4.2;
 const CC_HOVER_GLOW_DARK: f64 = 0.04;
 const CC_HOVER_GLOW_LIGHT: f64 = 0.08;
 /// Duración del fundido del brillo al entrar y salir el cursor.
-const CC_HOVER_GLOW_FADE_US: f64 = 130_000.0;
+const CC_HOVER_FADE_SECS: f64 = 0.30;
+/// Lo que tarda en crecer la tarjeta de una barra al cogerla, y en volver.
+const CC_GRIP_SECS: f64 = 0.10;
+/// Lo que crece esa tarjeta, con lo de dentro.
+pub const CC_SLIDER_GRIP_GROW: f64 = 0.0067;
+/// Lo que crece por cada lado cualquier otra mientras se pulsa.
+const CC_PRESS_GROW: f64 = 1.5;
 
 /// Forma del cristal de un widget: radio de las esquinas y exponente de la superelipse.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,27 +68,46 @@ const CC_FILL_OFF_TAU_US: f64 = 50_000.0;
 
 /// Estado animado del cristal de un widget. Con el cristal del compositor va dentro de su
 /// `GlassRegion`; sin él, lo pinta GTK.
-#[derive(Default)]
 pub struct GlassAnim {
-    hover: Cell<f64>,
-    hover_target: Cell<f64>,
+    hover: Cell<Tween>,
     fill: Cell<f64>,
     fill_target: Cell<f64>,
     pressed: Cell<bool>,
-    press_strength: Cell<Option<f64>>,
+    /// Es una barra: al cogerla no se ilumina; crece un poco, con lo de dentro.
+    slider: Cell<bool>,
+    grip: Cell<Tween>,
     /// Forma del cristal: cambia con el tamaño de la tarjeta.
     shape: Cell<Option<GlassShape>>,
     area: RefCell<glib::WeakRef<DrawingArea>>,
     ticking: Cell<bool>,
     last_us: Cell<i64>,
     hover_listeners: RefCell<Vec<Box<dyn Fn(f64)>>>,
+    grip_listeners: RefCell<Vec<Box<dyn Fn(f64)>>>,
+}
+
+impl Default for GlassAnim {
+    fn default() -> Self {
+        Self {
+            hover: Cell::new(Tween::new(0.0, CC_HOVER_FADE_SECS)),
+            fill: Cell::default(),
+            fill_target: Cell::default(),
+            pressed: Cell::default(),
+            slider: Cell::default(),
+            grip: Cell::new(Tween::new(0.0, CC_GRIP_SECS)),
+            shape: Cell::default(),
+            area: RefCell::default(),
+            ticking: Cell::default(),
+            last_us: Cell::default(),
+            hover_listeners: RefCell::default(),
+            grip_listeners: RefCell::default(),
+        }
+    }
 }
 
 impl GlassAnim {
-    /// Ratón encima, con curva ease-in-out para que entre y salga sin saltos.
+    /// Ratón encima.
     pub fn hover(&self) -> f64 {
-        let t = self.hover.get().clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
+        self.hover.get().value()
     }
 
     pub fn fill(&self) -> f64 {
@@ -90,11 +116,7 @@ impl GlassAnim {
 
     /// Pulsación: entra y sale al instante, como en macOS.
     pub fn press(&self) -> f64 {
-        if self.pressed.get() {
-            self.press_strength.get().unwrap_or(1.0)
-        } else {
-            0.0
-        }
+        if self.pressed.get() && !self.slider.get() { 1.0 } else { 0.0 }
     }
 
     pub fn shape(&self) -> GlassShape {
@@ -105,14 +127,22 @@ impl GlassAnim {
         self.shape.set(Some(shape));
     }
 
-    /// Cuánto se nota la pulsación (`1` = lo normal; menos, y además no crece).
-    pub fn set_press_strength(&self, strength: f64) {
-        self.press_strength.set(Some(strength));
+    /// Lo que crece ahora por cada lado una tarjeta de `w` × `h` (ancho, alto).
+    pub fn growth(&self, w: f64, h: f64) -> (f64, f64) {
+        if self.slider.get() {
+            let k = 0.5 * CC_SLIDER_GRIP_GROW * self.grip.get().value();
+            (w * k, h * k)
+        } else {
+            let grow = CC_PRESS_GROW * self.press();
+            (grow, grow)
+        }
     }
 
-    /// Una barra al arrastrarla apenas se aclara y no crece; lo demás crece al pulsarlo.
-    pub fn grows(&self) -> bool {
-        self.press_strength.get().is_none()
+    /// La tarjeta es una barra: `f` recibe cuánto se ha cogido (`0`–`1`) para que lo de dentro crezca con
+    /// ella.
+    pub fn set_slider(&self, f: impl Fn(f64) + 'static) {
+        self.slider.set(true);
+        self.grip_listeners.borrow_mut().push(Box::new(f));
     }
 
     /// Llama a `f` con el progreso del ratón encima mientras cambia.
@@ -121,11 +151,18 @@ impl GlassAnim {
     }
 
     fn set_state(self: &Rc<Self>, area: &DrawingArea, flags: gtk4::StateFlags) {
-        // Al editar, las tarjetas no reaccionan al ratón encima; a la pulsación, sí.
-        let hovered =
-            flags.contains(gtk4::StateFlags::PRELIGHT) && !CC_EDITING.with(Cell::get);
-        self.hover_target.set(if hovered { 1.0 } else { 0.0 });
         let pressed = flags.contains(gtk4::StateFlags::ACTIVE);
+        // Al editar, las tarjetas no reaccionan al ratón encima; a la pulsación, sí. Una barra cogida
+        // sigue como si lo tuviera encima aunque se salga.
+        let hovered = (flags.contains(gtk4::StateFlags::PRELIGHT) || (pressed && self.slider.get()))
+            && !CC_EDITING.with(Cell::get);
+        let aim = |tween: &Cell<Tween>, on: bool| {
+            let mut t = tween.get();
+            t.aim(if on { 1.0 } else { 0.0 });
+            tween.set(t);
+        };
+        aim(&self.hover, hovered);
+        aim(&self.grip, pressed && self.slider.get());
         if self.pressed.replace(pressed) != pressed {
             refresh_glass(area);
         }
@@ -138,7 +175,8 @@ impl GlassAnim {
     }
 
     fn settled(&self) -> bool {
-        (self.hover.get() - self.hover_target.get()).abs() < 1e-3
+        self.hover.get().is_settled()
+            && self.grip.get().is_settled()
             && (self.fill.get() - self.fill_target.get()).abs() < 1e-3
     }
 
@@ -148,9 +186,7 @@ impl GlassAnim {
         }
         if !area.is_mapped() {
             // Oculto no hay reloj de fotogramas: se pone ya en su sitio.
-            self.hover.set(self.hover_target.get());
-            self.fill.set(self.fill_target.get());
-            self.notify_hover();
+            self.settle();
             return;
         }
         self.ticking.set(true);
@@ -160,18 +196,18 @@ impl GlassAnim {
             let now = clock.frame_time();
             let last = anim.last_us.replace(now);
             let dt = if last == 0 { 8_333.0 } else { (now - last).max(0) as f64 };
-            let toward = |v: f64, t: f64, step: f64| {
-                if t > v { (v + step).min(t) } else { (v - step).max(t) }
-            };
-            anim.hover
-                .set(toward(anim.hover.get(), anim.hover_target.get(), dt / CC_HOVER_GLOW_FADE_US));
+            for tween in [&anim.hover, &anim.grip] {
+                let mut t = tween.get();
+                t.step(dt / 1e6);
+                tween.set(t);
+            }
             anim.fill.set(if anim.fill_target.get() > 0.5 {
                 (anim.fill.get() + dt / CC_FILL_ON_US).min(1.0)
             } else {
                 let v = anim.fill.get() * (-dt / CC_FILL_OFF_TAU_US).exp();
                 if v < 0.01 { 0.0 } else { v }
             });
-            anim.notify_hover();
+            anim.notify();
             refresh_glass(area);
             if anim.settled() {
                 anim.ticking.set(false);
@@ -188,17 +224,31 @@ impl GlassAnim {
         area.connect_unmap(move |_| {
             anim.ticking.set(false);
             anim.pressed.set(false);
-            anim.hover_target.set(0.0);
-            anim.hover.set(0.0);
-            anim.fill.set(anim.fill_target.get());
-            anim.notify_hover();
+            for tween in [&anim.hover, &anim.grip] {
+                let mut t = tween.get();
+                t.aim(0.0);
+                tween.set(t);
+            }
+            anim.settle();
         });
     }
 
-    fn notify_hover(&self) {
-        let v = self.hover();
-        for f in self.hover_listeners.borrow().iter() {
-            f(v);
+    /// Da por terminado lo que esté a medias.
+    fn settle(&self) {
+        for tween in [&self.hover, &self.grip] {
+            let mut t = tween.get();
+            t.settle();
+            tween.set(t);
+        }
+        self.fill.set(self.fill_target.get());
+        self.notify();
+    }
+
+    fn notify(&self) {
+        for (listeners, v) in [(&self.hover_listeners, self.hover()), (&self.grip_listeners, self.grip.get().value())] {
+            for f in listeners.borrow().iter() {
+                f(v);
+            }
         }
     }
 }

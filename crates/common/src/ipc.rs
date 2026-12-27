@@ -76,6 +76,9 @@ pub struct GlassRegion {
     /// Relleno blanco de un botón activo (`0`–`1`).
     #[serde(default)]
     pub fill: f32,
+    /// Lo que crece por cada lado (ancho, alto) sin cambiar de sitio, en fracciones de píxel lógico.
+    #[serde(default)]
+    pub grow: [f32; 2],
     #[serde(default)]
     pub material: GlassMaterial,
 }
@@ -212,7 +215,7 @@ pub enum QuickLookZoomPhase {
     Close,
 }
 
-/// Fuerza de lente por defecto de `SetControlCenterReveal` (clientes que no la envían).
+/// Lente y escala por defecto de `SetControlCenterReveal` (clientes que no las envían).
 fn default_reveal_lens() -> f32 {
     1.0
 }
@@ -566,12 +569,15 @@ pub enum IpcMessage {
     },
     /// Progreso de la animación por capas de entrada/salida del Centro de Control (0 = oculto,
     /// 1 = visible): opacidad del telón desenfocado, opacidad de las tarjetas de cristal y fuerza
-    /// de su lente (refracción y esmerilado), que el compositor anima por separado.
+    /// de su lente (refracción y esmerilado), que el compositor anima por separado. `zoom` agranda las
+    /// tarjetas con lo que llevan dentro, desde el centro del panel a media pantalla.
     SetControlCenterReveal {
         backdrop: f32,
         tiles: f32,
         #[serde(default = "default_reveal_lens")]
         lens: f32,
+        #[serde(default = "default_reveal_lens")]
+        zoom: f32,
     },
     /// Regiones individuales de cristal líquido (tarjetas y píldoras) del Centro de Notificaciones flotante
     SetNotificationCenterGlassRegions {

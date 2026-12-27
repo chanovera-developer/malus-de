@@ -7,11 +7,14 @@ use gtk4::{
 };
 use malus_de_common::config::ControlWidgetKind;
 use malus_de_common::i18n::t;
+use malus_de_ui::range::bounce_ends_with;
+use malus_de_ui::range_bar::RangeBar;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::ui::cc_dnd::{
-    apply_glass_fill_button, glass_anim, wrap_glass_container, GlassShape,
+    apply_glass_fill_button, glass_anim, wrap_glass_container, GlassShape, CC_SLIDER_GRIP_GROW,
 };
 use crate::ui::cc_art::Art;
 use crate::ui::cc_glyphs::{CcGlyph, Glyph};
@@ -332,7 +335,11 @@ impl CircleTile {
     }
 }
 
-/// Barra fina de macOS: 4 pt, relleno blanco y sin tirador hasta pasar el ratón.
+/// Lo que dura el salto del icono de un extremo; el de la animación `cct-bump`.
+const ICON_BUMP: Duration = Duration::from_millis(650);
+
+/// Barra fina de macOS: 4 pt, relleno blanco y sin tirador hasta pasar el ratón. La dibuja el
+/// `RangeBar` que la envuelve ([`slider_bar`]).
 pub fn slider(min: f64, max: f64, value: f64) -> Scale {
     let scale = Scale::with_range(Orientation::Horizontal, min, max, 1.0);
     disable_scale_scroll(&scale);
@@ -344,17 +351,12 @@ pub fn slider(min: f64, max: f64, value: f64) -> Scale {
     scale
 }
 
-/// Glifos del altavoz para un volumen dado (izquierda, derecha).
-pub fn volume_glyphs(volume: f64, muted: bool) -> (Glyph, Glyph) {
-    if muted || volume < 1.0 {
-        (Glyph::SpeakerMuted, Glyph::SpeakerWaves(0))
-    } else if volume < 34.0 {
-        (Glyph::Speaker, Glyph::SpeakerWaves(1))
-    } else if volume < 67.0 {
-        (Glyph::Speaker, Glyph::SpeakerWaves(2))
-    } else {
-        (Glyph::Speaker, Glyph::SpeakerWaves(3))
-    }
+/// Lo que dibuja la barra `scale`, entre sus iconos, que saltan al llegar a su extremo.
+pub fn slider_bar(scale: &Scale, low: &CcGlyph, high: &CcGlyph) -> RangeBar {
+    let bar = RangeBar::new(scale);
+    bar.add_css_class("cct-bar");
+    bounce_ends_with(scale, &low.area, &high.area, "cct-bump", ICON_BUMP);
+    bar
 }
 
 /// Tarjeta con una barra, de 4×1 o 2×1: Pantalla y Sonido.
@@ -367,7 +369,7 @@ pub struct SliderTile {
     pub scale: Scale,
 }
 
-fn slider_tile(title: &str, row: &GtkBox, scale: &Scale) -> SliderTile {
+fn slider_tile(title: &str, row: &GtkBox, scale: &Scale, bar: &RangeBar) -> SliderTile {
     let header = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .height_request(21)
@@ -398,8 +400,10 @@ fn slider_tile(title: &str, row: &GtkBox, scale: &Scale) -> SliderTile {
     surface.add_css_class("cct-slider-tile");
     follow_hover(&surface, &chevron, None);
     if let Some(anim) = glass_anim(surface.upcast_ref()) {
-        // Al arrastrar la barra el cristal apenas se aclara, y no crece.
-        anim.set_press_strength(0.35);
+        let bar = bar.clone();
+        anim.on_hover(move |v| bar.show_knob(v));
+        let body = body.clone();
+        anim.set_slider(move |grip| body.set_grow(CC_SLIDER_GRIP_GROW * grip));
     }
     SliderTile { surface, body, header, scale: scale.clone() }
 }
@@ -418,10 +422,12 @@ pub fn display_tile(brightness: f64) -> SliderTile {
         .margin_end(15)
         .spacing(5)
         .build();
-    row.append(&slider_icon(Glyph::SunSmall).area);
-    row.append(&scale);
-    row.append(&slider_icon(Glyph::SunBig).area);
-    slider_tile(t("control_center.display_title"), &row, &scale)
+    let (low, high) = (slider_icon(Glyph::SunSmall), slider_icon(Glyph::SunBig));
+    let bar = slider_bar(&scale, &low, &high);
+    row.append(&low.area);
+    row.append(&bar);
+    row.append(&high.area);
+    slider_tile(t("control_center.display_title"), &row, &scale, &bar)
 }
 
 /// Brillo del teclado.
@@ -433,10 +439,13 @@ pub fn keyboard_tile(level: f64) -> SliderTile {
         .margin_end(12)
         .spacing(5)
         .build();
-    row.append(&CcGlyph::new(Glyph::Art(Art::KeyboardLight), 0.62).area);
-    row.append(&scale);
-    row.append(&CcGlyph::new(Glyph::Art(Art::KeyboardLight), 0.84).area);
-    slider_tile(t("config_ui.widget_keyboard_brightness"), &row, &scale)
+    let glyph = |size| CcGlyph::new(Glyph::Art(Art::KeyboardLight), size);
+    let (low, high) = (glyph(0.62), glyph(0.84));
+    let bar = slider_bar(&scale, &low, &high);
+    row.append(&low.area);
+    row.append(&bar);
+    row.append(&high.area);
+    slider_tile(t("config_ui.widget_keyboard_brightness"), &row, &scale, &bar)
 }
 
 /// Sonido lleva además el botón de silenciar (el altavoz) y el de salidas (AirPlay).
@@ -476,12 +485,13 @@ pub fn sound_tile() -> SoundTile {
         .tooltip_text(t("control_center.sound_outputs_tooltip"))
         .child(&CcGlyph::new(Glyph::AirPlayAudio, 1.0).area)
         .build();
-    scale.set_margin_start(8);
+    let bar = slider_bar(&scale, &low, &high);
+    bar.set_margin_start(8);
     row.append(&mute);
-    row.append(&scale);
+    row.append(&bar);
     row.append(&high.area);
     row.append(&output);
-    let tile = slider_tile(t("control_center.sound_title"), &row, &scale);
+    let tile = slider_tile(t("control_center.sound_title"), &row, &scale, &bar);
     SoundTile { tile, mute, low, high, output }
 }
 
@@ -492,10 +502,10 @@ impl SoundTile {
         self.high.area.set_margin_end(if cols >= 4 { 10 } else { 2 });
     }
 
-    pub fn show_volume(&self, volume: f64, muted: bool) {
-        let (low, high) = volume_glyphs(volume, muted);
-        self.low.set(low);
-        self.high.set(high);
+    /// Tacha el altavoz si está silenciado. Con el volumen a cero no: como en macOS, los iconos no
+    /// cambian al mover la barra.
+    pub fn show_muted(&self, muted: bool) {
+        self.low.set(if muted { Glyph::SpeakerMuted } else { Glyph::Speaker });
     }
 }
 

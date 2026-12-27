@@ -4879,7 +4879,7 @@ pub fn run_drm() -> Result<()> {
                 let has_fullscreen_window =
                     state.has_fullscreen_window_on_output(&out_surface.output);
                 let mut lower_elements = Vec::new();
-                let mut cc_root_id: Option<smithay::backend::renderer::element::Id> = None;
+                let mut cc_root: Option<(smithay::backend::renderer::element::Id, Point<i32, Physical>)> = None;
                 // Superficie de «Editar controles» y su rectángulo: su cristal va justo debajo.
                 let mut editor_root: Option<super::EditorLayer> = None;
                 // Cristal del Centro de Control de este fotograma (ver `cc_glass`).
@@ -4900,11 +4900,12 @@ pub fn run_drm() -> Result<()> {
                     if let Some(geo) = layer_map.layer_geometry(surface) {
                         let namespace = surface.namespace();
                         if namespace == "malus-control-center" {
-                            cc_root_id = Some(
+                            cc_root = Some((
                                 smithay::backend::renderer::element::Id::from_wayland_resource(
                                     surface.wl_surface(),
                                 ),
-                            );
+                                super::control_center_pivot(geo.to_physical_precise_round(scale), out_surface.size),
+                            ));
                         }
                         if namespace == "malus-control-center-editor" {
                             editor_root =
@@ -7915,7 +7916,8 @@ pub fn run_drm() -> Result<()> {
                                                             visible_frac,
                                                             scale,
                                                             state.control_center_cfg.clamped_refraction_intensity() / 0.65,
-                                                        );
+                                                        )
+                                                            .map(|scene| scene.zoomed(super::control_center_pivot(base, screen_size), state.control_center_zoom));
                                                         continue;
                                                     }
                                                     // Fundido de entrada/salida (telón y tarjetas) que anima la barra superior.
@@ -8941,10 +8943,11 @@ pub fn run_drm() -> Result<()> {
                                     // La superficie del Dock no se recorta: el cliente ya pinta su fondo
                                     // con la silueta squircle, y la máscara borraba la esquina de los
                                     // iconos ampliados que sobresalen por encima del Dock.
+                                    let cc = cc_root.as_ref().filter(|(id, _)| id == elem.id());
                                     let vibrant = cc_text_shader
                                         .as_ref()
                                         .filter(|_| {
-                                            cc_root_id.as_ref() == Some(elem.id())
+                                            cc.is_some()
                                                 || editor_root.as_ref().is_some_and(|editor| editor.is(elem.id()))
                                         });
                                     if let Some(shader) = vibrant {
@@ -8952,6 +8955,8 @@ pub fn run_drm() -> Result<()> {
                                     }
                                     if let Some(editor) = editor {
                                         editor.draw(&mut frame, elem, scale, damage);
+                                    } else if let Some((_, pivot)) = cc.filter(|_| state.control_center_zoom != 1.0) {
+                                        super::draw_zoomed(&mut frame, elem, (*pivot, state.control_center_zoom), scale, damage);
                                     } else {
                                         let _ = draw_render_elements(
                                             &mut frame,

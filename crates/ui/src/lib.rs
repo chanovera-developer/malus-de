@@ -22,6 +22,8 @@
 //! - [`modal`]: velo detrás de los modales.
 //! - [`switch`]: interruptor (`MacSwitch`).
 //! - [`range`]: rango (deslizador) estándar, con marcas, pasos e iconos a los lados.
+//! - [`range_bar`]: la barra del Centro de Control, con el tirador de cristal.
+//! - [`tween`]: el fundido corto de los controles de macOS.
 //! - [`glass`]: cápsulas y campos de cristal (`GlassPill`).
 //! - [`lights`]: semáforo de ventanas propias, con puntos apagados.
 //! - [`sidebar_window`]: ventana con barra lateral de cristal (Ajustes, Portapapeles…).
@@ -56,6 +58,7 @@ pub mod popover;
 pub mod progress_ring;
 pub mod quicklook_zoom;
 pub mod range;
+pub mod range_bar;
 pub mod segmented;
 pub mod select;
 pub mod shape;
@@ -69,6 +72,7 @@ pub mod system_proxy;
 pub mod toast;
 pub mod tokens;
 pub mod toolbar_glass;
+pub mod tween;
 pub mod video_thumb;
 
 pub use tokens::Rgba;

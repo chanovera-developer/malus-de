@@ -387,71 +387,67 @@ const CC_GRID_RIGHT: i32 = CC_CANVAS_WIDTH - CC_GRID_LEFT - CC_FULL_WIDTH;
 const CC_GRID_BOTTOM: i32 = 4;
 /// Separación de los paneles respecto al borde derecho de la pantalla.
 const CC_RIGHT_MARGIN: i32 = 8;
-/// Lo que crece una tarjeta por cada lado mientras se pulsa.
-const CC_PRESS_GROW: f64 = 1.5;
 /// Lo que hay que quedarse sobre una celda para que las demás tarjetas se aparten.
 const CC_DRAG_DWELL: Duration = Duration::from_millis(270);
 
-// Aparición, medida en macOS: el telón entra casi de golpe, el cristal 20 ms después con un muelle
-// de respuesta 0,25 s, el contenido otros 20 ms más tarde y «Editar controles» el último. Nada se
-// mueve ni cambia de tamaño. Cerrar es prácticamente instantáneo.
+// Aparición y salida, medidas en macOS fotograma a fotograma. Al abrir, el telón está entero desde el
+// primero; 25 ms después entra el contenido con un muelle de respuesta 0,25 s, seguido del cristal y,
+// el último, de «Editar controles». Todo se posa desde un 0,7 % más grande, con el centro a media
+// pantalla. Al cerrar, el telón se quita de golpe y lo demás se va con el mismo muelle, creciendo.
 const CC_REVEAL_OMEGA: f64 = 25.0;
-/// Ventaja con la que arranca el telón: en el primer fotograma ya va por el 70 %.
-const CC_OPEN_BACKDROP_LEAD_MS: f64 = 98.0;
-const CC_OPEN_GLASS_DELAY_MS: f64 = 20.0;
-const CC_OPEN_CONTENT_DELAY_MS: f64 = 40.0;
-const CC_OPEN_EDIT_DELAY_MS: f64 = 55.0;
-const CC_OPEN_EDIT_OMEGA: f64 = 21.5;
+const CC_OPEN_DELAY_MS: f64 = 25.0;
+const CC_OPEN_EDIT_DELAY_MS: f64 = 67.0;
 const CC_OPEN_TOTAL_MS: f64 = 420.0;
-const CC_CLOSE_MS: f64 = 45.0;
+const CC_CLOSE_TOTAL_MS: f64 = 300.0;
+/// El cristal va algo por detrás del contenido: su opacidad es la de este elevada a esto.
+const CC_GLASS_LAG: f64 = 1.5;
+/// Cuánto más grande se ve todo cuando es invisible.
+const CC_REVEAL_GROW: f64 = 0.007;
 
 /// Capas animadas del Centro de Control (0 = oculto, 1 = visible).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct CcReveal {
     /// Telón desenfocado (compositor).
     backdrop: f64,
-    /// Texto e iconos (opacidad de la ventana GTK).
+    /// Texto e iconos (opacidad de la ventana GTK). De él salen también el cristal y el tamaño.
     content: f64,
-    /// Opacidad del cristal de las tarjetas (compositor).
-    glass: f64,
     /// Botón «Editar controles», cristal y texto.
     edit: f64,
 }
 
 impl CcReveal {
-    const HIDDEN: Self = Self { backdrop: 0.0, content: 0.0, glass: 0.0, edit: 0.0 };
-    const SHOWN: Self = Self { backdrop: 1.0, content: 1.0, glass: 1.0, edit: 1.0 };
+    const HIDDEN: Self = Self { backdrop: 0.0, content: 0.0, edit: 0.0 };
+    const SHOWN: Self = Self { backdrop: 1.0, content: 1.0, edit: 1.0 };
 
-    fn lerp(self, to: Self, t: Self) -> Self {
-        let mix = |a: f64, b: f64, t: f64| a + (b - a) * t;
-        Self {
-            backdrop: mix(self.backdrop, to.backdrop, t.backdrop),
-            content: mix(self.content, to.content, t.content),
-            glass: mix(self.glass, to.glass, t.glass),
-            edit: mix(self.edit, to.edit, t.edit),
-        }
+    /// Opacidad del cristal de las tarjetas (compositor).
+    fn glass(self) -> f64 {
+        self.content.powf(CC_GLASS_LAG)
+    }
+
+    /// Escala con la que el compositor dibuja las tarjetas y lo que llevan dentro.
+    fn zoom(self) -> f64 {
+        1.0 + CC_REVEAL_GROW * (1.0 - self.content)
     }
 }
 
 /// Estado de las capas a `elapsed_ms` del inicio, partiendo de `from`, y si terminó.
 fn cc_reveal_at(is_open: bool, from: CcReveal, elapsed_ms: f64) -> (CcReveal, bool) {
-    if is_open {
-        if elapsed_ms >= CC_OPEN_TOTAL_MS {
-            return (CcReveal::SHOWN, true);
-        }
-        let at = |delay: f64| spring(elapsed_ms - delay, CC_REVEAL_OMEGA);
-        let t = CcReveal {
-            backdrop: at(-CC_OPEN_BACKDROP_LEAD_MS),
-            content: at(CC_OPEN_CONTENT_DELAY_MS),
-            glass: at(CC_OPEN_GLASS_DELAY_MS),
-            edit: spring(elapsed_ms - CC_OPEN_EDIT_DELAY_MS, CC_OPEN_EDIT_OMEGA),
-        };
-        (from.lerp(CcReveal::SHOWN, t), false)
+    let (to, total) = if is_open {
+        (CcReveal::SHOWN, CC_OPEN_TOTAL_MS)
     } else {
-        let t = (elapsed_ms / CC_CLOSE_MS).clamp(0.0, 1.0);
-        let t = CcReveal { backdrop: t, content: t, glass: t, edit: t };
-        (from.lerp(CcReveal::HIDDEN, t), elapsed_ms >= CC_CLOSE_MS)
+        (CcReveal::HIDDEN, CC_CLOSE_TOTAL_MS)
+    };
+    if elapsed_ms >= total {
+        return (to, true);
     }
+    let (delay, edit_delay) = if is_open { (CC_OPEN_DELAY_MS, CC_OPEN_EDIT_DELAY_MS) } else { (0.0, 0.0) };
+    let mix = |a: f64, b: f64, delay: f64| a + (b - a) * spring(elapsed_ms - delay, CC_REVEAL_OMEGA);
+    let now = CcReveal {
+        backdrop: to.backdrop,
+        content: mix(from.content, to.content, delay),
+        edit: mix(from.edit, to.edit, edit_delay),
+    };
+    (now, false)
 }
 
 /// Inicia (o invierte) la animación hacia abierto/cerrado desde la opacidad actual.
@@ -461,21 +457,28 @@ fn start_cc_reveal(rt: &mut ControlCenterRuntime, open: bool) {
     rt.anim_start = Some(Instant::now());
 }
 
-fn send_cc_reveal(reveal: CcReveal) {
-    let _ = IpcClient::send_command(IpcMessage::SetControlCenterReveal {
-        backdrop: reveal.backdrop as f32,
-        tiles: reveal.glass as f32,
-        lens: 1.0,
-    });
-}
-
 /// Aplica las capas a la ventana, a «Editar controles» y al compositor.
 fn apply_cc_reveal(window: &Window, edit_btn: &Button, reveal: CcReveal) {
     let ratio = |of: f64| if of > 0.01 { (reveal.edit / of).clamp(0.0, 1.0) } else { 0.0 };
     window.set_opacity(reveal.content);
     edit_btn.set_opacity(ratio(reveal.content));
-    CC_EDIT_REVEAL.with(|c| c.set(ratio(reveal.glass)));
-    send_cc_reveal(reveal);
+    CC_EDIT_REVEAL.with(|c| c.set(ratio(reveal.glass())));
+    let zoom = if window.settings().is_gtk_enable_animations() { reveal.zoom() } else { 1.0 };
+    let _ = IpcClient::send_command(IpcMessage::SetControlCenterReveal {
+        backdrop: reveal.backdrop as f32,
+        tiles: reveal.glass() as f32,
+        lens: 1.0,
+        zoom: zoom as f32,
+    });
+}
+
+/// Mientras se va, el Centro de Control no recibe el ratón: lo que se pulse es ya de lo de debajo.
+fn set_cc_receives_input(window: &Window, on: bool) {
+    let Some(surface) = window.surface() else { return };
+    // De sobra para cualquier alto: la ventana cambia de tamaño con la rejilla y los paneles.
+    let side = if on { 1 << 14 } else { 0 };
+    let area = gtk4::cairo::RectangleInt::new(0, 0, side, side);
+    surface.set_input_region(&gtk4::cairo::Region::create_rectangle(&area));
 }
 
 fn ensure_cc_animation_loop() {
@@ -586,6 +589,7 @@ fn show_control_center_animated() {
             apply_cc_reveal(&window, &edit_btn, CcReveal::HIDDEN);
             window.present();
         }
+        set_cc_receives_input(&window, true);
         refresh_all();
         sync_glass();
         ensure_cc_animation_loop();
@@ -607,6 +611,7 @@ fn hide_control_center_animated() {
             return false;
         }
         start_cc_reveal(rt, false);
+        set_cc_receives_input(&rt.window, false);
         true
     });
     if let Some(set_edit) = exit_edit_fn {
@@ -1827,7 +1832,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 return;
             }
             let val = scale.value();
-            card.show_volume(val, false);
+            card.show_muted(false);
             AudioService::set_volume(val);
             if last_feedback.get().elapsed() >= Duration::from_millis(180) {
                 last_feedback.set(Instant::now());
@@ -2865,7 +2870,7 @@ async fn refresh_volume_ui_async(card: &SoundTile, is_updating: &Rc<RefCell<bool
     *is_updating.borrow_mut() = true;
     card.tile.scale.set_value(volume);
     *is_updating.borrow_mut() = false;
-    card.show_volume(volume, muted);
+    card.show_muted(muted);
 }
 
 /// Región de cristal de `w` (o suelta), con su iluminación actual. `panel` = cuánto tiene de submenú.
@@ -2881,13 +2886,12 @@ pub(crate) fn glass_region(
     }
     // La luz del ratón es de la tarjeta: se va conforme el cristal se convierte en panel.
     let light = 1.0 - panel;
-    let (hover, press, fill, grows) = w.and_then(glass_anim).map_or((0.0, 0.0, 0.0, false), |a| {
-        (a.hover() * light, a.press() * light, a.fill() * light, a.grows())
+    let (hover, press, fill, grow) = w.and_then(glass_anim).map_or((0.0, 0.0, 0.0, (0.0, 0.0)), |a| {
+        (a.hover() * light, a.press() * light, a.fill() * light, a.growth(rect.w, rect.h))
     });
-    let grow = if grows { CC_PRESS_GROW * press } else { 0.0 };
-    let (x0, y0) = ((rect.x - grow).round(), (rect.y - grow).round());
-    let x1 = (rect.x + rect.w + grow).round();
-    let y1 = (rect.y + rect.h + grow).round();
+    let (x0, y0) = (rect.x.round(), rect.y.round());
+    let x1 = (rect.x + rect.w).round();
+    let y1 = (rect.y + rect.h).round();
     Some(GlassRegion {
         x: x0 as i32,
         y: y0 as i32,
@@ -2901,6 +2905,7 @@ pub(crate) fn glass_region(
         hover: hover as f32,
         press: press as f32,
         fill: fill as f32,
+        grow: [(grow.0 * light) as f32, (grow.1 * light) as f32],
         ..Default::default()
     })
 }
@@ -2939,28 +2944,35 @@ mod cc_reveal_tests {
     }
 
     #[test]
-    fn open_reveals_backdrop_then_glass_then_content() {
+    fn open_shows_the_backdrop_at_once_and_then_content_glass_and_edit() {
         let (r, done) = cc_reveal_at(true, CcReveal::HIDDEN, 0.0);
-        assert!(r.backdrop > 0.6 && r.glass == 0.0 && r.content == 0.0 && !done);
-        let (r, _) = cc_reveal_at(true, CcReveal::HIDDEN, 100.0);
-        assert!(r.backdrop > r.glass && r.glass > r.content && r.content > r.edit && r.edit > 0.0);
+        assert!(r.backdrop == 1.0 && r.content == 0.0 && r.zoom() > 1.006 && !done);
+        // Opacidades leídas del vídeo, a tantos milisegundos del primer fotograma con el fondo borroso.
+        for (ms, seen) in [(50.0, 0.15), (83.0, 0.44), (117.0, 0.70), (150.0, 0.82), (200.0, 0.93)] {
+            let (r, _) = cc_reveal_at(true, CcReveal::HIDDEN, ms);
+            assert!((r.content - seen).abs() < 0.04, "{ms} ms: {}", r.content);
+            assert!(r.content > r.glass() && r.glass() > r.edit * 0.9);
+        }
         let (r, done) = cc_reveal_at(true, CcReveal::HIDDEN, 420.0);
-        assert!(done && r == CcReveal::SHOWN);
+        assert!(done && r == CcReveal::SHOWN && r.zoom() == 1.0);
     }
 
     #[test]
-    fn close_hides_everything_almost_at_once() {
-        let (r, done) = cc_reveal_at(false, CcReveal::SHOWN, 20.0);
-        assert!(!done && r.content < 0.6 && r.content == r.backdrop && r.content == r.glass);
-        let (r, done) = cc_reveal_at(false, CcReveal::SHOWN, 45.0);
+    fn close_drops_the_backdrop_and_fades_the_rest() {
+        for (ms, seen) in [(16.0, 0.94), (50.0, 0.63), (83.0, 0.36), (117.0, 0.19), (167.0, 0.07)] {
+            let (r, done) = cc_reveal_at(false, CcReveal::SHOWN, ms);
+            assert!(!done && r.backdrop == 0.0 && r.edit == r.content);
+            assert!((r.content - seen).abs() < 0.06, "{ms} ms: {}", r.content);
+        }
+        let (r, done) = cc_reveal_at(false, CcReveal::SHOWN, 300.0);
         assert!(done && r == CcReveal::HIDDEN);
     }
 
     #[test]
     fn reversing_mid_close_never_goes_back() {
-        let (mid, _) = cc_reveal_at(false, CcReveal::SHOWN, 20.0);
+        let (mid, _) = cc_reveal_at(false, CcReveal::SHOWN, 60.0);
         let (r, _) = cc_reveal_at(true, mid, 0.0);
-        assert!(r.content == mid.content && r.glass == mid.glass && r.backdrop >= mid.backdrop);
+        assert!(r.content == mid.content && r.edit == mid.edit && r.backdrop == 1.0);
         let (r, done) = cc_reveal_at(true, mid, 450.0);
         assert!(done && r == CcReveal::SHOWN);
     }

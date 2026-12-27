@@ -4,8 +4,7 @@
 //!
 //! Mientras se arrastra, el tirador es una lente de cristal ([`crate::lens`]) que refracta el riel.
 //!
-//! La variante del Centro de Control (barra blanca de 4 px sin tirador) llegará en la fase 4
-//! del ADR 0022.
+//! La del Centro de Control es [`crate::range_bar`].
 
 use crate::lens::{self, LensLayout, Motion, Rect};
 use crate::paint;
@@ -164,6 +163,17 @@ fn thickness(scale: &Scale) -> f64 {
 /// Con el tirador cogido, `start` y `end` (los iconos de los lados) dan un salto al llegar el valor
 /// a su extremo, como en macOS.
 pub fn bounce_ends(scale: &Scale, start: &impl IsA<gtk4::Widget>, end: &impl IsA<gtk4::Widget>) {
+    bounce_ends_with(scale, start, end, "mui-range-bump", BUMP);
+}
+
+/// Lo mismo con el salto de la clase CSS `class`, que dura `length`.
+pub fn bounce_ends_with(
+    scale: &Scale,
+    start: &impl IsA<gtk4::Widget>,
+    end: &impl IsA<gtk4::Widget>,
+    class: &'static str,
+    length: Duration,
+) {
     let ends = [start.as_ref().downgrade(), end.as_ref().downgrade()];
     let last = Cell::new(scale.value());
     scale.connect_value_changed(move |scale| {
@@ -177,11 +187,11 @@ pub fn bounce_ends(scale: &Scale, start: &impl IsA<gtk4::Widget>, end: &impl IsA
             return;
         };
         let Some(icon) = end.upgrade().filter(|_| scale.state_flags().contains(StateFlags::ACTIVE)) else { return };
-        if icon.has_css_class("mui-range-bump") {
+        if icon.has_css_class(class) {
             return;
         }
-        icon.add_css_class("mui-range-bump");
-        glib::timeout_add_local_once(BUMP, move || icon.remove_css_class("mui-range-bump"));
+        icon.add_css_class(class);
+        glib::timeout_add_local_once(length, move || icon.remove_css_class(class));
     });
 }
 

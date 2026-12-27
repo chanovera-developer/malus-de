@@ -383,13 +383,28 @@ impl EditorLayer {
         scale: f64,
         damage: &[Rectangle<i32, Physical>],
     ) {
-        let elem = smithay::backend::renderer::element::utils::RescaleRenderElement::from_element(
-            elem,
-            self.center,
-            self.zoom,
-        );
-        let _ = smithay::backend::renderer::utils::draw_render_elements(frame, scale, &[elem], damage);
+        draw_zoomed(frame, elem, (self.center, self.zoom), scale, damage);
     }
+}
+
+/// Dibuja una superficie `zoom` veces más grande desde `center`.
+pub(super) fn draw_zoomed(
+    frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+    elem: &smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement<
+        smithay::backend::renderer::gles::GlesRenderer,
+    >,
+    (center, zoom): (Point<i32, Physical>, f64),
+    scale: f64,
+    damage: &[Rectangle<i32, Physical>],
+) {
+    let elem = smithay::backend::renderer::element::utils::RescaleRenderElement::from_element(elem, center, zoom);
+    let _ = smithay::backend::renderer::utils::draw_render_elements(frame, scale, &[elem], damage);
+}
+
+/// Punto desde el que crecen el Centro de Control (`panel`) y sus tarjetas al entrar y salir: el centro
+/// del panel, a media pantalla.
+pub(super) fn control_center_pivot(panel: Rectangle<i32, Physical>, screen: Size<i32, Physical>) -> Point<i32, Physical> {
+    Point::from((panel.loc.x + panel.size.w / 2, screen.h / 2))
 }
 
 /// Dibuja el cuerpo de «Editar controles», que llega sin relleno: el cristal de Canopy sin lente o, sin

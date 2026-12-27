@@ -851,6 +851,8 @@ mod body_imp {
     #[derive(Default)]
     pub struct TileBody {
         pub(super) parts: RefCell<Option<BodyParts>>,
+        /// Lo que crece por encima de su tamaño, desde el centro.
+        pub(super) grow: Cell<f64>,
     }
 
     #[glib::object_subclass]
@@ -906,6 +908,12 @@ mod body_imp {
 
         fn snapshot(&self, snapshot: &gtk4::Snapshot) {
             let body = self.obj();
+            let k = 1.0 + self.grow.get() as f32;
+            if k != 1.0 {
+                let (cx, cy) = (body.width() as f32 * 0.5, body.height() as f32 * 0.5);
+                snapshot.translate(&graphene::Point::new(cx * (1.0 - k), cy * (1.0 - k)));
+                snapshot.scale(k, k);
+            }
             match self.parts.borrow().as_ref() {
                 Some(BodyParts::Fill(child)) => body.snapshot_child(child, snapshot),
                 Some(BodyParts::Icon { under, circle, text }) => {
@@ -971,6 +979,13 @@ impl TileBody {
             circle: circle.clone().upcast(),
             text: text.clone().upcast(),
         })
+    }
+
+    /// Agranda lo que se ve en la proporción `grow`, sin cambiar el reparto.
+    pub fn set_grow(&self, grow: f64) {
+        if self.imp().grow.replace(grow) != grow {
+            self.queue_draw();
+        }
     }
 
     /// En 1×1 el círculo es la tarjeta entera.

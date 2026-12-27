@@ -164,6 +164,8 @@ const SWITCHER_READ_PAD_PT: f32 = 14.0;
 #[derive(Debug, Clone, Copy)]
 pub struct Tile {
     pub rect: Rectangle<i32, Physical>,
+    /// Donde se dibuja (x, y, ancho, alto): `rect` con lo que crece al pulsarla y la escala del panel.
+    pub frame: [f32; 4],
     pub radius: f32,
     /// Exponente de la superelipse de las esquinas (2 = circular).
     pub exponent: f32,
@@ -220,9 +222,13 @@ fn build_tile(
     let to_px = |v: i32| (v as f64 * scale).round() as i32;
     let size = Size::from((to_px(r.width), to_px(r.height)));
     let max_r = size.w.min(size.h) as f32 * 0.5;
+    let rect = Rectangle::new(base + Point::from((to_px(r.x), to_px(r.y))), size);
+    let (gx, gy) = (r.grow[0] * scale as f32, r.grow[1] * scale as f32);
+    let [x, y, w, h] = rect_f(rect);
     Tile {
-        rect: Rectangle::new(base + Point::from((to_px(r.x), to_px(r.y))), size),
-        radius: (r.radius * scale as f32).min(max_r),
+        rect,
+        frame: [x - gx, y - gy, w + 2.0 * gx, h + 2.0 * gy],
+        radius: (r.radius * scale as f32).min(max_r) + gx.min(gy),
         exponent: r.exponent.unwrap_or(if r.is_capsule { 2.0 } else { 4.2 }),
         alpha: alpha * (1.0 - r.fade.clamp(0.0, 1.0)),
         panel: r.panel,
@@ -274,6 +280,17 @@ impl Scene {
             gallery: None,
             gallery_fade: [0.0; 2],
         })
+    }
+
+    /// Agranda las tarjetas `k` veces desde `center`; el telón no se mueve.
+    pub fn zoomed(mut self, center: Point<i32, Physical>, k: f64) -> Self {
+        let (cx, cy, k) = (center.x as f32, center.y as f32, k as f32);
+        for t in &mut self.tiles {
+            let [x, y, w, h] = t.frame;
+            t.frame = [cx + (x - cx) * k, cy + (y - cy) * k, w * k, h * k];
+            t.radius *= k;
+        }
+        self
     }
 
     /// Borde inferior del telón sin shaders: el de la capa o, si es más corta porque hay un panel
@@ -398,6 +415,7 @@ impl Scene {
             veil: 1.0,
             tiles: vec![Tile {
                 rect,
+                frame: rect_f(rect),
                 radius,
                 exponent,
                 alpha,
@@ -2115,7 +2133,7 @@ impl ControlCenterGlass {
                 );
                 let outset = if is_card(t) { CARD_SHADOW_PT } else { RIM_OUTSET_PT };
                 let pad = (outset * scene.scale).ceil().max(1.0);
-                let r = rect_f(t.rect);
+                let r = t.frame;
                 p.f4(
                     gl,
                     c"u_rect",

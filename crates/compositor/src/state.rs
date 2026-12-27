@@ -878,6 +878,8 @@ pub struct MalusState {
     /// Animación por capas del Centro de Control (`SetControlCenterReveal`): opacidad del telón,
     /// opacidad de las tarjetas de cristal y fuerza de su lente.
     pub control_center_reveal: (f32, f32, f32),
+    /// Escala con la que se ve mientras entra o sale (`1` = su tamaño).
+    pub control_center_zoom: f64,
     /// El compositor puede convertir en luz los textos vibrantes del Centro de Control: se anuncia
     /// a la barra superior para que solo entonces los pinte con el color clave.
     pub cc_glass_ready: bool,
@@ -2522,6 +2524,7 @@ impl MalusState {
             gallery_windows: Default::default(),
             control_center_editing: 0.0,
             control_center_reveal: (1.0, 1.0, 1.0),
+            control_center_zoom: 1.0,
             cc_glass_ready: false,
             notification_center_glass_regions: Vec::new(),
             notification_banner_glass: Vec::new(),
@@ -4124,7 +4127,8 @@ impl MalusState {
                     self.dnd_icon_glass = region;
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
-                IpcMessage::SetControlCenterReveal { backdrop, tiles, lens } => {
+                IpcMessage::SetControlCenterReveal { backdrop, tiles, lens, zoom } => {
+                    self.control_center_zoom = f64::from(zoom).clamp(0.9, 1.1);
                     if self.control_center_reveal.0 <= 0.0 && backdrop > 0.0 {
                         self.announce_control_center_glass();
                     }

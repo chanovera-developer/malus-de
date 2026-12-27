@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Centro de Control: entrada, salida, rangos e iconos medidos en una grabación de macOS
+
+- **Entrada:** el telón está entero desde el primer fotograma y el contenido aparece encima con un muelle sin rebote (`CC_REVEAL_OMEGA`), el cristal algo por detrás y «Editar controles» el último. A la vez, todo encoge un 0,7 % hasta su tamaño.
+- **Salida:** el telón se quita de golpe y el contenido se apaga en unos 250 ms mientras crece ese 0,7 %. Antes eran 45 ms para todo. Mientras se cierra ya no recibe clics.
+- **Zoom:** la barra manda `zoom` en `SetControlCenterReveal` y el compositor escala con él la superficie y las tarjetas desde el mismo punto (`control_center_pivot`). Con «Reducir movimiento» solo queda el fundido.
+- **Rangos** ([`range_bar.rs`](../crates/ui/src/range_bar.rs)): el tirador pasa de 20 × 16 a 18 × 14 px. Al cogerlo se vuelve en 150 ms una lente 1,38 veces mayor, con filo oscuro, que refracta la barra y se estira si va deprisa. La sombra va por debajo de la barra: encima ensuciaría el relleno y el color clave del riel. Vale para las tarjetas y para los paneles.
+- **Tarjeta del rango:** al coger el tirador crece un 0,67 % con su contenido, en vez de aclararse.
+- **Iconos:** el del extremo al que se llega arrastrando salta en 650 ms (crece a 1,27, baja a 0,88 y vuelve). El altavoz ya no cambia con el volumen.
+- **Paso del ratón:** galón, tirador, brillo y recorte del texto comparten un fundido de 300 ms ([`tween.rs`](../crates/ui/src/tween.rs)), igual al entrar que al salir. macOS espera además unos 70 ms antes de empezar; no se ha copiado para que responda antes.
+
+### Verificación
+- Pruebas: common 189, compositor 305, ui 55, barra superior 80 y notificaciones 26. `reactive_inotify_indexer…` y `opening_and_closing_a_camera…` fallaron una vez cada una y pasan al repetirlas: el sistema tenía ocupadas casi las 128 instancias de inotify que da a cada usuario.
+- Con ventanas reales: `the_control_center_veil_stays_put_while_a_panel_opens`.
+- Fuera de pantalla, fotograma a fotograma: curvas de entrada y salida, tamaño del tirador y de la lente, salto de los iconos y ningún píxel del color clave a la vista. También el panel de Sonido y «Reducir transparencia» en claro.
+- **Sin probar:** en la sesión real y en el modo anidado (winit).
+
+---
+
 ## [2026-12-27] — «Editar controles»: solo despeja su pantalla, se cierra al activar una app y usa los degradados de las barras laterales
 
 - **Solo su pantalla:** se esconden las ventanas de la pantalla donde se abre la galería ([`gallery_windows.rs`](../crates/compositor/src/gallery_windows.rs)). Las de las demás se ven y se usan sin cerrarla. La galería se abre siempre en la pantalla del Centro de Control; antes no la pedía.
