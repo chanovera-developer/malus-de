@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — «Novedades» completa, medida en una grabación de dos vueltas
+
+La animación de la galería ([`cc_novelties.rs`](../crates/top-bar/src/ui/cc_novelties.rs)) tenía un final propio porque el primer vídeo se cortaba. Ahora sigue entera la de macOS Tahoe:
+
+- **Vuelta de 16 s:** abre el Centro de Control, pulsa «Editar controles», arrastra una cápsula a dos huecos que se unen, lleva un control redondo a la barra de menús, donde se encoge hasta ser un icono, y cierra todo con un clic fuera.
+- **Movimiento:** el puntero y las ventanas van con un muelle sin rebote de 0,4 s (0,45 al ir a la barra). La galería y el panel se encogen un 2 % al entrar y salir.
+- **Color:** las tarjetas y los textos de la galería restan luz por igual en los tres canales, en lugar de un velo oscuro. Al editar, el escritorio se apaga un 5 % y las tarjetas del panel se aclaran.
+- **Geometría:** puntero más pequeño y barra lateral 1,7 px más arriba.
+
+### Verificación
+- Comparada con el vídeo fotograma a fotograma (960): 1,9 niveles de diferencia media sobre 255.
+- Pruebas de la barra superior: 80. Fuera de pantalla, dentro de la galería, en claro.
+- **Sin probar:** en la sesión real.
+
+---
+
 ## [2026-12-26] — «Editar controles» se abre y se cierra como un modal
 
 - **Animación** (ADR 0021): la ventana es una capa y no pasaba por el zoom de los modales. Ahora usa el mismo perfil: de 0,96 a 1 con fundido en 180 ms, y la inversa en 150 ms. El panel, las tarjetas de cristal, la sombra y el contenido van juntos ([`EditorLayer`](../crates/compositor/src/backend/mod.rs)).
