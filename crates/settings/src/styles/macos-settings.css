@@ -1308,35 +1308,6 @@ button.fw-apps-tool-btn:hover {
     padding: 12px 14px 12px 14px;
 }
 
-.bat-segmented-track {
-    background-color: alpha(@window_fg_color, 0.06);
-    border-radius: 9px;
-    padding: 2px;
-}
-
-button.bat-seg-tab {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    border-radius: 7px;
-    padding: 3px 10px;
-    min-height: 22px;
-    font-size: 12.5px;
-    font-weight: 500;
-    color: @window_fg_color;
-}
-
-button.bat-seg-tab:hover {
-    background-color: alpha(@window_fg_color, 0.05);
-}
-
-button.bat-seg-tab-active,
-button.bat-seg-tab-active:hover {
-    background-color: @accent_bg_color;
-    color: @accent_fg_color;
-    font-weight: 600;
-}
-
 /* El rango en Ajustes: riel de 6 px y tirador de 20 × 16 px, el tamaño normal de macOS (el
    fino de range.css es el de las barras de estado). */
 scale.mui-range:not(.vertical) trough,

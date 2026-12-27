@@ -4,6 +4,15 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Ajustes: controles segmentados squircle en seis secciones
+
+- **Ratón, Trackpad, Impresoras, Almacenamiento, Batería y Sonido:** sus botones segmentados estaban hechos a mano, con esquinas circulares. Ahora usan [`segmented`](../crates/ui/src/segmented.rs), y se borra su CSS.
+
+### Verificación
+- Pruebas de Ajustes y de `malus-de-ui`. Las seis secciones, grabadas fuera de pantalla. No se probaron los clics en las pestañas de Impresoras y Almacenamiento.
+
+---
+
 ## [2026-12-26] — Tamaño del puntero con el control segmentado squircle
 
 - **Personalización › Tema y estilo del puntero:** los botones de «Tamaño del puntero» y su contenedor estaban hechos a mano, con esquinas circulares de CSS. Ahora usan [`segmented`](../crates/ui/src/segmented.rs), el de Tienda y Elementos de inicio.

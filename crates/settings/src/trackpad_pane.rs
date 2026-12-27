@@ -1,4 +1,4 @@
-use malus_de_ui::{button, popover, surface};
+use malus_de_ui::{button, popover, segmented, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
@@ -659,37 +659,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     let preview_hero = build_trackpad_preview_hero(active_tab.clone());
     container.append(&preview_hero);
 
-    // 2. Barra segmentada de 3 pestañas estilo macOS Tahoe
-    let seg_track = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(2)
-        .homogeneous(true)
-        .css_classes(["bat-segmented-track"])
-        .hexpand(true)
-        .build();
-
-    let tab_point_btn = Button::builder()
-        .label(t("settings_trackpad.tab_point_click"))
-        .css_classes(["bat-seg-tab", "bat-seg-tab-active"])
-        .hexpand(true)
-        .build();
-    let tab_scroll_btn = Button::builder()
-        .label(t("settings_trackpad.tab_scroll_zoom"))
-        .css_classes(["bat-seg-tab"])
-        .hexpand(true)
-        .build();
-    let tab_gestures_btn = Button::builder()
-        .label(t("settings_trackpad.tab_more_gestures"))
-        .css_classes(["bat-seg-tab"])
-        .hexpand(true)
-        .build();
-
-    seg_track.append(&tab_point_btn);
-    seg_track.append(&tab_scroll_btn);
-    seg_track.append(&tab_gestures_btn);
-    container.append(&seg_track);
-
-    // 3. Stack de las 3 pestañas
+    // 2. Stack de las 3 pestañas
     let tab_stack = Stack::builder()
         .transition_type(StackTransitionType::Crossfade)
         .transition_duration(120)
@@ -1062,44 +1032,25 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     // =========================================================================
     // Navegación entre las 3 pestañas
     // =========================================================================
-    let select_tab = {
-        let stack_c = tab_stack.clone();
-        let b0 = tab_point_btn.clone();
-        let b1 = tab_scroll_btn.clone();
-        let b2 = tab_gestures_btn.clone();
-        let tab_c = active_tab.clone();
-        let hero_c = preview_hero.clone();
-        Rc::new(move |idx: u8| {
-            tab_c.set(idx);
-            let name = match idx {
-                1 => "scroll",
-                2 => "gestures",
-                _ => "point",
-            };
-            stack_c.set_visible_child_name(name);
-            for (i, b) in [(&b0, 0u8), (&b1, 1u8), (&b2, 2u8)] {
-                if b == idx {
-                    i.add_css_class("bat-seg-tab-active");
-                } else {
-                    i.remove_css_class("bat-seg-tab-active");
-                }
-            }
-            hero_c.queue_draw();
-        })
+    let tabs = {
+        let stack = tab_stack.clone();
+        let tab = active_tab.clone();
+        let hero = preview_hero.clone();
+        segmented::new(
+            &[
+                t("settings_trackpad.tab_point_click"),
+                t("settings_trackpad.tab_scroll_zoom"),
+                t("settings_trackpad.tab_more_gestures"),
+            ],
+            0,
+            move |index| {
+                tab.set(index as u8);
+                stack.set_visible_child_name(["point", "scroll", "gestures"][index]);
+                hero.queue_draw();
+            },
+        )
     };
-
-    {
-        let st = select_tab.clone();
-        tab_point_btn.connect_clicked(move |_| st(0));
-    }
-    {
-        let st = select_tab.clone();
-        tab_scroll_btn.connect_clicked(move |_| st(1));
-    }
-    {
-        let st = select_tab.clone();
-        tab_gestures_btn.connect_clicked(move |_| st(2));
-    }
+    container.insert_child_after(&tabs, Some(&preview_hero));
 
     // =========================================================================
     // Señales en vivo (InputConfig + GSettings + IPC ReloadInputConfig)

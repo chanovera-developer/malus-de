@@ -1,4 +1,4 @@
-use malus_de_ui::{button, popover, surface};
+use malus_de_ui::{button, popover, segmented, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
@@ -641,31 +641,7 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
     let preview_hero = build_mouse_preview_hero(active_tab.clone(), secondary_mode_cell.clone());
     container.append(&preview_hero);
 
-    // 2. Barra segmentada de 2 pestañas estilo macOS Tahoe
-    let seg_track = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(2)
-        .homogeneous(true)
-        .css_classes(["bat-segmented-track"])
-        .hexpand(true)
-        .build();
-
-    let tab_point_btn = Button::builder()
-        .label(t("settings_mouse.tab_point_click"))
-        .css_classes(["bat-seg-tab", "bat-seg-tab-active"])
-        .hexpand(true)
-        .build();
-    let tab_gestures_btn = Button::builder()
-        .label(t("settings_mouse.tab_more_gestures"))
-        .css_classes(["bat-seg-tab"])
-        .hexpand(true)
-        .build();
-
-    seg_track.append(&tab_point_btn);
-    seg_track.append(&tab_gestures_btn);
-    container.append(&seg_track);
-
-    // 3. Stack de las 2 pestañas
+    // 2. Stack de las 2 pestañas
     let tab_stack = Stack::builder()
         .transition_type(StackTransitionType::Crossfade)
         .transition_duration(120)
@@ -849,34 +825,21 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
     // =========================================================================
     // Navegación entre las 2 pestañas
     // =========================================================================
-    let select_tab = {
-        let stack_c = tab_stack.clone();
-        let b0 = tab_point_btn.clone();
-        let b1 = tab_gestures_btn.clone();
-        let tab_c = active_tab.clone();
-        let hero_c = preview_hero.clone();
-        Rc::new(move |idx: u8| {
-            tab_c.set(idx);
-            stack_c.set_visible_child_name(if idx == 1 { "gestures" } else { "point" });
-            if idx == 0 {
-                b0.add_css_class("bat-seg-tab-active");
-                b1.remove_css_class("bat-seg-tab-active");
-            } else {
-                b1.add_css_class("bat-seg-tab-active");
-                b0.remove_css_class("bat-seg-tab-active");
-            }
-            hero_c.queue_draw();
-        })
+    let tabs = {
+        let stack = tab_stack.clone();
+        let tab = active_tab.clone();
+        let hero = preview_hero.clone();
+        segmented::new(
+            &[t("settings_mouse.tab_point_click"), t("settings_mouse.tab_more_gestures")],
+            0,
+            move |index| {
+                tab.set(index as u8);
+                stack.set_visible_child_name(["point", "gestures"][index]);
+                hero.queue_draw();
+            },
+        )
     };
-
-    {
-        let st = select_tab.clone();
-        tab_point_btn.connect_clicked(move |_| st(0));
-    }
-    {
-        let st = select_tab.clone();
-        tab_gestures_btn.connect_clicked(move |_| st(1));
-    }
+    container.insert_child_after(&tabs, Some(&preview_hero));
 
     // =========================================================================
     // Señales en vivo (InputConfig + GSettings + IPC ReloadInputConfig)

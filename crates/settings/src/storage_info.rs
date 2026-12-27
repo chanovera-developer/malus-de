@@ -3,7 +3,7 @@
 //! sistema. La recopilación corre en un hilo aparte; borrar algo siempre pide confirmación y
 //! solo toca rutas dentro de la carpeta personal (o desinstala un Flatpak).
 
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, segmented, surface};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -2077,33 +2077,6 @@ fn show_documents(parent: &ApplicationWindow, on_changed: Rc<dyn Fn()>) {
     vbox.append(&header(cat, &title, None));
     vbox.append(&description(t("settings_general.storage_info_docs_desc")));
 
-    let track = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .homogeneous(true)
-        .spacing(2)
-        .halign(Align::Center)
-        .css_classes(["bat-segmented-track"])
-        .build();
-    let tab_keys = [
-        "settings_general.storage_info_docs_tab_large",
-        "settings_general.storage_info_docs_tab_downloads",
-        "settings_general.storage_info_docs_tab_incompatible",
-        "settings_general.storage_info_docs_tab_browser",
-    ];
-    let tabs: Vec<Button> = tab_keys
-        .iter()
-        .enumerate()
-        .map(|(i, k)| {
-            let b = Button::builder().label(t(k)).has_frame(false).css_classes(["bat-seg-tab"]).build();
-            if i == 0 {
-                b.add_css_class("bat-seg-tab-active");
-            }
-            track.append(&b);
-            b
-        })
-        .collect();
-    vbox.append(&track);
-
     let file_cols = |when: &'static str| {
         vec![
             (Col::Name, t("settings_general.storage_info_col_name")),
@@ -2189,21 +2162,25 @@ fn show_documents(parent: &ApplicationWindow, on_changed: Rc<dyn Fn()>) {
         incompatible_page.clone().upcast(),
         explorer.scroll.clone().upcast(),
     ];
-    for (i, b) in tabs.iter().enumerate() {
-        let (cur, r, stack, tabs_c, page) = (current.clone(), refresh_sel.clone(), stack.clone(), tabs.clone(), pages[i].clone());
-        b.connect_clicked(move |_| {
-            cur.set(i);
-            for (j, tb) in tabs_c.iter().enumerate() {
-                if j == i {
-                    tb.add_css_class("bat-seg-tab-active");
-                } else {
-                    tb.remove_css_class("bat-seg-tab-active");
-                }
-            }
-            stack.set_visible_child(&page);
-            r();
-        });
-    }
+    let tabs = {
+        let (cur, r, stack) = (current.clone(), refresh_sel.clone(), stack.clone());
+        segmented::new(
+            &[
+                t("settings_general.storage_info_docs_tab_large"),
+                t("settings_general.storage_info_docs_tab_downloads"),
+                t("settings_general.storage_info_docs_tab_incompatible"),
+                t("settings_general.storage_info_docs_tab_browser"),
+            ],
+            0,
+            move |index| {
+                cur.set(index);
+                stack.set_visible_child(&pages[index]);
+                r();
+            },
+        )
+    };
+    tabs.set_halign(Align::Center);
+    vbox.insert_child_after(&tabs, stack.prev_sibling().as_ref());
     vbox.append(&footer(&dlg, &[&reveal_w, &delete_w]));
 
     // Carga en paralelo: cada pestaña se llena cuando termina la suya.

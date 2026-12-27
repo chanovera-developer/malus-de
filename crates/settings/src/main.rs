@@ -515,8 +515,7 @@ pub(crate) fn apply_liquid_glass_opacity_css(opacity: f64) {
          .disp-stage-banner, \
          .macos-group-card, \
          .truesize-banner-inactive, \
-         .wallpaper-preview-box, \
-         .bat-segmented-track {{ \
+         .wallpaper-preview-box {{ \
              background-image: {subsec_tint}; \
          }}"
     );

@@ -1,7 +1,7 @@
-use malus_de_ui::{button, popover, surface};
+use malus_de_ui::{button, popover, segmented, surface};
 use gtk4::prelude::*;
 use gtk4::{
-    Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Label,
+    Adjustment, Align, ApplicationWindow, Box as GtkBox, DrawingArea, Label,
     Orientation, PolicyType, Popover, Scale, ScrolledWindow,
 };
 use malus_de_common::i18n::{t, tf};
@@ -327,26 +327,6 @@ pub fn create_battery_pane(
         .css_classes(["bat-chart-card"])
         .build();
 
-    let seg_track = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .homogeneous(true)
-        .spacing(2)
-        .css_classes(["bat-segmented-track"])
-        .build();
-    let tab_24h = Button::builder()
-        .label(t("settings_battery.tab_last_24h"))
-        .has_frame(false)
-        .css_classes(["bat-seg-tab", "bat-seg-tab-active"])
-        .build();
-    let tab_10d = Button::builder()
-        .label(t("settings_battery.tab_last_10d"))
-        .has_frame(false)
-        .css_classes(["bat-seg-tab"])
-        .build();
-    seg_track.append(&tab_24h);
-    seg_track.append(&tab_10d);
-    chart_card.append(&seg_track);
-
     let last_charge_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(1)
@@ -443,38 +423,26 @@ pub fn create_battery_pane(
     }
 
     // Cambio de pestañas [Últimas 24 horas | Últimos 10 días]
-    {
-        let tab_c = active_tab.clone();
-        let t24 = tab_24h.clone();
-        let t10 = tab_10d.clone();
-        let lbl_t = level_chart_title.clone();
-        let lc = level_canvas.clone();
-        let sc = screen_canvas.clone();
-        tab_24h.connect_clicked(move |_| {
-            tab_c.set(0);
-            t24.add_css_class("bat-seg-tab-active");
-            t10.remove_css_class("bat-seg-tab-active");
-            lbl_t.set_label(t("settings_battery.chart_battery_level"));
-            lc.queue_draw();
-            sc.queue_draw();
-        });
-    }
-    {
-        let tab_c = active_tab.clone();
-        let t24 = tab_24h.clone();
-        let t10 = tab_10d.clone();
-        let lbl_t = level_chart_title.clone();
-        let lc = level_canvas.clone();
-        let sc = screen_canvas.clone();
-        tab_10d.connect_clicked(move |_| {
-            tab_c.set(1);
-            t10.add_css_class("bat-seg-tab-active");
-            t24.remove_css_class("bat-seg-tab-active");
-            lbl_t.set_label(t("settings_battery.chart_energy_usage"));
-            lc.queue_draw();
-            sc.queue_draw();
-        });
-    }
+    let tabs = {
+        let tab = active_tab.clone();
+        let title = level_chart_title.clone();
+        let (level, screen) = (level_canvas.clone(), screen_canvas.clone());
+        segmented::new(
+            &[t("settings_battery.tab_last_24h"), t("settings_battery.tab_last_10d")],
+            0,
+            move |index| {
+                tab.set(index as u8);
+                title.set_label(if index == 0 {
+                    t("settings_battery.chart_battery_level")
+                } else {
+                    t("settings_battery.chart_energy_usage")
+                });
+                level.queue_draw();
+                screen.queue_draw();
+            },
+        )
+    };
+    chart_card.prepend(&tabs);
 
     // =========================================================================
     // Recarga asíncrona de estado de hardware y muestras

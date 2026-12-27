@@ -1,4 +1,4 @@
-use malus_de_ui::{button, popover, surface};
+use malus_de_ui::{button, popover, segmented, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, CheckButton, Image, Label, Orientation, PolicyType,
@@ -1218,39 +1218,14 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     // =========================================================================
     // SECCIÓN 2: Entrada y salida
     // =========================================================================
-    pane.append(
-        &Label::builder()
-            .label(t("settings_sound.section_output_input"))
-            .css_classes(["wifi-section-title"])
-            .xalign(0.0)
-            .margin_top(6)
-            .margin_start(2)
-            .build(),
-    );
-
-    // Control segmentado Salida | Entrada
-    let seg_track = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .homogeneous(true)
-        .spacing(2)
-        .hexpand(true)
-        .css_classes(["bat-segmented-track"])
+    let io_title = Label::builder()
+        .label(t("settings_sound.section_output_input"))
+        .css_classes(["wifi-section-title"])
+        .xalign(0.0)
+        .margin_top(6)
+        .margin_start(2)
         .build();
-    let btn_output_tab = Button::builder()
-        .label(t("settings_sound.tab_output"))
-        .css_classes(["bat-seg-tab", "bat-seg-tab-active"])
-        .has_frame(false)
-        .hexpand(true)
-        .build();
-    let btn_input_tab = Button::builder()
-        .label(t("settings_sound.tab_input"))
-        .css_classes(["bat-seg-tab"])
-        .has_frame(false)
-        .hexpand(true)
-        .build();
-    seg_track.append(&btn_output_tab);
-    seg_track.append(&btn_input_tab);
-    pane.append(&seg_track);
+    pane.append(&io_title);
 
     // Tabla de dispositivos (Nombre | Tipo)
     let devices_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -2537,41 +2512,28 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         })
     };
 
-    // Cambio de pestaña Salida / Entrada
-    {
-        let tab_c = active_tab.clone();
-        let btn_out = btn_output_tab.clone();
-        let btn_in = btn_input_tab.clone();
-        let render_c = render_ui.clone();
-        let stop_m = stop_mic_meter.clone();
-        btn_output_tab.connect_clicked(move |_| {
-            if tab_c.get() == IoTab::Output {
-                return;
-            }
-            tab_c.set(IoTab::Output);
-            btn_out.add_css_class("bat-seg-tab-active");
-            btn_in.remove_css_class("bat-seg-tab-active");
-            stop_m();
-            render_c();
-        });
-    }
-    {
-        let tab_c = active_tab.clone();
-        let btn_out = btn_output_tab.clone();
-        let btn_in = btn_input_tab.clone();
-        let render_c = render_ui.clone();
-        let start_m = start_mic_meter.clone();
-        btn_input_tab.connect_clicked(move |_| {
-            if tab_c.get() == IoTab::Input {
-                return;
-            }
-            tab_c.set(IoTab::Input);
-            btn_in.add_css_class("bat-seg-tab-active");
-            btn_out.remove_css_class("bat-seg-tab-active");
-            render_c();
-            start_m();
-        });
-    }
+    // Control segmentado Salida | Entrada
+    let io_tabs = {
+        let tab = active_tab.clone();
+        let render = render_ui.clone();
+        let (start_meter, stop_meter) = (start_mic_meter.clone(), stop_mic_meter.clone());
+        segmented::new(
+            &[t("settings_sound.tab_output"), t("settings_sound.tab_input")],
+            0,
+            move |index| {
+                if index == 0 {
+                    tab.set(IoTab::Output);
+                    stop_meter();
+                    render();
+                } else {
+                    tab.set(IoTab::Input);
+                    render();
+                    start_meter();
+                }
+            },
+        )
+    };
+    pane.insert_child_after(&io_tabs, Some(&io_title));
 
     // Refresco asíncrono sin bloquear el hilo GTK
     let refresher: Rc<dyn Fn()> = {

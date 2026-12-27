@@ -1,4 +1,4 @@
-use malus_de_ui::{button, popover, surface};
+use malus_de_ui::{button, popover, segmented, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -684,34 +684,6 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
             .build(),
     );
 
-    // Barra segmentada de 3 pestañas: Predeterminado | IP | Fax
-    let seg_track = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(2)
-        .homogeneous(true)
-        .css_classes(["bat-segmented-track"])
-        .hexpand(true)
-        .build();
-    let tab_def_btn = Button::builder()
-        .label(t("settings_printers.tab_default"))
-        .css_classes(["bat-seg-tab", "bat-seg-tab-active"])
-        .hexpand(true)
-        .build();
-    let tab_ip_btn = Button::builder()
-        .label("IP")
-        .css_classes(["bat-seg-tab"])
-        .hexpand(true)
-        .build();
-    let tab_fax_btn = Button::builder()
-        .label(t("settings_printers.tab_fax"))
-        .css_classes(["bat-seg-tab"])
-        .hexpand(true)
-        .build();
-    seg_track.append(&tab_def_btn);
-    seg_track.append(&tab_ip_btn);
-    seg_track.append(&tab_fax_btn);
-    root.append(&seg_track);
-
     let active_mode = Rc::new(Cell::new(0u8));
     let selected_uri: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
@@ -952,47 +924,24 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
 
     dialog.set_child(Some(&root));
 
-    // Cambio de pestañas del modal
-    let select_modal_tab = {
-        let stack_c = modal_stack.clone();
-        let b0 = tab_def_btn.clone();
-        let b1 = tab_ip_btn.clone();
-        let b2 = tab_fax_btn.clone();
-        let mode_c = active_mode.clone();
-        let add_b = add_btn.clone();
-        let rescan_w = rescan_wrap.clone();
-        Rc::new(move |idx: u8| {
-            mode_c.set(idx);
-            let name = match idx {
-                1 => "ip",
-                2 => "fax",
-                _ => "default",
-            };
-            stack_c.set_visible_child_name(name);
-            for (btn, i) in [(&b0, 0u8), (&b1, 1u8), (&b2, 2u8)] {
-                if i == idx {
-                    btn.add_css_class("bat-seg-tab-active");
-                } else {
-                    btn.remove_css_class("bat-seg-tab-active");
-                }
-            }
-            add_b.set_sensitive(idx != 2);
-            rescan_w.set_visible(idx == 0);
-        })
+    // Pestañas del modal, bajo el título: Predeterminado | IP | Fax
+    let tabs = {
+        let stack = modal_stack.clone();
+        let mode = active_mode.clone();
+        let add = add_btn.clone();
+        let rescan = rescan_wrap.clone();
+        segmented::new(
+            &[t("settings_printers.tab_default"), "IP", t("settings_printers.tab_fax")],
+            0,
+            move |index| {
+                mode.set(index as u8);
+                stack.set_visible_child_name(["default", "ip", "fax"][index]);
+                add.set_sensitive(index != 2);
+                rescan.set_visible(index == 0);
+            },
+        )
     };
-
-    {
-        let s = select_modal_tab.clone();
-        tab_def_btn.connect_clicked(move |_| s(0));
-    }
-    {
-        let s = select_modal_tab.clone();
-        tab_ip_btn.connect_clicked(move |_| s(1));
-    }
-    {
-        let s = select_modal_tab.clone();
-        tab_fax_btn.connect_clicked(move |_| s(2));
-    }
+    root.insert_child_after(&tabs, root.first_child().as_ref());
 
     // Descubrimiento asíncrono con lpinfo -v
     let run_discovery = {
