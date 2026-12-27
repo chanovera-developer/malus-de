@@ -120,7 +120,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Backends:** DRM/KMS con varias pantallas y Winit (en ventana) para desarrollo. XWayland para aplicaciones X11.
 - **Rendimiento:** no dibuja si nada cambia, despacho inmediato mientras hay actividad, cursor por hardware y cristal ya dibujado en caché ([ADR 0003](docs/decisiones/0003-optimizacion-latencia-y-throttling-drm.md), [ADR 0027](docs/decisiones/0027-fluidez-equipos-modestos.md)).
 - **Efectos:** esquinas squircle, sombras procedurales, desenfoque Dual-Kawase con refracción en los bordes, esquinas redondeadas de la pantalla, transición animada entre claro y oscuro.
-- **Animaciones:** Genie o escala al minimizar, Hoyo Negro al cerrar, gelatina opcional al mover ventanas y apertura y cierre comunes para los modales ([ADR 0021](docs/decisiones/0021-animacion-modales.md)).
+- **Animaciones:** Genie o escala al minimizar, Hoyo Negro al cerrar, gelatina opcional al mover, encajar y maximizar ventanas y apertura y cierre comunes para los modales ([ADR 0021](docs/decisiones/0021-animacion-modales.md)).
 - **Decoraciones:** semáforo a la izquierda (cerrar, minimizar, maximizar) o a la derecha (minimizar, maximizar, cerrar) para las ventanas que no dibujan su propia barra.
 - **Pantallas:** escala fraccionaria por pantalla, conexión en caliente, disposición en vivo y enlace *TrueSize* 1:1 según la densidad física de cada panel.
 - **Fondo:** imagen, par claro/oscuro, degradado o color sólido. Lo dibuja el propio compositor.

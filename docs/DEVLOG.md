@@ -4,6 +4,27 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Gelatina también al encajar, maximizar y restaurar
+
+Con el mismo interruptor y la misma intensidad, que ahora se llama «Efecto Gelatina en las ventanas».
+
+- **El viaje:** cada punto de la malla sigue el rectángulo de `SnapTransition` con su propio retraso (`Mesh::reshape`). Tira el lado hacia el que viaja la ventana; si solo crece o encoge, el centro (`lead`). Si se suelta aún vibrando, la vibración continúa.
+- **Maximizar se estira y rebota** (`Feel::STRETCH`): la ventana se pasa de largo, vuelve y se asienta. Al volver asoma un instante el fondo por los bordes; al principio los cuatro lados quedaban fijos y el efecto casi no se veía.
+- **Restaurar tiembla** (`Feel::TREMBLE`): muelles más rápidos y con poco freno. El ancho y el alto van a distinto ritmo, y los puntos lejanos a destiempo de los cercanos, para que los bordes ondulen y no parezca un zoom.
+- **Encajar a media pantalla:** los lados que acaban contra el espacio libre se sujetan al llegar (`Mesh::land`) y rebota el libre.
+- **La imagen no se estira:** se recorta o se rellena con la franja esmerilada de siempre, ahora dentro de la malla (`Quad::framed`).
+- **Sombra:** se apaga al maximizar y vuelve al restaurar poco a poco; sin el efecto, sigue cambiando de golpe.
+
+### Corregido de paso
+- **El contenido se congelaba mientras la ventana era de gelatina** (un vídeo se paraba al arrastrarla): la fotografía dependía de `surface_commit_counter`, que no cuenta los búferes de las ventanas a la vista. Ahora mira los de la propia ventana.
+
+### Verificación
+- Pruebas: common 193, Ajustes 122 y compositor 315, todas bien. Entre las nuevas: los lados sujetos no se mueven, el libre rebota, maximizar da al menos dos vaivenes y restaurar cuatro, y la malla no se pliega en seis viajes con tres intensidades.
+- Fuera de pantalla: encajar a la izquierda, a la derecha, maximizar y restaurar, en claro y en oscuro, al 30, 60 y 100 %; y una ventana con vídeo y la barra de título del escritorio.
+- **Sin probar:** en la sesión real, con dos pantallas, con ventanas de XWayland y con el mosaico automático.
+
+---
+
 ## [2026-12-27] — Ventanas de gelatina
 
 Opcional y apagado de fábrica: Ajustes > Escritorio y Dock > «Efecto Gelatina al mover ventanas», debajo del Hoyo negro, con su intensidad.

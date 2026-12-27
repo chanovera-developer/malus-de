@@ -1004,7 +1004,7 @@ pub fn create_dock_pane(
     dock_card1.append(&black_hole_row);
     dock_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
-    // Efecto Gelatina al mover ventanas y, con él puesto, su intensidad
+    // Efecto Gelatina en las ventanas y, con él puesto, su intensidad
     let jelly_strength = malus_de_ui::range::new(0.0, 100.0, 1.0);
     jelly_strength.set_hexpand(true);
     jelly_strength.set_value(f64::from(dd_cfg.borrow().jelly_windows_strength));

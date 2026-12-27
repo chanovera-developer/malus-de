@@ -102,6 +102,7 @@ out vec4 color;
 uniform sampler2D u_tex;
 uniform vec2 u_size;       // ventana, en píxeles a su tamaño real
 uniform vec2 u_tex_size;
+uniform vec2 u_photo;      // lo que ocupa la imagen, desde la esquina de arriba a la izquierda
 uniform float u_radius;
 uniform float u_round;     // esquinas que se recortan aquí, además de las que ya trae la imagen
 uniform vec2 u_shade;      // penumbra a la izquierda y a la derecha
@@ -121,6 +122,11 @@ uniform vec4 u_tile;
 uniform float u_glass_radius;
 uniform float u_scale;
 uniform vec4 u_paper;
+
+// Mientras una ventana encaja, su imagen puede ser menor que ella: lo que falta se rellena.
+uniform int u_fill_on;     // 0, nada; 1, color liso; 2, esmerilado
+uniform vec4 u_fill;
+uniform float u_fill_left; // dónde empieza
 "#,
     crate::cc_glass::squircle_glsl!(),
     r#"
@@ -142,6 +148,18 @@ vec4 glass() {
     float noise = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
     c += vec3((noise - 0.5) * 1.5 / 255.0);
     return vec4(clamp(c, 0.0, 1.0) * cover, cover);
+}
+
+vec4 filler() {
+    vec3 c = u_fill.rgb;
+    if (u_fill_on == 2) {
+        vec2 t = (v_screen - u_region.xy) / u_region.zw;
+        if (u_top_down < 0.5) {
+            t.y = 1.0 - t.y;
+        }
+        c = mix(texture(u_near, clamp(t, 0.0, 1.0)).rgb, c, u_fill.a);
+    }
+    return vec4(c, 1.0) * step(u_fill_left, v_at.x);
 }
 
 float box(vec2 p, vec2 b, float r) {
@@ -174,7 +192,7 @@ vec4 shot(vec2 uv, vec2 dx, vec2 dy) {
 }
 
 void main() {
-    vec2 uv = v_at / u_size;
+    vec2 uv = v_at / u_photo;
     vec2 dx = dFdx(uv);
     vec2 dy = dFdy(uv);
     vec2 b = u_size * 0.5;
@@ -183,11 +201,17 @@ void main() {
     float edge = squircle(p, b, min(u_round, min(b.x, b.y)));
     float cover = clamp(0.5 - edge / max(fwidth(edge), 1e-4), 0.0, 1.0);
     vec4 window = shot(clamp(uv, 0.0, 1.0), dx, dy);
+    if (u_fill_on > 0) {
+        window *= step(uv.x, 1.0) * step(uv.y, 1.0);
+    }
     if (u_glass_on == 1) {
         window += glass() * (1.0 - window.a);
     }
+    if (u_fill_on > 0) {
+        window += filler() * (1.0 - window.a);
+    }
     window *= cover;
-    window.rgb *= 1.0 - mix(u_shade.x, u_shade.y, clamp(uv.x, 0.0, 1.0));
+    window.rgb *= 1.0 - mix(u_shade.x, u_shade.y, clamp(v_at.x / u_size.x, 0.0, 1.0));
 
     float shadow = 0.0;
     if (u_shadow.z > 0.0) {
@@ -214,6 +238,7 @@ struct Program {
     points: ffi::types::GLint,
     tex: ffi::types::GLint,
     tex_size: ffi::types::GLint,
+    photo: ffi::types::GLint,
     radius: ffi::types::GLint,
     round: ffi::types::GLint,
     shade: ffi::types::GLint,
@@ -228,6 +253,9 @@ struct Program {
     glass_radius: ffi::types::GLint,
     scale: ffi::types::GLint,
     paper: ffi::types::GLint,
+    fill_on: ffi::types::GLint,
+    fill: ffi::types::GLint,
+    fill_left: ffi::types::GLint,
 }
 
 /// Una ventana lista para pintarse. Todo en píxeles físicos.
@@ -243,15 +271,26 @@ pub(crate) struct Quad {
     alpha: f32,
     shadow: [f32; 4],
     glass: Option<GlassTile>,
+    scale: f32,
     /// Cuánto se aparta cada punto de su malla, si es de gelatina (ver [`crate::jelly`]).
     bend: Option<[[f32; 2]; POINTS]>,
+    /// Lo que ocupa la imagen, si no es la ventana entera (ver [`Quad::framed`]).
+    photo: Option<(f32, f32)>,
+    fill: Option<Fill>,
+}
+
+/// Con qué se rellena lo que la imagen no cubre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Fill {
+    color: [f32; 4],
+    left: f32,
 }
 
 impl Quad {
     /// Una ventana en su sitio, doblada según `points`.
     pub(crate) fn bent(
         shot: &Shot,
-        rect: Rectangle<i32, Physical>,
+        rect: Rectangle<f64, Physical>,
         points: [[f32; 2]; POINTS],
         active: bool,
         scale: f64,
@@ -271,13 +310,62 @@ impl Quad {
             // Sin esquinas redondeadas (a pantalla completa) tampoco hay sombra.
             shadow: if radius.is_some() { [spread, drop, dim, 0.28] } else { [0.0; 4] },
             glass: glass_tile(shot, size, scale),
+            scale: scale as f32,
             bend: Some(points),
+            photo: None,
+            fill: None,
         }
+    }
+
+    /// Con la sombra a esa parte de su fuerza.
+    pub(crate) fn shadowed(mut self, amount: f32) -> Self {
+        self.shadow[2] *= amount;
+        self
+    }
+
+    /// La imagen se queda a su tamaño, arriba a la izquierda, aunque la ventana mida otra cosa: lo que
+    /// sobra se recorta y lo que falta se rellena.
+    pub(crate) fn framed(mut self, shot: &Shot, dark: bool) -> Self {
+        let of = shot.texture.size();
+        let photo = (of.w as f32, of.h as f32);
+        if (photo.0 - self.size.0).abs() < 1.0 && (photo.1 - self.size.1).abs() < 1.0 {
+            return self;
+        }
+        self.photo = Some(photo);
+        // Las esquinas de la imagen quedan fuera o a medio camino.
+        self.round = self.radius;
+        if let Some(((glass, _), tile)) = shot.glass.zip(self.glass.as_mut()) {
+            let r = glass.rect;
+            tile.tile = framed_tile(
+                [r.loc.x as f32, r.loc.y as f32, r.size.w as f32, r.size.h as f32],
+                photo,
+                self.size,
+            );
+        }
+        let left = self.glass.map_or(0.0, |g| g.tile[0] + g.tile[2]);
+        let short = photo.0 + 1.0 <= self.size.0 || photo.1 + 1.0 <= self.size.1;
+        if short && left < self.size.0 - 1.0 {
+            let color = if dark { [0.11, 0.11, 0.13, 0.72] } else { [0.95, 0.95, 0.97, 0.78] };
+            self.fill = Some(Fill { color, left });
+        }
+        self
+    }
+
+    /// Lo que ocupa en la pantalla lo que enseña el fondo esmerilado.
+    fn frost_bounds(&self) -> Option<Rectangle<i32, Physical>> {
+        if self.fill.is_none() {
+            return self.glass_bounds();
+        }
+        let whole = GlassTile { tile: [0.0, 0.0, self.size.0, self.size.1], radius: 0.0, scale: 1.0, paper: [0.0; 4] };
+        Some(self.stretched(whole.bounds(&self.warp)))
     }
 
     /// Lo que ocupa en la pantalla su parte de cristal.
     fn glass_bounds(&self) -> Option<Rectangle<i32, Physical>> {
-        let mut bounds = self.glass?.bounds(&self.warp);
+        Some(self.stretched(self.glass?.bounds(&self.warp)))
+    }
+
+    fn stretched(&self, mut bounds: Rectangle<i32, Physical>) -> Rectangle<i32, Physical> {
         if let Some(points) = &self.bend {
             // La superficie nunca se aparta más que el punto que más se aparta.
             let span = |axis: usize| {
@@ -287,8 +375,19 @@ impl Quad {
             bounds.loc += Point::from((left.floor() as i32, up.floor() as i32));
             bounds.size += Size::from(((right.ceil() - left.floor()) as i32, (down.ceil() - up.floor()) as i32));
         }
-        Some(bounds)
+        bounds
     }
+}
+
+/// La parte de cristal de una imagen de `photo` cuando la ventana mide `size`: el borde que llegaba al
+/// final de la imagen llega al de la ventana, y los demás no se mueven.
+fn framed_tile([x, y, w, h]: [f32; 4], photo: (f32, f32), size: (f32, f32)) -> [f32; 4] {
+    let reach = |start: f32, length: f32, photo: f32, size: f32| {
+        let end = start + length;
+        let end = if end > photo - 1.5 { size } else { end.min(size) };
+        (end - start).max(1.0)
+    };
+    [x, y, reach(x, w, photo.0, size.0), reach(y, h, photo.1, size.1)]
 }
 
 /// La parte de cristal de una fotografía dibujada a `full` píxeles.
@@ -348,6 +447,7 @@ impl Program {
                 points: at("u_points"),
                 tex: at("u_tex"),
                 tex_size: at("u_tex_size"),
+                photo: at("u_photo"),
                 radius: at("u_radius"),
                 round: at("u_round"),
                 shade: at("u_shade"),
@@ -362,6 +462,9 @@ impl Program {
                 glass_radius: at("u_glass_radius"),
                 scale: at("u_scale"),
                 paper: at("u_paper"),
+                fill_on: at("u_fill_on"),
+                fill: at("u_fill"),
+                fill_left: at("u_fill_left"),
             })
         }
     }
@@ -412,9 +515,15 @@ impl Program {
             gl.Uniform4fv(self.shadow, 1, quad.shadow.as_ptr());
             gl.Uniform1i(self.near, 1);
             gl.Uniform1i(self.wide, 2);
-            let glass = quad.glass.zip(frost);
-            gl.Uniform1i(self.glass_on, i32::from(glass.is_some()));
-            if let Some((glass, frost)) = glass {
+            let photo = quad.photo.unwrap_or(quad.size);
+            gl.Uniform2f(self.photo, photo.0, photo.1);
+            gl.Uniform1i(self.fill_on, quad.fill.map_or(0, |_| if frost.is_some() { 2 } else { 1 }));
+            if let Some(fill) = quad.fill {
+                gl.Uniform4fv(self.fill, 1, fill.color.as_ptr());
+                gl.Uniform1f(self.fill_left, fill.left);
+            }
+            gl.Uniform1i(self.glass_on, i32::from(quad.glass.is_some() && frost.is_some()));
+            if let Some(frost) = &frost {
                 gl.ActiveTexture(ffi::TEXTURE1);
                 gl.BindTexture(ffi::TEXTURE_2D, frost.near);
                 gl.ActiveTexture(ffi::TEXTURE2);
@@ -422,6 +531,8 @@ impl Program {
                 let r = frost.region.to_f64();
                 gl.Uniform4f(self.region, r.loc.x as f32, r.loc.y as f32, r.size.w as f32, r.size.h as f32);
                 gl.Uniform1f(self.top_down, f32::from(u8::from(frost.top_down)));
+            }
+            if let Some(glass) = &quad.glass {
                 gl.Uniform4fv(self.tile, 1, glass.tile.as_ptr());
                 gl.Uniform1f(self.glass_radius, glass.radius);
                 gl.Uniform1f(self.scale, glass.scale);
@@ -435,7 +546,7 @@ impl Program {
                 gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
             }
 
-            if glass.is_some() {
+            if frost.is_some() {
                 for unit in [ffi::TEXTURE2, ffi::TEXTURE1] {
                     gl.ActiveTexture(unit);
                     gl.BindTexture(ffi::TEXTURE_2D, 0);
@@ -486,8 +597,8 @@ impl Painter {
     ) {
         let Some(Some(program)) = &self.program else { return };
         let _ = frame.with_context(|gl| {
-            let frost = quad.glass.zip(quad.glass_bounds()).zip(blur).and_then(|((glass, bounds), blur)| {
-                blur.window_frost(gl, projection, screen, bounds, glass.scale)
+            let frost = quad.frost_bounds().zip(blur).and_then(|(bounds, blur)| {
+                blur.window_frost(gl, projection, screen, bounds, quad.scale)
             });
             program.draw(gl, projection, quad, frost);
         });
@@ -606,7 +717,10 @@ fn card(
         alpha: light.alpha as f32,
         shadow: [spread * grow, drop * grow, dim, 0.28],
         glass: glass_tile(shot, full, scale),
+        scale: scale as f32,
         bend: None,
+        photo: None,
+        fill: None,
     }
 }
 
@@ -697,7 +811,10 @@ fn reduce(
             alpha: 1.0,
             shadow: [0.0; 4],
             glass: None,
+            scale: 1.0,
             bend: None,
+            photo: None,
+            fill: None,
         };
         frame.with_context(|gl| program.draw(gl, &projection, &quad, None)).ok()?;
         let _ = frame.finish().ok()?;
@@ -727,6 +844,14 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sidebar_keeps_its_width_and_reaches_the_new_foot() {
+        let photo = (1500.0, 1600.0);
+        assert_eq!(framed_tile([0.0, 0.0, 440.0, 1600.0], photo, (1880.0, 1360.0)), [0.0, 0.0, 440.0, 1360.0]);
+        // La ventana entera sigue siendo entera.
+        assert_eq!(framed_tile([0.0, 0.0, 1500.0, 1600.0], photo, (1880.0, 1700.0)), [0.0, 0.0, 1880.0, 1700.0]);
+    }
     use crate::cc_glass::{WindowGlass, WindowTone};
     use crate::magic_lamp::GenieGlass;
     use smithay::backend::renderer::{ExportMem, ImportMem};

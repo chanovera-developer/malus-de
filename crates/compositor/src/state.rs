@@ -330,27 +330,27 @@ impl SnapTransition {
         }
     }
 
-    /// Calcula la posición y tamaño interpolados usando aceleración ease-out cúbica estilo macOS
-    pub fn current_geometry(&self, now: Instant) -> (Point<i32, Logical>, Size<i32, Logical>) {
+    /// Tiempo recorrido, de 0 a 1.
+    pub fn progress(&self, now: Instant) -> f64 {
         let elapsed = now.saturating_duration_since(self.start_time);
-        let progress = (elapsed.as_secs_f64() / self.duration.as_secs_f64()).clamp(0.0, 1.0);
+        (elapsed.as_secs_f64() / self.duration.as_secs_f64()).clamp(0.0, 1.0)
+    }
 
-        // Curva cúbica ease-out: despegue reactivo con frenado suave y elegante al aterrizar
-        let p = 1.0 - (1.0 - progress).powi(3);
-
-        let cur_x = (self.start_loc.x as f64 + (self.target_loc.x - self.start_loc.x) as f64 * p)
-            .round() as i32;
-        let cur_y = (self.start_loc.y as f64 + (self.target_loc.y - self.start_loc.y) as f64 * p)
-            .round() as i32;
-        let cur_w = (self.start_size.w as f64 + (self.target_size.w - self.start_size.w) as f64 * p)
-            .round() as i32;
-        let cur_h = (self.start_size.h as f64 + (self.target_size.h - self.start_size.h) as f64 * p)
-            .round() as i32;
-
-        (
-            Point::from((cur_x, cur_y)),
-            Size::from((cur_w.max(1), cur_h.max(1))),
+    /// Rectángulo interpolado, con curva cúbica: despegue reactivo y frenado suave.
+    pub fn exact_geometry(&self, now: Instant) -> Rectangle<f64, Logical> {
+        let p = 1.0 - (1.0 - self.progress(now)).powi(3);
+        let between = |from: i32, to: i32| f64::from(from) + f64::from(to - from) * p;
+        Rectangle::new(
+            (between(self.start_loc.x, self.target_loc.x), between(self.start_loc.y, self.target_loc.y)).into(),
+            (between(self.start_size.w, self.target_size.w), between(self.start_size.h, self.target_size.h)).into(),
         )
+    }
+
+    /// [`Self::exact_geometry`], en píxeles enteros.
+    pub fn current_geometry(&self, now: Instant) -> (Point<i32, Logical>, Size<i32, Logical>) {
+        let rect = self.exact_geometry(now);
+        let size: Size<i32, Logical> = rect.size.to_i32_round();
+        (rect.loc.to_i32_round(), Size::from((size.w.max(1), size.h.max(1))))
     }
 
     /// Al encoger no termina hasta que llega el búfer pequeño (con un margen máximo): si no, el
