@@ -222,8 +222,8 @@ mod imp {
         pub top_squircle: RefCell<Option<TopRadiusFn>>,
         /// Si el recorte squircle redondea también las esquinas inferiores.
         pub squircle_bottom: Cell<bool>,
-        /// Esquina squircle de la ventana que toca el velo: radio y si es la izquierda.
-        pub veil_corner: Cell<Option<(f32, bool)>>,
+        /// Sin velo: bajo la cabecera, el contenido se desvanece y deja ver el cristal.
+        pub clear_top: Cell<bool>,
     }
 
     impl Default for FrostedHeaderOverlay {
@@ -249,7 +249,7 @@ mod imp {
                 bottom_fade: Cell::new(GLASS_FADE_PX),
                 top_squircle: RefCell::new(None),
                 squircle_bottom: Cell::new(false),
-                veil_corner: Cell::new(None),
+                clear_top: Cell::new(false),
             }
         }
     }
@@ -463,6 +463,18 @@ mod imp {
         snapshot.pop();
     }
 
+    /// Contenido invisible en `y = 0` y opaco a partir de `end`.
+    fn append_top_fade(snapshot: &gtk4::Snapshot, content_node: &gtk4::gsk::RenderNode, end: f32, w: f32, h: f32) {
+        use gtk4::graphene::{Point, Rect};
+        use gtk4::gsk::ColorStop;
+        let stops = [ColorStop::new(0.0, white(0.0)), ColorStop::new((end / h).min(1.0), white(1.0))];
+        snapshot.push_mask(gtk4::gsk::MaskMode::Alpha);
+        snapshot.append_linear_gradient(&Rect::new(0.0, 0.0, w, h), &Point::new(0.0, 0.0), &Point::new(0.0, h), &stops);
+        snapshot.pop();
+        snapshot.append_node(content_node);
+        snapshot.pop();
+    }
+
     /// Busca el `ScrolledWindow` que hay bajo el centro del contenido y devuelve
     /// `(intensidad de scroll desde arriba [0..1], ¿queda contenido por debajo del borde inferior?)`.
     fn content_scroll_edges(obj: &super::FrostedHeaderOverlay, content: &gtk4::Widget) -> (f32, bool) {
@@ -613,7 +625,7 @@ mod imp {
     }
 
     impl FrostedHeaderOverlay {
-        /// Dibuja el contenido; en una barra de cristal, ya desvanecido por abajo.
+        /// Dibuja el contenido; en una barra de cristal, ya desvanecido por abajo y, sin velo, por arriba.
         fn snapshot_content(&self, content: &gtk4::Widget, snapshot: &gtk4::Snapshot, w: f32, h: f32) {
             let obj = self.obj();
             if !self.glass_fade.get() {
@@ -627,8 +639,41 @@ mod imp {
                     .downcast_ref::<gtk4::ScrolledWindow>()
                     .map(|sw| sw.vadjustment())
                     .map_or(0.0, |a| a.upper() - a.value() - a.page_size());
-                append_bottom_fade(snapshot, &node, glass_bottom_fade_range(h, remaining as f32, self.bottom_fade.get()), w);
+                let range = glass_bottom_fade_range(h, remaining as f32, self.bottom_fade.get());
+                let top = if self.clear_top.get() {
+                    (self.last_header_h.get() as f32 + self.feather_below.get()) * self.effect_strength.get()
+                } else {
+                    0.0
+                };
+                if top < 0.5 {
+                    append_bottom_fade(snapshot, &node, range, w);
+                    return;
+                }
+                let faded = gtk4::Snapshot::new();
+                append_bottom_fade(&faded, &node, range, w);
+                if let Some(node) = faded.to_node() {
+                    append_top_fade(snapshot, &node, top, w, h);
+                }
             }
+        }
+
+        /// Dónde van los controles con fondo esmerilado propio (`add_backdrop`).
+        fn backdrop_rects(&self) -> Vec<gtk4::gsk::RoundedRect> {
+            let obj = self.obj();
+            self.backdrops
+                .borrow()
+                .iter()
+                .filter_map(|(weak, radius)| {
+                    let wd = weak.upgrade().filter(|wd| wd.is_visible() && wd.is_mapped())?;
+                    let rect = wd.compute_bounds(&*obj)?;
+                    if rect.width() < 1.0 || rect.height() < 1.0 {
+                        return None;
+                    }
+                    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5).max(0.0);
+                    let corner = gtk4::graphene::Size::new(r, r);
+                    Some(gtk4::gsk::RoundedRect::new(rect, corner, corner, corner, corner))
+                })
+                .collect()
         }
 
         /// Rehace el cristal de las cápsulas de la cabecera con el contenido, aún sin desenfocar ni
@@ -697,6 +742,18 @@ mod imp {
             let has_backdrops =
                 effects_on && !(self.backdrops.borrow().is_empty() && self.glasses.borrow().is_empty());
             let mut backdrop_source: Option<gtk4::gsk::RenderNode> = None;
+            // Sin velo que lo tape, lo que pasa bajo el buscador se quita: solo queda su copia desenfocada.
+            let clear_top = self.clear_top.get();
+            let holes = if clear_top && strength > 0.001 { self.backdrop_rects() } else { Vec::new() };
+            if !holes.is_empty() {
+                snapshot.push_mask(gtk4::gsk::MaskMode::InvertedAlpha);
+                for hole in &holes {
+                    snapshot.push_rounded_clip(hole);
+                    snapshot.append_color(&white(1.0), &hole.bounds());
+                    snapshot.pop();
+                }
+                snapshot.pop();
+            }
             if let Some(content) = self.content.borrow().clone() {
                 if top.is_none() && bottom.is_none() && !has_backdrops {
                     self.snapshot_content(&content, snapshot, w, h);
@@ -739,8 +796,12 @@ mod imp {
                 }
             }
 
+            if !holes.is_empty() {
+                snapshot.pop();
+            }
+
             // Velos lineales de transparencia (interior) a opacidad (borde) en el color del tema.
-            if let Some(veil) = self.veil.borrow().as_ref() {
+            if let Some(veil) = self.veil.borrow().as_ref().filter(|_| !clear_top) {
                 if header_h > 1.0 && strength > 0.001 {
                     if reduce && uniform {
                         // «Reducir transparencia»: sin desenfoque, el velo dejaría leer lo de debajo.
@@ -750,31 +811,12 @@ mod imp {
                             let (r, g, b) = view_background(bar, is_dark(bar));
                             snapshot.append_color(&gdk::RGBA::new(r as f32, g as f32, b as f32, 1.0), &rect);
                         }
+                    } else if strength < 0.999 {
+                        snapshot.push_opacity(strength as f64);
+                        obj.snapshot_child(veil, snapshot);
+                        snapshot.pop();
                     } else {
-                        let corner = self.veil_corner.get();
-                        if let Some((radius, left)) = corner {
-                            let (vw, vh) = (w, veil.height() as f32);
-                            snapshot.push_mask(gtk4::gsk::MaskMode::Alpha);
-                            let cr = snapshot.append_cairo(&gtk4::graphene::Rect::new(0.0, 0.0, vw, vh));
-                            // Más alto que el velo: el radio no se recorta a la mitad de su altura.
-                            let (vw, r) = (f64::from(vw), f64::from(radius));
-                            let tall = f64::from(vh).max(2.0 * r);
-                            crate::icon_selection::squircle_path_4corners(&cr, 0.0, 0.0, vw, tall, r, left, !left, false, false);
-                            cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-                            let _ = cr.fill();
-                            drop(cr);
-                            snapshot.pop();
-                        }
-                        if strength < 0.999 {
-                            snapshot.push_opacity(strength as f64);
-                            obj.snapshot_child(veil, snapshot);
-                            snapshot.pop();
-                        } else {
-                            obj.snapshot_child(veil, snapshot);
-                        }
-                        if corner.is_some() {
-                            snapshot.pop();
-                        }
+                        obj.snapshot_child(veil, snapshot);
                     }
                 }
             }
@@ -798,19 +840,8 @@ mod imp {
                 } else {
                     gdk::RGBA::new(0.97, 0.97, 0.98, BACKDROP_VEIL_ALPHA * strength)
                 };
-                for (weak, radius) in self.backdrops.borrow().iter() {
-                    let Some(wd) = weak.upgrade() else { continue };
-                    if !wd.is_visible() || !wd.is_mapped() {
-                        continue;
-                    }
-                    let Some(rect) = wd.compute_bounds(&*obj) else { continue };
-                    if rect.width() < 1.0 || rect.height() < 1.0 {
-                        continue;
-                    }
-                    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5).max(0.0);
-                    let corner = gtk4::graphene::Size::new(r, r);
-                    let rounded =
-                        gtk4::gsk::RoundedRect::new(rect, corner, corner, corner, corner);
+                for rounded in self.backdrop_rects() {
+                    let rect = rounded.bounds();
                     let pad = r_blur * 2.2;
                     let src = gtk4::graphene::Rect::new(
                         rect.x() - pad,
@@ -824,7 +855,7 @@ mod imp {
                     snapshot.append_node(node);
                     snapshot.pop();
                     snapshot.pop();
-                    if veil.alpha() > 0.001 {
+                    if veil.alpha() > 0.001 && !clear_top {
                         snapshot.append_color(&veil, &rect);
                     }
                     snapshot.pop();
@@ -1068,10 +1099,10 @@ impl FrostedHeaderOverlay {
         self.queue_draw();
     }
 
-    /// El velo llega a una esquina superior de la ventana, la izquierda (`left`) o la derecha: lo recorta
-    /// con su squircle de radio `radius`.
-    pub fn set_veil_corner(&self, radius: f32, left: bool) {
-        self.imp().veil_corner.set(Some((radius, left)));
+    /// En una barra de cristal, cambia el velo de arriba por un desvanecido como el de abajo: el cristal
+    /// conserva su tono, sea cual sea el fondo.
+    pub fn set_clear_top(&self, enabled: bool) {
+        self.imp().clear_top.set(enabled);
         self.queue_draw();
     }
 

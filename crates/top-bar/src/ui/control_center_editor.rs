@@ -44,7 +44,7 @@ const FIELD_HEIGHT: i32 = 28;
 const FOOTER_HEIGHT: i32 = 73;
 const FIELD_RADIUS: f64 = RADIUS - INSET as f64;
 /// Franjas de arriba y de abajo en las que se desvanecen los controles al desplazar la lista, y lo que baja
-/// además el velo de arriba. Con el desenfoque, son las de las barras laterales de Ajustes y Branches.
+/// además la de arriba. Con el desenfoque, son las de las barras laterales de Ajustes y Branches.
 const TOP_FADE: i32 = 44;
 const BOTTOM_FADE: f32 = 36.0;
 const FADE_FEATHER: f32 = 4.0;
@@ -241,8 +241,9 @@ pub fn create_control_center_editor_window(
             list.set_margin_top(height);
         }
     });
-    sidebar_frosted.add_backdrop(&search, FIELD_RADIUS as f32);
-    sidebar_frosted.set_veil_corner(RADIUS as f32, true);
+    // Recorte circular: con poco más de medio radio no asoma por la esquina squircle.
+    sidebar_frosted.add_backdrop(&search, FIELD_RADIUS as f32 * 0.52);
+    sidebar_frosted.set_clear_top(true);
     sidebar.append(&sidebar_frosted);
 
     // ==========================================
@@ -277,7 +278,7 @@ pub fn create_control_center_editor_window(
         FrostedHeaderKind::GlassSidebar,
     );
     content_frosted.set_bottom_fade(BOTTOM_FADE);
-    content_frosted.set_veil_corner(RADIUS as f32, false);
+    content_frosted.set_clear_top(true);
     right_col.append(&content_frosted);
 
     // Barra inferior con texto de ayuda y botón azul "Listo"
