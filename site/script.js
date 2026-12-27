@@ -1082,13 +1082,28 @@
     };
   }
 
+  // Semáforo, con los colores del escritorio: arriba, abajo y filo. Pinta el trazado actual, un
+  // círculo de radio `r` centrado en (x, y): aclara hacia abajo y solo se oscurece a los lados.
+  var LIGHTS = [["#fb6157", "#f27e76", "150, 6, 0"], ["#f8b027", "#fccb3d", "120, 50, 0"], ["#55c725", "#8bd26b", "0, 82, 0"]];
+  function paintLight(c, i, x, y, r) {
+    var fill = c.createLinearGradient(0, y - r, 0, y + r * 0.64), rim = c.createLinearGradient(x - r, 0, x + r, 0);
+    fill.addColorStop(0, LIGHTS[i][0]);
+    fill.addColorStop(1, LIGHTS[i][1]);
+    [0.85, 0, 0, 0.85].forEach(function (alpha, k) { rim.addColorStop([0, 0.32, 0.68, 1][k], "rgba(" + LIGHTS[i][2] + ", " + alpha + ")"); });
+    c.fillStyle = fill;
+    c.fill();
+    c.strokeStyle = rim;
+    c.lineWidth = r * 0.09;
+    c.stroke();
+  }
+
   // Efectos con varias ventanas sobre la maqueta. `kit` trae las herramientas de initWindowDemo.
   // Medidas y curvas del compositor; las duraciones van algo alargadas, porque en el escritorio
   // casi todo ocurre en 0,2 s y aquí no hay nadie moviendo el puntero que anuncie lo que viene.
   function createPanesDemo(effect, ctx, kit) {
     var W = 960, H = 758, FLOOR = 632, ACCENT = "#0a84ff";
     var clamp01 = kit.clamp01, mix = kit.mix, smoothstep = kit.smoothstep;
-    var RADIUS = 30, SIDE = 0.3, LIGHTS = ["#ff5f57", "#febc2e", "#28c840"], LIGHT_X = 34, LIGHT_Y = 32, LIGHT_GAP = 24;
+    var RADIUS = 30, SIDE = 0.3, LIGHT_X = 34, LIGHT_Y = 32, LIGHT_R = 8, LIGHT_GAP = 26;
     // De la primera a la última que se usó. Son iguales; las distingue el icono de su app.
     var SIDEBAR = "#e6edf7", CONTENT = "#ffffff";
     var PANES = [
@@ -1117,10 +1132,10 @@
       kit.trace(ctx, put(kit.outline(side, 0, w - side, h, [RADIUS, RADIUS, 0, 0])));
       ctx.fillStyle = CONTENT;
       ctx.fill();
-      LIGHTS.forEach(function (color, i) {
-        kit.trace(ctx, put(kit.outline(LIGHT_X + i * LIGHT_GAP - 7.5, LIGHT_Y - 7.5, 15, 15, 7.5, 2)));
-        ctx.fillStyle = color;
-        ctx.fill();
+      LIGHTS.forEach(function (_, i) {
+        var x = LIGHT_X + i * LIGHT_GAP, spots = put([[x, LIGHT_Y], [x, LIGHT_Y + LIGHT_R]]);
+        kit.trace(ctx, put(kit.outline(x - LIGHT_R, LIGHT_Y - LIGHT_R, LIGHT_R * 2, LIGHT_R * 2, LIGHT_R, 2)));
+        paintLight(ctx, i, spots[0][0], spots[0][1], Math.max(0.1, Math.abs(spots[1][1] - spots[0][1])));
       });
       kit.trace(ctx, body);
       if (look.dim > 0.002) {
@@ -1385,16 +1400,16 @@
         // El botón verde, señalado
         ctx.beginPath();
         ctx.arc(ax, ay, 9, 0, Math.PI * 2);
-        ctx.fillStyle = LIGHTS[2];
-        ctx.fill();
+        paintLight(ctx, 2, ax, ay, 9);
         ctx.beginPath();
-        ctx.moveTo(ax - 4, ay);
-        ctx.lineTo(ax + 4, ay);
-        ctx.moveTo(ax, ay - 4);
-        ctx.lineTo(ax, ay + 4);
-        ctx.strokeStyle = "rgba(0, 70, 10, .75)";
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
+        [-1, 1].forEach(function (side) {
+          ctx.moveTo(ax + 3.9 * side, ay + 3.9 * side);
+          ctx.lineTo(ax - 2.6 * side, ay + 3.9 * side);
+          ctx.lineTo(ax + 3.9 * side, ay - 2.6 * side);
+          ctx.closePath();
+        });
+        ctx.fillStyle = "#007200";
+        ctx.fill();
         var shape = bubbleShape(x, y, ax).map(function (point) { return [mix(ax, point[0], zoom), mix(ay, point[1], zoom)]; });
         kit.drawShadow([shape], 0.75);
         kit.trace(ctx, shape);
@@ -1631,7 +1646,7 @@
     // Black Hole: cerrar y volver a abrir. Como en el escritorio, el horizonte mide lo que el
     // botón de cierre; se calcula a triple detalle para que el anillo de fotones salga nítido.
     var CLOSE_START = 1, CLOSE = 0.95, OPEN_START = 2.9, OPEN = 0.3;
-    var BUTTON = { x: 34, y: 32, r: 7.5 }, HOLE_DETAIL = 3;
+    var BUTTON = { x: 34, y: 32, r: 8 }, HOLE_DETAIL = 3;
     // Modo oscuro: a oscuro y de vuelta a claro. El círculo nace donde estaría el puntero al
     // pulsar el interruptor del Centro de Control, arriba a la derecha.
     var DARK_START = 1, LIGHT_START = 2.9, REVEAL = 0.8, SWITCH = { x: 900, y: 26 };
@@ -1698,7 +1713,7 @@
       c.fill();
     }
 
-    var SIDEBAR = 214, LIGHTS = ["#ff5f57", "#febc2e", "#28c840"], LIGHT_GAP = 24;
+    var SIDEBAR = 214, LIGHT_GAP = 26;
 
     // La ventana se dibuja una vez por tamaño y luego solo se deforma
     function paintWindow(c) {
@@ -1710,11 +1725,10 @@
       c.fillRect(0, 0, WIN.w, WIN.h);
       c.fillStyle = theme.sidebar;
       c.fillRect(0, 0, side, WIN.h);
-      LIGHTS.forEach(function (color, i) {
+      LIGHTS.forEach(function (_, i) {
         c.beginPath();
         c.arc(BUTTON.x + i * LIGHT_GAP, BUTTON.y, BUTTON.r, 0, Math.PI * 2);
-        c.fillStyle = color;
-        c.fill();
+        paintLight(c, i, BUTTON.x + i * LIGHT_GAP, BUTTON.y, BUTTON.r);
       });
       c.fillStyle = theme.divider;
       c.fillRect(side, 0, 1, WIN.h);
@@ -1852,14 +1866,13 @@
       trace(ctx, suck(outline(WIN.x + SIDEBAR, WIN.y, WIN.w - SIDEBAR, WIN.h, [WIN.r, WIN.r, 0, 0]), s));
       ctx.fillStyle = theme.content;
       ctx.fill();
-      LIGHTS.forEach(function (color, i) {
-        var circle = [];
+      LIGHTS.forEach(function (_, i) {
+        var circle = [], spots = suck([[hole.x + i * LIGHT_GAP, hole.y], [hole.x + i * LIGHT_GAP, hole.y + BUTTON.r]], s);
         for (var a = 0; a < 24; a++) {
           circle.push([hole.x + i * LIGHT_GAP + Math.cos(a * Math.PI / 12) * BUTTON.r, hole.y + Math.sin(a * Math.PI / 12) * BUTTON.r]);
         }
         trace(ctx, suck(circle, s));
-        ctx.fillStyle = color;
-        ctx.fill();
+        paintLight(ctx, i, spots[0][0], spots[0][1], Math.max(0.1, Math.hypot(spots[1][0] - spots[0][0], spots[1][1] - spots[0][1])));
       });
       trace(ctx, border);
       ctx.strokeStyle = theme.border;

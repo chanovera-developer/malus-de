@@ -14,10 +14,12 @@ Medidos píxel a píxel en una grabación a 2 px por punto.
 - **Dónde:** GTK 4 y GTK 3 ([`windowcontrols-common.css`](../crates/common/src/styles/windowcontrols-common.css), [`gtk3.css`](../crates/common/src/styles/gtk3.css)), Firefox, VS Code y Antigravity (la hoja que inyecta [`malus-ide-wrapper`](../scripts/malus-ide-wrapper); hay que reinstalarlo con `install-session.sh`), y la barra que dibuja el compositor ([`ssd.rs`](../crates/compositor/src/ssd.rs), `draw_light`).
 - **Branches:** sus ajustes y «Opciones de visualización» tenían un botón hecho a mano; usan ya el de `malus-de-ui`.
 - **Lo que dependía de la posición:** el globo del botón verde, la zona sin redimensionado de la esquina y el hoyo negro siguen al tamaño y la separación nuevos.
+- **Web:** las ventanas simuladas de Branches, la caja de instalación y las animaciones de «Destacados» llevan los mismos botones ([`style.css`](../site/style.css); en los lienzos, `paintLight` de [`script.js`](../site/script.js)).
 - **Límite de GTK 3:** la cabecera no recibe el paso del cursor, así que ahí solo sale el símbolo del botón señalado, como hasta ahora.
 
 ### Verificación
 - Pruebas: common 200, malus-de-ui 55, barra 80, compositor 322, Terminal 16, Dock 48 y Ajustes 122, todas bien. Branches, 131 de 133, con los dos fallos que ya tenía.
+- Web, en Firefox: las ventanas de Branches, la caja de instalación y nueve de las diez animaciones paradas en varios momentos (la de Canopy no tiene semáforo).
 - Fuera de pantalla, en claro y oscuro: Ajustes, Branches y sus dos ventanas auxiliares; en claro, una app GTK 3 y Firefox. La barra del compositor, dibujada aparte. Lo que inyecta `malus-ide-wrapper`, en páginas con la misma estructura que VS Code y Antigravity.
 - **Sin probar:** en VS Code y Antigravity de verdad, en navegadores Chromium y con los botones a la derecha.
 

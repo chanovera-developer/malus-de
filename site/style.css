@@ -1413,23 +1413,33 @@ main:focus {
   left: 16px;
   top: 19px;
   display: flex;
-  gap: 7px;
+  gap: 9px;
 }
 
-.bf-lights s {
-  width: 13px;
-  height: 13px;
+/* Semáforo del escritorio (`windowcontrols-common.css`): 14 px cada 23 px */
+.bf-lights s,
+.tl {
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  background: #ff5f57;
-  box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .14);
 }
 
-.bf-lights s:nth-child(2) {
-  background: #febc2e;
+.bf-lights s:nth-child(1),
+.tl.r {
+  background: linear-gradient(#fb6157, #fa655c 38%, #f37068 58%, #f27e76 82%);
+  box-shadow: inset .6px 0 0 rgba(150, 6, 0, .85), inset -.6px 0 0 rgba(150, 6, 0, .85), inset 0 0 0 .5px rgba(0, 0, 0, .06), 0 1px 2.5px rgba(255, 84, 66, .22);
 }
 
-.bf-lights s:nth-child(3) {
-  background: #28c840;
+.bf-lights s:nth-child(2),
+.tl.y {
+  background: linear-gradient(#f8b027, #fab726 38%, #fcbf33 58%, #fccb3d 82%);
+  box-shadow: inset .6px 0 0 rgba(120, 50, 0, .85), inset -.6px 0 0 rgba(120, 50, 0, .85), inset 0 0 0 .5px rgba(0, 0, 0, .06), 0 1px 2.5px rgba(255, 176, 40, .22);
+}
+
+.bf-lights s:nth-child(3),
+.tl.g {
+  background: linear-gradient(#55c725, #64c93a 38%, #78cd54 58%, #8bd26b 82%);
+  box-shadow: inset .6px 0 0 rgba(0, 82, 0, .85), inset -.6px 0 0 rgba(0, 82, 0, .85), inset 0 0 0 .5px rgba(0, 0, 0, .06), 0 1px 2.5px rgba(92, 204, 60, .22);
 }
 
 /* Barra de herramientas */
@@ -1451,7 +1461,7 @@ main:focus {
 
 [data-size="m"] .bf-bar,
 [data-size="s"] .bf-bar {
-  padding-left: 88px;
+  padding-left: 95px;
 }
 
 .bf-title {
@@ -4309,15 +4319,15 @@ main:focus {
 }
 
 .bw-term-dots .r {
-  background: #ff5f57;
+  background: linear-gradient(#fb6157, #f27e76);
 }
 
 .bw-term-dots .y {
-  background: #febc2e;
+  background: linear-gradient(#f8b027, #fccb3d);
 }
 
 .bw-term-dots .g {
-  background: #28c840;
+  background: linear-gradient(#55c725, #8bd26b);
 }
 
 .bw-term-line {
@@ -4731,29 +4741,11 @@ main:focus {
 .term-bar {
   position: relative;
   display: flex;
-  gap: 8px;
+  gap: 9px;
   align-items: center;
   padding: 12px 14px;
   background: #2a2a2c;
   border-bottom: 1px solid #000
-}
-
-.tl {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%
-}
-
-.tl.r {
-  background: #ff5f57
-}
-
-.tl.y {
-  background: #febc2e
-}
-
-.tl.g {
-  background: #28c840
 }
 
 .term-title {
