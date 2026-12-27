@@ -4879,10 +4879,7 @@ pub fn run_drm() -> Result<()> {
                 let mut lower_elements = Vec::new();
                 let mut cc_root_id: Option<smithay::backend::renderer::element::Id> = None;
                 // Superficie de «Editar controles» y su rectángulo: su cristal va justo debajo.
-                let mut editor_root: Option<(
-                    smithay::backend::renderer::element::Id,
-                    Rectangle<i32, Physical>,
-                )> = None;
+                let mut editor_root: Option<super::EditorLayer> = None;
                 // Cristal del Centro de Control de este fotograma (ver `cc_glass`).
                 let mut cc_scene: Option<crate::cc_glass::Scene> = None;
                 let mut nc_scene: Option<crate::cc_glass::Scene> = None;
@@ -4908,12 +4905,8 @@ pub fn run_drm() -> Result<()> {
                             );
                         }
                         if namespace == "malus-control-center-editor" {
-                            editor_root = Some((
-                                smithay::backend::renderer::element::Id::from_wayland_resource(
-                                    surface.wl_surface(),
-                                ),
-                                geo.to_physical_precise_round(scale),
-                            ));
+                            editor_root =
+                                super::EditorLayer::new(&mut state, surface.wl_surface(), geo, scale, now);
                         }
                         if canopy_active && namespace == "malus-canopy-results" {
                             canopy_shadow_rects.push(geo.to_physical_precise_round(scale));
@@ -4921,6 +4914,8 @@ pub fn run_drm() -> Result<()> {
                         // El Organizador visual esconde los iconos del escritorio.
                         let layer_alpha = if namespace == "malus-desktop-icons" {
                             state.stage.desktop_icons_alpha(&out_surface.output.name())
+                        } else if namespace == "malus-control-center-editor" {
+                            editor_root.as_ref().map_or(1.0, |editor| editor.alpha)
                         } else {
                             1.0
                         };
@@ -8898,35 +8893,27 @@ pub fn run_drm() -> Result<()> {
                                             });
                                         }
                                     }
-                                    if let Some((_, rect)) =
-                                        editor_root.as_ref().filter(|(id, _)| id == elem.id())
-                                    {
-                                        let pad = (super::EDITOR_SHADOW_PAD * scale).round() as i32;
-                                        let area = Rectangle::new(
-                                            rect.loc - Point::from((pad, pad)),
-                                            rect.size + Size::from((pad * 2, pad * 2)),
-                                        );
+                                    let editor = editor_root.as_ref().filter(|editor| editor.is(elem.id()));
+                                    if let Some(editor) = editor {
+                                        let area = editor.area(scale);
                                         if let Some(mut blur) = blur_pipeline
                                             .as_ref()
                                             .filter(|_| damage.iter().any(|d| d.overlaps(area)))
                                             .and_then(|b| b.lock().ok())
                                         {
-                                            let cards = crate::cc_glass::Scene::gallery(
-                                                *rect,
-                                                &state.control_gallery_glass,
-                                                scale,
-                                                state.control_center_cfg.clamped_refraction_intensity() / 0.65,
-                                            );
                                             super::draw_editor_panel(
                                                 &mut frame,
                                                 &mut blur,
                                                 shadow_pipeline.as_deref(),
                                                 &projection,
                                                 out_surface.size,
-                                                *rect,
+                                                editor,
                                                 scale,
                                                 is_dark_theme,
-                                                cards.as_ref(),
+                                                (
+                                                    &state.control_gallery_glass,
+                                                    state.control_center_cfg.clamped_refraction_intensity() / 0.65,
+                                                ),
                                             );
                                         }
                                     }
@@ -8937,17 +8924,21 @@ pub fn run_drm() -> Result<()> {
                                         .as_ref()
                                         .filter(|_| {
                                             cc_root_id.as_ref() == Some(elem.id())
-                                                || editor_root.as_ref().is_some_and(|(id, _)| id == elem.id())
+                                                || editor_root.as_ref().is_some_and(|editor| editor.is(elem.id()))
                                         });
                                     if let Some(shader) = vibrant {
                                         shader.apply(&mut frame);
                                     }
-                                    let _ = draw_render_elements(
-                                        &mut frame,
-                                        scale,
-                                        std::slice::from_ref(elem),
-                                        damage,
-                                    );
+                                    if let Some(editor) = editor {
+                                        editor.draw(&mut frame, elem, scale, damage);
+                                    } else {
+                                        let _ = draw_render_elements(
+                                            &mut frame,
+                                            scale,
+                                            std::slice::from_ref(elem),
+                                            damage,
+                                        );
+                                    }
                                     if vibrant.is_some() {
                                         frame.clear_tex_program_override();
                                     }

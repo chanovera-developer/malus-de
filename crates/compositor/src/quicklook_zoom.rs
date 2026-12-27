@@ -20,7 +20,7 @@ const NO_SOURCE_SCALE: f64 = 0.86;
 
 /// Modales (ADR 0021, secciones 3 y 4): apertura ease-out y cierre ease-in, más cortos.
 pub const MODAL_OPEN_DURATION: Duration = Duration::from_millis(180);
-pub const MODAL_CLOSE_DURATION: Duration = Duration::from_millis(150);
+pub const MODAL_CLOSE_DURATION: Duration = Duration::from_millis(malus_de_common::ipc::MODAL_CLOSE_MS);
 const MODAL_SCALE: f64 = 0.96;
 /// Parte de la apertura en la que la opacidad llega a 1.
 const MODAL_FADE_END: f64 = 0.6;

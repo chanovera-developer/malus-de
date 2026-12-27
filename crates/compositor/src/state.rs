@@ -868,6 +868,9 @@ pub struct MalusState {
     pub control_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
     /// Tarjetas de la galería de «Editar controles» y la parte de su lista que se ve.
     pub control_gallery_glass: (Vec<malus_de_common::ipc::GlassRegion>, [i32; 4]),
+    /// Animación de modal de «Editar controles» (`None` hasta que se dibuja) y si se está cerrando.
+    pub control_gallery_zoom: Option<crate::quicklook_zoom::QuickLookZoom>,
+    pub control_gallery_closing: bool,
     /// Presencia del modo «Editar controles»: atenúa toda la pantalla.
     pub control_center_editing: f32,
     /// Animación por capas del Centro de Control (`SetControlCenterReveal`): opacidad del telón,
@@ -2512,6 +2515,8 @@ impl MalusState {
             notifications_cfg: malus_de_common::config::NotificationsConfig::load(),
             control_center_glass_regions: Vec::new(),
             control_gallery_glass: Default::default(),
+            control_gallery_zoom: None,
+            control_gallery_closing: false,
             control_center_editing: 0.0,
             control_center_reveal: (1.0, 1.0, 1.0),
             cc_glass_ready: false,
@@ -4089,6 +4094,13 @@ impl MalusState {
                     }
                     self.control_center_glass_regions = regions;
                     self.control_center_editing = editing.clamp(0.0, 1.0);
+                    self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+                }
+                IpcMessage::ControlGalleryShown { shown } => {
+                    self.control_gallery_closing = !shown;
+                    if shown {
+                        self.control_gallery_zoom = None;
+                    }
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
                 IpcMessage::SetControlGalleryGlass { regions, clip } => {
@@ -8482,7 +8494,31 @@ impl MalusState {
     }
 
     pub fn quicklook_zoom_animating(&self) -> bool {
-        self.quicklook_zooms.values().any(|z| z.is_animating())
+        self.quicklook_zooms.values().chain(&self.control_gallery_zoom).any(|z| z.is_animating())
+    }
+
+    /// Fotograma de «Editar controles», que ocupa `rect`: el zoom de los modales (ADR 0021). Es una capa y
+    /// no una ventana, así que no pasa por `sync_quicklook_zooms`. `None` = en reposo.
+    pub fn control_gallery_frame(
+        &mut self,
+        rect: Rectangle<i32, Logical>,
+        now: Instant,
+    ) -> Option<crate::quicklook_zoom::ZoomFrame> {
+        use crate::quicklook_zoom::{QuickLookZoom, ZRect, ZoomPhase, ZoomProfile};
+        let rect = ZRect {
+            x: rect.loc.x as f64,
+            y: rect.loc.y as f64,
+            w: rect.size.w as f64,
+            h: rect.size.h as f64,
+        };
+        let zoom = self.control_gallery_zoom.get_or_insert_with(|| {
+            QuickLookZoom::modal_opening(ZoomProfile::Modal, now, is_reduced_motion())
+        });
+        if self.control_gallery_closing && !matches!(zoom.phase, ZoomPhase::Closing { .. }) {
+            zoom.begin_close(rect, None, now);
+        }
+        zoom.advance(now);
+        zoom.frame(rect, now)
     }
 
     fn ordered_auto_tiling_outputs(&self) -> Vec<Output> {

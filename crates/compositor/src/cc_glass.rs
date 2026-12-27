@@ -415,6 +415,7 @@ impl Scene {
     pub fn gallery(
         panel: Rectangle<i32, Physical>,
         (regions, clip): &(Vec<GlassRegion>, [i32; 4]),
+        alpha: f32,
         scale: f64,
         lens: f32,
     ) -> Option<Self> {
@@ -422,7 +423,7 @@ impl Scene {
         let [x, y, w, h] = clip.map(to_px);
         let shown = Rectangle::new(panel.loc + Point::from((x, y)), Size::from((w, h)))
             .intersection(panel)?;
-        let mut scene = Self::build(panel, regions, (0.0, 1.0, 1.0), 1.0, scale, lens)?;
+        let mut scene = Self::build(panel, regions, (0.0, 1.0, 1.0), alpha, scale, lens)?;
         scene.tiles.retain(|t| t.alpha > 0.002 && t.rect.overlaps(shown));
         if scene.tiles.is_empty() {
             return None;
@@ -2929,7 +2930,7 @@ mod tests {
         let panel = Rectangle::new(Point::from((800, 80)), Size::from((1472, 1500)));
         let card = |y: i32| GlassRegion { x: 260, y, width: 64, height: 64, radius: 32.0, ..Default::default() };
         let clip = [246, 0, 490, 677];
-        let scene = |cards: Vec<GlassRegion>| Scene::gallery(panel, &(cards, clip), 2.0, 1.0);
+        let scene = |cards: Vec<GlassRegion>| Scene::gallery(panel, &(cards, clip), 1.0, 2.0, 1.0);
         // La primera ya salió por arriba y la última aún no ha entrado por abajo.
         let shown = scene([-80, -30, 200, 660, 690].map(card).into()).expect("hay tarjetas a la vista");
         assert_eq!(shown.tiles.len(), 3);

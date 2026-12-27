@@ -12,7 +12,7 @@ use malus_de_common::config::{
     ControlCategory, ControlCenterConfig, ControlWidgetKind, MenuBarConfig, SUGGESTED_CONTROLS,
 };
 use malus_de_common::i18n::t;
-use malus_de_common::ipc::{IpcClient, IpcMessage};
+use malus_de_common::ipc::{IpcClient, IpcMessage, MODAL_CLOSE_MS};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -87,16 +87,36 @@ fn badge_look(category: ControlCategory) -> (Glyph, f64, Rgb) {
 pub struct ControlCenterEditorHandle {
     pub window: Window,
     refresh_cards: Rc<dyn Fn()>,
+    /// Oculta la ventana cuando el compositor termina de animar su cierre.
+    closing: Rc<RefCell<Option<glib::SourceId>>>,
+}
+
+fn announce(shown: bool) {
+    let _ = IpcClient::send_command(IpcMessage::ControlGalleryShown { shown });
 }
 
 impl ControlCenterEditorHandle {
     pub fn show(&self) {
+        if let Some(timer) = self.closing.take() {
+            timer.remove();
+        }
         (self.refresh_cards)();
+        announce(true);
         self.window.present();
     }
 
     pub fn hide(&self) {
-        self.window.set_visible(false);
+        if !self.window.is_visible() || self.closing.borrow().is_some() {
+            return;
+        }
+        announce(false);
+        let (window, closing) = (self.window.clone(), self.closing.clone());
+        // Un par de fotogramas de más: hasta que se oculta, el compositor la mantiene invisible.
+        let wait = std::time::Duration::from_millis(MODAL_CLOSE_MS + 30);
+        self.closing.replace(Some(glib::timeout_add_local_once(wait, move || {
+            closing.take();
+            window.set_visible(false);
+        })));
     }
 
     pub fn refresh(&self) {
@@ -359,30 +379,25 @@ pub fn create_control_center_editor_window(
         });
     }
 
-    // Botón Listo
+    // «Listo» y Escape salen del modo edición, que es quien cierra la ventana.
     {
-        let win_c = window.clone();
-        let done_c = on_done.clone();
-        done_btn.connect_clicked(move |_| {
-            win_c.set_visible(false);
-            done_c();
-        });
+        let done = on_done.clone();
+        done_btn.connect_clicked(move |_| done());
     }
-
-    // Tecla Escape cierra el editor y sale del modo edición
+    // En captura: el buscador tiene el foco y se quedaría con Escape. Con algo escrito, primero lo borra.
     let key_ctrl = EventControllerKey::new();
-    {
-        let win_c = window.clone();
-        let done_c = on_done;
-        key_ctrl.connect_key_pressed(move |_, key, _, _| {
-            if key == gtk4::gdk::Key::Escape {
-                win_c.set_visible(false);
-                done_c();
-                return glib::Propagation::Stop;
+    key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    key_ctrl.connect_key_pressed(move |_, key, _, _| {
+        if key == gtk4::gdk::Key::Escape {
+            if search_entry.text().is_empty() {
+                on_done();
+            } else {
+                search_entry.set_text("");
             }
-            glib::Propagation::Proceed
-        });
-    }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
     window.add_controller(key_ctrl);
 
     refresh_cards();
@@ -390,6 +405,7 @@ pub fn create_control_center_editor_window(
     ControlCenterEditorHandle {
         window,
         refresh_cards,
+        closing: Rc::default(),
     }
 }
 

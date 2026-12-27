@@ -4,6 +4,19 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — «Editar controles» se abre y se cierra como un modal
+
+- **Animación** (ADR 0021): la ventana es una capa y no pasaba por el zoom de los modales. Ahora usa el mismo perfil: de 0,96 a 1 con fundido en 180 ms, y la inversa en 150 ms. El panel, las tarjetas de cristal, la sombra y el contenido van juntos ([`EditorLayer`](../crates/compositor/src/backend/mod.rs)).
+- **Cierre:** la barra avisa con `ControlGalleryShown` y oculta la ventana cuando el compositor ha terminado. Reabrirla a mitad del cierre empieza la apertura desde el principio.
+- **Escape:** con el foco en el buscador no cerraba la ventana. Ahora borra lo escrito y, si no hay nada, cierra.
+
+### Verificación
+- Pruebas: common 189, compositor 302 y barra superior 80.
+- Fuera de pantalla, fotograma a fotograma: apertura y cierre en claro con «Listo»; en oscuro con Escape, reapertura a mitad del cierre y Escape con texto en el buscador.
+- **Sin probar:** en la sesión real, con «Reducir movimiento» y en el modo anidado (winit), que solo se ha compilado.
+
+---
+
 ## [2026-12-26] — «Editar controles»: tarjetas con el cristal del Centro de Control y «Novedades» medida
 
 - **Tarjetas de la galería** ([`gallery_tile`](../crates/top-bar/src/ui/cc_tiles.rs)): son las del Centro de Control, no una imitación pintada. La ventana manda sus rectángulos con `SetControlGalleryGlass` al colocarlas, desplazar la lista o pulsarlas, y el compositor las dibuja sobre el cristal del panel ([`Scene::gallery`](../crates/compositor/src/cc_glass.rs)). Como la ventana es clara, su brillo se acota para que se lea el texto blanco. Al arrastrar una, la copia también es de cristal.

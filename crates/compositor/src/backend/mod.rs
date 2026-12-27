@@ -2,7 +2,7 @@ pub mod drm;
 pub mod winit;
 pub mod xwayland;
 
-use smithay::utils::{Physical, Rectangle, Size};
+use smithay::utils::{Physical, Point, Rectangle, Size};
 use std::time::Duration;
 
 const DOCK_POPOVER_SHADOW_GUTTER: f64 = 32.0;
@@ -320,6 +320,77 @@ pub(crate) fn draw_capture_ui(
 /// Margen (px lógicos) que ocupa alrededor la sombra de «Editar controles».
 pub(super) const EDITOR_SHADOW_PAD: f64 = 56.0;
 
+/// La ventana «Editar controles» en este fotograma, a mitad quizá de abrirse o cerrarse.
+pub(super) struct EditorLayer {
+    id: smithay::backend::renderer::element::Id,
+    /// Donde se ve, con su escala ya aplicada.
+    rect: Rectangle<i32, Physical>,
+    center: Point<i32, Physical>,
+    zoom: f64,
+    pub alpha: f32,
+}
+
+impl EditorLayer {
+    /// `None` mientras no tenga contenido.
+    pub fn new(
+        state: &mut crate::state::MalusState,
+        surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+        geo: Rectangle<i32, smithay::utils::Logical>,
+        scale: f64,
+        now: std::time::Instant,
+    ) -> Option<Self> {
+        let has_content = smithay::backend::renderer::utils::with_renderer_surface_state(surface, |s| {
+            s.buffer().is_some()
+        });
+        if !has_content.unwrap_or(false) || geo.size.w < 2 || geo.size.h < 2 {
+            return None;
+        }
+        let (zoom, alpha) = state.control_gallery_frame(geo, now).map_or((1.0, 1.0), |f| (f.k, f.alpha));
+        let full: Rectangle<i32, Physical> = geo.to_physical_precise_round(scale);
+        let center = full.loc + Point::from((full.size.w / 2, full.size.h / 2));
+        // Lo mismo que hace `RescaleRenderElement` con la superficie.
+        let loc = (full.loc - center).to_f64().upscale(zoom).to_i32_round();
+        Some(Self {
+            id: smithay::backend::renderer::element::Id::from_wayland_resource(surface),
+            rect: Rectangle::new(center + loc, full.size.to_f64().upscale(zoom).to_i32_round()),
+            center,
+            zoom,
+            alpha,
+        })
+    }
+
+    pub fn is(&self, id: &smithay::backend::renderer::element::Id) -> bool {
+        self.id == *id
+    }
+
+    /// Zona que ocupa con su sombra.
+    pub fn area(&self, scale: f64) -> Rectangle<i32, Physical> {
+        let pad = (EDITOR_SHADOW_PAD * scale).round() as i32;
+        Rectangle::new(
+            self.rect.loc - Point::from((pad, pad)),
+            self.rect.size + Size::from((pad * 2, pad * 2)),
+        )
+    }
+
+    /// Dibuja la superficie, encogida si se está abriendo o cerrando.
+    pub fn draw(
+        &self,
+        frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+        elem: &smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement<
+            smithay::backend::renderer::gles::GlesRenderer,
+        >,
+        scale: f64,
+        damage: &[Rectangle<i32, Physical>],
+    ) {
+        let elem = smithay::backend::renderer::element::utils::RescaleRenderElement::from_element(
+            elem,
+            self.center,
+            self.zoom,
+        );
+        let _ = smithay::backend::renderer::utils::draw_render_elements(frame, scale, &[elem], damage);
+    }
+}
+
 /// Dibuja el cuerpo de «Editar controles», que llega sin relleno: el mismo cristal que Canopy o, sin
 /// los shaders o con «Reducir transparencia», el desenfoque teñido. Encima van las tarjetas de la
 /// galería (`cards`), que deforman ese cristal como las del Centro de Control el fondo.
@@ -330,12 +401,17 @@ pub(super) fn draw_editor_panel(
     shadow: Option<&crate::shadow::WindowShadowPipeline>,
     projection: &[f32; 9],
     screen: Size<i32, Physical>,
-    rect: Rectangle<i32, Physical>,
+    layer: &EditorLayer,
     scale: f64,
     dark: bool,
-    cards: Option<&crate::cc_glass::Scene>,
+    (cards, lens): (&(Vec<malus_de_common::ipc::GlassRegion>, [i32; 4]), f32),
 ) {
     const RADIUS: f64 = 34.0;
+    let (rect, alpha) = (layer.rect, layer.alpha);
+    if alpha <= 0.002 {
+        return;
+    }
+    let scale = scale * layer.zoom;
     let opacity = malus_de_common::config::current_liquid_glass_scale();
     let _ = frame.with_context(|gl| {
         if blur.has_control_center_glass() {
@@ -355,25 +431,27 @@ pub(super) fn draw_editor_panel(
                     look: crate::cc_glass::CanopyLook::Dock,
                     // En claro el papel del Dock blanquea demasiado una ventana tan grande.
                     opacity: opacity as f32 * if dark { 1.0 } else { 0.55 },
-                    alpha: 1.0,
+                    alpha,
                 },
             );
-            if let Some(cards) = cards {
+            if let Some(cards) = crate::cc_glass::Scene::gallery(rect, cards, alpha, scale, lens) {
                 blur.capture_background_region(gl, projection, screen, rect);
-                blur.render_control_center(gl, projection, screen, cards);
+                blur.render_control_center(gl, projection, screen, &cards);
             }
             return;
         }
         let radius = (RADIUS * scale) as f32;
         if let Some(shadow) = shadow {
-            shadow.render_shadow_alpha(gl, projection, rect, radius, true, scale, 1.0);
-            shadow.render_menu_shadow_alpha(gl, projection, rect, radius, scale, 0.9);
+            shadow.render_shadow_alpha(gl, projection, rect, radius, true, scale, alpha);
+            shadow.render_menu_shadow_alpha(gl, projection, rect, radius, scale, 0.9 * alpha);
         }
         blur.capture_background_region(gl, projection, screen, rect);
+        blur.set_blur_spread(alpha);
         blur.render_captured_blur(gl, projection, screen, rect, radius);
-        let alpha =
+        blur.set_blur_spread(1.0);
+        let tint =
             malus_de_common::config::scaled_liquid_glass_alpha(0.74, opacity, 0.16, 0.96) as f32;
-        let ([r, g, b], border) = if dark {
+        let ([r, g, b], [br, bg, bb, ba]) = if dark {
             ([30.0, 30.0, 36.0], [1.0, 1.0, 1.0, 0.18])
         } else {
             ([244.0, 246.0, 250.0], [0.0, 0.0, 0.0, 0.10])
@@ -384,11 +462,13 @@ pub(super) fn draw_editor_panel(
             screen,
             rect,
             radius,
-            [r / 255.0, g / 255.0, b / 255.0, alpha],
+            [r / 255.0, g / 255.0, b / 255.0, tint * alpha],
             scale as f32,
-            border,
+            [br, bg, bb, ba * alpha],
         );
-        blur.render_glass_highlight(gl, projection, screen, rect, radius, 4.2, scale, dark);
+        if alpha > 0.99 {
+            blur.render_glass_highlight(gl, projection, screen, rect, radius, 4.2, scale, dark);
+        }
     });
 }
 

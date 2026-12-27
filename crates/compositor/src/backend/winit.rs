@@ -1095,10 +1095,7 @@ pub fn run_winit() -> Result<()> {
                 let mut lower_elements = Vec::new();
                 let mut cc_root_id: Option<smithay::backend::renderer::element::Id> = None;
                 // Superficie de «Editar controles» y su rectángulo: su cristal va justo debajo.
-                let mut editor_root: Option<(
-                    smithay::backend::renderer::element::Id,
-                    Rectangle<i32, Physical>,
-                )> = None;
+                let mut editor_root: Option<super::EditorLayer> = None;
                 let mut upper_elements = Vec::new();
                 let mut lock_elements = Vec::new();
                 let mut dock_clip_roots = Vec::new();
@@ -1158,12 +1155,8 @@ pub fn run_winit() -> Result<()> {
                             );
                         }
                         if namespace == "malus-control-center-editor" {
-                            editor_root = Some((
-                                smithay::backend::renderer::element::Id::from_wayland_resource(
-                                    surface.wl_surface(),
-                                ),
-                                geo.to_physical_precise_round(1.0),
-                            ));
+                            editor_root =
+                                super::EditorLayer::new(&mut state, surface.wl_surface(), geo, 1.0, now);
                         }
                         if canopy_active && namespace == "malus-canopy-results" {
                             canopy_shadow_rects.push(geo.to_physical_precise_round(1.0));
@@ -1171,6 +1164,8 @@ pub fn run_winit() -> Result<()> {
                         // El Organizador visual esconde los iconos del escritorio.
                         let layer_alpha = if namespace == "malus-desktop-icons" {
                             state.stage.desktop_icons_alpha(&output.name())
+                        } else if namespace == "malus-control-center-editor" {
+                            editor_root.as_ref().map_or(1.0, |editor| editor.alpha)
                         } else {
                             1.0
                         };
@@ -3094,26 +3089,21 @@ pub fn run_winit() -> Result<()> {
                                         );
                                     });
                                 }
-                                if let (Some((_, rect)), Some(blur)) = (
-                                    editor_root.as_ref().filter(|(id, _)| id == elem.id()),
-                                    blur_pipeline.as_mut(),
-                                ) {
-                                    let cards = crate::cc_glass::Scene::gallery(
-                                        *rect,
-                                        &state.control_gallery_glass,
-                                        1.0,
-                                        state.control_center_cfg.clamped_refraction_intensity() / 0.65,
-                                    );
+                                let editor = editor_root.as_ref().filter(|editor| editor.is(elem.id()));
+                                if let (Some(editor), Some(blur)) = (editor, blur_pipeline.as_mut()) {
                                     super::draw_editor_panel(
                                         &mut frame,
                                         blur,
                                         shadow_pipeline.as_ref(),
                                         &projection,
                                         size,
-                                        *rect,
+                                        editor,
                                         1.0,
                                         is_dark_theme,
-                                        cards.as_ref(),
+                                        (
+                                            &state.control_gallery_glass,
+                                            state.control_center_cfg.clamped_refraction_intensity() / 0.65,
+                                        ),
                                     );
                                 }
                                 // Sin máscara: el cliente pinta el fondo del Dock ya en squircle.
@@ -3121,17 +3111,21 @@ pub fn run_winit() -> Result<()> {
                                     .as_ref()
                                     .filter(|_| {
                                         cc_root_id.as_ref() == Some(elem.id())
-                                            || editor_root.as_ref().is_some_and(|(id, _)| id == elem.id())
+                                            || editor_root.as_ref().is_some_and(|editor| editor.is(elem.id()))
                                     });
                                 if let Some(shader) = vibrant {
                                     shader.apply(&mut frame);
                                 }
-                                let _ = draw_render_elements(
-                                    &mut frame,
-                                    1.0,
-                                    std::slice::from_ref(elem),
-                                    &[damage],
-                                );
+                                if let Some(editor) = editor {
+                                    editor.draw(&mut frame, elem, 1.0, &[damage]);
+                                } else {
+                                    let _ = draw_render_elements(
+                                        &mut frame,
+                                        1.0,
+                                        std::slice::from_ref(elem),
+                                        &[damage],
+                                    );
+                                }
                                 if vibrant.is_some() {
                                     frame.clear_tex_program_override();
                                 }
