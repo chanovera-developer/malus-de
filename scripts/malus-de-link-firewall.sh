@@ -6,11 +6,13 @@
 # Uso: malus-de-link-firewall.sh [zona de firewalld]
 #
 # firewalld: solo la zona indicada o, sin ella, la predeterminada; las demás no cambian. No
-#            recarga, para no borrar reglas temporales ajenas.
+#            recarga, para no borrar reglas temporales ajenas. Apunta la zona en una marca, porque
+#            según la política de polkit leer las reglas pide la contraseña.
 # ufw:       solo si está activo. Deja una marca, porque solo root puede leer sus reglas.
 # Sin ninguno de los dos no hace nada. Sale con 1 si el cortafuegos rechaza la regla.
 #
-# Para cerrarlo: firewall-cmd [--permanent] --remove-port=53317/tcp --remove-port=53317/udp
+# Para cerrarlo: firewall-cmd [--permanent] --remove-port=53317/tcp --remove-port=53317/udp;
+#                quitar la zona de /var/lib/malus-de/link-firewalld-zones
 #                ufw delete allow 53317/tcp; ufw delete allow 53317/udp;
 #                rm -f /var/lib/malus-de/link-ufw-allowed
 set -eu
@@ -18,6 +20,7 @@ set -eu
 PORT=53317
 KDC_RANGE=1714-1764
 UFW_MARKER=/var/lib/malus-de/link-ufw-allowed
+ZONES_MARKER=/var/lib/malus-de/link-firewalld-zones
 WITH_KDC=0
 ZONE_ARG=""
 for arg in "$@"; do
@@ -38,6 +41,9 @@ if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>
             firewall-cmd $scope --zone="$zone" --add-port="$KDC_RANGE/tcp" --add-port="$KDC_RANGE/udp" >/dev/null
         fi
     done
+    if ! grep -qxF -- "$zone" "$ZONES_MARKER" 2>/dev/null; then
+        (umask 022 && mkdir -p "${ZONES_MARKER%/*}" && echo "$zone" >>"$ZONES_MARKER") || true
+    fi
     echo "firewalld, zona $zone"
 elif command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status 2>/dev/null | grep -q '^Status: active'; then
     for proto in tcp udp; do

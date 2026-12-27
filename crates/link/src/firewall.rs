@@ -13,14 +13,19 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing::{info, warn};
 use zbus::blocking::{fdo::DBusProxy, Connection};
-use zbus::zvariant::OwnedValue;
+use zbus::zvariant::{OwnedValue, Value};
 
 /// El mismo script que usa el instalador; acepta la zona de firewalld como argumento.
 const OPEN_PORT_SCRIPT: &str = include_str!("../../../scripts/malus-de-link-firewall.sh");
 /// Lo deja el script al abrir el puerto en ufw, cuyas reglas solo puede leer root.
 const UFW_MARKER: &str = "/var/lib/malus-de/link-ufw-allowed";
+/// También del script: las zonas de firewalld con el puerto abierto, una por línea. Con la política
+/// «server» de firewalld, leer las reglas pide la contraseña.
+const FIREWALLD_MARKER: &str = "/var/lib/malus-de/link-firewalld-zones";
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
 const FIREWALLD: &str = "org.fedoraproject.FirewallD1";
+/// La acción de polkit de las consultas de `zone_blocks`.
+const READ_RULES_ACTION: &str = "org.fedoraproject.FirewallD1.config.info";
 /// `pkexec` sale con 126 si el usuario cierra el diálogo de la contraseña.
 const PKEXEC_DISMISSED: i32 = 126;
 
@@ -127,7 +132,8 @@ fn blocked() -> Option<Blocked> {
 }
 
 /// `None` si firewalld no está en marcha; si lo está, la zona que cierra el puerto, si lo cierra.
-/// Son consultas de la acción `FirewallD1.info`, que polkit permite sin contraseña.
+/// La zona se puede preguntar siempre (`FirewallD1.info`). Sus reglas, solo si polkit las deja leer
+/// sin contraseña: activar la recepción nunca la pide. Si no, decide la marca del script.
 fn firewalld_blocked() -> zbus::Result<Option<Option<String>>> {
     let conn = Connection::system()?;
     if !DBusProxy::new(&conn)?.name_has_owner(FIREWALLD.try_into()?)? {
@@ -142,7 +148,35 @@ fn firewalld_blocked() -> zbus::Result<Option<Option<String>>> {
     if zone.is_empty() {
         zone = call(&conn, FIREWALLD, "getDefaultZone", &())?;
     }
-    Ok(Some(zone_blocks(&conn, &zone)?.then_some(zone)))
+    let blocks = if can_read_rules(&conn) {
+        zone_blocks(&conn, &zone)?
+    } else {
+        !marked_open(&std::fs::read_to_string(FIREWALLD_MARKER).unwrap_or_default(), &zone)
+    };
+    Ok(Some(blocks.then_some(zone)))
+}
+
+fn marked_open(marker: &str, zone: &str) -> bool {
+    marker.lines().any(|line| line.trim() == zone)
+}
+
+/// Pregunta a polkit por este proceso, sin permitirle abrir el diálogo de la contraseña.
+fn can_read_rules(conn: &Connection) -> bool {
+    let Some(name) = conn.unique_name() else {
+        return false;
+    };
+    let subject = ("system-bus-name", HashMap::from([("name", Value::from(name.as_str()))]));
+    let no_interaction = 0u32;
+    let body = (subject, READ_RULES_ACTION, HashMap::<&str, &str>::new(), no_interaction, "");
+    conn.call_method(
+        Some("org.freedesktop.PolicyKit1"),
+        "/org/freedesktop/PolicyKit1/Authority",
+        Some("org.freedesktop.PolicyKit1.Authority"),
+        "CheckAuthorization",
+        &body,
+    )
+    .and_then(|reply| reply.body().deserialize::<(bool, bool, HashMap<String, String>)>())
+    .is_ok_and(|(authorized, _, _)| authorized)
 }
 
 fn zone_blocks(conn: &Connection, zone: &str) -> zbus::Result<bool> {
@@ -233,7 +267,6 @@ fn ufw_blocks(conf: &str, defaults: &str, marker: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zbus::zvariant::Value;
 
     fn owned<'a>(v: impl Into<Value<'a>>) -> OwnedValue {
         v.into().try_to_owned().unwrap()
@@ -265,6 +298,13 @@ mod tests {
     }
 
     #[test]
+    fn only_the_zones_the_script_opened_count_as_marked() {
+        assert!(marked_open("public\nhome\n", "home"));
+        assert!(!marked_open("public\n", "pub"));
+        assert!(!marked_open("", "public"));
+    }
+
+    #[test]
     fn lan_interface_ignores_vpns_and_prefers_the_default_route() {
         let routes = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n\
             tun0\t00000000\t0100000A\t0003\t0\t0\t50\t00000000\n\
@@ -290,6 +330,10 @@ mod tests {
     fn live_firewalld_zones() {
         let conn = Connection::system().unwrap();
         println!("red en uso: {:?}", firewalld_blocked().unwrap());
+        println!("reglas legibles sin contraseña: {}", can_read_rules(&conn));
+        if !can_read_rules(&conn) {
+            return;
+        }
         for zone in ["public", "home", "drop", "trusted"] {
             println!("{zone}: cerrada = {}", zone_blocks(&conn, zone).unwrap());
         }

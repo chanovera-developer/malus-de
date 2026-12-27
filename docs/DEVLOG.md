@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Malus Link ya no pide la contraseña al activarse
+
+Al activar la recepción, Malus Link lee las reglas de firewalld para saber si el puerto está abierto. Fedora trae dos políticas de polkit: la de escritorio deja leerlas y la de servidor pide la contraseña. Con la segunda salía el diálogo cada vez, aunque el puerto ya estuviera abierto.
+
+- **Antes de leer ([`firewall.rs`](../crates/link/src/firewall.rs), `can_read_rules`):** se pregunta a polkit sin permitirle abrir el diálogo. Si no deja, decide una marca.
+- **La marca:** [`malus-de-link-firewall.sh`](../scripts/malus-de-link-firewall.sh) apunta en `/var/lib/malus-de/link-firewalld-zones` cada zona que abre, como ya hacía con ufw. Lo ejecutan el instalador y el botón «Permitir», que es lo único que pide la contraseña.
+- **Límite:** si el puerto se abrió por otro medio, sale el aviso hasta pulsar «Permitir» una vez. Si se cierra a mano, hay que quitar la zona de la marca.
+
+### Verificación
+- Pruebas de `malus-de-link`: 46 bien. El script, con un `firewall-cmd` simulado: dos veces la misma zona y otra distinta.
+- En un equipo con la política de servidor, la consulta real termina sin diálogo.
+- **Sin probar:** «Permitir» en la sesión real.
+
+---
+
 ## [2026-12-27] — Un solo Quick Look a la vez
 
 Cada ventana de Branches tiene el suyo y el escritorio abre un proceso por archivo, así que se acumulaban.
