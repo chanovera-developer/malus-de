@@ -12,6 +12,7 @@ use malus_de_common::config::{
     BranchesConfig, WallpaperConfig, WallpaperMode,
 };
 use malus_de_common::i18n::t;
+use malus_de_ui::lights::{self, Lights};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -85,22 +86,7 @@ impl ViewOptionsWindow {
             .css_classes(["branches-vo-header"])
             .build();
 
-        let close_btn = Button::builder()
-            .has_frame(false)
-            .halign(Align::Start)
-            .valign(Align::Center)
-            .width_request(12)
-            .height_request(12)
-            .css_classes(["branches-vo-close-dot"])
-            .build();
-        {
-            let win_c = window.downgrade();
-            close_btn.connect_clicked(move |_| {
-                if let Some(w) = win_c.upgrade() {
-                    w.close();
-                }
-            });
-        }
+        let close_btn = lights::traffic_lights(Lights::CloseOnly);
 
         let title_label = Label::builder()
             .label(&initial.folder_name)
@@ -111,7 +97,7 @@ impl ViewOptionsWindow {
             .build();
 
         let right_spacer = GtkBox::new(Orientation::Horizontal, 0);
-        right_spacer.set_size_request(12, 12);
+        right_spacer.set_size_request(14, 14);
 
         header_box.append(&close_btn);
         header_box.append(&title_label);
@@ -172,6 +158,8 @@ impl ViewOptionsWindow {
 
     pub fn present(&self) {
         self.window.present();
+        // Al abrirse no hay nada resaltado: el foco inicial iría a la primera casilla.
+        GtkWindowExt::set_focus(&self.window, None::<&gtk4::Widget>);
     }
 
     pub fn close(&self) {

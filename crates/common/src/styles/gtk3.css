@@ -134,88 +134,71 @@ menu separator,
 }
 
 /* Controles de ventana macOS para GTK 3 y libdecor (Traffic Lights idénticos al SSD) */
-/* 12.5 px + 3.5 px de margen del botón = 16 px, igual que windowcontrols GTK4 (10 + 6 de headerbar).
+/* 11.5 px + 4.5 px de margen del botón = 16 px, igual que windowcontrols GTK4 (10 + 6 de headerbar).
    Lo usan también Chromium/Electron (Brave, VS Code, Antigravity) para colocar sus botones. */
 headerbar {
-    padding-left: 12.5px;
-    padding-right: 12.5px;
+    padding-left: 11.5px;
+    padding-right: 11.5px;
 }
 
 headerbar button.titlebutton,
 headerbar button.close,
 headerbar button.minimize,
 headerbar button.maximize {
-    min-width: 11.5px;
-    min-height: 11.5px;
+    min-width: 14px;
+    min-height: 14px;
     padding: 0;
-    margin: 0 3.5px;
+    margin: 0 4.5px;
+    border: none;
     border-radius: 9999px;
-    border-style: solid;
-    border-width: 0.75px;
-    box-shadow: none;
     outline: none;
-    background-clip: padding-box;
-    transition: background-color 100ms ease, border-color 100ms ease, opacity 100ms ease;
+    background-color: transparent;
+    transition: none;
 }
 
 headerbar button.titlebutton.close,
 headerbar button.close,
 headerbar:hover button.titlebutton.close:backdrop,
 headerbar:hover button.close:backdrop {
-    background-color: #ff5f56;
-    border-color: rgba(224, 68, 62, 0.9);
-}
-headerbar button.titlebutton.close:hover,
-headerbar button.close:hover,
-headerbar button.titlebutton.close:backdrop:hover,
-headerbar button.close:backdrop:hover {
-    background-color: #ff6e66;
-    border-color: rgba(224, 68, 62, 0.9);
+    background-image: linear-gradient(to bottom, #fb6157 0%, #fa655c 38%, #f37068 58%, #f27e76 82%);
+    box-shadow: inset 0.6px 0 0 0 rgba(150, 6, 0, 0.85),
+        inset -0.6px 0 0 0 rgba(150, 6, 0, 0.85),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+        0 1px 2.5px rgba(255, 84, 66, 0.22);
 }
 headerbar button.titlebutton.close:active,
 headerbar button.close:active {
-    background-color: #bf3933;
-    border-color: #a82f2a;
+    background-image: linear-gradient(to bottom, #cb4e46 0%, #c5655f 82%);
 }
 
 headerbar button.titlebutton.minimize,
 headerbar button.minimize,
 headerbar:hover button.titlebutton.minimize:backdrop,
 headerbar:hover button.minimize:backdrop {
-    background-color: #ffbd2e;
-    border-color: rgba(222, 161, 35, 0.9);
-}
-headerbar button.titlebutton.minimize:hover,
-headerbar button.minimize:hover,
-headerbar button.titlebutton.minimize:backdrop:hover,
-headerbar button.minimize:backdrop:hover {
-    background-color: #ffcc3d;
-    border-color: rgba(222, 161, 35, 0.9);
+    background-image: linear-gradient(to bottom, #f8b027 0%, #fab726 38%, #fcbf33 58%, #fccb3d 82%);
+    box-shadow: inset 0.6px 0 0 0 rgba(120, 50, 0, 0.85),
+        inset -0.6px 0 0 0 rgba(120, 50, 0, 0.85),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+        0 1px 2.5px rgba(255, 176, 40, 0.22);
 }
 headerbar button.titlebutton.minimize:active,
 headerbar button.minimize:active {
-    background-color: #bf8516;
-    border-color: #9e6d0f;
+    background-image: linear-gradient(to bottom, #c98e1f 0%, #cba431 82%);
 }
 
 headerbar button.titlebutton.maximize,
 headerbar button.maximize,
 headerbar:hover button.titlebutton.maximize:backdrop,
 headerbar:hover button.maximize:backdrop {
-    background-color: #27c93f;
-    border-color: rgba(26, 171, 41, 0.9);
-}
-headerbar button.titlebutton.maximize:hover,
-headerbar button.maximize:hover,
-headerbar button.titlebutton.maximize:backdrop:hover,
-headerbar button.maximize:backdrop:hover {
-    background-color: #36d84e;
-    border-color: rgba(26, 171, 41, 0.9);
+    background-image: linear-gradient(to bottom, #55c725 0%, #64c93a 38%, #78cd54 58%, #8bd26b 82%);
+    box-shadow: inset 0.6px 0 0 0 rgba(0, 82, 0, 0.85),
+        inset -0.6px 0 0 0 rgba(0, 82, 0, 0.85),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+        0 1px 2.5px rgba(92, 204, 60, 0.22);
 }
 headerbar button.titlebutton.maximize:active,
 headerbar button.maximize:active {
-    background-color: #158a25;
-    border-color: #0f6c1a;
+    background-image: linear-gradient(to bottom, #44a01e 0%, #70a956 82%);
 }
 
 /* Glifos vectoriales idénticos al SSD revelados en hover */
@@ -225,37 +208,39 @@ headerbar button.minimize > image,
 headerbar button.maximize > image {
     padding: 0;
     margin: 0;
-    min-width: 12px;
-    min-height: 12px;
+    min-width: 14px;
+    min-height: 14px;
     opacity: 0;
-    transition: opacity 120ms ease;
+    transition: opacity 80ms ease;
     background-color: transparent;
     background-repeat: no-repeat;
     background-position: center;
-    background-size: 12px 12px;
+    background-size: 14px 14px;
     color: transparent;
     -gtk-icon-source: none;
 }
 
 headerbar button.titlebutton.close > image,
 headerbar button.close > image {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3.4 3.4 L8.6 8.6 M8.6 3.4 L3.4 8.6' fill='none' stroke='rgba(77,0,0,0.85)' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4.4 4.4 L9.6 9.6 M9.6 4.4 L4.4 9.6' fill='none' stroke='%23a50000' stroke-width='1.95' stroke-linecap='round'/%3E%3C/svg%3E");
 }
 headerbar button.titlebutton.minimize > image,
 headerbar button.minimize > image {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.8 6 L9.2 6' fill='none' stroke='rgba(97,56,0,0.88)' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4 7 L10 7' fill='none' stroke='%23c73800' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
 }
 headerbar button.titlebutton.maximize > image,
 headerbar button.maximize > image {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 6 L9 6 M6 3 L6 9' fill='none' stroke='rgba(0,71,10,0.88)' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4 4 H9 L4 9 Z M10 10 H5 L10 5 Z' fill='%23007200'/%3E%3C/svg%3E");
 }
 
 headerbar:not(:hover) button.titlebutton:backdrop,
 headerbar:not(:hover) button.close:backdrop,
 headerbar:not(:hover) button.minimize:backdrop,
 headerbar:not(:hover) button.maximize:backdrop {
-    background-color: __BACKDROP_BG__;
-    border-color: __BACKDROP_BORDER__;
+    background-image: linear-gradient(to bottom, alpha(currentColor, 0.08), alpha(currentColor, 0.05));
+    box-shadow: inset 0.6px 0 0 0 alpha(currentColor, 0.30),
+        inset -0.6px 0 0 0 alpha(currentColor, 0.30),
+        inset 0 0 0 0.5px alpha(currentColor, 0.06);
 }
 
 headerbar:not(:hover) button.titlebutton:backdrop > image,
@@ -277,7 +262,7 @@ headerbar button.maximize:hover > image {
 }
 
 /* Barras de título que dibuja GTK 3 (GIMP y las apps sin cabecera propia), con las medidas del SSD:
-   botones de 13 px cada 20 px y barra de 38 px. Van con `box >` porque Chromium y Electron leen las
+   botones de 14 px cada 23 px y barra de 38 px. Van con `box >` porque Chromium y Electron leen las
    reglas de arriba, sin caja, para colocar los suyos. */
 headerbar.default-decoration {
     min-height: 37px;
@@ -287,15 +272,12 @@ headerbar.default-decoration {
 
 /* La caja de GTK ya separa los botones 6 px. */
 headerbar box > button.titlebutton {
-    min-width: 11px;
-    min-height: 11px;
-    margin: 0 0 0 1px;
-    background-image: none;
+    margin: 0 0 0 3px;
     background-repeat: no-repeat;
     background-position: center;
 }
 headerbar box.right > button.titlebutton {
-    margin: 0 1px 0 0;
+    margin: 0 3px 0 0;
 }
 
 /* El icono mide 16 px y agrandaría el botón: se encoge y no se ve. Los glifos van como fondo del
@@ -303,30 +285,39 @@ headerbar box.right > button.titlebutton {
 headerbar box > button.titlebutton > image {
     min-width: 0;
     min-height: 0;
-    margin: -2px -3px -3px -2px;
+    margin: -1px;
     opacity: 0;
     background-image: none;
 }
 
 headerbar box > button.titlebutton.close:hover {
     background-image:
-        linear-gradient(45deg, transparent 39%, rgba(77, 0, 0, 0.85) 44%, rgba(77, 0, 0, 0.85) 56%, transparent 61%),
-        linear-gradient(135deg, transparent 39%, rgba(77, 0, 0, 0.85) 44%, rgba(77, 0, 0, 0.85) 56%, transparent 61%);
-    background-size: 7px 7px;
+        linear-gradient(45deg, transparent 41%, #a50000 43%, #a50000 57%, transparent 59%),
+        linear-gradient(135deg, transparent 41%, #a50000 43%, #a50000 57%, transparent 59%),
+        linear-gradient(to bottom, #fb6157 0%, #fa655c 38%, #f37068 58%, #f27e76 82%);
+    background-size: 7px 7px, 7px 7px, 100% 100%;
 }
 headerbar box > button.titlebutton.minimize:hover {
-    background-image: image(rgba(97, 56, 0, 0.88));
-    background-size: 7px 1.4px;
+    background-image: image(#c73800), linear-gradient(to bottom, #f8b027 0%, #fab726 38%, #fcbf33 58%, #fccb3d 82%);
+    background-size: 8px 2px, 100% 100%;
 }
 headerbar box > button.titlebutton.maximize:hover {
-    background-image: image(rgba(0, 71, 10, 0.88)), image(rgba(0, 71, 10, 0.88));
-    background-size: 7px 1.4px, 1.4px 7px;
+    background-image:
+        linear-gradient(135deg, #007200 41%, transparent 42%, transparent 58%, #007200 59%),
+        linear-gradient(to bottom, #55c725 0%, #64c93a 38%, #78cd54 58%, #8bd26b 82%);
+    background-size: 6px 6px, 100% 100%;
+}
+
+headerbar box > button.titlebutton:active {
+    box-shadow: inset 0 0 0 7px rgba(0, 0, 0, 0.18);
 }
 
 /* Sin foco, el gris sale del texto de la barra: hay apps oscuras con el sistema en claro. */
 headerbar:not(:hover) box > button.titlebutton:backdrop:not(:hover) {
-    background-color: alpha(currentColor, 0.35);
-    border-color: alpha(currentColor, 0.2);
+    background-image: linear-gradient(to bottom, alpha(currentColor, 0.08), alpha(currentColor, 0.05));
+    box-shadow: inset 0.6px 0 0 0 alpha(currentColor, 0.30),
+        inset -0.6px 0 0 0 alpha(currentColor, 0.30),
+        inset 0 0 0 0.5px alpha(currentColor, 0.06);
 }
 
 /* Fondo plano sólido e impenetrable para diálogos modales y selectores de archivos en GTK 3 */

@@ -1891,7 +1891,7 @@ impl BranchesWindow {
         // se oculta la barra lateral (solo cuando los botones de ventana están a la izquierda).
         let toolbar_traffic_spacer = GtkBox::builder()
             .orientation(Orientation::Horizontal)
-            .width_request(62)
+            .width_request(69)
             .margin_end(10)
             .build();
         let toolbar_traffic_revealer = gtk4::Revealer::builder()

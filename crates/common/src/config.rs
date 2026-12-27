@@ -827,8 +827,6 @@ pub fn get_malus_gtk3_css(dark: bool) -> String {
         popup_bg,
         popup_fg,
         popup_sep,
-        backdrop_bg,
-        backdrop_border,
     ) = if dark {
         (
             "rgb(30, 30, 34)",
@@ -838,8 +836,6 @@ pub fn get_malus_gtk3_css(dark: bool) -> String {
             popup_bg_owned.as_str(),
             "#f4f4f5",
             "rgba(255, 255, 255, 0.10)",
-            "rgba(255, 255, 255, 0.18)",
-            "rgba(255, 255, 255, 0.08)",
         )
     } else {
         (
@@ -850,8 +846,6 @@ pub fn get_malus_gtk3_css(dark: bool) -> String {
             popup_bg_owned.as_str(),
             "#1d1d1f",
             "rgba(0, 0, 0, 0.08)",
-            "rgba(0, 0, 0, 0.16)",
-            "rgba(0, 0, 0, 0.10)",
         )
     };
 
@@ -882,8 +876,6 @@ pub fn get_malus_gtk3_css(dark: bool) -> String {
         .replace("__POPUP_BG__", popup_bg)
         .replace("__POPUP_FG__", popup_fg)
         .replace("__POPUP_SEP__", popup_sep)
-        .replace("__BACKDROP_BG__", backdrop_bg)
-        .replace("__BACKDROP_BORDER__", backdrop_border)
 }
 
 /// Escribe en `dir` la hoja de GTK 3 y las imágenes a las que se refiere.
@@ -8315,24 +8307,20 @@ mod tests {
             assert!(css.contains("window.view .sidebar-pane windowcontrols > button.close"));
             assert!(css.contains("window.view .sidebar-pane windowcontrols > button.minimize"));
             assert!(css.contains("window.view .sidebar-pane windowcontrols > button.maximize"));
-            assert!(css.contains("background-color: #ff5f56;"));
-            assert!(css.contains("background-color: #ffbd2e;"));
-            assert!(css.contains("background-color: #27c93f;"));
-            assert!(css.contains("background-color: #ff6e66;"));
-            assert!(css.contains("background-color: #ffcc3d;"));
-            assert!(css.contains("background-color: #36d84e;"));
-            assert!(css.contains("border-spacing: 6px;"));
-            assert!(css.contains("border-width: 0.75px;"));
+            for top in ["#fb6157", "#f8b027", "#55c725"] {
+                assert!(css.contains(&format!("background-image: linear-gradient(to bottom, {top} 0%")));
+            }
+            // 14 px cada 23 px.
+            assert!(css.contains("border-spacing: 9px;"));
+            assert!(css.contains("min-width: 14px;"));
             assert!(css.contains("-gtk-icon-source: none;"));
             assert!(!css.contains("MALUS_GTK_CSS"));
 
             let gtk3 = get_malus_gtk3_css(dark);
-            assert!(gtk3.contains("background-color: #ff5f56;"));
-            assert!(gtk3.contains("background-color: #ffbd2e;"));
-            assert!(gtk3.contains("background-color: #27c93f;"));
-            assert!(gtk3.contains("border-width: 0.75px;"));
-            assert!(!gtk3.contains("__BACKDROP_BG__"));
-            assert!(!gtk3.contains("__BACKDROP_BORDER__"));
+            for top in ["#fb6157", "#f8b027", "#55c725"] {
+                assert!(gtk3.contains(&format!("background-image: linear-gradient(to bottom, {top} 0%")));
+            }
+            assert!(!gtk3.contains("__"));
         }
     }
 
@@ -8458,15 +8446,15 @@ mod tests {
 
     #[test]
     fn gtk3_titlebar_buttons_match_the_compositor_ones() {
-        // Medido con GTK 3: 11 px + 2 de borde = 13, y 13 + 1 de margen + 6 de la caja = 20.
+        // 14 px del botón + 3 de margen + 6 de la caja = 23.
         for dark in [true, false] {
             let css = get_malus_gtk3_css(dark);
             let start = css.find("headerbar.default-decoration {").unwrap();
             let end = css.find("/* Fondo plano sólido").unwrap();
             let block = &css[start..end];
-            assert!(block.contains("min-width: 11px;\n    min-height: 11px;\n    margin: 0 0 0 1px;"));
+            assert!(block.contains("margin: 0 0 0 3px;"));
             // El icono de 16 px no puede agrandar el botón.
-            assert!(block.contains("margin: -2px -3px -3px -2px;"));
+            assert!(block.contains("margin: -1px;"));
             // GTK 3 no carga imágenes `data:`: los glifos no pueden depender de ellas.
             for button in ["close", "minimize", "maximize"] {
                 assert!(block.contains(&format!("button.titlebutton.{button}:hover")));

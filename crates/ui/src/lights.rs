@@ -24,13 +24,15 @@ pub enum Lights {
 const PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_USER + 4;
 
 pub(crate) const CSS: &str = "
-box.mui-lights-dimmed windowcontrols.start { margin-right: 6px; }
+box.mui-lights-dimmed windowcontrols.start { margin-right: 9px; }
 box.mui-light-off {
-    min-width: 11.5px; min-height: 11.5px;
-    margin: 10px 6px 10px 0;
+    min-width: 14px; min-height: 14px;
+    margin: 10px 9px 10px 0;
     border-radius: 9999px;
-    border: 0.75px solid alpha(currentColor, 0.10);
-    background-color: alpha(currentColor, 0.10);
+    background-image: linear-gradient(to bottom, alpha(currentColor, 0.08), alpha(currentColor, 0.05));
+    box-shadow: inset 0.6px 0 0 0 alpha(currentColor, 0.30),
+        inset -0.6px 0 0 0 alpha(currentColor, 0.30),
+        inset 0 0 0 0.5px alpha(currentColor, 0.06);
 }
 ";
 

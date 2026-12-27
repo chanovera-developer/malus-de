@@ -1114,9 +1114,9 @@ pub fn is_in_traffic_light_resize_exclusion(
     buttons_right: bool,
 ) -> bool {
     let in_traffic_x = if buttons_right {
-        rel_x >= (win_w - 76.0).max(0.0) && rel_x <= win_w - 4.0
+        rel_x >= (win_w - 83.0).max(0.0) && rel_x <= win_w - 4.0
     } else {
-        rel_x >= 4.0 && rel_x <= 76.0
+        rel_x >= 4.0 && rel_x <= 83.0
     };
     in_traffic_x && rel_y > 2.0 && rel_y <= 32.0
 }

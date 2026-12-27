@@ -308,7 +308,7 @@ INJECTION_SCRIPT = """
             return false;
         }
         const rightMode = Boolean(window._malusButtonsRight);
-        const version = rightMode ? 'ssd-v3-right' : 'ssd-v3-left';
+        const version = rightMode ? 'ssd-v4-right' : 'ssd-v4-left';
         const containerPadding = rightMode ? '0 14px 0 12px' : '0 12px 0 14px';
         const containerJustify = rightMode ? 'flex-end' : 'flex-start';
         const closeOrder = rightMode ? 3 : 1;
@@ -334,27 +334,27 @@ INJECTION_SCRIPT = """
                     align-items: center !important;
                     justify-content: ${containerJustify} !important;
                     flex-direction: row !important;
-                    gap: 7px !important;
+                    gap: 9px !important;
                     padding: ${containerPadding} !important;
                     width: auto !important;
                     height: 100% !important;
                     -webkit-app-region: no-drag !important;
                 }
 
-                /* Círculos de 13px con borde 0.75px idénticos al SSD */
+                /* Círculos de 14px cada 23px idénticos al SSD */
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon,
                 .part.titlebar .window-controls-container > .window-icon {
-                    width: 13px !important;
-                    height: 13px !important;
-                    min-width: 13px !important;
-                    min-height: 13px !important;
-                    max-width: 13px !important;
-                    max-height: 13px !important;
+                    width: 14px !important;
+                    height: 14px !important;
+                    min-width: 14px !important;
+                    min-height: 14px !important;
+                    max-width: 14px !important;
+                    max-height: 14px !important;
                     border-radius: 9999px !important;
                     padding: 0 !important;
                     margin: 0 !important;
-                    border-style: solid !important;
-                    border-width: 0.75px !important;
+                    border: none !important;
+                    background-color: transparent !important;
                     box-sizing: border-box !important;
                     display: flex !important;
                     align-items: center !important;
@@ -363,7 +363,6 @@ INJECTION_SCRIPT = """
                     position: relative !important;
                     font-size: 0 !important;
                     color: transparent !important;
-                    transition: background-color 0.1s ease, border-color 0.1s ease, opacity 0.1s ease !important;
                 }
 
                 /* Ocultar cualquier hijo interno (svg/span codicon) para que solo pinte el SVG SSD */
@@ -385,20 +384,15 @@ INJECTION_SCRIPT = """
                 .monaco-workbench .part.titlebar.inactive .window-controls-container:hover > .window-icon.window-close,
                 .monaco-workbench .part.titlebar.inactive .window-controls-container:hover > .window-icon.codicon-chrome-close {
                     order: ${closeOrder} !important;
-                    background-color: #ff5f56 !important;
-                    border-color: rgba(224, 68, 62, 0.9) !important;
-                }
-                .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-close:hover,
-                .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-close:hover,
-                .part.titlebar .window-controls-container > .window-icon.window-close:hover,
-                .monaco-workbench .part.titlebar.inactive .window-controls-container > .window-icon.window-close:hover {
-                    background-color: #ff6e66 !important;
-                    border-color: rgba(224, 68, 62, 0.9) !important;
+                    background-image: linear-gradient(to bottom, #fb6157 0%, #fa655c 38%, #f37068 58%, #f27e76 82%) !important;
+                    box-shadow: inset 0.6px 0 0 0 rgba(150, 6, 0, 0.85),
+                        inset -0.6px 0 0 0 rgba(150, 6, 0, 0.85),
+                        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+                        0 1px 2.5px rgba(255, 84, 66, 0.22) !important;
                 }
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-close:active,
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-close:active {
-                    background-color: #bf3933 !important;
-                    border-color: #a82f2a !important;
+                    background-image: linear-gradient(to bottom, #cb4e46 0%, #c5655f 82%) !important;
                 }
 
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-minimize,
@@ -408,20 +402,15 @@ INJECTION_SCRIPT = """
                 .monaco-workbench .part.titlebar.inactive .window-controls-container:hover > .window-icon.window-minimize,
                 .monaco-workbench .part.titlebar.inactive .window-controls-container:hover > .window-icon.codicon-chrome-minimize {
                     order: ${minOrder} !important;
-                    background-color: #ffbd2e !important;
-                    border-color: rgba(222, 161, 35, 0.9) !important;
-                }
-                .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-minimize:hover,
-                .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-minimize:hover,
-                .part.titlebar .window-controls-container > .window-icon.window-minimize:hover,
-                .monaco-workbench .part.titlebar.inactive .window-controls-container > .window-icon.window-minimize:hover {
-                    background-color: #ffcc3d !important;
-                    border-color: rgba(222, 161, 35, 0.9) !important;
+                    background-image: linear-gradient(to bottom, #f8b027 0%, #fab726 38%, #fcbf33 58%, #fccb3d 82%) !important;
+                    box-shadow: inset 0.6px 0 0 0 rgba(120, 50, 0, 0.85),
+                        inset -0.6px 0 0 0 rgba(120, 50, 0, 0.85),
+                        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+                        0 1px 2.5px rgba(255, 176, 40, 0.22) !important;
                 }
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-minimize:active,
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-minimize:active {
-                    background-color: #bf8516 !important;
-                    border-color: #9e6d0f !important;
+                    background-image: linear-gradient(to bottom, #c98e1f 0%, #cba431 82%) !important;
                 }
 
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-max-restore,
@@ -438,29 +427,21 @@ INJECTION_SCRIPT = """
                 .monaco-workbench .part.titlebar.inactive .window-controls-container:hover > .window-icon.codicon-chrome-maximize,
                 .monaco-workbench .part.titlebar.inactive .window-controls-container:hover > .window-icon.codicon-chrome-restore {
                     order: ${maxOrder} !important;
-                    background-color: #27c93f !important;
-                    border-color: rgba(26, 171, 41, 0.9) !important;
-                }
-                .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-max-restore:hover,
-                .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-maximize:hover,
-                .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-unmaximize:hover,
-                .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-maximize:hover,
-                .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-restore:hover,
-                .part.titlebar .window-controls-container > .window-icon.window-max-restore:hover,
-                .monaco-workbench .part.titlebar.inactive .window-controls-container > .window-icon.window-max-restore:hover {
-                    background-color: #36d84e !important;
-                    border-color: rgba(26, 171, 41, 0.9) !important;
+                    background-image: linear-gradient(to bottom, #55c725 0%, #64c93a 38%, #78cd54 58%, #8bd26b 82%) !important;
+                    box-shadow: inset 0.6px 0 0 0 rgba(0, 82, 0, 0.85),
+                        inset -0.6px 0 0 0 rgba(0, 82, 0, 0.85),
+                        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+                        0 1px 2.5px rgba(92, 204, 60, 0.22) !important;
                 }
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-max-restore:active,
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-maximize:active,
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-unmaximize:active,
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-maximize:active,
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-restore:active {
-                    background-color: #158a25 !important;
-                    border-color: #0f6c1a !important;
+                    background-image: linear-gradient(to bottom, #44a01e 0%, #70a956 82%) !important;
                 }
 
-                /* Glifos internos idénticos al SSD (×, –, + geométricos redondeados), anulando fuente codicon */
+                /* Glifos internos idénticos al SSD (×, – y diagonales), anulando fuente codicon */
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon::before,
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon::before,
                 .part.titlebar .window-controls-container > .window-icon.codicon::before,
@@ -470,13 +451,13 @@ INJECTION_SCRIPT = """
                     font-size: 0 !important;
                     line-height: 0 !important;
                     color: transparent !important;
-                    width: 11px !important;
-                    height: 11px !important;
+                    width: 14px !important;
+                    height: 14px !important;
                     opacity: 0 !important;
                     background-repeat: no-repeat !important;
                     background-position: center !important;
-                    background-size: 11px 11px !important;
-                    transition: opacity 0.12s ease !important;
+                    background-size: 14px 14px !important;
+                    transition: opacity 0.08s ease !important;
                     display: block !important;
                 }
 
@@ -492,7 +473,7 @@ INJECTION_SCRIPT = """
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-close::before,
                 .part.titlebar .window-controls-container > .window-icon.window-close::before,
                 .part.titlebar .window-controls-container > .window-icon.codicon-chrome-close::before {
-                    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.9 2.9 L8.1 8.1 M8.1 2.9 L2.9 8.1' fill='none' stroke='%234d0000' stroke-opacity='0.85' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") !important;
+                    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4.4 4.4 L9.6 9.6 M9.6 4.4 L4.4 9.6' fill='none' stroke='%23a50000' stroke-width='1.95' stroke-linecap='round'/%3E%3C/svg%3E") !important;
                 }
 
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-minimize.codicon::before,
@@ -500,7 +481,7 @@ INJECTION_SCRIPT = """
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-minimize::before,
                 .part.titlebar .window-controls-container > .window-icon.window-minimize::before,
                 .part.titlebar .window-controls-container > .window-icon.codicon-chrome-minimize::before {
-                    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.3 5.5 L8.7 5.5' fill='none' stroke='%23613800' stroke-opacity='0.88' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") !important;
+                    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4 7 L10 7' fill='none' stroke='%23c73800' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") !important;
                 }
 
                 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-max-restore.codicon::before,
@@ -514,18 +495,22 @@ INJECTION_SCRIPT = """
                 .part.titlebar .window-controls-container > .window-icon.window-max-restore::before,
                 .part.titlebar .window-controls-container > .window-icon.codicon-chrome-maximize::before,
                 .part.titlebar .window-controls-container > .window-icon.codicon-chrome-restore::before {
-                    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.5 5.5 L8.5 5.5 M5.5 2.5 L5.5 8.5' fill='none' stroke='%2300470a' stroke-opacity='0.88' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") !important;
+                    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4 4 H9 L4 9 Z M10 10 H5 L10 5 Z' fill='%23007200'/%3E%3C/svg%3E") !important;
                 }
 
                 /* Estado inactivo idéntico al SSD */
                 .monaco-workbench .part.titlebar.inactive .window-controls-container:not(:hover) > .window-icon,
                 .part.titlebar.inactive .window-controls-container:not(:hover) > .window-icon {
-                    background-color: rgba(255, 255, 255, 0.18) !important;
-                    border-color: rgba(255, 255, 255, 0.08) !important;
+                    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.15)) !important;
+                    box-shadow: inset 0.6px 0 0 0 rgba(255, 255, 255, 0.26),
+                        inset -0.6px 0 0 0 rgba(255, 255, 255, 0.26),
+                        inset 0 0 0 0.5px rgba(255, 255, 255, 0.05) !important;
                 }
                 .monaco-workbench.vs:not(.vs-dark) .part.titlebar.inactive .window-controls-container:not(:hover) > .window-icon {
-                    background-color: rgba(0, 0, 0, 0.16) !important;
-                    border-color: rgba(0, 0, 0, 0.10) !important;
+                    background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.02)) !important;
+                    box-shadow: inset 0.6px 0 0 0 rgba(0, 0, 0, 0.32),
+                        inset -0.6px 0 0 0 rgba(0, 0, 0, 0.32),
+                        inset 0 0 0 0.5px rgba(0, 0, 0, 0.07) !important;
                 }
                 .monaco-workbench .part.titlebar.inactive .window-controls-container:not(:hover) > .window-icon::before,
                 .part.titlebar.inactive .window-controls-container:not(:hover) > .window-icon::before {
@@ -603,7 +588,7 @@ AGY_APP_INJECTION_SCRIPT = """
             return false;
         }
         const rightMode = Boolean(window._malusButtonsRight);
-        const version = rightMode ? 'agy-ssd-v4-right' : 'agy-ssd-v4-left';
+        const version = rightMode ? 'agy-ssd-v5-right' : 'agy-ssd-v5-left';
         const boxPadding = rightMode ? '0 10px 0 8px' : '0 8px 0 6px';
         const boxJustify = rightMode ? 'flex-end' : 'flex-start';
         const closeOrder = rightMode ? 3 : 1;
@@ -627,7 +612,7 @@ AGY_APP_INJECTION_SCRIPT = """
                     align-items: center !important;
                     justify-content: ${boxJustify} !important;
                     flex-direction: row !important;
-                    gap: 7px !important;
+                    gap: 9px !important;
                     padding: ${boxPadding} !important;
                     height: 100% !important;
                     flex-shrink: 0 !important;
@@ -635,17 +620,17 @@ AGY_APP_INJECTION_SCRIPT = """
                     app-region: no-drag !important;
                 }
                 #${BOX_ID} > .malus-agy-btn {
-                    width: 13px !important;
-                    height: 13px !important;
-                    min-width: 13px !important;
-                    min-height: 13px !important;
-                    max-width: 13px !important;
-                    max-height: 13px !important;
+                    width: 14px !important;
+                    height: 14px !important;
+                    min-width: 14px !important;
+                    min-height: 14px !important;
+                    max-width: 14px !important;
+                    max-height: 14px !important;
                     border-radius: 9999px !important;
                     padding: 0 !important;
                     margin: 0 !important;
-                    border-style: solid !important;
-                    border-width: 0.75px !important;
+                    border: none !important;
+                    background-color: transparent !important;
                     box-sizing: border-box !important;
                     display: flex !important;
                     align-items: center !important;
@@ -655,17 +640,16 @@ AGY_APP_INJECTION_SCRIPT = """
                     outline: none !important;
                     -webkit-app-region: no-drag !important;
                     app-region: no-drag !important;
-                    transition: background-color 0.1s ease, border-color 0.1s ease, opacity 0.1s ease !important;
                 }
                 #${BOX_ID} > .malus-agy-btn::before {
                     content: "" !important;
-                    width: 11px !important;
-                    height: 11px !important;
+                    width: 14px !important;
+                    height: 14px !important;
                     opacity: 0 !important;
                     background-repeat: no-repeat !important;
                     background-position: center !important;
-                    background-size: 11px 11px !important;
-                    transition: opacity 0.12s ease !important;
+                    background-size: 14px 14px !important;
+                    transition: opacity 0.08s ease !important;
                     display: block !important;
                     pointer-events: none !important;
                 }
@@ -675,53 +659,59 @@ AGY_APP_INJECTION_SCRIPT = """
                 #${BOX_ID} > .malus-agy-close,
                 #${BOX_ID}.malus-agy-inactive:hover > .malus-agy-close {
                     order: ${closeOrder} !important;
-                    background-color: #ff5f56 !important;
-                    border-color: rgba(224, 68, 62, 0.9) !important;
-                }
-                #${BOX_ID} > .malus-agy-close:hover {
-                    background-color: #ff6e66 !important;
+                    background-image: linear-gradient(to bottom, #fb6157 0%, #fa655c 38%, #f37068 58%, #f27e76 82%) !important;
+                    box-shadow: inset 0.6px 0 0 0 rgba(150, 6, 0, 0.85),
+                        inset -0.6px 0 0 0 rgba(150, 6, 0, 0.85),
+                        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+                        0 1px 2.5px rgba(255, 84, 66, 0.22) !important;
                 }
                 #${BOX_ID} > .malus-agy-close:active {
-                    background-color: #bf3933 !important;
-                    border-color: #a82f2a !important;
+                    background-image: linear-gradient(to bottom, #cb4e46 0%, #c5655f 82%) !important;
                 }
                 #${BOX_ID} > .malus-agy-close::before {
-                    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.9 2.9 L8.1 8.1 M8.1 2.9 L2.9 8.1' fill='none' stroke='%234d0000' stroke-opacity='0.85' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") !important;
+                    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4.4 4.4 L9.6 9.6 M9.6 4.4 L4.4 9.6' fill='none' stroke='%23a50000' stroke-width='1.95' stroke-linecap='round'/%3E%3C/svg%3E") !important;
                 }
                 #${BOX_ID} > .malus-agy-min,
                 #${BOX_ID}.malus-agy-inactive:hover > .malus-agy-min {
                     order: ${minOrder} !important;
-                    background-color: #ffbd2e !important;
-                    border-color: rgba(222, 161, 35, 0.9) !important;
-                }
-                #${BOX_ID} > .malus-agy-min:hover {
-                    background-color: #ffcc3d !important;
+                    background-image: linear-gradient(to bottom, #f8b027 0%, #fab726 38%, #fcbf33 58%, #fccb3d 82%) !important;
+                    box-shadow: inset 0.6px 0 0 0 rgba(120, 50, 0, 0.85),
+                        inset -0.6px 0 0 0 rgba(120, 50, 0, 0.85),
+                        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+                        0 1px 2.5px rgba(255, 176, 40, 0.22) !important;
                 }
                 #${BOX_ID} > .malus-agy-min:active {
-                    background-color: #bf8516 !important;
-                    border-color: #9e6d0f !important;
+                    background-image: linear-gradient(to bottom, #c98e1f 0%, #cba431 82%) !important;
                 }
                 #${BOX_ID} > .malus-agy-min::before {
-                    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.3 5.5 L8.7 5.5' fill='none' stroke='%23613800' stroke-opacity='0.88' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") !important;
+                    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4 7 L10 7' fill='none' stroke='%23c73800' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") !important;
                 }
                 #${BOX_ID} > .malus-agy-max,
                 #${BOX_ID}.malus-agy-inactive:hover > .malus-agy-max {
                     order: ${maxOrder} !important;
-                    background-color: #27c93f !important;
-                    border-color: rgba(26, 171, 41, 0.9) !important;
-                }
-                #${BOX_ID} > .malus-agy-max:hover {
-                    background-color: #36d84e !important;
+                    background-image: linear-gradient(to bottom, #55c725 0%, #64c93a 38%, #78cd54 58%, #8bd26b 82%) !important;
+                    box-shadow: inset 0.6px 0 0 0 rgba(0, 82, 0, 0.85),
+                        inset -0.6px 0 0 0 rgba(0, 82, 0, 0.85),
+                        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+                        0 1px 2.5px rgba(92, 204, 60, 0.22) !important;
                 }
                 #${BOX_ID} > .malus-agy-max:active {
-                    background-color: #158a25 !important;
-                    border-color: #0f6c1a !important;
+                    background-image: linear-gradient(to bottom, #44a01e 0%, #70a956 82%) !important;
                 }
                 #${BOX_ID} > .malus-agy-max::before {
-                    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.5 5.5 L8.5 5.5 M5.5 2.5 L5.5 8.5' fill='none' stroke='%2300470a' stroke-opacity='0.88' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") !important;
+                    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4 4 H9 L4 9 Z M10 10 H5 L10 5 Z' fill='%23007200'/%3E%3C/svg%3E") !important;
                 }
                 #${BOX_ID}.malus-agy-inactive:not(:hover) > .malus-agy-btn {
-                    opacity: 0.65 !important;
+                    background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.02)) !important;
+                    box-shadow: inset 0.6px 0 0 0 rgba(0, 0, 0, 0.32),
+                        inset -0.6px 0 0 0 rgba(0, 0, 0, 0.32),
+                        inset 0 0 0 0.5px rgba(0, 0, 0, 0.07) !important;
+                }
+                #${BOX_ID}.malus-agy-inactive[data-theme="dark"]:not(:hover) > .malus-agy-btn {
+                    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.15)) !important;
+                    box-shadow: inset 0.6px 0 0 0 rgba(255, 255, 255, 0.26),
+                        inset -0.6px 0 0 0 rgba(255, 255, 255, 0.26),
+                        inset 0 0 0 0.5px rgba(255, 255, 255, 0.05) !important;
                 }
             `;
         }
@@ -811,8 +801,8 @@ AGY_APP_INJECTION_SCRIPT = """
     const styled = ensureAgyStyle();
     const placed = ensureAgyControls();
 
-    if (window._malusAgyControlsInstalled !== 'agy-ssd-v4') {
-        window._malusAgyControlsInstalled = 'agy-ssd-v4';
+    if (window._malusAgyControlsInstalled !== 'agy-ssd-v5') {
+        window._malusAgyControlsInstalled = 'agy-ssd-v5';
         window._malusAgyBlurred = false;
         syncFocusState(document.getElementById(BOX_ID));
     }

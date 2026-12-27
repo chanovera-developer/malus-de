@@ -2127,49 +2127,21 @@ window.branches-settings-window {
 
 .branches-settings-titlebar {
     min-height: 36px;
-    padding: 6px 12px 2px 12px;
+    padding: 6px 16px 2px 16px;
 }
 
-.branches-settings-traffic-lights {
-    margin-left: 2px;
-}
-
-button.branches-traffic-btn {
-    min-width: 12px;
-    min-height: 12px;
-    padding: 0;
+.branches-settings-titlebar windowcontrols.start,
+.branches-vo-header windowcontrols.start {
     margin: 0;
-    border-radius: 50%;
-    background-image: none;
-    box-shadow: none;
-    transition: background-color 110ms ease, border-color 110ms ease;
 }
 
-button.branches-traffic-btn.close {
-    background-color: #ff5f56;
-    border: 1px solid rgba(224, 68, 62, 0.9);
+.branches-settings-titlebar box.mui-lights-dimmed windowcontrols.start {
+    margin-right: 9px;
 }
 
-button.branches-traffic-btn.close:hover {
-    background-color: #ff6e66;
-    border-color: rgba(224, 68, 62, 0.9);
-}
-
-button.branches-traffic-btn.close:active {
-    background-color: #bf3933;
-    border-color: #a82f2a;
-}
-
-window.branches-settings-window:backdrop button.branches-traffic-btn.close:not(:hover) {
-    background-color: alpha(@window_fg_color, 0.12);
-    border-color: alpha(@window_fg_color, 0.14);
-}
-
-button.branches-traffic-btn.disabled,
-button.branches-traffic-btn.disabled:disabled {
-    background-color: alpha(@window_fg_color, 0.06);
-    border: 1px solid alpha(@window_fg_color, 0.14);
-    opacity: 1.0;
+.branches-settings-titlebar box.mui-light-off {
+    margin-top: 0;
+    margin-bottom: 0;
 }
 
 .branches-settings-title {
@@ -3084,26 +3056,6 @@ window.branches-view-options-window {
 
 .branches-vo-header {
     padding: 5px 10px;
-}
-
-button.branches-vo-close-dot {
-    min-width: 12px;
-    min-height: 12px;
-    padding: 0;
-    margin: 0;
-    border-radius: 999px;
-    background-color: #ff5f57;
-    border: 1px solid rgba(0, 0, 0, 0.16);
-    box-shadow: none;
-}
-
-window.branches-view-options-window:backdrop button.branches-vo-close-dot {
-    background-color: alpha(@window_fg_color, 0.16);
-    border-color: alpha(@window_fg_color, 0.12);
-}
-
-button.branches-vo-close-dot:hover {
-    background-color: #ff3b30;
 }
 
 .branches-vo-title {

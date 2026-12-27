@@ -30,14 +30,14 @@ pub const SSD_TITLEBAR_HEIGHT: i32 = 38;
 /// Posiciones lógicas de los tres botones semáforo (relativas a la esquina superior izquierda de la barra)
 pub const BTN_Y: f64 = 19.0;
 pub const BTN_CLOSE_X: f64 = 20.0;
-const BTN_MIN_X: f64 = 40.0;
-pub const BTN_MAX_X: f64 = 60.0;
-const BTN_RADIUS: f64 = 6.5;
-const BTN_HIT_RADIUS: f64 = 9.0;
+const BTN_MIN_X: f64 = 43.0;
+pub const BTN_MAX_X: f64 = 66.0;
+const BTN_RADIUS: f64 = 7.0;
+const BTN_HIT_RADIUS: f64 = 10.0;
 
 /// Devuelve las coordenadas X lógicas `(close_x, min_x, max_x)` de los tres botones semáforo:
-/// - Izquierda (`buttons_right = false`): cerrar (20), minimizar (40), maximizar (60).
-/// - Derecha (`buttons_right = true`): minimizar (`width - 60`), maximizar (`width - 40`), cerrar (`width - 20`).
+/// - Izquierda (`buttons_right = false`): cerrar (20), minimizar (43), maximizar (66).
+/// - Derecha (`buttons_right = true`): minimizar (`width - 66`), maximizar (`width - 43`), cerrar (`width - 20`).
 pub fn button_positions(width: f64, buttons_right: bool) -> (f64, f64, f64) {
     if buttons_right {
         (
@@ -363,100 +363,18 @@ fn rasterize_titlebar(key: &CacheKey, scale: f64) -> Option<Vec<u8>> {
         let _ = ctx.fill();
 
         // 2. Botones semáforo macOS (Izquierda: Cerrar, Minimizar, Maximizar; Derecha: Minimizar, Maximizar, Cerrar)
-        let cy = BTN_Y * scale;
-        let r = BTN_RADIUS * scale;
         let show_colors = key.is_active || key.group_hovered;
-        let logical_w = wf / scale.max(0.1);
-        let (close_x, min_x, max_x) = button_positions(logical_w, key.buttons_right);
-
-        let buttons = [
-            (
-                SsdButton::Close,
-                close_x * scale,
-                (1.0, 0.373, 0.337),   // #ff5f56
-                (0.878, 0.267, 0.243), // #e0443e
-            ),
-            (
-                SsdButton::Minimize,
-                min_x * scale,
-                (1.0, 0.741, 0.180),   // #ffbd2e
-                (0.871, 0.631, 0.137), // #dea123
-            ),
-            (
-                SsdButton::Maximize,
-                max_x * scale,
-                (0.153, 0.788, 0.247), // #27c93f
-                (0.102, 0.671, 0.161), // #1aab29
-            ),
-        ];
-
-        for (btn, cx, fill_rgb, border_rgb) in buttons {
-            ctx.new_sub_path();
-            ctx.arc(cx, cy, r, 0.0, TAU);
-            if show_colors {
-                let boost: f64 = if key.hovered_button == Some(btn) {
-                    0.06
-                } else {
-                    0.0
-                };
-                ctx.set_source_rgba(
-                    (fill_rgb.0 + boost).min(1.0),
-                    (fill_rgb.1 + boost).min(1.0),
-                    (fill_rgb.2 + boost).min(1.0),
-                    1.0,
-                );
-                let _ = ctx.fill_preserve();
-                ctx.set_line_width((0.75 * scale).max(1.0));
-                ctx.set_source_rgba(border_rgb.0, border_rgb.1, border_rgb.2, 0.9);
-                let _ = ctx.stroke();
-            } else {
-                if key.is_dark {
-                    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.18);
-                } else {
-                    ctx.set_source_rgba(0.0, 0.0, 0.0, 0.16);
-                }
-                let _ = ctx.fill_preserve();
-                ctx.set_line_width((0.75 * scale).max(1.0));
-                if key.is_dark {
-                    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.08);
-                } else {
-                    ctx.set_source_rgba(0.0, 0.0, 0.0, 0.10);
-                }
-                let _ = ctx.stroke();
-            }
-
-            // Glifos interiores cuando el grupo está en hover
-            if key.group_hovered {
-                ctx.set_line_cap(cairo::LineCap::Round);
-                ctx.set_line_width_scaled(scale);
-                match btn {
-                    SsdButton::Close => {
-                        ctx.set_source_rgba(0.30, 0.0, 0.0, 0.85);
-                        let d = 2.6 * scale;
-                        ctx.move_to(cx - d, cy - d);
-                        ctx.line_to(cx + d, cy + d);
-                        ctx.move_to(cx + d, cy - d);
-                        ctx.line_to(cx - d, cy + d);
-                        let _ = ctx.stroke();
-                    }
-                    SsdButton::Minimize => {
-                        ctx.set_source_rgba(0.38, 0.22, 0.0, 0.88);
-                        let d = 3.2 * scale;
-                        ctx.move_to(cx - d, cy);
-                        ctx.line_to(cx + d, cy);
-                        let _ = ctx.stroke();
-                    }
-                    SsdButton::Maximize => {
-                        ctx.set_source_rgba(0.0, 0.28, 0.04, 0.88);
-                        let d = 3.0 * scale;
-                        ctx.move_to(cx - d, cy);
-                        ctx.line_to(cx + d, cy);
-                        ctx.move_to(cx, cy - d);
-                        ctx.line_to(cx, cy + d);
-                        let _ = ctx.stroke();
-                    }
-                }
-            }
+        let (close_x, min_x, max_x) = button_positions(wf / scale.max(0.1), key.buttons_right);
+        for (btn, x) in [
+            (SsdButton::Close, close_x),
+            (SsdButton::Minimize, min_x),
+            (SsdButton::Maximize, max_x),
+        ] {
+            let _ = ctx.save();
+            ctx.scale(scale, scale);
+            ctx.translate(x, BTN_Y);
+            draw_light(&ctx, btn, show_colors, key.group_hovered, key.is_dark);
+            let _ = ctx.restore();
         }
 
         // 3. Título centrado de la ventana
@@ -464,7 +382,7 @@ fn rasterize_titlebar(key: &CacheKey, scale: f64) -> Option<Vec<u8>> {
             ctx.select_font_face("Inter", FontSlant::Normal, FontWeight::Bold);
             ctx.set_font_size(13.0 * scale);
 
-            let max_text_w = (wf - 160.0 * scale).max(40.0);
+            let max_text_w = (wf - 172.0 * scale).max(40.0);
             let mut display_title = key.title.clone();
             if let Ok(ext) = ctx.text_extents(&display_title) {
                 if ext.width() > max_text_w {
@@ -485,7 +403,7 @@ fn rasterize_titlebar(key: &CacheKey, scale: f64) -> Option<Vec<u8>> {
             }
 
             if let Ok(ext) = ctx.text_extents(&display_title) {
-                let tx = ((wf - ext.width()) * 0.5 - ext.x_bearing()).max(80.0 * scale);
+                let tx = ((wf - ext.width()) * 0.5 - ext.x_bearing()).max(86.0 * scale);
                 let ty = (hf - ext.height()) * 0.5 - ext.y_bearing();
                 if key.is_dark {
                     let alpha = if key.is_active { 0.90 } else { 0.45 };
@@ -505,13 +423,103 @@ fn rasterize_titlebar(key: &CacheKey, scale: f64) -> Option<Vec<u8>> {
     Some(data.to_vec())
 }
 
-trait ContextLineScaleExt {
-    fn set_line_width_scaled(&self, scale: f64);
+type Rgb = (f64, f64, f64);
+
+const fn rgb(hex: u32) -> Rgb {
+    (
+        ((hex >> 16) & 0xff) as f64 / 255.0,
+        ((hex >> 8) & 0xff) as f64 / 255.0,
+        (hex & 0xff) as f64 / 255.0,
+    )
 }
 
-impl ContextLineScaleExt for Context {
-    fn set_line_width_scaled(&self, scale: f64) {
-        self.set_line_width((1.4 * scale).max(1.2));
+/// Un botón del semáforo centrado en el origen, medido en macOS: degradado que aclara hacia abajo,
+/// filo oscuro solo a los lados y halo tenue del color. Los mismos valores que
+/// `windowcontrols-common.css`, que viste a las apps GTK.
+fn draw_light(ctx: &Context, button: SsdButton, colored: bool, glyph: bool, dark: bool) {
+    let r = BTN_RADIUS;
+    let circle = |r: f64| {
+        ctx.new_sub_path();
+        ctx.arc(0.0, 0.0, r, 0.0, TAU);
+    };
+    let (stops, rim, glow, ink) = match button {
+        SsdButton::Close => ([0xfb6157, 0xfa655c, 0xf37068, 0xf27e76], 0x960600, 0xff5442, 0xa50000),
+        SsdButton::Minimize => ([0xf8b027, 0xfab726, 0xfcbf33, 0xfccb3d], 0x783200, 0xffb028, 0xc73800),
+        SsdButton::Maximize => ([0x55c725, 0x64c93a, 0x78cd54, 0x8bd26b], 0x005200, 0x5ccc3c, 0x007200),
+    };
+
+    let fill = LinearGradient::new(0.0, -r, 0.0, r);
+    let (rim, rim_alpha, ring_alpha) = if colored {
+        let (gr, gg, gb) = rgb(glow);
+        let halo = cairo::RadialGradient::new(0.0, 1.0, r - 1.0, 0.0, 1.0, r + 2.5);
+        halo.add_color_stop_rgba(0.0, gr, gg, gb, 0.14);
+        halo.add_color_stop_rgba(0.4, gr, gg, gb, 0.08);
+        halo.add_color_stop_rgba(1.0, gr, gg, gb, 0.0);
+        let _ = ctx.set_source(&halo);
+        circle(r + 4.0);
+        let _ = ctx.fill();
+        for (at, hex) in [0.0, 0.38, 0.58, 0.82].into_iter().zip(stops) {
+            let (cr, cg, cb) = rgb(hex);
+            fill.add_color_stop_rgb(at, cr, cg, cb);
+        }
+        (rgb(rim), 0.85, 0.06)
+    } else if dark {
+        fill.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.10);
+        fill.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.15);
+        ((1.0, 1.0, 1.0), 0.26, 0.05)
+    } else {
+        fill.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.05);
+        fill.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.02);
+        ((0.0, 0.0, 0.0), 0.32, 0.07)
+    };
+    let _ = ctx.set_source(&fill);
+    circle(r);
+    let _ = ctx.fill();
+
+    // Filo: dos medias lunas a los lados y un anillo apenas visible.
+    let edge = LinearGradient::new(-r, 0.0, r, 0.0);
+    for (at, alpha) in [(0.0, rim_alpha), (0.32, 0.0), (0.68, 0.0), (1.0, rim_alpha)] {
+        edge.add_color_stop_rgba(at, rim.0, rim.1, rim.2, alpha);
+    }
+    ctx.set_line_width(0.6);
+    circle(r - 0.3);
+    let _ = ctx.set_source(&edge);
+    let _ = ctx.stroke_preserve();
+    let shade = if colored || !dark { 0.0 } else { 1.0 };
+    ctx.set_source_rgba(shade, shade, shade, ring_alpha);
+    let _ = ctx.stroke();
+
+    if !glyph {
+        return;
+    }
+    let (ir, ig, ib) = rgb(ink);
+    ctx.set_source_rgb(ir, ig, ib);
+    ctx.set_line_cap(cairo::LineCap::Round);
+    match button {
+        SsdButton::Close => {
+            ctx.set_line_width(1.95);
+            for side in [-1.0, 1.0] {
+                ctx.move_to(-2.6 * side, -2.6);
+                ctx.line_to(2.6 * side, 2.6);
+            }
+            let _ = ctx.stroke();
+        }
+        SsdButton::Minimize => {
+            ctx.set_line_width(2.0);
+            ctx.move_to(-3.0, 0.0);
+            ctx.line_to(3.0, 0.0);
+            let _ = ctx.stroke();
+        }
+        // Dos triángulos hacia las esquinas, separados por la diagonal.
+        SsdButton::Maximize => {
+            for side in [-1.0, 1.0] {
+                ctx.move_to(3.0 * side, 3.0 * side);
+                ctx.line_to(-2.0 * side, 3.0 * side);
+                ctx.line_to(3.0 * side, -2.0 * side);
+                ctx.close_path();
+            }
+            let _ = ctx.fill();
+        }
     }
 }
 
@@ -526,11 +534,11 @@ mod tests {
             Some(SsdHit::Button(SsdButton::Close))
         );
         assert_eq!(
-            hit_test_titlebar(40.0, 19.0, 800.0),
+            hit_test_titlebar(43.0, 19.0, 800.0),
             Some(SsdHit::Button(SsdButton::Minimize))
         );
         assert_eq!(
-            hit_test_titlebar(60.0, 19.0, 800.0),
+            hit_test_titlebar(66.0, 19.0, 800.0),
             Some(SsdHit::Button(SsdButton::Maximize))
         );
         assert_eq!(
@@ -544,11 +552,11 @@ mod tests {
     fn test_ssd_hit_test_right_side_order_min_max_close() {
         // Ancho 800: minimizar en 740, maximizar en 760, cerrar en 780
         assert_eq!(
-            hit_test_titlebar_with_layout(740.0, 19.0, 800.0, true),
+            hit_test_titlebar_with_layout(734.0, 19.0, 800.0, true),
             Some(SsdHit::Button(SsdButton::Minimize))
         );
         assert_eq!(
-            hit_test_titlebar_with_layout(760.0, 19.0, 800.0, true),
+            hit_test_titlebar_with_layout(757.0, 19.0, 800.0, true),
             Some(SsdHit::Button(SsdButton::Maximize))
         );
         assert_eq!(
@@ -559,7 +567,7 @@ mod tests {
             hit_test_titlebar_with_layout(20.0, 19.0, 800.0, true),
             Some(SsdHit::Titlebar)
         );
-        assert!(is_in_traffic_lights_group_with_layout(760.0, 19.0, 800.0, true));
+        assert!(is_in_traffic_lights_group_with_layout(757.0, 19.0, 800.0, true));
         assert!(!is_in_traffic_lights_group_with_layout(20.0, 19.0, 800.0, true));
     }
 

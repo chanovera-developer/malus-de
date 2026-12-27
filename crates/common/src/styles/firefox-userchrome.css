@@ -31,7 +31,7 @@
     flex-direction: row !important;
     align-items: center !important;
     justify-content: flex-start !important;
-    gap: 7px !important;
+    gap: 9px !important;
 }
 
 /* ==========================================================================
@@ -59,17 +59,15 @@
     -moz-appearance: none !important;
     background-color: transparent !important;
     border-radius: 9999px !important;
-    border-style: solid !important;
-    border-width: 0.75px !important;
+    border: none !important;
     box-sizing: border-box !important;
-    box-shadow: none !important;
     outline: none !important;
-    width: 13px !important;
-    height: 13px !important;
-    min-width: 13px !important;
-    min-height: 13px !important;
-    max-width: 13px !important;
-    max-height: 13px !important;
+    width: 14px !important;
+    height: 14px !important;
+    min-width: 14px !important;
+    min-height: 14px !important;
+    max-width: 14px !important;
+    max-height: 14px !important;
     padding: 0 !important;
     margin: 0 !important;
     cursor: default !important;
@@ -77,7 +75,6 @@
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
-    transition: background-color 100ms ease, border-color 100ms ease, opacity 100ms ease !important;
 }
 
 /* Ocultar iconos gráficos estándar de Firefox dentro del botón */
@@ -92,8 +89,11 @@
 :root[inactive] .titlebar-buttonbox:hover > .titlebar-close {
     -moz-box-ordinal-group: 1 !important;
     order: 1 !important;
-    background-color: #ff5f56 !important;
-    border-color: rgba(224, 68, 62, 0.9) !important;
+    background-image: linear-gradient(to bottom, #fb6157 0%, #fa655c 38%, #f37068 58%, #f27e76 82%) !important;
+    box-shadow: inset 0.6px 0 0 0 rgba(150, 6, 0, 0.85),
+        inset -0.6px 0 0 0 rgba(150, 6, 0, 0.85),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+        0 1px 2.5px rgba(255, 84, 66, 0.22) !important;
 }
 
 .titlebar-buttonbox > .titlebar-min,
@@ -101,8 +101,11 @@
 :root[inactive] .titlebar-buttonbox:hover > .titlebar-min {
     -moz-box-ordinal-group: 2 !important;
     order: 2 !important;
-    background-color: #ffbd2e !important;
-    border-color: rgba(222, 161, 35, 0.9) !important;
+    background-image: linear-gradient(to bottom, #f8b027 0%, #fab726 38%, #fcbf33 58%, #fccb3d 82%) !important;
+    box-shadow: inset 0.6px 0 0 0 rgba(120, 50, 0, 0.85),
+        inset -0.6px 0 0 0 rgba(120, 50, 0, 0.85),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+        0 1px 2.5px rgba(255, 176, 40, 0.22) !important;
 }
 
 .titlebar-buttonbox > .titlebar-max,
@@ -113,50 +116,25 @@
 :root[inactive] .titlebar-buttonbox:hover > .titlebar-restore {
     -moz-box-ordinal-group: 3 !important;
     order: 3 !important;
-    background-color: #27c93f !important;
-    border-color: rgba(26, 171, 41, 0.9) !important;
-}
-
-/* Hover individual en botones */
-.titlebar-buttonbox > .titlebar-close:hover,
-:root:-moz-window-inactive .titlebar-buttonbox > .titlebar-close:hover,
-:root[inactive] .titlebar-buttonbox > .titlebar-close:hover {
-    background-color: #ff6e66 !important;
-    border-color: rgba(224, 68, 62, 0.9) !important;
-}
-
-.titlebar-buttonbox > .titlebar-min:hover,
-:root:-moz-window-inactive .titlebar-buttonbox > .titlebar-min:hover,
-:root[inactive] .titlebar-buttonbox > .titlebar-min:hover {
-    background-color: #ffcc3d !important;
-    border-color: rgba(222, 161, 35, 0.9) !important;
-}
-
-.titlebar-buttonbox > .titlebar-max:hover,
-.titlebar-buttonbox > .titlebar-restore:hover,
-:root:-moz-window-inactive .titlebar-buttonbox > .titlebar-max:hover,
-:root:-moz-window-inactive .titlebar-buttonbox > .titlebar-restore:hover,
-:root[inactive] .titlebar-buttonbox > .titlebar-max:hover,
-:root[inactive] .titlebar-buttonbox > .titlebar-restore:hover {
-    background-color: #36d84e !important;
-    border-color: rgba(26, 171, 41, 0.9) !important;
+    background-image: linear-gradient(to bottom, #55c725 0%, #64c93a 38%, #78cd54 58%, #8bd26b 82%) !important;
+    box-shadow: inset 0.6px 0 0 0 rgba(0, 82, 0, 0.85),
+        inset -0.6px 0 0 0 rgba(0, 82, 0, 0.85),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+        0 1px 2.5px rgba(92, 204, 60, 0.22) !important;
 }
 
 /* Click/Active en botones */
 .titlebar-buttonbox > .titlebar-close:active {
-    background-color: #bf3933 !important;
-    border-color: #a82f2a !important;
+    background-image: linear-gradient(to bottom, #cb4e46 0%, #c5655f 82%) !important;
 }
 
 .titlebar-buttonbox > .titlebar-min:active {
-    background-color: #bf8516 !important;
-    border-color: #9e6d0f !important;
+    background-image: linear-gradient(to bottom, #c98e1f 0%, #cba431 82%) !important;
 }
 
 .titlebar-buttonbox > .titlebar-max:active,
 .titlebar-buttonbox > .titlebar-restore:active {
-    background-color: #158a25 !important;
-    border-color: #0f6c1a !important;
+    background-image: linear-gradient(to bottom, #44a01e 0%, #70a956 82%) !important;
 }
 
 /* Glifos vectoriales idénticos al SSD visibles al pasar el puntero sobre la botonera */
@@ -167,8 +145,8 @@
     opacity: 0 !important;
     background-repeat: no-repeat !important;
     background-position: center !important;
-    background-size: 11px 11px !important;
-    transition: opacity 120ms ease !important;
+    background-size: 14px 14px !important;
+    transition: opacity 80ms ease !important;
 }
 
 .titlebar-buttonbox:hover > .titlebar-button::before,
@@ -177,28 +155,32 @@
 }
 
 .titlebar-buttonbox > .titlebar-close::before {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.9 2.9 L8.1 8.1 M8.1 2.9 L2.9 8.1' fill='none' stroke='rgba(77,0,0,0.85)' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4.4 4.4 L9.6 9.6 M9.6 4.4 L4.4 9.6' fill='none' stroke='%23a50000' stroke-width='1.95' stroke-linecap='round'/%3E%3C/svg%3E") !important;
 }
 
 .titlebar-buttonbox > .titlebar-min::before {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.3 5.5 L8.7 5.5' fill='none' stroke='rgba(97,56,0,0.88)' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4 7 L10 7' fill='none' stroke='%23c73800' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") !important;
 }
 
 .titlebar-buttonbox > .titlebar-max::before,
 .titlebar-buttonbox > .titlebar-restore::before {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.5 5.5 L8.5 5.5 M5.5 2.5 L5.5 8.5' fill='none' stroke='rgba(0,71,10,0.88)' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4 4 H9 L4 9 Z M10 10 H5 L10 5 Z' fill='%23007200'/%3E%3C/svg%3E") !important;
 }
 
 /* Estado inactivo idéntico al SSD */
 :root:-moz-window-inactive .titlebar-buttonbox:not(:hover) > .titlebar-button,
 :root[inactive] .titlebar-buttonbox:not(:hover) > .titlebar-button {
-    background-color: rgba(255, 255, 255, 0.18) !important;
-    border-color: rgba(255, 255, 255, 0.08) !important;
+    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.15)) !important;
+    box-shadow: inset 0.6px 0 0 0 rgba(255, 255, 255, 0.26),
+        inset -0.6px 0 0 0 rgba(255, 255, 255, 0.26),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.05) !important;
 }
 @media (prefers-color-scheme: light) {
     :root:-moz-window-inactive .titlebar-buttonbox:not(:hover) > .titlebar-button,
     :root[inactive] .titlebar-buttonbox:not(:hover) > .titlebar-button {
-        background-color: rgba(0, 0, 0, 0.16) !important;
-        border-color: rgba(0, 0, 0, 0.10) !important;
+    background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.02)) !important;
+    box-shadow: inset 0.6px 0 0 0 rgba(0, 0, 0, 0.32),
+        inset -0.6px 0 0 0 rgba(0, 0, 0, 0.32),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.07) !important;
     }
 }

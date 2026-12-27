@@ -314,7 +314,7 @@ fn build_titlebar() -> WindowHandle {
     };
     let disabled = GtkBox::builder()
         .orientation(Orientation::Horizontal)
-        .spacing(6)
+        .spacing(9)
         .valign(Align::Center)
         .build();
     disabled.append(&disabled_dot()); // minimizar

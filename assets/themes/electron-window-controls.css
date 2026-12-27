@@ -12,12 +12,12 @@
     padding-right: 12px !important;
     margin-right: 6px !important;
     width: auto !important;
-    min-width: 79px !important;
+    min-width: 86px !important;
     height: 100% !important;
     order: -1 !important;
     z-index: 3000 !important;
     -webkit-app-region: no-drag !important;
-    gap: 7px !important;
+    gap: 9px !important;
     box-sizing: border-box !important;
 }
 
@@ -26,22 +26,20 @@
     display: none !important;
 }
 
-/* Botones circulares idénticos al SSD de Malus DE (13px, borde 0.75px, separación 7px) */
+/* Botones circulares idénticos al SSD de Malus DE (14px cada 23px) */
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon {
-    width: 13px !important;
-    height: 13px !important;
-    min-width: 13px !important;
-    min-height: 13px !important;
-    max-width: 13px !important;
-    max-height: 13px !important;
+    width: 14px !important;
+    height: 14px !important;
+    min-width: 14px !important;
+    min-height: 14px !important;
+    max-width: 14px !important;
+    max-height: 14px !important;
     border-radius: 9999px !important;
-    border-style: solid !important;
-    border-width: 0.75px !important;
+    border: none !important;
     padding: 0 !important;
     margin: 0 !important;
     box-sizing: border-box !important;
     cursor: pointer !important;
-    transition: background-color 100ms ease, border-color 100ms ease, opacity 100ms ease !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
@@ -54,33 +52,27 @@
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-close,
 .monaco-workbench .part.titlebar.inactive .window-controls-container:hover > .window-icon.window-close {
     order: 1 !important;
-    background-color: #ff5f56 !important;
-    border-color: rgba(224, 68, 62, 0.9) !important;
-}
-.monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-close:hover,
-.monaco-workbench .part.titlebar.inactive .window-controls-container > .window-icon.window-close:hover {
-    background-color: #ff6e66 !important;
-    border-color: rgba(224, 68, 62, 0.9) !important;
+    background-image: linear-gradient(to bottom, #fb6157 0%, #fa655c 38%, #f37068 58%, #f27e76 82%) !important;
+    box-shadow: inset 0.6px 0 0 0 rgba(150, 6, 0, 0.85),
+        inset -0.6px 0 0 0 rgba(150, 6, 0, 0.85),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+        0 1px 2.5px rgba(255, 84, 66, 0.22) !important;
 }
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-close:active {
-    background-color: #bf3933 !important;
-    border-color: #a82f2a !important;
+    background-image: linear-gradient(to bottom, #cb4e46 0%, #c5655f 82%) !important;
 }
 
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-minimize,
 .monaco-workbench .part.titlebar.inactive .window-controls-container:hover > .window-icon.window-minimize {
     order: 2 !important;
-    background-color: #ffbd2e !important;
-    border-color: rgba(222, 161, 35, 0.9) !important;
-}
-.monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-minimize:hover,
-.monaco-workbench .part.titlebar.inactive .window-controls-container > .window-icon.window-minimize:hover {
-    background-color: #ffcc3d !important;
-    border-color: rgba(222, 161, 35, 0.9) !important;
+    background-image: linear-gradient(to bottom, #f8b027 0%, #fab726 38%, #fcbf33 58%, #fccb3d 82%) !important;
+    box-shadow: inset 0.6px 0 0 0 rgba(120, 50, 0, 0.85),
+        inset -0.6px 0 0 0 rgba(120, 50, 0, 0.85),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+        0 1px 2.5px rgba(255, 176, 40, 0.22) !important;
 }
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-minimize:active {
-    background-color: #bf8516 !important;
-    border-color: #9e6d0f !important;
+    background-image: linear-gradient(to bottom, #c98e1f 0%, #cba431 82%) !important;
 }
 
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-max-restore,
@@ -90,23 +82,16 @@
 .monaco-workbench .part.titlebar.inactive .window-controls-container:hover > .window-icon.window-maximize,
 .monaco-workbench .part.titlebar.inactive .window-controls-container:hover > .window-icon.window-unmaximize {
     order: 3 !important;
-    background-color: #27c93f !important;
-    border-color: rgba(26, 171, 41, 0.9) !important;
-}
-.monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-max-restore:hover,
-.monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-maximize:hover,
-.monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-unmaximize:hover,
-.monaco-workbench .part.titlebar.inactive .window-controls-container > .window-icon.window-max-restore:hover,
-.monaco-workbench .part.titlebar.inactive .window-controls-container > .window-icon.window-maximize:hover,
-.monaco-workbench .part.titlebar.inactive .window-controls-container > .window-icon.window-unmaximize:hover {
-    background-color: #36d84e !important;
-    border-color: rgba(26, 171, 41, 0.9) !important;
+    background-image: linear-gradient(to bottom, #55c725 0%, #64c93a 38%, #78cd54 58%, #8bd26b 82%) !important;
+    box-shadow: inset 0.6px 0 0 0 rgba(0, 82, 0, 0.85),
+        inset -0.6px 0 0 0 rgba(0, 82, 0, 0.85),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.06),
+        0 1px 2.5px rgba(92, 204, 60, 0.22) !important;
 }
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-max-restore:active,
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-maximize:active,
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-unmaximize:active {
-    background-color: #158a25 !important;
-    border-color: #0f6c1a !important;
+    background-image: linear-gradient(to bottom, #44a01e 0%, #70a956 82%) !important;
 }
 
 /* Glifos vectoriales idénticos al SSD revelados al hacer hover en el grupo */
@@ -128,13 +113,13 @@
     font-size: 0 !important;
     line-height: 0 !important;
     color: transparent !important;
-    width: 11px !important;
-    height: 11px !important;
+    width: 14px !important;
+    height: 14px !important;
     opacity: 0 !important;
     background-repeat: no-repeat !important;
     background-position: center !important;
-    background-size: 11px 11px !important;
-    transition: opacity 120ms ease !important;
+    background-size: 14px 14px !important;
+    transition: opacity 80ms ease !important;
     display: block !important;
 }
 
@@ -147,12 +132,12 @@
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-close.codicon::before,
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-close::before,
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-close::before {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.9 2.9 L8.1 8.1 M8.1 2.9 L2.9 8.1' fill='none' stroke='%234d0000' stroke-opacity='0.85' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4.4 4.4 L9.6 9.6 M9.6 4.4 L4.4 9.6' fill='none' stroke='%23a50000' stroke-width='1.95' stroke-linecap='round'/%3E%3C/svg%3E") !important;
 }
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-minimize.codicon::before,
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-minimize::before,
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-minimize::before {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.3 5.5 L8.7 5.5' fill='none' stroke='%23613800' stroke-opacity='0.88' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4 7 L10 7' fill='none' stroke='%23c73800' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") !important;
 }
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-max-restore.codicon::before,
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-maximize.codicon::before,
@@ -162,17 +147,21 @@
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.window-unmaximize::before,
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-maximize::before,
 .monaco-workbench .part.titlebar .window-controls-container > .window-icon.codicon-chrome-restore::before {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.5 5.5 L8.5 5.5 M5.5 2.5 L5.5 8.5' fill='none' stroke='%2300470a' stroke-opacity='0.88' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 14 14'%3E%3Cpath d='M4 4 H9 L4 9 Z M10 10 H5 L10 5 Z' fill='%23007200'/%3E%3C/svg%3E") !important;
 }
 
 /* Estado inactivo idéntico al SSD */
 .monaco-workbench .part.titlebar.inactive .window-controls-container:not(:hover) > .window-icon {
-    background-color: rgba(255, 255, 255, 0.18) !important;
-    border-color: rgba(255, 255, 255, 0.08) !important;
+    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.15)) !important;
+    box-shadow: inset 0.6px 0 0 0 rgba(255, 255, 255, 0.26),
+        inset -0.6px 0 0 0 rgba(255, 255, 255, 0.26),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.05) !important;
 }
 .monaco-workbench.vs:not(.vs-dark) .part.titlebar.inactive .window-controls-container:not(:hover) > .window-icon {
-    background-color: rgba(0, 0, 0, 0.16) !important;
-    border-color: rgba(0, 0, 0, 0.10) !important;
+    background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.02)) !important;
+    box-shadow: inset 0.6px 0 0 0 rgba(0, 0, 0, 0.32),
+        inset -0.6px 0 0 0 rgba(0, 0, 0, 0.32),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.07) !important;
 }
 .monaco-workbench .part.titlebar.inactive .window-controls-container:not(:hover) > .window-icon::before {
     opacity: 0 !important;
@@ -187,7 +176,7 @@
 .antigravity-onboarding .onboarding-menubar {
     display: flex !important;
     justify-content: flex-end !important;
-    padding-left: 80px !important;
+    padding-left: 87px !important;
     padding-right: 16px !important;
 }
 .antigravity-onboarding .onboarding-menubar .help-tab-button {

@@ -359,10 +359,10 @@ impl BlackHoleTimelineSample {
     }
 }
 
-/// Radio lógico del núcleo oscuro del horizonte igual al radio del botón rojo (`BTN_RADIUS = 6.5 px`).
-pub const CLOSE_BUTTON_CORE_RADIUS_LOGICAL: f32 = 6.5;
+/// Radio lógico del núcleo oscuro del horizonte igual al radio del botón rojo (`BTN_RADIUS = 7 px`).
+pub const CLOSE_BUTTON_CORE_RADIUS_LOGICAL: f32 = 7.0;
 
-/// Radio del horizonte de sucesos dimensionado al tamaño del botón de cierre (`6.5 px` lógicos).
+/// Radio del horizonte de sucesos dimensionado al tamaño del botón de cierre (`7 px` lógicos).
 pub fn compute_peak_horizon_radius(_win_size: Size<i32, Physical>, scale: f32) -> f32 {
     (CLOSE_BUTTON_CORE_RADIUS_LOGICAL * scale).max(4.0)
 }
@@ -1368,9 +1368,9 @@ mod tests {
     #[test]
     fn peak_horizon_radius_matches_close_button_across_scales() {
         let std_dpi = compute_peak_horizon_radius(Size::from((120, 90)), 1.0);
-        assert!((std_dpi - 6.5).abs() < 1e-4);
+        assert!((std_dpi - 7.0).abs() < 1e-4);
 
         let hidpi = compute_peak_horizon_radius(Size::from((3840, 2160)), 2.0);
-        assert!((hidpi - 13.0).abs() < 1e-4);
+        assert!((hidpi - 14.0).abs() < 1e-4);
     }
 }

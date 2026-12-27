@@ -95,7 +95,7 @@ pub fn open_preferences_window(
         .css_classes(["malus-terminal-prefs-title"])
         .build();
     header.append(&title);
-    let spacer = GtkBox::builder().width_request(54).build();
+    let spacer = GtkBox::builder().width_request(61).build();
     header.append(&spacer);
     let handle = WindowHandle::builder().child(&header).build();
     root.append(&handle);

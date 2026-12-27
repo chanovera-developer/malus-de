@@ -1272,30 +1272,31 @@ window.branches-about-window .branches-about-titlebar {
 }
 
 window.branches-about-window windowcontrols.start {
-    margin-right: 6px;
+    margin-right: 9px;
 }
 
 window.branches-about-window windowcontrols.end {
-    margin-left: 6px;
+    margin-left: 9px;
 }
 
 .branches-about-btn-disabled {
-    min-width: 11.5px;
-    min-height: 11.5px;
+    min-width: 14px;
+    min-height: 14px;
     padding: 0;
     margin-top: 10px;
     margin-bottom: 10px;
     border-radius: 9999px;
-    border-style: solid;
-    border-width: 0.75px;
-    background-clip: padding-box;
-    background-color: rgba(255, 255, 255, 0.14);
-    border-color: rgba(255, 255, 255, 0.08);
+    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.15));
+    box-shadow: inset 0.6px 0 0 0 rgba(255, 255, 255, 0.26),
+        inset -0.6px 0 0 0 rgba(255, 255, 255, 0.26),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.05);
 }
 
 window.branches-about-window.light-mode .branches-about-btn-disabled {
-    background-color: rgba(0, 0, 0, 0.10);
-    border-color: rgba(0, 0, 0, 0.08);
+    background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.02));
+    box-shadow: inset 0.6px 0 0 0 rgba(0, 0, 0, 0.32),
+        inset -0.6px 0 0 0 rgba(0, 0, 0, 0.32),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.07);
 }
 
 .branches-about-content {
@@ -1372,12 +1373,14 @@ window.about-computer-window .about-computer-titlebar {
     padding: 0;
 }
 
-window.about-computer-window .about-computer-controls-start windowcontrols.start { margin-right: 6px; }
-window.about-computer-window .about-computer-controls-end windowcontrols.end { margin-left: 6px; }
+window.about-computer-window .about-computer-controls-start windowcontrols.start { margin-right: 9px; }
+window.about-computer-window .about-computer-controls-end windowcontrols.end { margin-left: 9px; }
 
 window.about-computer-window.light-mode .branches-about-btn-disabled {
-    background-color: rgba(0, 0, 0, 0.10);
-    border-color: rgba(0, 0, 0, 0.08);
+    background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.02));
+    box-shadow: inset 0.6px 0 0 0 rgba(0, 0, 0, 0.32),
+        inset -0.6px 0 0 0 rgba(0, 0, 0, 0.32),
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.07);
 }
 
 .about-computer-content {

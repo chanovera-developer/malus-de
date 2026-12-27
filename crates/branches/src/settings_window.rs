@@ -2,12 +2,13 @@ use gtk4::gdk;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, Box as GtkBox, Button, CenterBox, DragSource, DrawingArea, DropTarget,
-    Entry, EventControllerFocus, EventControllerKey, EventControllerMotion, GestureClick, Image,
+    Entry, EventControllerFocus, EventControllerKey, GestureClick, Image,
     Label, ListBox, ListBoxRow, Orientation, PolicyType, Popover, ScrolledWindow, SelectionMode,
     Separator, Stack, StackTransitionType, Window, WindowHandle,
 };
 use malus_de_common::config::BranchesConfig;
 use malus_de_common::i18n::t;
+use malus_de_ui::lights::{self, Lights};
 use malus_de_ui::switch::MacSwitch;
 use std::cell::{Cell, RefCell};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -2261,99 +2262,12 @@ fn build_advanced_tab() -> GtkBox {
     page
 }
 
-fn build_settings_traffic_lights(window: &Window) -> GtkBox {
-    let cluster = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .valign(Align::Center)
-        .css_classes(["branches-settings-traffic-lights"])
-        .build();
-
-    let hovered = Rc::new(Cell::new(false));
-
-    let close_btn = Button::builder()
-        .has_frame(false)
-        .valign(Align::Center)
-        .css_classes(["branches-traffic-btn", "close"])
-        .build();
-
-    let glyph = DrawingArea::new();
-    glyph.set_content_width(10);
-    glyph.set_content_height(10);
-    glyph.set_halign(Align::Center);
-    glyph.set_valign(Align::Center);
-    glyph.set_can_target(false);
-    let hovered_draw = hovered.clone();
-    glyph.set_draw_func(move |_, cr, w, h| {
-        if !hovered_draw.get() {
-            return;
-        }
-        let wf = f64::from(w);
-        let hf = f64::from(h);
-        cr.set_source_rgba(0.30, 0.0, 0.0, 0.78);
-        cr.set_line_width(1.35);
-        cr.set_line_cap(gtk4::cairo::LineCap::Round);
-        let pad = 2.6;
-        cr.move_to(pad, pad);
-        cr.line_to(wf - pad, hf - pad);
-        cr.move_to(wf - pad, pad);
-        cr.line_to(pad, hf - pad);
-        let _ = cr.stroke();
-    });
-    close_btn.set_child(Some(&glyph));
-
-    let win_weak = window.downgrade();
-    close_btn.connect_clicked(move |_| {
-        if let Some(w) = win_weak.upgrade() {
-            w.close();
-        }
-    });
-
-    let motion = EventControllerMotion::new();
-    let h_enter = hovered.clone();
-    let g_enter = glyph.clone();
-    motion.connect_enter(move |_, _, _| {
-        h_enter.set(true);
-        g_enter.queue_draw();
-    });
-    let h_leave = hovered.clone();
-    let g_leave = glyph.clone();
-    motion.connect_leave(move |_| {
-        h_leave.set(false);
-        g_leave.queue_draw();
-    });
-    close_btn.add_controller(motion);
-
-    let min_dot = Button::builder()
-        .has_frame(false)
-        .sensitive(false)
-        .can_focus(false)
-        .valign(Align::Center)
-        .css_classes(["branches-traffic-btn", "disabled"])
-        .build();
-    let max_dot = Button::builder()
-        .has_frame(false)
-        .sensitive(false)
-        .can_focus(false)
-        .valign(Align::Center)
-        .css_classes(["branches-traffic-btn", "disabled"])
-        .build();
-
-    cluster.append(&close_btn);
-    cluster.append(&min_dot);
-    cluster.append(&max_dot);
-    cluster
-}
-
 fn ease_out_cubic(t: f64) -> f64 {
     let clamped = t.clamp(0.0, 1.0);
     1.0 - (1.0 - clamped).powi(3)
 }
 
-fn build_settings_header(
-    window: &Window,
-    on_select_tab: Rc<dyn Fn(SettingsTab)>,
-) -> GtkBox {
+fn build_settings_header(on_select_tab: Rc<dyn Fn(SettingsTab)>) -> GtkBox {
     let header_wrap = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(0)
@@ -2366,8 +2280,7 @@ fn build_settings_header(
         .hexpand(true)
         .build();
 
-    let traffic = build_settings_traffic_lights(window);
-    title_bar.set_start_widget(Some(&traffic));
+    title_bar.set_start_widget(Some(&lights::traffic_lights(Lights::CloseWithDimmed)));
 
     let title_lbl = Label::builder()
         .label(t("branches.settings.window_title"))
@@ -2377,7 +2290,7 @@ fn build_settings_header(
     title_bar.set_center_widget(Some(&title_lbl));
 
     let end_spacer = GtkBox::builder()
-        .width_request(52)
+        .width_request(60)
         .valign(Align::Center)
         .build();
     title_bar.set_end_widget(Some(&end_spacer));
@@ -2627,7 +2540,7 @@ pub fn show_branches_settings_window(app: Option<&Application>) {
         })
     };
 
-    let header = build_settings_header(&win, on_select_tab);
+    let header = build_settings_header(on_select_tab);
     *header_ref.borrow_mut() = Some(header.clone());
 
     let root = GtkBox::builder()

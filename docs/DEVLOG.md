@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Botones del semáforo con el diseño actual de macOS
+
+Medidos píxel a píxel en una grabación a 2 px por punto.
+
+- **Forma:** 14 px cada 23 px (eran 13 cada 20). Degradado que aclara hacia abajo, filo oscuro solo a los lados y un halo tenue del color.
+- **Símbolos:** más gruesos y de color plano. El verde lleva las dos diagonales en todas las ventanas, en lugar del «+». Salen los tres a la vez y el botón señalado ya no cambia de color.
+- **En segundo plano:** casi transparentes, con el filo gris. En modo oscuro no había grabación: es la misma idea en claro sobre oscuro.
+- **Dónde:** GTK 4 y GTK 3 ([`windowcontrols-common.css`](../crates/common/src/styles/windowcontrols-common.css), [`gtk3.css`](../crates/common/src/styles/gtk3.css)), Firefox, VS Code y Antigravity (la hoja que inyecta [`malus-ide-wrapper`](../scripts/malus-ide-wrapper); hay que reinstalarlo con `install-session.sh`), y la barra que dibuja el compositor ([`ssd.rs`](../crates/compositor/src/ssd.rs), `draw_light`).
+- **Branches:** sus ajustes y «Opciones de visualización» tenían un botón hecho a mano; usan ya el de `malus-de-ui`.
+- **Lo que dependía de la posición:** el globo del botón verde, la zona sin redimensionado de la esquina y el hoyo negro siguen al tamaño y la separación nuevos.
+- **Límite de GTK 3:** la cabecera no recibe el paso del cursor, así que ahí solo sale el símbolo del botón señalado, como hasta ahora.
+
+### Verificación
+- Pruebas: common 200, malus-de-ui 55, barra 80, compositor 322, Terminal 16, Dock 48 y Ajustes 122, todas bien. Branches, 131 de 133, con los dos fallos que ya tenía.
+- Fuera de pantalla, en claro y oscuro: Ajustes, Branches y sus dos ventanas auxiliares; en claro, una app GTK 3 y Firefox. La barra del compositor, dibujada aparte. Lo que inyecta `malus-ide-wrapper`, en páginas con la misma estructura que VS Code y Antigravity.
+- **Sin probar:** en VS Code y Antigravity de verdad, en navegadores Chromium y con los botones a la derecha.
+
+---
+
 ## [2026-12-27] — Los botones de categoría de Canopy responden al cursor
 
 Los botones que salen al escribir (Todo, Apps, Archivos…) se dibujaban entre 92 y 118 px y el cursor los buscaba entre 60 y 96: solo respondían en los 4 px de arriba.

@@ -63,14 +63,15 @@ const CARD_GAP: f64 = 10.0;
 const ZONE_GAP: f64 = 3.5;
 const ZONE_RADIUS: f64 = 4.5;
 
-const SSD_MAX_HALF_W: f64 = 9.5;
+const SSD_MAX_HALF_W: f64 = 10.0;
 const SSD_MAX_HALF_H: f64 = 11.0;
 /// Zona de hover del botón verde en ventanas CSD de GNOME (libadwaita).
-const CSD_MAX_MIN_X: f64 = 53.0;
-const CSD_MAX_MAX_X: f64 = 78.0;
+const CSD_MAX_MIN_X: f64 = 59.0;
+const CSD_MAX_MAX_X: f64 = 84.0;
+/// (Los `+ 6` de las anclas: el botón verde se corrió 6 px al separar los botones 23 px.)
 /// Ancla del globo en ventanas GNOME con semáforo a la izquierda: original (62, 15),
 /// ajuste manual de 5 px hacia abajo.
-const GNOME_LEFT_ANCHOR_X: i32 = 62;
+const GNOME_LEFT_ANCHOR_X: i32 = 62 + 6;
 const GNOME_LEFT_ANCHOR_Y: i32 = 15 + 5;
 /// Desplazamiento manual sólo del globo (la cola sigue en el ancla) para TODAS las ventanas CSD
 /// con semáforo a la izquierda (Branches, Ajustes, Terminal, Firefox…): negativo = izquierda.
@@ -91,13 +92,13 @@ const FIREFOX_ANCHOR_EXTRA_DY: i32 = -5;
 const FIREFOX_ANCHOR_EXTRA_DX: i32 = -2;
 /// Ancla del globo en CSD no-GNOME (Brave, Branches…): coordenadas originales (56, 13)
 /// con ajuste manual de 5 px a la izquierda y 3 px hacia abajo.
-const CSD_OTHER_ANCHOR_X: i32 = 56 - 5;
+const CSD_OTHER_ANCHOR_X: i32 = 56 - 5 + 6;
 const CSD_OTHER_ANCHOR_Y: i32 = 13 + 3;
 /// Navegadores Chromium/Brave con CSD propia: sus botones no siguen la métrica GTK, así que
 /// tienen zona de hover y ancla propias. AJUSTE MANUAL: medir con el log `[snap-calib]`
 /// (`RUST_LOG=malus_de_compositor=trace`).
-const BROWSER_MAX_MIN_X: f64 = 53.0;
-const BROWSER_MAX_MAX_X: f64 = 78.0;
+const BROWSER_MAX_MIN_X: f64 = 59.0;
+const BROWSER_MAX_MAX_X: f64 = 84.0;
 const BROWSER_ANCHOR_X: i32 = GNOME_LEFT_ANCHOR_X;
 const BROWSER_ANCHOR_Y: i32 = GNOME_LEFT_ANCHOR_Y;
 const CSD_MAX_MIN_Y: f64 = 7.0;
@@ -1366,13 +1367,13 @@ fn detect_maximize_button_under(
                 let ly = point.y - loc.y as f64;
                 if buttons_right {
                     let rx = geo.size.w as f64 - lx;
-                    if (26.0..=58.0).contains(&rx)
+                    if (29.0..=62.0).contains(&rx)
                         && (CSD_MAX_MIN_Y..=CSD_MAX_MAX_Y).contains(&ly)
                     {
                         let (ax, ay) = if is_gnome_window(window) {
-                            (loc.x + geo.size.w - 48, loc.y + 15)
+                            (loc.x + geo.size.w - 52, loc.y + 15)
                         } else {
-                            (loc.x + geo.size.w - 46, loc.y + 13)
+                            (loc.x + geo.size.w - 50, loc.y + 13)
                         };
                         return Some(MaximizeButtonTarget {
                             window: window.clone(),
