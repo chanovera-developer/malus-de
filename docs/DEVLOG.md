@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Ventanas de gelatina
+
+Opcional y apagado de fábrica: Ajustes > Escritorio y Dock > «Efecto Gelatina al mover ventanas», debajo del Hoyo negro, con su intensidad.
+
+- **Movimiento** ([`jelly.rs`](../crates/compositor/src/jelly.rs)): la ventana es una malla de 4×4 puntos con muelles amortiguados. Los que están lejos de donde se agarra llegan tarde y, al frenar, se pasan un poco y vuelven; el punto agarrado no se separa del puntero. La intensidad (30 % de fábrica) cambia la dureza, el rebote y el tope de la deformación.
+- **Dibujo** ([`stage_draw.rs`](../crates/compositor/src/stage_draw.rs)): reutiliza el programa del Organizador visual, que ya dibujaba una ventana fotografiada con su sombra y su cristal; ahora también sobre una malla curva. La ventana conserva su sitio en el orden y su contenido sigue vivo: se fotografía otra vez solo si cambia.
+- **Cuándo no actúa:** con «Reducir movimiento», en ventanas con una hoja o un modal, y al ajustarse al borde o entrar en Mission Control o en el Organizador visual.
+- **Coste:** solo mientras la ventana se mueve o vibra. Apagado, el camino de dibujo es el de siempre.
+
+### Verificación
+- Pruebas: common 193, Ajustes 122 y compositor 309 de 310; `reactive_inotify_indexer…` sigue sin poder vigilar archivos con las instancias de inotify agotadas.
+- Fuera de pantalla: arrastres bruscos al 30 % en claro, al 60 % sobre otra ventana y al 100 % en oscuro; ajuste al borde izquierdo, y la fila de Ajustes con su intensidad. Al asentarse, el paso de la malla a la ventana normal no se aprecia.
+- **Sin probar:** en la sesión real, con dos pantallas, con ventanas de XWayland y con vídeo dentro.
+
+---
+
 ## [2026-12-27] — Barra de menús en Ajustes como en macOS y controles en los dos sitios a la vez
 
 Medido en una grabación que recorre la sección entera, con sus modales.

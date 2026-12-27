@@ -2,6 +2,7 @@ pub mod app_switcher;
 pub mod app_switcher_bar;
 mod app_switcher_row;
 mod show_desktop;
+mod jelly;
 mod stage_draw;
 mod stage_manager;
 mod stage_pose;

@@ -4016,6 +4016,10 @@ pub struct DesktopDockConfig {
     pub ask_to_keep_changes: bool,
     pub close_windows_on_quit: bool,
     pub black_hole_close_effect: bool,
+    /// Las ventanas se deforman como gelatina al arrastrarlas.
+    pub jelly_windows: bool,
+    /// De 0 (suave) a 100 (exagerada).
+    pub jelly_windows_strength: u8,
     pub drag_to_edges_tile: bool,
     pub drag_to_top_maximize: bool,
     pub option_drag_tile: bool,
@@ -4045,6 +4049,8 @@ impl Default for DesktopDockConfig {
             ask_to_keep_changes: false,
             close_windows_on_quit: true,
             black_hole_close_effect: true,
+            jelly_windows: false,
+            jelly_windows_strength: 30,
             drag_to_edges_tile: true,
             drag_to_top_maximize: true,
             option_drag_tile: true,
@@ -4059,6 +4065,11 @@ impl Default for DesktopDockConfig {
 }
 
 impl DesktopDockConfig {
+    /// La intensidad de la gelatina, de 0 a 1.
+    pub fn jelly_strength(&self) -> f64 {
+        f64::from(self.jelly_windows_strength.min(100)) / 100.0
+    }
+
     pub fn config_path() -> PathBuf {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         PathBuf::from(home).join(".config/malus-de/desktop-dock.toml")
@@ -9443,6 +9454,10 @@ apps = []
         assert_eq!(dd_def, parsed);
         let legacy_parsed: DesktopDockConfig = toml::from_str("show_items_on_desktop = false\n").unwrap();
         assert!(legacy_parsed.black_hole_close_effect);
+        assert!(!legacy_parsed.jelly_windows);
+        assert_eq!(legacy_parsed.jelly_strength(), 0.3);
+        let too_much: DesktopDockConfig = toml::from_str("jelly_windows_strength = 250").unwrap();
+        assert_eq!(too_much.jelly_strength(), 1.0);
     }
 
     #[test]

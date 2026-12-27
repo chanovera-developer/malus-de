@@ -4148,10 +4148,12 @@ pub fn run_drm() -> Result<()> {
         state.tick_app_switcher(frame_start);
         let show_desktop_dirty = state.tick_show_desktop(frame_start);
         let stage_dirty = state.tick_stage(frame_start);
+        let jelly_dirty = state.tick_jelly(frame_start);
         let gallery_dirty = state.tick_gallery_windows(frame_start);
         state.tick_snap_refit(frame_start);
         if show_desktop_dirty
             || stage_dirty
+            || jelly_dirty
             || gallery_dirty
             || state.snap_layouts.take_closed_dirty()
             || state.media_keys.take_closed_dirty()
@@ -4431,6 +4433,7 @@ pub fn run_drm() -> Result<()> {
             || state.app_switcher.bar.needs_frame()
             || state.show_desktop.is_animating()
             || state.stage.is_animating()
+            || state.jelly.is_animating()
             || state.theme_transition_started_at.is_some()
             || state.pending_theme_transition_capture.is_some()
             || state.workspace_transition.is_some()
@@ -4679,6 +4682,7 @@ pub fn run_drm() -> Result<()> {
                         || state.app_switcher.bar.needs_frame()
                         || state.show_desktop.is_animating()
                         || state.stage.is_animating()
+                        || state.jelly.is_animating()
                         || state.dock_folder_popup_closing.is_some()
                         || out_surface.popup_motion.is_animating()
                         || out_surface.dock_menu_motion.is_animating()
@@ -5178,7 +5182,14 @@ pub fn run_drm() -> Result<()> {
                             win_global_rect.loc + aside.to_i32_round(),
                             win_global_rect.size,
                         );
-                        if output_geo.overlaps(win_global_rect) {
+                        // Lo que se queda atrás puede seguir en la pantalla de la que ya ha salido.
+                        let bulge =
+                            state.jelly.overflow(main_surface.as_ref(), state.desktop_dock_cfg.jelly_strength());
+                        let seen_rect = Rectangle::new(
+                            win_global_rect.loc - Point::from((bulge, bulge)),
+                            win_global_rect.size + Size::from((bulge * 2, bulge * 2)),
+                        );
+                        if output_geo.overlaps(seen_rect) {
                             let (
                                 phys_loc,
                                 transition_clip,
@@ -5434,6 +5445,27 @@ pub fn run_drm() -> Result<()> {
                         }
                     }
                 }
+
+                let jelly_frame = {
+                    let places: Vec<_> = window_render_data.iter().map(|w| (w.0.clone(), w.6, w.5)).collect();
+                    let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                    crate::jelly::prepare(
+                        &mut state,
+                        &mut renderer,
+                        window_squircle_shader.as_deref(),
+                        blur.as_deref_mut(),
+                        crate::stage_draw::Canvas {
+                            output: &out_surface.output.name(),
+                            geo: output_geo,
+                            screen: out_surface.size,
+                            scale,
+                            radius: win_phys_r,
+                            dark: is_dark_theme,
+                            alpha: 1.0,
+                        },
+                        &places,
+                    )
+                };
 
                 // Inicializar shaders y pipelines declarativos de renderizado una sola vez por contexto GL
                 if state.renderer_context_id.is_none() {
@@ -6205,6 +6237,10 @@ pub fn run_drm() -> Result<()> {
                 let mut occluders: Vec<super::OpaqueOccluder> = Vec::new();
                 for i in (0..window_render_data.len()).rev() {
                     let win = &window_render_data[i];
+                    // Una ventana de gelatina no llena su rectángulo ni se queda en él.
+                    if jelly_frame.holds(&win.0) {
+                        continue;
+                    }
                     let win_rect = win.6;
                     let should_round = win.4;
                     let is_translucent = win.10;
@@ -6414,6 +6450,7 @@ pub fn run_drm() -> Result<()> {
                     || app_switcher_bar_closing
                     || state.show_desktop.is_animating()
                     || state.stage.is_animating()
+                    || state.jelly.is_animating()
                     || expose_animating
                     || expose_just_closed
                     || expose_rev_changed
@@ -7088,6 +7125,7 @@ pub fn run_drm() -> Result<()> {
                     && state.snap_transitions.is_empty()
                     && !state.show_desktop.is_animating()
                     && !state.stage.is_animating()
+                    && !state.jelly.is_animating()
                     && !state.quicklook_zoom_animating()
                     && state.snap_preview.is_none()
                     && snap_layouts_preview.is_none()
@@ -7097,6 +7135,7 @@ pub fn run_drm() -> Result<()> {
                 if !state.glass_cache_enabled
                     || crate::blur::reduce_transparency_active()
                     || state.stage.is_animating()
+                    || state.jelly.is_animating()
                 {
                     out_surface.glass_cache.clear();
                 } else if glass_is_cacheable {
@@ -7603,6 +7642,18 @@ pub fn run_drm() -> Result<()> {
                                                 );
                                             });
                                         }
+                                    }
+
+                                    // Doblada mientras se arrastra o vibra, con su sombra y su cristal.
+                                    if jelly_frame.draw(
+                                        root_id,
+                                        &state.stage.painter,
+                                        &mut frame,
+                                        &projection,
+                                        out_surface.size,
+                                        blur_pipeline.as_ref().and_then(|b| b.lock().ok()).as_deref_mut(),
+                                    ) {
+                                        continue;
                                     }
 
                                     // 2.1. SOMBRA PROYECTADA (Window Drop Shadow con Squircle SDF n=4.2)

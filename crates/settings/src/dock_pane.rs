@@ -1004,6 +1004,65 @@ pub fn create_dock_pane(
     dock_card1.append(&black_hole_row);
     dock_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
+    // Efecto Gelatina al mover ventanas y, con él puesto, su intensidad
+    let jelly_strength = malus_de_ui::range::new(0.0, 100.0, 1.0);
+    jelly_strength.set_hexpand(true);
+    jelly_strength.set_value(f64::from(dd_cfg.borrow().jelly_windows_strength));
+    jelly_strength.connect_value_changed({
+        let dd = dd_cfg.clone();
+        let sc = syncing.clone();
+        move |s| {
+            let strength = s.value().round() as u8;
+            if sc.get() || dd.borrow().jelly_windows_strength == strength {
+                return;
+            }
+            let mut b = dd.borrow_mut();
+            b.jelly_windows_strength = strength;
+            save_desktop_dock_and_reload(&b);
+        }
+    });
+    let jelly_strength_row = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["wifi-pref-row", "dock-sliders-row"])
+        .build();
+    jelly_strength_row.append(
+        &Label::builder()
+            .label(t("settings_dock.jelly_strength_label"))
+            .css_classes(["wifi-row-title"])
+            .xalign(0.0)
+            .build(),
+    );
+    jelly_strength_row.append(&jelly_strength);
+    jelly_strength_row
+        .append(&make_range_marks(t("settings_dock.jelly_strength_soft"), t("settings_dock.jelly_strength_wild")));
+    let jelly_revealer = gtk4::Revealer::builder()
+        .transition_type(gtk4::RevealerTransitionType::SlideDown)
+        .reveal_child(dd_cfg.borrow().jelly_windows)
+        .child(&jelly_strength_row)
+        .build();
+    let (jelly_row, jelly_sw) = build_switch_row(t("settings_dock.jelly_label"), None, dd_cfg.borrow().jelly_windows, {
+        let dd = dd_cfg.clone();
+        let sc = syncing.clone();
+        let revealer = jelly_revealer.clone();
+        move |active| {
+            revealer.set_reveal_child(active);
+            if sc.get() {
+                return;
+            }
+            let mut b = dd.borrow_mut();
+            b.jelly_windows = active;
+            save_desktop_dock_and_reload(&b);
+        }
+    });
+    dd_hooks.borrow_mut().push(Box::new(move |c| {
+        jelly_sw.set_active(c.jelly_windows);
+        jelly_strength.set_value(f64::from(c.jelly_windows_strength));
+    }));
+    dock_card1.append(&jelly_row);
+    dock_card1.append(&jelly_revealer);
+    dock_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+
     // Minimizar en el icono de la aplicación
     let (min_icon_row, min_icon_sw) = build_switch_row(
         t("settings_dock.minimize_to_icon_label"),

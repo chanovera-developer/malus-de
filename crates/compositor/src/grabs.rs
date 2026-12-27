@@ -535,6 +535,7 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
         // cuentan con el padre que les asignó el compositor (`sheet_parents`).
         if let Some(prev) = prev_loc {
             let step = new_loc_i32 - prev;
+            data.jelly_follow(&self.window, step, event.location);
             if step.x != 0 || step.y != 0 {
                 let my_surface = self.window.wl_surface().map(|s| s.into_owned());
                 let parent_win = self

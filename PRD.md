@@ -120,7 +120,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Backends:** DRM/KMS con varias pantallas y Winit (en ventana) para desarrollo. XWayland para aplicaciones X11.
 - **Rendimiento:** no dibuja si nada cambia, despacho inmediato mientras hay actividad, cursor por hardware y cristal ya dibujado en caché ([ADR 0003](docs/decisiones/0003-optimizacion-latencia-y-throttling-drm.md), [ADR 0027](docs/decisiones/0027-fluidez-equipos-modestos.md)).
 - **Efectos:** esquinas squircle, sombras procedurales, desenfoque Dual-Kawase con refracción en los bordes, esquinas redondeadas de la pantalla, transición animada entre claro y oscuro.
-- **Animaciones:** Genie o escala al minimizar, Hoyo Negro al cerrar y apertura y cierre comunes para los modales ([ADR 0021](docs/decisiones/0021-animacion-modales.md)).
+- **Animaciones:** Genie o escala al minimizar, Hoyo Negro al cerrar, gelatina opcional al mover ventanas y apertura y cierre comunes para los modales ([ADR 0021](docs/decisiones/0021-animacion-modales.md)).
 - **Decoraciones:** semáforo a la izquierda (cerrar, minimizar, maximizar) o a la derecha (minimizar, maximizar, cerrar) para las ventanas que no dibujan su propia barra.
 - **Pantallas:** escala fraccionaria por pantalla, conexión en caliente, disposición en vivo y enlace *TrueSize* 1:1 según la densidad física de cada panel.
 - **Fondo:** imagen, par claro/oscuro, degradado o color sólido. Lo dibuja el propio compositor.
@@ -282,7 +282,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M2** | Dock | ✅ | Falta un punto para la Beta ([ADR 0014](docs/decisiones/0014-dock-beta-pendiente.md)). |
 | **M3** | Menú global y del sistema | ✅ | |
 | **M4** | Centro de Control | ✅ | Cuadrícula editable y subvistas. |
-| **M5** | Animación Genie | ✅ | También escala y Hoyo Negro. |
+| **M5** | Animación Genie | ✅ | También escala, Hoyo Negro y gelatina. |
 | **M6** | Malus Link | 🟡 | LocalSend implementado; falta probarlo con sus aplicaciones oficiales. |
 | **M7** | Sesión e instalador | ✅ | Cinco formas de entrar y cuatro familias de distribuciones. |
 | **M8** | Varias pantallas y teclado latam | ✅ | Quedan detalles de escalado ([ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md)). |
@@ -361,7 +361,7 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 - **Emojis y símbolos:** selector junto al cursor de texto, con búsqueda, símbolos matemáticos, flechas, divisas y kaomojis (`Ctrl + Super + Espacio`).
 - **Juegos y escritorio remoto:** `pointer-constraints-v1` y `relative-pointer-v1`.
 - **Privacidad:** aviso en la barra cuando se comparta la pantalla (M20), y también cuando la cámara del teléfono se use sin `v4l2loopback`: esa no pasa por `/dev/video*`.
-- **Accesibilidad:** zoom de pantalla en el compositor y reducir movimiento en todo el sistema. Hoy solo lo respetan los modales, Canopy y el Hoyo Negro. El resto, en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
+- **Accesibilidad:** zoom de pantalla en el compositor y reducir movimiento en todo el sistema. Hoy solo lo respetan los modales, Canopy, el Hoyo Negro y la gelatina. El resto, en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
 
 ### 5.5. Ajustes que se guardan pero no hacen nada
 

@@ -300,6 +300,7 @@ pub fn run_winit() -> Result<()> {
         state.tick_app_switcher(frame_start);
         let _ = state.tick_show_desktop(frame_start);
         let _ = state.tick_stage(frame_start);
+        let _ = state.tick_jelly(frame_start);
         let _ = state.tick_gallery_windows(frame_start);
         state.tick_snap_refit(frame_start);
         let _ = state.snap_layouts.take_closed_dirty();
@@ -1609,6 +1610,26 @@ pub fn run_winit() -> Result<()> {
                     }
                 }
 
+                let jelly_frame = {
+                    let places: Vec<_> = window_render_data.iter().map(|w| (w.0.clone(), w.6, w.5)).collect();
+                    crate::jelly::prepare(
+                        &mut state,
+                        renderer,
+                        window_squircle_shader.as_ref(),
+                        blur_pipeline.as_mut(),
+                        crate::stage_draw::Canvas {
+                            output: &output.name(),
+                            geo: output_geo,
+                            screen: size,
+                            scale: 1.0,
+                            radius: win_phys_r,
+                            dark: is_dark_theme,
+                            alpha: 1.0,
+                        },
+                        &places,
+                    )
+                };
+
                 // Inicializar shaders una sola vez por contexto GL
                 if state.renderer_context_id.is_none() {
                     state.renderer_context_id = Some(renderer.context_id());
@@ -1829,6 +1850,10 @@ pub fn run_winit() -> Result<()> {
                     let shadow_pad = 80;
                     for i in (0..window_render_data.len()).rev() {
                         let win = &window_render_data[i];
+                        // Una ventana de gelatina no llena su rectángulo ni se queda en él.
+                        if jelly_frame.holds(&win.0) {
+                            continue;
+                        }
                         let win_rect = win.6;
                         let should_round = win.4;
                         let is_translucent = win.10;
@@ -2067,6 +2092,18 @@ pub fn run_winit() -> Result<()> {
                                         );
                                     });
                                 }
+                            }
+
+                            // Doblada mientras se arrastra o vibra, con su sombra y su cristal.
+                            if jelly_frame.draw(
+                                root_id,
+                                &state.stage.painter,
+                                &mut frame,
+                                &projection,
+                                size,
+                                blur_pipeline.as_mut(),
+                            ) {
+                                continue;
                             }
 
                             // 2.1. SOMBRA PROYECTADA (Window Drop Shadow con Squircle SDF n=4.2)

@@ -16,6 +16,7 @@ use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transfor
 use crate::app_switcher_bar::AppSwitcherBar;
 use crate::blur::GaussianBlur;
 use crate::cc_glass::WindowFrost;
+use crate::jelly::POINTS;
 use crate::shadow::{window_shadow_reach, window_shadow_style};
 use crate::stage_manager::Shot;
 use crate::stage_pose::{Camera, Pose, ICON};
@@ -33,6 +34,8 @@ const THUMB_SHADOW: f64 = 0.4;
 const THUMB_DIM: f64 = 0.45;
 /// La copia reducida lleva el doble de píxeles de los que ocupa, para que quede nítida al inclinarla.
 const SHARPNESS: f64 = 2.0;
+/// Celdas por lado con las que se dibuja una ventana de gelatina, contando las del margen de la sombra.
+const CELLS: i32 = 26;
 /// Recorrido en el que el icono se funde al salir de la franja.
 const ICON_FADE: f64 = 0.6;
 
@@ -42,11 +45,48 @@ uniform mat3 u_matrix;
 uniform mat3 u_warp;
 uniform vec2 u_size;
 uniform float u_pad;
+uniform highp int u_mesh;     // celdas por lado de una ventana de gelatina; 0 si va plana
+uniform vec2 u_points[16];    // cuánto se aparta cada punto de su malla (`jelly`)
 out vec2 v_at;
+out vec2 v_screen;
+
+vec4 weights(float t) {
+    float s = 1.0 - t;
+    return vec4(s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t);
+}
+
+vec2 bend(vec2 uv) {
+    vec4 across = weights(uv.x);
+    vec4 down = weights(uv.y);
+    vec2 sum = vec2(0.0);
+    for (int i = 0; i < 16; i++) {
+        sum += u_points[i] * across[i % 4] * down[i / 4];
+    }
+    return sum;
+}
+
+// La primera celda y la última son el margen de la sombra; las demás se reparten la ventana.
+float grid(int i, float size) {
+    if (i == 0) {
+        return -u_pad;
+    }
+    return i == u_mesh ? size + u_pad : size * float(i - 1) / float(u_mesh - 2);
+}
 
 void main() {
+    if (u_mesh > 0) {
+        int k = gl_VertexID % 6;
+        int cell = gl_VertexID / 6;
+        ivec2 at = ivec2(cell % u_mesh, cell / u_mesh)
+            + ivec2(k == 1 || k == 3 || k == 4 ? 1 : 0, k == 2 || k == 4 || k == 5 ? 1 : 0);
+        v_at = vec2(grid(at.x, u_size.x), grid(at.y, u_size.y));
+        v_screen = (u_warp * vec3(v_at, 1.0)).xy + bend(clamp(v_at / u_size, 0.0, 1.0));
+        gl_Position = vec4((u_matrix * vec3(v_screen, 1.0)).xy, 0.0, 1.0);
+        return;
+    }
     vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
     v_at = mix(vec2(-u_pad), u_size + u_pad, corner);
+    v_screen = vec2(0.0);
     vec3 p = u_matrix * (u_warp * vec3(v_at, 1.0));
     gl_Position = vec4(p.xy, 0.0, p.z);
 }
@@ -56,6 +96,7 @@ const FRAG: &str = concat!(
     r#"#version 300 es
 precision highp float;
 in vec2 v_at;
+in vec2 v_screen;
 out vec4 color;
 
 uniform sampler2D u_tex;
@@ -71,6 +112,7 @@ uniform vec4 u_shadow;     // difusión, caída, opacidad y contacto; como la so
 // dobla en el plano de la ventana, y el fondo se lee donde cae cada punto en la pantalla.
 uniform int u_glass_on;
 uniform mat3 u_warp;
+uniform highp int u_mesh;
 uniform sampler2D u_near;
 uniform sampler2D u_wide;
 uniform vec4 u_region;
@@ -88,7 +130,7 @@ vec4 glass() {
     vec3 s = body(p, b, clamp(u_glass_radius, 0.0, min(b.x, b.y)));
     float cover = clamp(0.5 - s.x / max(fwidth(s.x), 1e-4), 0.0, 1.0);
     vec2 bent = v_at - s.yz * 22.0 * exp(-max(-s.x / u_scale, 0.0) / 7.0) * u_scale;
-    vec3 at = u_warp * vec3(bent, 1.0);
+    vec3 at = u_mesh > 0 ? vec3(v_screen + bent - v_at, 1.0) : u_warp * vec3(bent, 1.0);
     vec2 t = (at.xy / at.z - u_region.xy) / u_region.zw;
     if (u_top_down < 0.5) {
         t.y = 1.0 - t.y;
@@ -168,6 +210,8 @@ struct Program {
     warp: ffi::types::GLint,
     size: ffi::types::GLint,
     pad: ffi::types::GLint,
+    mesh: ffi::types::GLint,
+    points: ffi::types::GLint,
     tex: ffi::types::GLint,
     tex_size: ffi::types::GLint,
     radius: ffi::types::GLint,
@@ -187,7 +231,7 @@ struct Program {
 }
 
 /// Una ventana lista para pintarse. Todo en píxeles físicos.
-struct Quad {
+pub(crate) struct Quad {
     texture: GlesTexture,
     /// De la ventana a la pantalla.
     warp: [f32; 9],
@@ -199,6 +243,65 @@ struct Quad {
     alpha: f32,
     shadow: [f32; 4],
     glass: Option<GlassTile>,
+    /// Cuánto se aparta cada punto de su malla, si es de gelatina (ver [`crate::jelly`]).
+    bend: Option<[[f32; 2]; POINTS]>,
+}
+
+impl Quad {
+    /// Una ventana en su sitio, doblada según `points`.
+    pub(crate) fn bent(
+        shot: &Shot,
+        rect: Rectangle<i32, Physical>,
+        points: [[f32; 2]; POINTS],
+        active: bool,
+        scale: f64,
+        radius: Option<i32>,
+    ) -> Self {
+        let size = (rect.size.w as f32, rect.size.h as f32);
+        let (spread, drop, dim) = window_shadow_style(active, scale);
+        Self {
+            texture: shot.texture.clone(),
+            warp: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, rect.loc.x as f32, rect.loc.y as f32, 1.0],
+            size,
+            pad: window_shadow_reach(scale) as f32,
+            radius: radius.unwrap_or(0) as f32,
+            round: 0.0,
+            shade: (0.0, 0.0),
+            alpha: 1.0,
+            // Sin esquinas redondeadas (a pantalla completa) tampoco hay sombra.
+            shadow: if radius.is_some() { [spread, drop, dim, 0.28] } else { [0.0; 4] },
+            glass: glass_tile(shot, size, scale),
+            bend: Some(points),
+        }
+    }
+
+    /// Lo que ocupa en la pantalla su parte de cristal.
+    fn glass_bounds(&self) -> Option<Rectangle<i32, Physical>> {
+        let mut bounds = self.glass?.bounds(&self.warp);
+        if let Some(points) = &self.bend {
+            // La superficie nunca se aparta más que el punto que más se aparta.
+            let span = |axis: usize| {
+                points.iter().fold((0.0_f32, 0.0_f32), |(min, max), p| (min.min(p[axis]), max.max(p[axis])))
+            };
+            let ((left, right), (up, down)) = (span(0), span(1));
+            bounds.loc += Point::from((left.floor() as i32, up.floor() as i32));
+            bounds.size += Size::from(((right.ceil() - left.floor()) as i32, (down.ceil() - up.floor()) as i32));
+        }
+        Some(bounds)
+    }
+}
+
+/// La parte de cristal de una fotografía dibujada a `full` píxeles.
+fn glass_tile(shot: &Shot, full: (f32, f32), scale: f64) -> Option<GlassTile> {
+    let (glass, of) = shot.glass?;
+    let (kx, ky) = (full.0 / of.w.max(1) as f32, full.1 / of.h.max(1) as f32);
+    let r = glass.rect;
+    Some(GlassTile {
+        tile: [r.loc.x as f32 * kx, r.loc.y as f32 * ky, r.size.w as f32 * kx, r.size.h as f32 * ky],
+        radius: glass.corner_radius,
+        scale: scale as f32,
+        paper: glass.tone?.paper(),
+    })
 }
 
 /// La parte de cristal de una ventana, en sus píxeles.
@@ -241,6 +344,8 @@ impl Program {
                 warp: at("u_warp"),
                 size: at("u_size"),
                 pad: at("u_pad"),
+                mesh: at("u_mesh"),
+                points: at("u_points"),
                 tex: at("u_tex"),
                 tex_size: at("u_tex_size"),
                 radius: at("u_radius"),
@@ -322,7 +427,13 @@ impl Program {
                 gl.Uniform1f(self.scale, glass.scale);
                 gl.Uniform4fv(self.paper, 1, glass.paper.as_ptr());
             }
-            gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+            gl.Uniform1i(self.mesh, if quad.bend.is_some() { CELLS } else { 0 });
+            if let Some(points) = &quad.bend {
+                gl.Uniform2fv(self.points, POINTS as i32, points.as_ptr().cast());
+                gl.DrawArrays(ffi::TRIANGLES, 0, CELLS * CELLS * 6);
+            } else {
+                gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+            }
 
             if glass.is_some() {
                 for unit in [ffi::TEXTURE2, ffi::TEXTURE1] {
@@ -357,6 +468,29 @@ impl Painter {
     /// Los iconos del Dock han cambiado: se vuelven a buscar.
     pub fn forget_apps(&mut self) {
         self.icons.forget_apps();
+    }
+
+    /// Compila el programa si hace falta. `false` si aquí no compila.
+    pub(crate) fn is_ready(&mut self, renderer: &mut GlesRenderer) -> bool {
+        self.program.get_or_insert_with(|| renderer.with_context(Program::new).ok().flatten()).is_some()
+    }
+
+    /// Pinta una ventana con su cristal, que enseña lo que ya está dibujado debajo.
+    pub(crate) fn paint(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        projection: &[f32; 9],
+        screen: Size<i32, Physical>,
+        blur: Option<&mut GaussianBlur>,
+        quad: &Quad,
+    ) {
+        let Some(Some(program)) = &self.program else { return };
+        let _ = frame.with_context(|gl| {
+            let frost = quad.glass.zip(quad.glass_bounds()).zip(blur).and_then(|((glass, bounds), blur)| {
+                blur.window_frost(gl, projection, screen, bounds, glass.scale)
+            });
+            program.draw(gl, projection, quad, frost);
+        });
     }
 }
 
@@ -399,10 +533,7 @@ pub fn prepare(
     if order.is_empty() || canvas.alpha <= 0.001 {
         return painted;
     }
-    if state.stage.painter.program.is_none() {
-        let program = renderer.with_context(Program::new).ok().flatten();
-        state.stage.painter.program = Some(program);
-    }
+    state.stage.painter.is_ready(renderer);
     for id in order {
         take_shot(state, renderer, squircle, blur.as_deref_mut(), canvas, id);
         let Some((camera, hidden)) = state.stage.strip(canvas.output).map(|s| (*s.camera(), s.hidden())) else {
@@ -464,16 +595,6 @@ fn card(
     let grow = ((1.0 - near * (1.0 - THUMB_SHADOW)) / pose.scale.max(0.01)) as f32;
     let dim = dim * (1.0 - near * (1.0 - THUMB_DIM)) as f32;
     let full = ((size.w * scale) as f32, (size.h * scale) as f32);
-    let glass = shot.glass.and_then(|(glass, of)| {
-        let (kx, ky) = (full.0 / of.w.max(1) as f32, full.1 / of.h.max(1) as f32);
-        let r = glass.rect;
-        Some(GlassTile {
-            tile: [r.loc.x as f32 * kx, r.loc.y as f32 * ky, r.size.w as f32 * kx, r.size.h as f32 * ky],
-            radius: glass.corner_radius,
-            scale: scale as f32,
-            paper: glass.tone?.paper(),
-        })
-    });
     Quad {
         texture: shot.texture.clone(),
         warp: m,
@@ -484,7 +605,8 @@ fn card(
         shade: if camera.right { (inner, outer) } else { (outer, inner) },
         alpha: light.alpha as f32,
         shadow: [spread * grow, drop * grow, dim, 0.28],
-        glass,
+        glass: glass_tile(shot, full, scale),
+        bend: None,
     }
 }
 
@@ -575,6 +697,7 @@ fn reduce(
             alpha: 1.0,
             shadow: [0.0; 4],
             glass: None,
+            bend: None,
         };
         frame.with_context(|gl| program.draw(gl, &projection, &quad, None)).ok()?;
         let _ = frame.finish().ok()?;
@@ -592,15 +715,9 @@ pub fn draw(
     mut blur: Option<&mut GaussianBlur>,
     stage: &StageFrame,
 ) {
-    let Some(Some(program)) = &painter.program else { return };
     for (quad, icons) in &stage.cards {
-        let _ = frame.with_context(|gl| {
-            // De una en una: el cristal enseña también las que ya están debajo.
-            let frost = quad.glass.zip(blur.as_deref_mut()).and_then(|(glass, blur)| {
-                blur.window_frost(gl, projection, screen, glass.bounds(&quad.warp), glass.scale)
-            });
-            program.draw(gl, projection, quad, frost);
-        });
+        // De una en una: el cristal enseña también las que ya están debajo.
+        painter.paint(frame, projection, screen, blur.as_deref_mut(), quad);
         if !icons.is_empty() {
             let _ = draw_render_elements(frame, 1.0, icons, damage);
         }

@@ -890,6 +890,7 @@ pub struct MalusState {
     pub input_config_dirty: bool,
     pub show_desktop: crate::show_desktop::ShowDesktop,
     pub stage: crate::stage_manager::StageManager,
+    pub jelly: crate::jelly::JellyWindows,
     pub hot_corner_hover: Option<(String, &'static str, Instant, bool)>,
     /// Última entrada del usuario, mensaje IPC o commit de un cliente. El bucle DRM sigue
     /// despertando a ritmo de fotograma durante un rato después, por los retardos cortos que
@@ -2532,6 +2533,7 @@ impl MalusState {
             input_config_dirty: false,
             show_desktop: Default::default(),
             stage: Default::default(),
+            jelly: Default::default(),
             hot_corner_hover: None,
             loop_last_activity: Instant::now(),
             idle: crate::idle::IdleState::new(),
@@ -4180,6 +4182,9 @@ impl MalusState {
                 IpcMessage::ReloadDesktopDockConfig => {
                     tracing::info!("📥 IPC ReloadDesktopDockConfig recibido");
                     self.desktop_dock_cfg = malus_de_common::config::DesktopDockConfig::load();
+                    if !self.desktop_dock_cfg.jelly_windows {
+                        self.jelly.clear();
+                    }
                     if !self.desktop_dock_cfg.black_hole_close_effect {
                         self.cached_close_snapshots.clear();
                         self.pending_black_holes.clear();
