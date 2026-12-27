@@ -730,6 +730,7 @@ pub struct MalusState {
     pub dock_keyboard_focus_active: bool,
     /// Estado de remapeo dinámico `Super (⌘) -> Ctrl` para apps Linux en modo macOS.
     pub command_remap: crate::shortcuts::CommandRemapState,
+    pub modifier_tap: Option<crate::mission_keys::ModifierTap>,
     pub window_restore_geometries: HashMap<WlSurface, (Point<i32, Logical>, Size<i32, Logical>)>,
     pub centered_transient_windows: HashMap<WlSurface, (Point<i32, Logical>, Size<i32, Logical>)>,
     /// Hojas y diálogos centrados que el usuario está redimensionando: al soltar el borde
@@ -2425,6 +2426,7 @@ impl MalusState {
             dock_preserved_window: None,
             dock_keyboard_focus_active: false,
             command_remap: crate::shortcuts::CommandRemapState::default(),
+            modifier_tap: None,
             window_restore_geometries: HashMap::new(),
             centered_transient_windows: HashMap::new(),
             recenter_after_resize: HashSet::new(),
@@ -2894,7 +2896,14 @@ impl MalusState {
     pub fn notify_running_apps(&self) {
         let mut apps = Vec::new();
         let mut open_windows = Vec::new();
-        for window in self.space.elements() {
+        // Las de otros espacios también cuentan si al activarlas se va a ellas.
+        let elsewhere = self
+            .workspaces
+            .workspaces
+            .iter()
+            .filter(|_| self.desktop_dock_cfg.mc_switch_to_space_with_app)
+            .flat_map(|ws| ws.hidden_windows.iter().map(|entry| &entry.window));
+        for window in self.space.elements().chain(elsewhere) {
             if window
                 .x11_surface()
                 .is_some_and(|x| x.is_override_redirect())
@@ -3562,7 +3571,8 @@ impl MalusState {
             return true;
         }
 
-        false
+        // 3. En otro espacio
+        self.go_to_window_in_other_space(|w| matches(&w))
     }
 
     /// Determina si una pulsación del puntero debe cerrar el Centro de Control y/o el Centro de Notificaciones.
@@ -4182,6 +4192,7 @@ impl MalusState {
                 IpcMessage::ReloadDesktopDockConfig => {
                     tracing::info!("📥 IPC ReloadDesktopDockConfig recibido");
                     self.desktop_dock_cfg = malus_de_common::config::DesktopDockConfig::load();
+                    self.notify_running_apps();
                     if !self.desktop_dock_cfg.jelly_windows {
                         self.jelly.clear();
                     }
@@ -6090,6 +6101,12 @@ impl MalusState {
                 self.set_keyboard_focus_with_sync(Some(surf.clone().into_owned()), serial);
                 self.notify_active_app(Some(&surf));
             }
+            return;
+        }
+
+        let surface = self.window_ids.iter().find(|(_, id)| **id == window_id).map(|(s, _)| s.clone());
+        if let Some(surface) = surface {
+            self.go_to_window_in_other_space(|w| w.wl_surface().as_deref() == Some(&surface));
         }
     }
 
@@ -6215,7 +6232,13 @@ impl MalusState {
                 .enumerate()
                 .map(|(local_i, (_, _, _, _, _, r))| (local_i, *r))
                 .collect();
-            let laid_out = crate::expose::compute_expose_layout(usable, &layout_input);
+            let group = self.desktop_dock_cfg.mc_group_windows_by_app && *mode == crate::expose::ExposeMode::Global;
+            let laid_out = if group {
+                let apps: Vec<String> = per_output.iter().map(|w| normalize_app_id(&w.3)).collect();
+                crate::expose::compute_grouped_layout(usable, &layout_input, &apps)
+            } else {
+                crate::expose::compute_expose_layout(usable, &layout_input)
+            };
 
             for (local_i, target_rect) in laid_out {
                 let (_, win, window_id, app_id, title, original_rect) = &per_output[local_i];
@@ -9017,22 +9040,7 @@ impl MalusState {
                         delay.as_millis(),
                         action
                     );
-                    match action {
-                        HotCornerAction::MissionControl => {
-                            self.toggle_expose(crate::expose::ExposeMode::Global);
-                        }
-                        HotCornerAction::ShowDesktop => {
-                            self.toggle_show_desktop();
-                        }
-                        HotCornerAction::LockScreen => {
-                            self.lock_session_with_reason(&format!("hot-corner:{out_name}:{tag}"));
-                        }
-                        HotCornerAction::NotificationCenter => {
-                            self.ipc_broadcaster
-                                .broadcast(&IpcMessage::ToggleNotificationCenter);
-                        }
-                        HotCornerAction::None => {}
-                    }
+                    self.run_mission_action(action);
                 }
             }
             _ => {

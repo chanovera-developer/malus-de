@@ -128,11 +128,11 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 
 ### 3.2. Ventanas y espacios (`crates/compositor`)
 
-- **Ajuste a bordes:** arrastrar a la izquierda o a la derecha ocupa media pantalla, y arriba maximiza. Una silueta muestra antes dónde quedará la ventana.
+- **Ajuste a bordes:** arrastrar a la izquierda o a la derecha ocupa media pantalla, y arriba maximiza; con `Opción`, además, un cuarto en cada esquina. Una silueta muestra antes dónde quedará la ventana.
 - **Snap Layouts:** menú con seis plantillas al posar el cursor sobre el botón de maximizar.
 - **Mosaico automático:** se alterna desde la barra o con el teclado.
-- **Espacios:** hasta ocho escritorios virtuales, comunes a todas las pantallas.
-- **Mission Control y App Exposé:** todas las ventanas sin solaparse, barra de espacios, filtro al teclear y Quick Look con `Espacio`.
+- **Espacios:** hasta ocho escritorios virtuales, comunes a todas las pantallas. Al ir a una aplicación se puede saltar al espacio donde está, y ordenarlos por uso.
+- **Mission Control y App Exposé:** todas las ventanas sin solaparse, barra de espacios, filtro al teclear, Quick Look con `Espacio` y ventanas agrupadas por aplicación. Mission Control, App Exposé y mostrar el escritorio tienen tecla propia, a elegir en Ajustes.
 - **Conmutador de aplicaciones**, **mostrar el escritorio** y **esquinas activas**.
 - **Gestos:** cambio de espacio, Mission Control y App Exposé siguiendo los dedos; pellizco para la lista de aplicaciones y para mostrar el escritorio; zoom y rotación hacia las aplicaciones. Agitar el ratón agranda el cursor.
 - **Pendiente:** ver [5.6](#56-ventanas-y-espacios).
@@ -376,8 +376,8 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 
 - **Pantalla bloqueada:** pistas de contraseña, actividades en vivo y forma de la ventana de acceso.
 - **Tiempo de uso:** límites, horario, aplicaciones bloqueadas y restricciones de contenido.
-- **Escritorio y Dock:** widgets, preferir pestañas, preguntar al cerrar documentos, cerrar las ventanas al salir y ajustar ventanas arrastrando con `Opción`.
-- **Mission Control:** espacios separados por pantalla, reordenar espacios, cambiar al espacio de la aplicación y agrupar por aplicación.
+- **Escritorio y Dock:** widgets, preguntar al cerrar documentos y cerrar las ventanas al salir de una app.
+- **Mission Control:** espacios separados por pantalla.
 - **Teclado:** sustituciones de texto, dictado, tecla Globo, navegación con el teclado y retroiluminación automática.
 - **Ratón y trackpad:** zoom inteligente, pasar páginas, firmeza del clic y abrir el Centro de Notificaciones desde el borde.
 - **Fondo y sonido:** mostrar el fondo en todos los espacios y los sonidos de la interfaz.
@@ -388,14 +388,14 @@ La lista sale de buscar qué preferencias no lee ningún componente. Puede falta
 
 ### 5.6. Ventanas y espacios
 
-- **Esquinas:** arrastrar a una esquina ocupa un cuarto de pantalla. Hoy solo se consigue con Snap Layouts.
+- **Esquinas:** arrastrar a una esquina ocupa un cuarto de pantalla sin mantener `Opción`.
 - **Snap Assist:** tras acoplar una ventana, ofrecer las demás para rellenar el hueco.
 - **Divisor común:** redimensionar a la vez dos ventanas acopladas.
 - **Grupos:** recuperar juntas las ventanas acopladas desde el Dock y el conmutador.
 - **Espacios independientes por pantalla** y pantalla completa como espacio propio.
 - **Imagen dentro de imagen** para cualquier ventana: siempre visible, en todos los espacios e imantada a las esquinas.
 - **Mosaico:** dejar flotando una sola ventana sin salir del modo.
-- **Atajos:** mostrar el escritorio, abrir Snap Layouts e ir a un espacio por su número.
+- **Atajos:** abrir Snap Layouts e ir a un espacio por su número.
 - **Gesto** de dos dedos desde el borde derecho para el Centro de Notificaciones.
 
 ### 5.7. Canopy, Dock y escritorio

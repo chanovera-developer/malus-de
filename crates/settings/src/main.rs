@@ -512,7 +512,6 @@ pub(crate) fn apply_liquid_glass_opacity_css(opacity: f64) {
              background-color: transparent; \
              background-image: {content_bg}; \
          }} \
-         .dock-radius-subpanel, \
          .disp-stage-banner, \
          .macos-group-card, \
          .truesize-banner-inactive, \

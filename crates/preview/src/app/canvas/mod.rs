@@ -916,6 +916,8 @@ impl Canvas {
                             full: true,
                         };
                         s.tex.insert(it.id, t);
+                        // Ya se había dibujado sin ella.
+                        self.queue_draw();
                     }
                 }
                 _ => {

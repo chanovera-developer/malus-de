@@ -25,6 +25,7 @@ pub mod display_color;
 pub mod idle;
 pub mod magic_lamp;
 pub mod media_keys;
+mod mission_keys;
 pub mod nv12;
 pub mod popup_motion;
 pub mod quicklook_zoom;

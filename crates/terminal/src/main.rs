@@ -55,8 +55,6 @@ fn main() {
 
     let history = Rc::new(RefCell::new(HistoryStore::load_default()));
     let resolver = Rc::new(SystemCommandResolver::new());
-    let windows: Rc<RefCell<Vec<Rc<app::window::TerminalWindow>>>> =
-        Rc::new(RefCell::new(Vec::new()));
 
     gtk_app.connect_startup(|_| {
         app::install_app_css();
@@ -64,14 +62,13 @@ fn main() {
     });
 
     gtk_app.connect_activate(move |application| {
-        let win = app::window::TerminalWindow::new(
+        app::window::TerminalWindow::open(
             application,
             initial_dir.clone(),
             profile_override.clone(),
             history.clone(),
             resolver.clone(),
         );
-        windows.borrow_mut().push(win);
     });
 
     gtk_app.run_with_args::<&str>(&[]);

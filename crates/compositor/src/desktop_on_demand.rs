@@ -2177,4 +2177,102 @@ mod tests {
         rig.run(Duration::from_millis(300));
         assert!(windows.iter().all(smithay::utils::IsAlive::alive), "siguen vivas");
     }
+
+    /// El Dock no se mueve mientras se cambia su ampliación: su fondo de cristal, que coloca el
+    /// compositor, va siempre donde lo dibuja el Dock, y las ventanas no pierden ni ganan sitio.
+    #[test]
+    #[ignore = "necesita un entorno aislado y los binarios"]
+    fn the_dock_stays_put_while_its_magnification_changes() {
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+        assert!(home.starts_with(std::env::temp_dir()), "HOME no es el de pruebas");
+        let conf = home.join(".config/malus-de");
+        std::fs::create_dir_all(&conf).unwrap();
+        let write = |max: u32| {
+            let text = format!("icon_size = 48\nmagnification_enabled = true\nmagnification_max_size = {max}\nfolders = []\napps = []\n");
+            std::fs::write(conf.join("dock.toml"), text).unwrap();
+        };
+        write(60);
+        let mut rig = Rig::new(&[("DP-1", 0)]);
+        let _shell = rig.spawn(&bin.join("malus-de-shell"));
+        // Borde de arriba del cristal, alto del cristal y fin de la zona útil.
+        let place = |s: &MalusState| {
+            let output = s.space.outputs().next()?;
+            let map = layer_map_for_output(output);
+            let layer = map.layers().find(|l| l.namespace().contains("dock"))?;
+            let rect = map.layer_geometry(layer).filter(|rect| rect.size.h > 40)?;
+            let usable = s.usable_zone_from_layer_map(output, &map);
+            Some((rect.loc.y + s.dock_blur_headroom, rect.size.h - s.dock_blur_headroom, usable.loc.y + usable.size.h))
+        };
+        rig.until("el Dock", 30, |s| place(s).is_some());
+        rig.run(Duration::from_secs(3));
+        let rest = place(&rig.state).unwrap();
+        let mut off = Vec::new();
+        for max in (48..=96).step_by(4).chain((48..=96).rev().step_by(4)) {
+            write(max);
+            malus_de_common::ipc::IpcClient::send_command(IpcMessage::ReloadDockConfig).unwrap();
+            for _ in 0..12 {
+                rig.step();
+                off.push(place(&rig.state).unwrap());
+            }
+        }
+        let jumps: Vec<_> = off.iter().filter(|now| **now != rest).collect();
+        let farthest = jumps.iter().map(|now| (now.0 - rest.0).abs()).max().unwrap_or(0);
+        println!("  reposo {rest:?}; fuera de sitio en {} de {} pasos, hasta {farthest} px", jumps.len(), off.len());
+        assert!(jumps.is_empty());
+    }
+
+    /// Activar una app cuyas ventanas están en otro espacio lleva a él, y lo deja al lado.
+    #[test]
+    #[ignore = "necesita un entorno aislado y los binarios"]
+    fn activating_an_app_goes_to_its_space() {
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let mut rig = Rig::new(&[("DP-1", 0)]);
+        rig.state.desktop_dock_cfg = Default::default();
+        let gallery = bin.join("malus-de-ui-gallery");
+        let _apps = [rig.spawn(&gallery), rig.spawn(&gallery)];
+        rig.until("dos ventanas", 20, |s| s.space.elements().filter(|w| w.geometry().size.w > 100).count() == 2);
+        let windows: Vec<_> = rig.state.space.elements().cloned().collect();
+        let surface = |i: usize| windows[i].toplevel().unwrap().wl_surface().clone();
+        let id = |s: &MalusState, i: usize| s.window_ids[&surface(i)];
+        let app = crate::state::toplevel_info(&surface(0)).0.unwrap();
+        // Las dos en el tercero de cuatro, con una minimizada en el cuarto.
+        (0..3).for_each(|_| assert!(rig.state.workspaces.add_workspace().is_some()));
+        for window in &windows {
+            rig.state.move_window_to_workspace(window.clone(), (100, 100).into(), 2);
+        }
+        let last = rig.state.workspaces.workspaces[3].id;
+        let ids = |s: &MalusState| s.workspaces.workspaces.iter().map(|w| w.id).collect::<Vec<_>>();
+        let before = ids(&rig.state);
+        let arrive = |s: &mut MalusState| s.commit_pending_workspace_switch(false);
+
+        println!("1. Sin la opción, no se va a ninguna parte");
+        rig.state.desktop_dock_cfg.mc_switch_to_space_with_app = false;
+        assert!(!rig.state.activate_or_restore_app(&app));
+        assert!(!arrive(&mut rig.state));
+
+        println!("2. Con ella y sin reordenar: al tercero");
+        rig.state.desktop_dock_cfg.mc_switch_to_space_with_app = true;
+        rig.state.desktop_dock_cfg.mc_auto_rearrange_spaces = false;
+        assert!(rig.state.activate_or_restore_app(&app));
+        assert!(arrive(&mut rig.state));
+        assert_eq!((rig.state.workspaces.active_index, ids(&rig.state)), (2, before.clone()));
+        assert_eq!(rig.state.space.elements().count(), 2);
+
+        println!("3. Reordenando: queda a la derecha, y la ventana pedida delante");
+        rig.state.apply_workspace_switch(0);
+        rig.state.minimized_window_workspaces.insert(surface(1), 3);
+        rig.state.desktop_dock_cfg.mc_auto_rearrange_spaces = true;
+        let wanted = id(&rig.state, 0);
+        rig.state.switch_to_window(wanted);
+        assert!(arrive(&mut rig.state));
+        assert_eq!(rig.state.workspaces.active_index, 1);
+        assert_eq!(ids(&rig.state), [before[0], before[2], before[1], before[3]]);
+        assert_eq!(rig.state.space.elements().last(), Some(&windows[0]));
+        assert_eq!(rig.state.seat.get_keyboard().unwrap().current_focus(), Some(surface(0)));
+        let space = rig.state.minimized_window_workspaces[&surface(1)];
+        assert_eq!(rig.state.workspaces.workspaces[space].id, last);
+        rig.run(Duration::from_millis(200));
+        assert!(windows.iter().all(smithay::utils::IsAlive::alive));
+    }
 }

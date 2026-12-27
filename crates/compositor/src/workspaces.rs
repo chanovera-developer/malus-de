@@ -86,6 +86,35 @@ impl WorkspaceManager {
         Some(shown)
     }
 
+    /// Coloca el espacio `index` a la derecha del activo. Devuelve dónde queda cada uno (`[antes] =
+    /// ahora`).
+    pub fn move_next_to_active(&mut self, index: usize) -> Vec<usize> {
+        let before: Vec<usize> = self.workspaces.iter().map(|ws| ws.id).collect();
+        if index != self.active_index && index < self.workspaces.len() {
+            let moved = self.workspaces.remove(index);
+            if index < self.active_index {
+                self.active_index -= 1;
+            }
+            self.workspaces.insert(self.active_index + 1, moved);
+            for (i, ws) in self.workspaces.iter_mut().enumerate() {
+                ws.name = format!("Escritorio {}", i + 1);
+            }
+        }
+        before
+            .into_iter()
+            .map(|id| self.workspaces.iter().position(|ws| ws.id == id).unwrap_or(0))
+            .collect()
+    }
+
+    /// Espacio inactivo donde está la primera ventana que cumple `wanted`, y cuál es: la de más
+    /// arriba de las suyas.
+    pub fn find_hidden(&self, wanted: impl Fn(&Window) -> bool) -> Option<(usize, Window)> {
+        self.workspaces.iter().enumerate().find_map(|(index, ws)| {
+            let entry = ws.hidden_windows.iter().rev().find(|entry| wanted(&entry.window))?;
+            Some((index, entry.window.clone()))
+        })
+    }
+
     pub fn retain_alive(&mut self) {
         for ws in &mut self.workspaces {
             ws.hidden_windows.retain(|entry| entry.window.alive());
@@ -117,6 +146,35 @@ impl WorkspaceManager {
     }
 }
 
+impl crate::state::MalusState {
+    /// Va al espacio donde está una ventana que cumple `wanted` y la pone delante, si las apps
+    /// llevan a su espacio al activarse.
+    pub fn go_to_window_in_other_space(&mut self, wanted: impl Fn(&Window) -> bool) -> bool {
+        if !self.desktop_dock_cfg.mc_switch_to_space_with_app || self.pending_workspace_switch.is_some() {
+            return false;
+        }
+        let Some((mut index, window)) = self.workspaces.find_hidden(wanted) else {
+            return false;
+        };
+        // La última en entrar queda delante y con el foco.
+        let hidden = &mut self.workspaces.workspaces[index].hidden_windows;
+        if let Some(at) = hidden.iter().position(|entry| entry.window == window) {
+            let entry = hidden.remove(at);
+            hidden.push(entry);
+        }
+        if self.desktop_dock_cfg.mc_auto_rearrange_spaces {
+            let places = self.workspaces.move_next_to_active(index);
+            index = places[index];
+            for space in self.minimized_window_workspaces.values_mut() {
+                *space = places.get(*space).copied().unwrap_or(*space);
+            }
+            self.workspace_revision = self.workspace_revision.wrapping_add(1);
+        }
+        self.switch_workspace(index);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +193,30 @@ mod tests {
         }
         assert!(mgr.add_workspace().is_none());
         assert_eq!(mgr.count(), MAX_WORKSPACES);
+    }
+
+    #[test]
+    fn the_space_of_an_app_moves_next_to_the_active_one() {
+        let ids = |mgr: &WorkspaceManager| mgr.workspaces.iter().map(|w| w.id).collect::<Vec<_>>();
+        let with = |active_index| {
+            let mut mgr = WorkspaceManager::default();
+            (0..3).for_each(|_| assert!(mgr.add_workspace().is_some()));
+            mgr.active_index = active_index;
+            mgr
+        };
+        let mut mgr = with(0);
+        assert_eq!(mgr.move_next_to_active(3), [0, 2, 3, 1]);
+        assert_eq!((ids(&mgr), mgr.active_index), (vec![1, 4, 2, 3], 0));
+        assert_eq!(mgr.workspaces[1].name, "Escritorio 2");
+        // Desde la izquierda: el activo sigue siendo el mismo, un sitio antes.
+        let mut mgr = with(2);
+        assert_eq!(mgr.move_next_to_active(0), [2, 0, 1, 3]);
+        assert_eq!((ids(&mgr), mgr.active_index), (vec![2, 3, 1, 4], 1));
+        // El de al lado y el propio activo no se mueven.
+        let mut mgr = with(1);
+        assert_eq!(mgr.move_next_to_active(2), [0, 1, 2, 3]);
+        assert_eq!(mgr.move_next_to_active(1), [0, 1, 2, 3]);
+        assert_eq!((ids(&mgr), mgr.active_index), (vec![1, 2, 3, 4], 1));
     }
 
     #[test]

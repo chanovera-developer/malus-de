@@ -27,6 +27,7 @@ mod work;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, gio};
+use malus_de_common::config::DesktopDockConfig;
 use malus_de_common::file_chooser::ChooserRequest;
 use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::IpcMessage;
@@ -188,6 +189,7 @@ impl App {
         if fresh.is_empty() {
             return;
         }
+        let into = into.or_else(|| if apart { None } else { self.window_for_tabs() });
         let target: Rc<RefCell<Option<Rc<Win>>>> = Rc::new(RefCell::new(into));
         let hold = Rc::new(self.gtk.hold());
         let waiting = Rc::new(Cell::new(fresh.len()));
@@ -216,6 +218,7 @@ impl App {
                 } else if !docs.is_empty() {
                     let w = target.borrow_mut().take().unwrap_or_else(|| Win::new(&app));
                     w.add_documents(docs);
+                    w.window.present();
                 }
                 let failed = failed.take();
                 if !failed.is_empty() {
@@ -225,6 +228,11 @@ impl App {
             });
             self.read(path, None, done);
         }
+    }
+
+    /// La ventana activa, si en «Escritorio y Dock» se eligió abrir los documentos en ella.
+    fn window_for_tabs(&self) -> Option<Rc<Win>> {
+        self.active().filter(|w| DesktopDockConfig::load().opens_in_tab(w.window.is_fullscreen()))
     }
 
     fn read(self: &Rc<Self>, path: PathBuf, password: Option<String>, done: Rc<dyn Fn(Option<preview_core::Result<Document>>, PathBuf)>) {

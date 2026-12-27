@@ -428,6 +428,7 @@ impl MalusState {
 
     /// Botón local. Devuelve `true` si solo servía para encender la pantalla.
     pub fn idle_swallows_button(&mut self, button: u32, pressed: bool) -> bool {
+        self.modifier_tap = None;
         let was_off = self.note_user_activity();
         if !pressed {
             return self.idle.swallowed_buttons.remove(&button);

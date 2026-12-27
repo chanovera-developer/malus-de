@@ -50,8 +50,25 @@ pub struct Select {
 
 impl Select {
     pub fn new(items: &[&str], selected: u32) -> Rc<Self> {
-        let value = Label::builder().label(items.get(selected as usize).copied().unwrap_or("")).xalign(1.0).build();
+        let value = Label::builder().xalign(1.0).build();
         let widget = trigger(None, &value, Size::Regular);
+        Self::with_trigger(widget, value, items, selected)
+    }
+
+    /// Selector que ocupa todo el ancho que se le dé, con fondo gris y el valor a la izquierda.
+    pub fn wide(items: &[&str], selected: u32) -> Rc<Self> {
+        let value = Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk4::pango::EllipsizeMode::End).build();
+        let widget = trigger_with(None, &value, Size::Regular, Look::Soft);
+        widget.set_hexpand(true);
+        if let Some(content) = button::content(&widget) {
+            content.set_halign(Align::Fill);
+            content.set_hexpand(true);
+        }
+        Self::with_trigger(widget, value, items, selected)
+    }
+
+    fn with_trigger(widget: Button, value: Label, items: &[&str], selected: u32) -> Rc<Self> {
+        value.set_label(items.get(selected as usize).copied().unwrap_or(""));
         let select = Rc::new(Self {
             widget,
             value,
@@ -194,6 +211,10 @@ pub enum Size {
 /// Botón de un selector: `leading` (un icono, un punto…), el valor y el círculo con `⌃⌄`, con
 /// el fondo squircle de los botones de icono al pasar el cursor.
 pub fn trigger(leading: Option<&gtk4::Widget>, value: &Label, size: Size) -> Button {
+    trigger_with(leading, value, size, Look::Icon)
+}
+
+fn trigger_with(leading: Option<&gtk4::Widget>, value: &Label, size: Size, look: Look) -> Button {
     crate::style::ensure();
     let content = GtkBox::new(Orientation::Horizontal, ROW_SPACING);
     content.append(value);
@@ -203,7 +224,7 @@ pub fn trigger(leading: Option<&gtk4::Widget>, value: &Label, size: Size) -> But
     });
     content.append(&chevrons);
     let widget = Button::builder().child(&content).has_frame(false).valign(Align::Center).build();
-    button::style(&widget, Look::Icon, 4, 2);
+    button::style(&widget, look, 4, 2);
     widget.add_css_class("mui-select");
     value.add_css_class("mui-select-value");
     // El texto empieza a 12 px del borde, como en macOS (4 del botón + 8).

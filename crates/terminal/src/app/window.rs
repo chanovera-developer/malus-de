@@ -16,12 +16,13 @@ use gtk4::{
     PropagationPhase, Revealer, RevealerTransitionType, ScrolledWindow, Stack, WindowControls,
     WindowHandle,
 };
+use malus_de_common::config::DesktopDockConfig;
 use malus_de_ui::button::{self, Look};
 use malus_de_ui::glass;
 use malus_de_ui::tokens::radius;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use terminal_core::emulator::CommandCompletion;
 use terminal_core::history::HistoryStore;
 use terminal_core::marquee::format_tab_title;
@@ -64,7 +65,34 @@ pub struct TerminalWindow {
     force_close: Rc<Cell<bool>>,
 }
 
+thread_local! {
+    static OPEN_WINDOWS: RefCell<Vec<Weak<TerminalWindow>>> = const { RefCell::new(Vec::new()) };
+}
+
 impl TerminalWindow {
+    /// Abre otra ventana, o una pestaña de la activa si así se eligió en «Escritorio y Dock».
+    pub fn open(
+        app: &Application,
+        dir: PathBuf,
+        profile: Option<String>,
+        history: Rc<RefCell<HistoryStore>>,
+        resolver: Rc<SystemCommandResolver>,
+    ) {
+        let active = app.active_window().and_then(|active| {
+            OPEN_WINDOWS
+                .with_borrow(|open| open.iter().filter_map(Weak::upgrade).find(|w| *w.window.upcast_ref::<gtk4::Window>() == active))
+        });
+        match active {
+            Some(tw) if DesktopDockConfig::load().opens_in_tab(tw.window.is_fullscreen()) => {
+                tw.add_tab(dir);
+                tw.window.present();
+            }
+            _ => {
+                Self::new(app, dir, profile, history, resolver);
+            }
+        }
+    }
+
     pub fn new(
         app: &Application,
         initial_dir: PathBuf,
@@ -333,6 +361,10 @@ impl TerminalWindow {
         tw.setup_global_menu();
         tw.apply_header_tint();
 
+        OPEN_WINDOWS.with_borrow_mut(|open| {
+            open.retain(|w| w.strong_count() > 0);
+            open.push(Rc::downgrade(&tw));
+        });
         tw.add_tab(initial_dir);
         window.present();
         tw
@@ -416,13 +448,7 @@ impl TerminalWindow {
                 || (ctrl && shift && matches!(key, Key::n | Key::N))
             {
                 let dir = tw.active_cwd();
-                let _ = TerminalWindow::new(
-                    &tw.app,
-                    dir,
-                    None,
-                    tw.history.clone(),
-                    tw.resolver.clone(),
-                );
+                TerminalWindow::open(&tw.app, dir, None, tw.history.clone(), tw.resolver.clone());
                 return glib::Propagation::Stop;
             }
             if super_mod && !ctrl && matches!(key, Key::plus | Key::equal | Key::KP_Add) {
@@ -620,13 +646,7 @@ impl TerminalWindow {
                 "quit" => tw.app.quit(),
                 "new-window" => {
                     let dir = tw.active_cwd();
-                    let _ = TerminalWindow::new(
-                        &tw.app,
-                        dir,
-                        None,
-                        tw.history.clone(),
-                        tw.resolver.clone(),
-                    );
+                    TerminalWindow::open(&tw.app, dir, None, tw.history.clone(), tw.resolver.clone());
                 }
                 "new-tab" => {
                     let dir = tw.active_cwd();

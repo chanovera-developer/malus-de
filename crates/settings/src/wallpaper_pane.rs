@@ -623,6 +623,48 @@ fn ensure_thumb_worker() -> std::sync::mpsc::Sender<(PathBuf, i32, i32)> {
     })
 }
 
+/// Dibuja en `w` × `h` el fondo de pantalla de `cfg`, sin recortar las esquinas.
+pub(crate) fn draw_wallpaper(area_self: &DrawingArea, cr: &gtk4::cairo::Context, w: f64, h: f64, cfg: &WallpaperConfig) {
+    match cfg.mode {
+        WallpaperMode::SolidColor => {
+            let (r, g, b) =
+                parse_wallpaper_hex_color(&cfg.color_hex).unwrap_or((0x4D, 0xA6, 0xC2));
+            cr.set_source_rgb(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
+            let _ = cr.paint();
+        }
+        WallpaperMode::Gradient => {
+            draw_aurora_gradient_in_context(cr, 0.0, 0.0, w, h, is_dark_mode_active());
+        }
+        WallpaperMode::Image | WallpaperMode::DynamicPair => {
+            if let Some(img_path) = resolve_active_image_for_preview(cfg) {
+                if let Some(pb) =
+                    get_or_request_thumbnail_pixbuf(&img_path, 164, 100, area_self)
+                {
+                    draw_pixbuf_with_fit(cr, &pb, w, h, cfg.fit_mode);
+                } else {
+                    draw_aurora_gradient_in_context(
+                        cr,
+                        0.0,
+                        0.0,
+                        w,
+                        h,
+                        is_dark_mode_active(),
+                    );
+                }
+            } else {
+                draw_aurora_gradient_in_context(
+                    cr,
+                    0.0,
+                    0.0,
+                    w,
+                    h,
+                    is_dark_mode_active(),
+                );
+            }
+        }
+    }
+}
+
 fn get_or_request_thumbnail_pixbuf(
     path: &Path,
     target_w: i32,
@@ -1291,44 +1333,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
             squircle_path(cr, w, h, WP_HERO_SQUIRCLE_RADIUS);
             cr.clip();
 
-            match cfg.mode {
-                WallpaperMode::SolidColor => {
-                    let (r, g, b) =
-                        parse_wallpaper_hex_color(&cfg.color_hex).unwrap_or((0x4D, 0xA6, 0xC2));
-                    cr.set_source_rgb(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
-                    let _ = cr.paint();
-                }
-                WallpaperMode::Gradient => {
-                    draw_aurora_gradient_in_context(cr, 0.0, 0.0, w, h, is_dark_mode_active());
-                }
-                WallpaperMode::Image | WallpaperMode::DynamicPair => {
-                    if let Some(img_path) = resolve_active_image_for_preview(&cfg) {
-                        if let Some(pb) =
-                            get_or_request_thumbnail_pixbuf(&img_path, 164, 100, area_self)
-                        {
-                            draw_pixbuf_with_fit(cr, &pb, w, h, cfg.fit_mode);
-                        } else {
-                            draw_aurora_gradient_in_context(
-                                cr,
-                                0.0,
-                                0.0,
-                                w,
-                                h,
-                                is_dark_mode_active(),
-                            );
-                        }
-                    } else {
-                        draw_aurora_gradient_in_context(
-                            cr,
-                            0.0,
-                            0.0,
-                            w,
-                            h,
-                            is_dark_mode_active(),
-                        );
-                    }
-                }
-            }
+            draw_wallpaper(area_self, cr, w, h, &cfg);
             let _ = cr.restore();
 
             let _ = cr.save();

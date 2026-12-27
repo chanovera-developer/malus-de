@@ -14,6 +14,36 @@ pub fn compact(options: &[&str], initial: usize, on_select: impl Fn(usize) + 'st
     (select.widget().clone(), set)
 }
 
+/// [`compact`] con una línea en el menú antes de cada opción de `separators`.
+pub fn separated(
+    options: &[&str],
+    separators: &[usize],
+    initial: usize,
+    on_select: impl Fn(usize) + 'static,
+) -> (Button, Rc<dyn Fn(usize)>) {
+    let last = options.len().saturating_sub(1);
+    finish(Select::new(options, initial.min(last) as u32), separators, last, on_select)
+}
+
+/// [`separated`] a todo el ancho y con fondo.
+pub fn wide(options: &[&str], separators: &[usize], initial: usize, on_select: impl Fn(usize) + 'static) -> Button {
+    let last = options.len().saturating_sub(1);
+    finish(Select::wide(options, initial.min(last) as u32), separators, last, on_select).0
+}
+
+fn finish(
+    mut select: Rc<Select>,
+    separators: &[usize],
+    last: usize,
+    on_select: impl Fn(usize) + 'static,
+) -> (Button, Rc<dyn Fn(usize)>) {
+    for index in separators {
+        select = select.with_separator_before(*index);
+    }
+    select.connect_changed(move |i| on_select(i as usize));
+    (select.widget().clone(), setter(&select, last))
+}
+
 /// [`compact`] con el icono de la opción elegida (`icons`, en el mismo orden) delante de su nombre.
 pub fn with_icons(
     options: &[&str],
@@ -61,11 +91,15 @@ pub fn dropdown(value: &Label, popover: &Popover) -> Button {
 fn build(options: &[&str], initial: usize) -> (Rc<Select>, Rc<dyn Fn(usize)>) {
     let last = options.len().saturating_sub(1);
     let select = Select::new(options, initial.min(last) as u32);
-    let weak = Rc::downgrade(&select);
-    let set: Rc<dyn Fn(usize)> = Rc::new(move |i| {
+    let set = setter(&select, last);
+    (select, set)
+}
+
+fn setter(select: &Rc<Select>, last: usize) -> Rc<dyn Fn(usize)> {
+    let weak = Rc::downgrade(select);
+    Rc::new(move |i| {
         if let Some(select) = weak.upgrade() {
             select.set_selected_silent(i.min(last) as u32);
         }
-    });
-    (select, set)
+    })
 }

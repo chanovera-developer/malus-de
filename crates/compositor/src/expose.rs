@@ -403,7 +403,8 @@ impl ExposeState {
                 }
             }
         }
-        for (idx, slot) in self.slots.iter().enumerate() {
+        // De delante a atrás: agrupadas por app se solapan.
+        for (idx, slot) in self.slots.iter().enumerate().rev() {
             if !slot.matches_filter {
                 continue;
             }
@@ -894,6 +895,51 @@ pub fn compute_expose_layout(
         ));
     }
 
+    result
+}
+
+/// Lo que asoma cada ventana de un montón por detrás de la siguiente.
+const PILE_STEP: i32 = 40;
+
+/// Como [`compute_expose_layout`], con las ventanas de cada app (`apps`, en el mismo orden) en un
+/// montón: escalonadas, la de más arriba delante. Conserva el orden de `windows`, que es el de apilado.
+pub fn compute_grouped_layout(
+    usable_rect: Rectangle<i32, Logical>,
+    windows: &[(usize, Rectangle<i32, Logical>)],
+    apps: &[String],
+) -> Vec<(usize, Rectangle<i32, Logical>)> {
+    let mut piles: Vec<(&str, Vec<usize>)> = Vec::new();
+    for (i, app) in apps.iter().enumerate() {
+        match piles.iter_mut().find(|(name, _)| !app.is_empty() && name == app) {
+            Some((_, members)) => members.push(i),
+            None => piles.push((app, vec![i])),
+        }
+    }
+    // Cada montón ocupa el sitio de una ventana tan grande como la mayor de las suyas.
+    let slots: Vec<(usize, Rectangle<i32, Logical>)> = piles
+        .iter()
+        .enumerate()
+        .map(|(pile, (_, members))| {
+            let side = |of: fn(Size<i32, Logical>) -> i32| members.iter().map(|&i| of(windows[i].1.size)).max().unwrap_or(1).max(1);
+            (pile, Rectangle::from_size((side(|s| s.w), side(|s| s.h)).into()))
+        })
+        .collect();
+    let mut result = Vec::with_capacity(windows.len());
+    for (pile, area) in compute_expose_layout(usable_rect, &slots) {
+        let members = &piles[pile].1;
+        let steps = members.len() as i32 - 1;
+        let step = if steps == 0 { 0 } else { PILE_STEP.min(area.size.w / 3 / steps).min(area.size.h / 3 / steps) };
+        let room = Size::<i32, Logical>::from((area.size.w - step * steps, area.size.h - step * steps));
+        let largest = slots[pile].1.size;
+        let scale = (f64::from(room.w) / f64::from(largest.w)).min(f64::from(room.h) / f64::from(largest.h));
+        for (at, &i) in members.iter().enumerate() {
+            let (id, original) = windows[i];
+            let size = original.size.to_f64().upscale(scale).to_i32_round::<i32>();
+            let loc = area.loc + Point::from((step * at as i32, step * at as i32));
+            result.push((id, Rectangle::new(loc, (size.w.max(32), size.h.max(24)).into())));
+        }
+    }
+    result.sort_by_key(|(id, _)| *id);
     result
 }
 
@@ -1434,6 +1480,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn grouped_windows_pile_up_by_app() {
+        let usable = Rectangle::new((0, 100).into(), (1536, 700).into());
+        let windows = [(900, 600), (500, 700), (800, 500), (600, 400)];
+        let windows: Vec<_> = windows
+            .into_iter()
+            .enumerate()
+            .map(|(i, size)| (i, Rectangle::new((10 * i as i32, 40).into(), size.into())))
+            .collect();
+        let apps = ["terminal", "ajustes", "terminal", "terminal"].map(String::from);
+        let laid = compute_grouped_layout(usable, &windows, &apps);
+        assert_eq!(laid.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [0, 1, 2, 3], "conserva el apilado");
+        let rect = |i: usize| laid[i].1;
+        assert!(laid.iter().all(|(_, r)| usable.contains_rect(*r)));
+        // Los de la terminal se solapan y asoman lo mismo; Ajustes queda aparte.
+        assert!(rects_overlap(rect(0), rect(2)) && rects_overlap(rect(2), rect(3)));
+        assert_eq!(rect(2).loc - rect(0).loc, rect(3).loc - rect(2).loc);
+        assert!(rect(2).loc.y - rect(0).loc.y > 20);
+        assert!([0, 2, 3].iter().all(|i| !rects_overlap(rect(*i), rect(1))));
+        // Y todas a la misma escala.
+        let scale = |i: usize| f64::from(rect(i).size.w) / f64::from(windows[i].1.size.w);
+        assert!((scale(0) - scale(2)).abs() < 0.01 && (scale(0) - scale(3)).abs() < 0.01);
+        // Sin app conocida, cada una por su cuenta.
+        let unknown = compute_grouped_layout(usable, &windows[..2], &[String::new(), String::new()]);
+        assert_eq!(unknown, compute_expose_layout(usable, &windows[..2]));
     }
 
     #[test]

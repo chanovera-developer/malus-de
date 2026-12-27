@@ -334,6 +334,9 @@ pub fn dispatch_keyboard_input<FVt, FExit>(
             let has_ctrl = modifiers.ctrl;
 
             if is_pressed {
+                let held = [has_super, has_shift, has_alt, has_ctrl].into_iter().filter(|m| *m).count();
+                state.watch_modifier_tap(key, held);
+
                 // 1. RED DE SEGURIDAD CRÍTICA (siempre activa en ambos modos)
                 if has_ctrl && has_alt {
                     let is_bksp = sym == keysyms::KEY_BackSpace.into()
@@ -592,7 +595,10 @@ pub fn dispatch_keyboard_input<FVt, FExit>(
                     return KeyDecision::Intercept;
                 }
 
-                // 14. Mission Control / App Exposé y Espacios virtuales
+                // 14. Mission Control, ventanas de la app, mostrar escritorio y Espacios virtuales
+                if state.mission_key_pressed(sym, modifiers) {
+                    return KeyDecision::Intercept;
+                }
                 // Modo Super (macOS): Ctrl + Flechas
                 // Modo Ctrl (Linux): Ctrl + Alt + Flechas
                 let workspace_mod = if use_super {
@@ -601,14 +607,6 @@ pub fn dispatch_keyboard_input<FVt, FExit>(
                     has_ctrl && has_alt && !has_super && !has_shift
                 };
                 if workspace_mod {
-                    if is_up {
-                        state.toggle_expose(crate::expose::ExposeMode::Global);
-                        return KeyDecision::Intercept;
-                    }
-                    if is_down {
-                        state.toggle_app_expose();
-                        return KeyDecision::Intercept;
-                    }
                     if is_left {
                         state.switch_workspace_delta(-1);
                         return KeyDecision::Intercept;
@@ -745,6 +743,7 @@ pub fn dispatch_keyboard_input<FVt, FExit>(
             } else {
                 // KeyState::Released
                 state.media_keys.handle_key_release(key);
+                state.finish_modifier_tap(key);
 
                 // Commit de App Switcher al soltar su modificador principal (Super en modo Super / Alt en modo Ctrl)
                 if state.app_switcher.is_active {
@@ -888,6 +887,19 @@ pub fn dispatch_keyboard_input<FVt, FExit>(
                 );
             }
             keyboard.set_modifier_state(real_mods);
+        }
+    }
+
+    // ⌥ cambia dónde se acoplará la ventana que se arrastra, aunque el puntero esté quieto.
+    if matches!(key, 64 | 108) && state.moving_window_surface.is_some() {
+        if let Some(pointer) = state.seat.get_pointer() {
+            let event = smithay::input::pointer::MotionEvent {
+                location: pointer.current_location(),
+                serial: SERIAL_COUNTER.next_serial(),
+                time,
+            };
+            pointer.motion(state, None, &event);
+            pointer.frame(state);
         }
     }
 }

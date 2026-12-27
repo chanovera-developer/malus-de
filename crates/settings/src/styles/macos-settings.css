@@ -1335,7 +1335,7 @@ scale.bat-limit-slider marks {
 }
 
 .dock-sliders-row {
-    padding: 14px 16px 16px 16px;
+    padding: 12px 14px 14px 14px;
 }
 
 .dock-range-col {
@@ -1367,6 +1367,8 @@ scale.dock-range-slider marks indicator {
 button.dock-radius-expand-btn {
     min-width: 22px;
     min-height: 22px;
+    /* Sin hacer más alta la fila que la del rango de al lado. */
+    margin: -4px 0;
     padding: 0;
     border-radius: 6px;
     color: alpha(@window_fg_color, 0.65);
@@ -1384,14 +1386,6 @@ button.dock-radius-expand-btn image.dock-radius-chevron {
 
 button.dock-radius-expand-btn.expanded image.dock-radius-chevron {
     transform: rotate(90deg);
-}
-
-.dock-radius-subpanel {
-    margin-top: 4px;
-    padding: 10px 12px 6px 12px;
-    border-radius: 10px;
-    background-color: alpha(@window_fg_color, 0.045);
-    border: 1px solid alpha(@window_fg_color, 0.07);
 }
 
 .dock-range-marks {

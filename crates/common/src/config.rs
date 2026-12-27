@@ -2725,6 +2725,8 @@ pub enum AppSwitcherStyle {
 }
 
 const DOCK_BOUNCE_HEADROOM: u32 = 28;
+/// Lo más que se amplían los iconos desde Ajustes.
+pub const DOCK_MAX_MAGNIFICATION: u32 = 48;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -2884,10 +2886,13 @@ impl DockConfig {
     pub fn clamped_refraction_intensity(&self) -> f32 {
         self.refraction_intensity.clamp(0.10, 1.50)
     }
-    /// Height reserved above the dock for magnification and bounce animations.
+    /// Alto reservado sobre el Dock para la ampliación y el rebote de los iconos. No depende de la
+    /// ampliación elegida: si cambiara con ella, la superficie se redimensionaría a cada paso del
+    /// rango y el Dock daría saltos hasta llegar el siguiente fotograma.
     pub fn headroom_height(&self) -> u32 {
         self.magnification_max_size
             .saturating_sub(self.icon_size)
+            .max(DOCK_MAX_MAGNIFICATION)
             .saturating_add(DOCK_BOUNCE_HEADROOM)
     }
 
@@ -4011,7 +4016,7 @@ pub struct DesktopDockConfig {
     pub dim_widgets_on_desktop: u8,
 
     // Ventanas
-    /// 0 = Nunca, 1 = Al abrir documentos, 2 = En pantalla completa
+    /// 0 = Nunca, 1 = Siempre, 2 = En pantalla completa. Ver [`DesktopDockConfig::opens_in_tab`].
     pub prefer_tabs_mode: u8,
     pub ask_to_keep_changes: bool,
     pub close_windows_on_quit: bool,
@@ -4031,6 +4036,76 @@ pub struct DesktopDockConfig {
     pub mc_group_windows_by_app: bool,
     pub mc_displays_have_separate_spaces: bool,
     pub mc_drag_to_top_for_expose: bool,
+    pub mission_control_key: MissionKey,
+    pub app_windows_key: MissionKey,
+    pub show_desktop_key: MissionKey,
+}
+
+/// Tecla de una acción de Mission Control: su combinación de siempre, una de función o un
+/// modificador pulsado y soltado solo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MissionKey {
+    #[default]
+    Default,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    RightShift,
+    RightControl,
+    RightOption,
+    RightCommand,
+    LeftShift,
+    LeftControl,
+    LeftOption,
+    LeftCommand,
+    None,
+}
+
+impl MissionKey {
+    /// Todas, en el orden del menú de Ajustes.
+    pub const ALL: [Self; 22] = [
+        Self::Default,
+        Self::F1,
+        Self::F2,
+        Self::F3,
+        Self::F4,
+        Self::F5,
+        Self::F6,
+        Self::F7,
+        Self::F8,
+        Self::F9,
+        Self::F10,
+        Self::F11,
+        Self::F12,
+        Self::RightShift,
+        Self::RightControl,
+        Self::RightOption,
+        Self::RightCommand,
+        Self::LeftShift,
+        Self::LeftControl,
+        Self::LeftOption,
+        Self::LeftCommand,
+        Self::None,
+    ];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|k| *k == self).unwrap_or(0)
+    }
+
+    /// Número de la tecla de función.
+    pub fn function_number(self) -> Option<u32> {
+        (1..=12).contains(&self.index()).then(|| self.index() as u32)
+    }
 }
 
 impl Default for DesktopDockConfig {
@@ -4060,6 +4135,9 @@ impl Default for DesktopDockConfig {
             mc_group_windows_by_app: false,
             mc_displays_have_separate_spaces: true,
             mc_drag_to_top_for_expose: true,
+            mission_control_key: MissionKey::Default,
+            app_windows_key: MissionKey::Default,
+            show_desktop_key: MissionKey::Default,
         }
     }
 }
@@ -4068,6 +4146,15 @@ impl DesktopDockConfig {
     /// La intensidad de la gelatina, de 0 a 1.
     pub fn jelly_strength(&self) -> f64 {
         f64::from(self.jelly_windows_strength.min(100)) / 100.0
+    }
+
+    /// Si un documento nuevo va a una pestaña de la ventana que ya hay en vez de a otra ventana.
+    pub fn opens_in_tab(&self, window_is_fullscreen: bool) -> bool {
+        match self.prefer_tabs_mode {
+            0 => false,
+            1 => true,
+            _ => window_is_fullscreen,
+        }
     }
 
     pub fn config_path() -> PathBuf {
@@ -4922,8 +5009,14 @@ pub struct HotCornersConfig {
 pub enum HotCornerAction {
     None,
     MissionControl,
+    /// Las ventanas de la app activa.
+    AppWindows,
     NotificationCenter,
     ShowDesktop,
+    /// La lista de aplicaciones.
+    Apps,
+    /// Apaga las pantallas.
+    DisplaySleep,
     LockScreen,
 }
 
@@ -8086,14 +8179,20 @@ mod tests {
     }
 
     #[test]
-    fn dock_headroom_includes_magnification_and_bounce_space() {
-        let config = DockConfig {
-            icon_size: 48,
-            magnification_max_size: 62,
-            ..DockConfig::default()
+    fn dock_headroom_does_not_follow_the_magnification() {
+        let with = |magnification_max_size| {
+            DockConfig { icon_size: 48, magnification_max_size, ..DockConfig::default() }.headroom_height()
         };
+        assert_eq!([with(48), with(62), with(96)], [76; 3]);
+        // Editada a mano por encima de lo que deja Ajustes, sigue cabiendo.
+        assert_eq!(with(140), 120);
+    }
 
-        assert_eq!(config.headroom_height(), 42);
+    #[test]
+    fn documents_open_in_tabs_as_chosen() {
+        let with = |prefer_tabs_mode| DesktopDockConfig { prefer_tabs_mode, ..Default::default() };
+        let opens = |mode| [false, true].map(|fullscreen| with(mode).opens_in_tab(fullscreen));
+        assert_eq!([opens(0), opens(1), opens(2)], [[false, false], [true, true], [false, true]]);
     }
 
     #[test]
@@ -9452,6 +9551,11 @@ apps = []
         let serialized = toml::to_string_pretty(&dd_def).unwrap();
         let parsed: DesktopDockConfig = toml::from_str(&serialized).unwrap();
         assert_eq!(dd_def, parsed);
+        let keys = DesktopDockConfig { show_desktop_key: MissionKey::F11, app_windows_key: MissionKey::RightOption, ..Default::default() };
+        let text = toml::to_string(&keys).unwrap();
+        assert!(text.contains("show_desktop_key = \"f11\"") && text.contains("app_windows_key = \"right_option\""));
+        assert_eq!(toml::from_str::<DesktopDockConfig>(&text).unwrap(), keys);
+        assert_eq!((MissionKey::F11.function_number(), MissionKey::LeftShift.function_number()), (Some(11), None));
         let legacy_parsed: DesktopDockConfig = toml::from_str("show_items_on_desktop = false\n").unwrap();
         assert!(legacy_parsed.black_hole_close_effect);
         assert!(!legacy_parsed.jelly_windows);

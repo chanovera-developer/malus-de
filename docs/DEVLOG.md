@@ -4,6 +4,40 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Escritorio y Dock ordenado y con menos opciones «por implementar»
+
+Comparado con una grabación de la misma sección en macOS.
+
+- **Rangos:** Tamaño y Ampliación van juntos en una tarjeta; Transparencia y Radio de esquinas, en otra. La transparencia va de Transparente a Sólido, como la de los widgets del Centro de Control; `background_opacity` significa lo mismo que antes.
+- **Efecto del cristal:** un selector (Refracción, Desenfoque o Ninguno) en lugar de dos interruptores que se apagaban entre sí. La intensidad de la lente solo sale con Refracción.
+- **Ventanas:** el Hoyo negro, la Gelatina y su intensidad pasan a esta sección.
+- **Atajos…:** tecla de Mission Control, de las ventanas de la app y de mostrar el escritorio, a elegir entre las de función o un modificador pulsado y soltado solo ([`mission_keys.rs`](../crates/compositor/src/mission_keys.rs)). Mostrar el escritorio tiene tecla por primera vez: `Super + F3`, o `Ctrl + Alt + D` con el teclado de Linux.
+- **Esquinas activas…:** un selector en cada esquina de la pantalla en miniatura. Acciones nuevas: ventanas de la app, Apps y poner la pantalla en reposo.
+
+### Opciones que ya funcionan
+- **Pestañas al abrir documentos** (Nunca, Siempre o En pantalla completa): en Vista previa y en la Terminal. Branches conserva su propia opción.
+- **`Opción` al arrastrar una ventana:** cuartos en las esquinas, mitades en los lados y pantalla completa en el centro.
+- **Ir al Space donde está la aplicación**, desde el Dock o al activarla. Con la opción puesta, el Dock cuenta también las ventanas de otros Spaces.
+- **Reordenar Spaces por uso** y **agrupar ventanas por aplicación** en Mission Control.
+
+### Siguen «por implementar»
+- **Widgets:** no hay widgets de escritorio.
+- **Preguntar si se guardan los cambios:** ahora se pregunta siempre. No preguntar guardaría sobre el original sin versiones a las que volver.
+- **Cerrar ventanas al salir de una app:** Malus no distingue entre salir de una app y cerrar su ventana.
+- **Spaces separados por pantalla:** los Spaces son comunes a todas.
+
+### Corregido de paso
+- **El Dock daba saltos al mover la Ampliación.** El hueco reservado encima de los iconos dependía de ella: el compositor recolocaba el cristal al instante y el Dock se redibujaba un paso después. Ahora el hueco es fijo, el de la ampliación máxima (`DockConfig::headroom_height`).
+- **Vista previa enseñaba las imágenes en blanco** al abrirlas, hasta que algo refrescaba la ventana: la textura llegaba después del primer dibujo y no se pedía otro.
+
+### Verificación
+- Pruebas: common 197, Ajustes 122, compositor 321, Vista previa 72, Terminal 16, Dock 48 y malus-de-ui 55, todas bien.
+- El salto del Dock, con el Dock y el compositor reales en 312 pasos de la Ampliación: antes, el cristal fuera de sitio en 25, hasta 12 px; ahora, en ninguno.
+- Fuera de pantalla: la sección entera, los dos diálogos y sus menús; Mission Control con F2 y mostrar el escritorio con Ctrl solo; ventanas agrupadas; un cuarto de pantalla con `Alt`; pestañas en la Terminal y en Vista previa con «Siempre», y ventana aparte con «En pantalla completa» y con «Nunca».
+- **Sin probar:** en la sesión real, con dos pantallas, y las esquinas activas nuevas con el puntero (comparten el código de las teclas).
+
+---
+
 ## [2026-12-27] — Gelatina también al encajar, maximizar y restaurar
 
 Con el mismo interruptor y la misma intensidad, que ahora se llama «Efecto Gelatina en las ventanas».

@@ -612,12 +612,11 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
         }
 
         // Actualizar overlay de previsualización Aero Snap en tiempo real
-        let dd_cfg = &data.desktop_dock_cfg;
         let preview = active_output.and_then(|output| {
             let output_geo = data.space.output_geometry(&output).unwrap_or_default();
             let usable_zone = data.usable_zone_for_output(&output);
 
-            evaluate_snap_with_config(cur_loc, output_geo, usable_zone, dd_cfg)
+            drag_snap_mode(data, cur_loc, output_geo, usable_zone)
                 .and_then(|mode| preview_for_snap(mode, usable_zone))
         });
 
@@ -712,7 +711,7 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
                 let output_geo = data.space.output_geometry(&output).unwrap_or_default();
                 let usable_zone = data.usable_zone_for_output(&output);
 
-                let mode = evaluate_snap_with_config(cur_loc, output_geo, usable_zone, dd_cfg);
+                let mode = drag_snap_mode(data, cur_loc, output_geo, usable_zone);
                 if mode.is_none()
                     && !dd_cfg.drag_to_top_maximize
                     && dd_cfg.mc_drag_to_top_for_expose
@@ -908,6 +907,46 @@ pub fn evaluate_snap_with_config(
     }
 }
 
+/// Dónde se acopla la ventana que se arrastra: con ⌥ en cualquier punto de la pantalla; si no, solo
+/// en los bordes.
+fn drag_snap_mode(
+    data: &MalusState,
+    cur_loc: Point<f64, Logical>,
+    output_geo: Rectangle<i32, Logical>,
+    usable_zone: Rectangle<i32, Logical>,
+) -> Option<crate::state::SnapMode> {
+    let cfg = &data.desktop_dock_cfg;
+    let mods = data.seat.get_keyboard().map(|k| k.modifier_state()).unwrap_or_default();
+    if cfg.option_drag_tile && (mods.alt || mods.iso_level3_shift) {
+        return Some(option_snap_mode(cur_loc, usable_zone));
+    }
+    evaluate_snap_with_config(cur_loc, output_geo, usable_zone, cfg)
+}
+
+/// Zona de `usable_zone` a la que apunta el cursor: cuartos en las esquinas, mitades en los lados y
+/// toda la pantalla en el centro.
+fn option_snap_mode(cur_loc: Point<f64, Logical>, usable_zone: Rectangle<i32, Logical>) -> crate::state::SnapMode {
+    use crate::state::SnapMode;
+    let third = |at: f64, start: i32, len: i32| match (at - f64::from(start)) / f64::from(len.max(1)) {
+        f if f < 1.0 / 3.0 => 0,
+        f if f <= 2.0 / 3.0 => 1,
+        _ => 2,
+    };
+    let column = third(cur_loc.x, usable_zone.loc.x, usable_zone.size.w);
+    let row = third(cur_loc.y, usable_zone.loc.y, usable_zone.size.h);
+    match (column, row) {
+        (0, 0) => SnapMode::TopLeftQuarter,
+        (0, 1) => SnapMode::LeftHalf,
+        (0, _) => SnapMode::BottomLeftQuarter,
+        (1, 0) => SnapMode::TopHalf,
+        (1, 1) => SnapMode::Maximize,
+        (1, _) => SnapMode::BottomHalf,
+        (_, 0) => SnapMode::TopRightQuarter,
+        (_, 1) => SnapMode::RightHalf,
+        _ => SnapMode::BottomRightQuarter,
+    }
+}
+
 pub fn preview_for_snap(
     mode: crate::state::SnapMode,
     usable_zone: Rectangle<i32, Logical>,
@@ -1085,6 +1124,21 @@ pub fn is_in_traffic_light_resize_exclusion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_drag_reaches_every_zone() {
+        use crate::state::SnapMode::*;
+        let zone = Rectangle::new((100, 30).into(), (900, 600).into());
+        let at = |x: f64, y: f64| option_snap_mode((100.0 + 900.0 * x, 30.0 + 600.0 * y).into(), zone);
+        let rows = [0.05, 0.5, 0.95].map(|y| [0.05, 0.5, 0.95].map(|x| at(x, y)));
+        assert_eq!(rows, [
+            [TopLeftQuarter, TopHalf, TopRightQuarter],
+            [LeftHalf, Maximize, RightHalf],
+            [BottomLeftQuarter, BottomHalf, BottomRightQuarter],
+        ]);
+        // Sobre la barra de menús o el Dock, la fila de al lado.
+        assert_eq!((at(0.5, -0.04), at(0.5, 1.1)), (TopHalf, BottomHalf));
+    }
 
     #[test]
     fn traffic_light_resize_exclusion_protects_left_and_right_layouts() {
