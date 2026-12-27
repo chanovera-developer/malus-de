@@ -1,11 +1,15 @@
 pub mod audio;
+pub mod background_sounds;
 pub mod bluetooth;
 pub mod brightness;
+pub mod clock;
 pub mod dbusmenu;
 pub mod gtk_menu;
+pub mod keyboard_light;
 pub mod network;
 pub mod privacy;
 pub mod status_notifier;
+pub mod voice_note;
 pub mod vpn_proxy;
 
 #[cfg(test)]
@@ -86,9 +90,6 @@ mod tests {
             BrightnessService::set_brightness(85.0);
             let b2 = BrightnessService::get_brightness().await;
             assert_eq!(b2, 85.0);
-
-            let ns = BrightnessService::get_night_shift().await;
-            println!("Night Shift enabled: {}", ns);
         });
     }
 }

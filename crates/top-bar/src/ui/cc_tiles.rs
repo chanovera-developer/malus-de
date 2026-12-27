@@ -12,6 +12,7 @@ use std::rc::Rc;
 use crate::ui::cc_dnd::{
     apply_glass_fill_button, glass_anim, wrap_glass_container, GlassShape,
 };
+use crate::ui::cc_art::Art;
 use crate::ui::cc_glyphs::{CcGlyph, Glyph};
 use crate::ui::cc_grid::TileBody;
 use crate::ui::cc_panel::circle;
@@ -293,9 +294,16 @@ impl CircleTile {
     }
 
     pub fn set_active(&self, on: bool) {
-        self.active.set(on);
-        self.sub.set_label(t(if on { "control_center.on" } else { "control_center.off" }));
-        self.sub.set_visible(true);
+        self.show(Some(on), None);
+    }
+
+    /// Estado (`None` si no es de activar y desactivar) y, si dice algo más, su segunda línea.
+    pub fn show(&self, on: Option<bool>, detail: Option<&str>) {
+        self.active.set(on == Some(true));
+        let state = on.map(|on| t(if on { "control_center.on" } else { "control_center.off" }));
+        let sub = detail.or(state);
+        self.sub.set_label(sub.unwrap_or_default());
+        self.sub.set_visible(sub.is_some());
         self.sync();
     }
 
@@ -406,6 +414,21 @@ pub fn display_tile(brightness: f64) -> SliderTile {
     row.append(&scale);
     row.append(&slider_icon(Glyph::SunBig).area);
     slider_tile(t("control_center.display_title"), &row, &scale)
+}
+
+/// Brillo del teclado.
+pub fn keyboard_tile(level: f64) -> SliderTile {
+    let scale = slider(0.0, 100.0, level);
+    let row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .margin_start(12)
+        .margin_end(12)
+        .spacing(5)
+        .build();
+    row.append(&CcGlyph::new(Glyph::Art(Art::KeyboardLight), 0.62).area);
+    row.append(&scale);
+    row.append(&CcGlyph::new(Glyph::Art(Art::KeyboardLight), 0.84).area);
+    slider_tile(t("config_ui.widget_keyboard_brightness"), &row, &scale)
 }
 
 /// Sonido lleva además el botón de silenciar (el altavoz) y el de salidas (AirPlay).

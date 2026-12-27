@@ -92,108 +92,141 @@ fn apply_mode_visual(btn: &Button, state: &Cell<PowerMode>, mode: PowerMode) {
     btn.set_tooltip_text(Some(&tf("top_bar.power_tooltip", &[("mode", mode.label())])));
 }
 
+const SERVICE: &str = "net.hadess.PowerProfiles";
+const SERVICE_PATH: &str = "/net/hadess/PowerProfiles";
+
+impl PowerMode {
+    pub const ALL: [Self; 3] = [Self::Performance, Self::Balanced, Self::PowerSaver];
+
+    fn from_dbus(name: &str) -> Self {
+        Self::ALL.into_iter().find(|m| m.dbus_name() == name).unwrap_or(Self::Balanced)
+    }
+}
+
+async fn service_property(connection: &zbus::Connection, name: &str) -> Option<zbus::zvariant::OwnedValue> {
+    connection
+        .call_method(
+            Some(SERVICE),
+            SERVICE_PATH,
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &(SERVICE, name),
+        )
+        .await
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()
+}
+
+/// Modo en uso, de `power-profiles-daemon` o, si no está, de `tuned`.
+pub async fn current_mode() -> Option<PowerMode> {
+    if let Ok(connection) = zbus::Connection::system().await {
+        let active = service_property(&connection, "ActiveProfile").await;
+        if let Some(name) = active.and_then(|v| String::try_from(v).ok()) {
+            return Some(PowerMode::from_dbus(&name));
+        }
+    }
+    let (sender, receiver) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let mode = Command::new("tuned-adm").arg("active").output().ok().filter(|o| o.status.success());
+        let _ = sender.send_blocking(mode.map(|out| {
+            let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+            if text.contains("performance") {
+                PowerMode::Performance
+            } else if text.contains("powersave") {
+                PowerMode::PowerSaver
+            } else {
+                PowerMode::Balanced
+            }
+        }));
+    });
+    receiver.recv().await.ok().flatten()
+}
+
+/// Modos que admite el equipo: no todos los procesadores tienen «Alto rendimiento».
+pub async fn supported_modes() -> Vec<PowerMode> {
+    type Profiles = Vec<std::collections::HashMap<String, zbus::zvariant::OwnedValue>>;
+    let Ok(connection) = zbus::Connection::system().await else {
+        return PowerMode::ALL.to_vec();
+    };
+    let profiles = service_property(&connection, "Profiles").await.and_then(|v| Profiles::try_from(v).ok());
+    let Some(profiles) = profiles else {
+        return PowerMode::ALL.to_vec();
+    };
+    let names: Vec<String> = profiles
+        .into_iter()
+        .filter_map(|mut p| String::try_from(p.remove("Profile")?).ok())
+        .collect();
+    PowerMode::ALL.into_iter().filter(|m| names.iter().any(|n| n == m.dbus_name())).collect()
+}
+
+/// Cambia el modo y pone al día los botones de todas las barras.
+pub async fn set_mode(mode: PowerMode) {
+    info!("Cambiando el modo de rendimiento a {mode:?}");
+    apply_mode_visual_all(mode);
+    if let Ok(connection) = zbus::Connection::system().await {
+        let set = connection
+            .call_method(
+                Some(SERVICE),
+                SERVICE_PATH,
+                Some("org.freedesktop.DBus.Properties"),
+                "Set",
+                &(SERVICE, "ActiveProfile", zbus::zvariant::Value::from(mode.dbus_name())),
+            )
+            .await;
+        if set.is_ok() {
+            return;
+        }
+    }
+    std::thread::spawn(move || {
+        let _ = Command::new("tuned-adm").args(["profile", mode.tuned_name()]).output();
+    });
+}
+
+/// Lee el modo en uso, por si se cambió fuera de Malus DE, y lo muestra en las barras.
+pub async fn sync_mode() -> Option<PowerMode> {
+    let mode = current_mode().await?;
+    apply_mode_visual_all(mode);
+    Some(mode)
+}
+
 pub fn create_power_profile_widget() -> Button {
     let mode_state = Rc::new(Cell::new(PowerMode::Balanced));
 
     let btn = Button::builder()
         .css_classes(["power-profile-pill", "topbar-btn"])
-        .tooltip_text(tf(
-            "top_bar.power_tooltip",
-            &[("mode", PowerMode::Balanced.label())],
-        ))
         .has_frame(false)
         .build();
     btn.set_visible(malus_de_common::config::MenuBarConfig::load().power_profile);
+    apply_mode_visual(&btn, &mode_state, PowerMode::Balanced);
 
     POWER_BTNS.with(|cell| {
         cell.borrow_mut().push((btn.downgrade(), mode_state.clone()));
     });
 
-    let icon = Image::from_icon_name(PowerMode::Balanced.icon_name());
-    btn.set_child(Some(&icon));
-
-    let state_clone = mode_state.clone();
-
     btn.connect_clicked(move |_| {
-        let next_mode = state_clone.get().next();
-        apply_mode_visual_all(next_mode);
-        info!("Cambiando Modo de Rendimiento a: {:?}", next_mode);
-
-        let dbus_name = next_mode.dbus_name();
-        let tuned_name = next_mode.tuned_name();
+        let next = mode_state.get().next();
         glib::MainContext::default().spawn_local(async move {
-            let mut applied_via_dbus = false;
-            if let Ok(connection) = zbus::Connection::system().await {
-                if connection
-                    .call_method(
-                        Some("net.hadess.PowerProfiles"),
-                        "/net/hadess/PowerProfiles",
-                        Some("org.freedesktop.DBus.Properties"),
-                        "Set",
-                        &(
-                            "net.hadess.PowerProfiles",
-                            "ActiveProfile",
-                            zbus::zvariant::Value::from(dbus_name),
-                        ),
-                    )
-                    .await
-                    .is_ok()
-                {
-                    applied_via_dbus = true;
-                }
-            }
-            if !applied_via_dbus {
-                std::thread::spawn(move || {
-                    let _ = Command::new("tuned-adm").args(["profile", tuned_name]).output();
-                });
-            }
+            set_mode(next).await;
+            crate::ui::cc_controls::refresh();
         });
     });
-
-    let btn_init = btn.clone();
-    let state_init = mode_state;
-    glib::MainContext::default().spawn_local(async move {
-        let mut detected: Option<PowerMode> = None;
-        if let Ok(connection) = zbus::Connection::system().await {
-            if let Ok(reply) = connection
-                .call_method(
-                    Some("net.hadess.PowerProfiles"),
-                    "/net/hadess/PowerProfiles",
-                    Some("org.freedesktop.DBus.Properties"),
-                    "Get",
-                    &("net.hadess.PowerProfiles", "ActiveProfile"),
-                )
-                .await
-            {
-                if let Ok(val) = reply.body().deserialize::<zbus::zvariant::OwnedValue>() {
-                    if let Ok(profile_str) = val.try_into() as Result<String, _> {
-                        detected = Some(match profile_str.as_str() {
-                            "performance" => PowerMode::Performance,
-                            "power-saver" => PowerMode::PowerSaver,
-                            _ => PowerMode::Balanced,
-                        });
-                    }
-                }
-            }
-        }
-        if detected.is_none() {
-            if let Ok(out) = Command::new("tuned-adm").arg("active").output() {
-                if out.status.success() {
-                    let txt = String::from_utf8_lossy(&out.stdout).to_lowercase();
-                    detected = Some(if txt.contains("performance") {
-                        PowerMode::Performance
-                    } else if txt.contains("powersave") {
-                        PowerMode::PowerSaver
-                    } else {
-                        PowerMode::Balanced
-                    });
-                }
-            }
-        }
-        if let Some(mode) = detected {
-            apply_mode_visual(&btn_init, &state_init, mode);
-        }
+    glib::MainContext::default().spawn_local(async {
+        sync_mode().await;
     });
-
     btn
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modes_match_the_names_of_the_service() {
+        for mode in PowerMode::ALL {
+            assert_eq!(PowerMode::from_dbus(mode.dbus_name()), mode);
+        }
+        assert_eq!(PowerMode::from_dbus("otro"), PowerMode::Balanced);
+    }
 }

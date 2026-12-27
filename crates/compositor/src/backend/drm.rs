@@ -1611,15 +1611,9 @@ fn apply_drm_crtc_brightness_to_surface(
         s.hw_gamma_brightness_applied = false;
         return false;
     }
-    let denom = (gamma_len - 1) as f64;
-    let lut: Vec<u16> = (0..gamma_len)
-        .map(|i| {
-            ((i as f64 / denom) * factor * 65535.0)
-                .round()
-                .clamp(0.0, 65535.0) as u16
-        })
-        .collect();
-    if drm_device.set_gamma(s.crtc, &lut, &lut, &lut).is_ok() {
+    let [red, green, blue] =
+        crate::display_color::DisplayColor::current().gamma_ramps(gamma_len, factor);
+    if drm_device.set_gamma(s.crtc, &red, &green, &blue).is_ok() {
         s.hw_gamma_brightness_applied = true;
         true
     } else {

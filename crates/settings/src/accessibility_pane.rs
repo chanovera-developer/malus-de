@@ -1,15 +1,13 @@
 use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
+use malus_de_common::ipc::{IpcClient, IpcMessage};
 use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, Image,
     Label, Orientation, Overlay, PolicyType, Scale, ScrolledWindow, Stack,
 };
 use malus_de_ui::switch::MacSwitch as Switch;
-use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
-use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
 
@@ -28,201 +26,7 @@ const RED_BOT: (f64, f64, f64) = (0.84, 0.18, 0.24);
 const PURPLE_TOP: (f64, f64, f64) = (0.58, 0.38, 0.94);
 const PURPLE_BOT: (f64, f64, f64) = (0.44, 0.26, 0.82);
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AccessibilityConfig {
-    // Visión
-    pub voiceover_enabled: bool,
-    pub zoom_shortcuts: bool,
-    pub zoom_trackpad_gesture: bool,
-    pub zoom_scroll_gesture: bool,
-    pub zoom_modifier_idx: usize,
-    pub zoom_style_idx: usize,
-    pub hover_text: bool,
-    pub hover_color: bool,
-    pub hover_typing: bool,
-    pub invert_colors: bool,
-    pub invert_mode_smart: bool,
-    pub increase_contrast: bool,
-    pub show_borders: bool,
-    pub differentiate_without_color: bool,
-    pub dim_flashing_lights: bool,
-    pub show_window_title_icons: bool,
-    pub display_contrast: f64,
-    pub text_scale_factor: f64,
-    pub menubar_size_large: bool,
-    pub prefer_horizontal_text: bool,
-    pub shake_mouse_to_locate: bool,
-    pub cursor_size: i32,
-    pub color_filters_enabled: bool,
-    pub color_filter_type_idx: usize,
-    pub color_filter_intensity: f64,
-    // Movimiento
-    pub reduce_motion: bool,
-    pub autoplay_animated_images: bool,
-    pub prefer_non_blinking_cursor: bool,
-    // Lectura y voz
-    pub accessibility_reader: bool,
-    pub speak_selection: bool,
-    pub speak_item_under_pointer: bool,
-    pub speak_announcements: bool,
-    pub speak_while_typing: bool,
-    pub voice_lang_idx: usize,
-    pub system_voice_idx: usize,
-    pub detect_languages: bool,
-    pub custom_pronunciations: bool,
-    pub audio_descriptions: bool,
-    // Físico y motriz
-    pub voice_control_enabled: bool,
-    pub voice_control_show_hints: bool,
-    pub voice_control_play_sound: bool,
-    pub voice_control_overlay_idx: usize,
-    pub full_keyboard_access: bool,
-    pub sticky_keys: bool,
-    pub slow_keys: bool,
-    pub onscreen_keyboard: bool,
-    pub double_click_speed: f64,
-    pub spring_loading: bool,
-    pub spring_loading_speed: f64,
-    pub ignore_trackpad_with_mouse: bool,
-    pub mouse_keys: bool,
-    pub alternate_pointer_actions: bool,
-    pub head_pointer: bool,
-    pub switch_control_enabled: bool,
-    pub switch_auto_scan: bool,
-    // Audición
-    pub flash_screen_on_alert: bool,
-    pub mono_audio: bool,
-    pub background_sounds: bool,
-    pub background_sound_idx: usize,
-    pub background_sound_volume: f64,
-    pub headphone_accommodations: bool,
-    pub headphone_tune_idx: usize,
-    pub headphone_boost_level: f64,
-    pub caption_style_idx: usize,
-    pub prefer_sdh_captions: bool,
-    pub auto_captions_on_lang_mismatch: bool,
-    pub show_captions_on_mute: bool,
-    pub show_captions_on_skip_back: bool,
-    pub apply_captions_to_all_apps: bool,
-    pub live_captions_enabled: bool,
-    pub live_captions_font_pt: u32,
-    // Lectura / General
-    pub live_speech_enabled: bool,
-    pub siri_detect_atypical_speech: bool,
-    pub siri_spoken_responses_idx: usize,
-    pub shortcut_enabled_mask: u32,
-    pub shortcut_speak_menu: bool,
-}
-
-impl Default for AccessibilityConfig {
-    fn default() -> Self {
-        Self {
-            voiceover_enabled: false,
-            zoom_shortcuts: false,
-            zoom_trackpad_gesture: false,
-            zoom_scroll_gesture: false,
-            zoom_modifier_idx: 0,
-            zoom_style_idx: 0,
-            hover_text: false,
-            hover_color: false,
-            hover_typing: false,
-            invert_colors: false,
-            invert_mode_smart: true,
-            increase_contrast: false,
-            show_borders: false,
-            differentiate_without_color: false,
-            dim_flashing_lights: false,
-            show_window_title_icons: false,
-            display_contrast: 0.0,
-            text_scale_factor: 1.0,
-            menubar_size_large: false,
-            prefer_horizontal_text: false,
-            shake_mouse_to_locate: true,
-            cursor_size: 24,
-            color_filters_enabled: false,
-            color_filter_type_idx: 0,
-            color_filter_intensity: 0.8,
-            reduce_motion: false,
-            autoplay_animated_images: true,
-            prefer_non_blinking_cursor: false,
-            accessibility_reader: false,
-            speak_selection: false,
-            speak_item_under_pointer: false,
-            speak_announcements: false,
-            speak_while_typing: false,
-            voice_lang_idx: 0,
-            system_voice_idx: 0,
-            detect_languages: true,
-            custom_pronunciations: false,
-            audio_descriptions: false,
-            voice_control_enabled: false,
-            voice_control_show_hints: true,
-            voice_control_play_sound: false,
-            voice_control_overlay_idx: 0,
-            full_keyboard_access: false,
-            sticky_keys: false,
-            slow_keys: false,
-            onscreen_keyboard: false,
-            double_click_speed: 0.7,
-            spring_loading: true,
-            spring_loading_speed: 0.5,
-            ignore_trackpad_with_mouse: false,
-            mouse_keys: false,
-            alternate_pointer_actions: false,
-            head_pointer: false,
-            switch_control_enabled: false,
-            switch_auto_scan: true,
-            flash_screen_on_alert: false,
-            mono_audio: false,
-            background_sounds: false,
-            background_sound_idx: 0,
-            background_sound_volume: 0.65,
-            headphone_accommodations: false,
-            headphone_tune_idx: 0,
-            headphone_boost_level: 0.0,
-            caption_style_idx: 0,
-            prefer_sdh_captions: false,
-            auto_captions_on_lang_mismatch: true,
-            show_captions_on_mute: true,
-            show_captions_on_skip_back: true,
-            apply_captions_to_all_apps: false,
-            live_captions_enabled: false,
-            live_captions_font_pt: 32,
-            live_speech_enabled: false,
-            siri_detect_atypical_speech: false,
-            siri_spoken_responses_idx: 0,
-            shortcut_enabled_mask: 0xFFFF_FFFF,
-            shortcut_speak_menu: true,
-        }
-    }
-}
-
-impl AccessibilityConfig {
-    fn config_path() -> PathBuf {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-        PathBuf::from(home).join(".config/malus-de/accessibility-settings.toml")
-    }
-
-    pub fn load() -> Self {
-        let path = Self::config_path();
-        if let Ok(raw) = fs::read_to_string(path) {
-            if let Ok(parsed) = toml::from_str::<Self>(&raw) {
-                return parsed;
-            }
-        }
-        Self::default()
-    }
-
-    pub fn save(&self) {
-        let path = Self::config_path();
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(raw) = toml::to_string_pretty(self) {
-            let _ = fs::write(path, raw);
-        }
-    }
-}
+pub use malus_de_common::accessibility::AccessibilityConfig;
 
 pub fn is_accessibility_subpanel(id: &str) -> bool {
     matches!(
@@ -279,6 +83,13 @@ pub fn accessibility_subpanel_title(id: &str) -> Option<&'static str> {
 }
 
 /// Devuelve un cargador bajo demanda para `Accesibilidad` (`"accessibility"`) y sus 20 subvistas.
+/// La configuración a modificar, releída del disco: el Centro de Control también la escribe.
+fn fresh(cfg: &Rc<RefCell<AccessibilityConfig>>) -> std::cell::RefMut<'_, AccessibilityConfig> {
+    let mut current = cfg.borrow_mut();
+    *current = AccessibilityConfig::load();
+    current
+}
+
 /// Cada página se construye solo la primera vez que se visita y queda conservada en el `Stack`.
 pub fn create_accessibility_pane_loader(
     parent_window: &ApplicationWindow,
@@ -825,7 +636,7 @@ fn build_voiceover_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindo
     {
         let c = cfg.clone();
         sw.connect_state_set(move |_, active| {
-            c.borrow_mut().voiceover_enabled = active;
+            fresh(&c).voiceover_enabled = active;
             c.borrow().save();
             set_gsetting_bool(
                 "org.gnome.desktop.a11y.applications",
@@ -879,7 +690,7 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
         {
             let c = cfg.clone();
             move |val| {
-                c.borrow_mut().zoom_shortcuts = val;
+                fresh(&c).zoom_shortcuts = val;
                 c.borrow().save();
                 set_gsetting_bool(
                     "org.gnome.desktop.a11y.applications",
@@ -898,7 +709,7 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
         {
             let c = cfg.clone();
             move |val| {
-                c.borrow_mut().zoom_trackpad_gesture = val;
+                fresh(&c).zoom_trackpad_gesture = val;
                 c.borrow().save();
             }
         },
@@ -912,7 +723,7 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
         {
             let c = cfg.clone();
             move |val| {
-                c.borrow_mut().zoom_scroll_gesture = val;
+                fresh(&c).zoom_scroll_gesture = val;
                 c.borrow().save();
             }
         },
@@ -925,7 +736,7 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
         {
             let c = cfg.clone();
             move |idx| {
-                c.borrow_mut().zoom_modifier_idx = idx;
+                fresh(&c).zoom_modifier_idx = idx;
                 c.borrow().save();
             }
         },
@@ -942,7 +753,7 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
         {
             let c = cfg.clone();
             move |idx| {
-                c.borrow_mut().zoom_style_idx = idx;
+                fresh(&c).zoom_style_idx = idx;
                 c.borrow().save();
             }
         },
@@ -976,9 +787,9 @@ fn build_hover_text_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWind
         let c_ref = cfg.clone();
         c.append(&a11y_switch_row(title, sub, val, true, move |v| {
             match key {
-                0 => c_ref.borrow_mut().hover_text = v,
-                1 => c_ref.borrow_mut().hover_color = v,
-                _ => c_ref.borrow_mut().hover_typing = v,
+                0 => fresh(&c_ref).hover_text = v,
+                1 => fresh(&c_ref).hover_color = v,
+                _ => fresh(&c_ref).hover_typing = v,
             }
             c_ref.borrow().save();
         }));
@@ -1003,9 +814,9 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().invert_colors = v;
+                fresh(&c).invert_colors = v;
                 c.borrow().save();
-                set_gsetting_bool("org.gnome.desktop.a11y.magnifier", "invert-lightness", v);
+                let _ = IpcClient::send_command(IpcMessage::ReloadDisplayBrightness);
             }
         },
     ));
@@ -1027,8 +838,11 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     let rb_smart = CheckButton::with_label(t("settings_accessibility.disp_invert_smart"));
     let rb_classic = CheckButton::with_label(t("settings_accessibility.disp_invert_classic"));
     rb_classic.set_group(Some(&rb_smart));
-    rb_smart.set_active(true);
+    // «Inteligente» deja sin invertir las fotos y los vídeos: por implementar.
+    rb_smart.set_sensitive(false);
+    rb_classic.set_active(true);
     inv_mode.append(&rb_smart);
+    inv_mode.append(&make_pending_badge());
     inv_mode.append(&rb_classic);
     c1.append(&inv_mode);
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
@@ -1041,7 +855,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().increase_contrast = v;
+                fresh(&c).increase_contrast = v;
                 c.borrow().save();
                 set_gsetting_bool("org.gnome.desktop.a11y.interface", "high-contrast", v);
             }
@@ -1067,7 +881,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().show_borders = v;
+                fresh(&c).show_borders = v;
                 c.borrow().save();
             }
         },
@@ -1081,7 +895,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().differentiate_without_color = v;
+                fresh(&c).differentiate_without_color = v;
                 c.borrow().save();
                 set_gsetting_bool("org.gnome.desktop.a11y.interface", "show-status-shapes", v);
             }
@@ -1096,7 +910,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().dim_flashing_lights = v;
+                fresh(&c).dim_flashing_lights = v;
                 c.borrow().save();
             }
         },
@@ -1112,7 +926,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         {
             let c = cfg.clone();
             move |val| {
-                c.borrow_mut().display_contrast = val;
+                fresh(&c).display_contrast = val;
                 c.borrow().save();
             }
         },
@@ -1143,7 +957,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
                     4 => 1.5,
                     _ => 1.0,
                 };
-                c.borrow_mut().text_scale_factor = factor;
+                fresh(&c).text_scale_factor = factor;
                 c.borrow().save();
                 let gs = gtk4::gio::Settings::new("org.gnome.desktop.interface");
                 let _ = gs.set_double("text-scaling-factor", factor);
@@ -1159,7 +973,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().prefer_horizontal_text = v;
+                fresh(&c).prefer_horizontal_text = v;
                 c.borrow().save();
             }
         },
@@ -1185,7 +999,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().shake_mouse_to_locate = v;
+                fresh(&c).shake_mouse_to_locate = v;
                 c.borrow().save();
                 let mut input_cfg = malus_de_common::config::InputConfig::load();
                 input_cfg.shake_to_find_cursor = v;
@@ -1210,7 +1024,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
             let c = cfg.clone();
             move |val| {
                 let sz = val.round() as i32;
-                c.borrow_mut().cursor_size = sz;
+                fresh(&c).cursor_size = sz;
                 c.borrow().save();
                 let gs = gtk4::gio::Settings::new("org.gnome.desktop.interface");
                 let _ = gs.set_int("cursor-size", sz);
@@ -1245,7 +1059,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().color_filters_enabled = v;
+                fresh(&c).color_filters_enabled = v;
                 c.borrow().save();
                 let gs = gtk4::gio::Settings::new("org.gnome.desktop.a11y.magnifier");
                 let _ = gs.set_double("color-saturation", if v { 0.0 } else { 1.0 });
@@ -1265,7 +1079,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         {
             let c = cfg.clone();
             move |idx| {
-                c.borrow_mut().color_filter_type_idx = idx;
+                fresh(&c).color_filter_type_idx = idx;
                 c.borrow().save();
             }
         },
@@ -1281,7 +1095,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         {
             let c = cfg.clone();
             move |val| {
-                c.borrow_mut().color_filter_intensity = val;
+                fresh(&c).color_filter_intensity = val;
                 c.borrow().save();
             }
         },
@@ -1355,7 +1169,7 @@ fn build_motion_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().reduce_motion = v;
+                fresh(&c).reduce_motion = v;
                 c.borrow().save();
                 // Es un enum (`no-preference` / `reduce`), no un booleano: `set_boolean` fallaba
                 // sin avisar. Lo leen GTK y el compositor (ADR 0021).
@@ -1376,7 +1190,7 @@ fn build_motion_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().autoplay_animated_images = v;
+                fresh(&c).autoplay_animated_images = v;
                 c.borrow().save();
             }
         },
@@ -1390,7 +1204,7 @@ fn build_motion_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().prefer_non_blinking_cursor = v;
+                fresh(&c).prefer_non_blinking_cursor = v;
                 c.borrow().save();
                 set_gsetting_bool("org.gnome.desktop.interface", "cursor-blink", !v);
             }
@@ -1432,7 +1246,7 @@ fn build_spoken_content_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolled
         {
             let c = cfg.clone();
             move |idx| {
-                c.borrow_mut().voice_lang_idx = idx;
+                fresh(&c).voice_lang_idx = idx;
                 c.borrow().save();
             }
         },
@@ -1450,7 +1264,7 @@ fn build_spoken_content_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolled
         {
             let c = cfg.clone();
             move |idx| {
-                c.borrow_mut().system_voice_idx = idx;
+                fresh(&c).system_voice_idx = idx;
                 c.borrow().save();
                 let lang_code = malus_de_common::i18n::current_language().code();
                 let _ = Command::new("spd-say")
@@ -1468,7 +1282,7 @@ fn build_spoken_content_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolled
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().detect_languages = v;
+                fresh(&c).detect_languages = v;
                 c.borrow().save();
             }
         },
@@ -1492,7 +1306,7 @@ fn build_audio_descriptions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scro
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().audio_descriptions = v;
+                fresh(&c).audio_descriptions = v;
                 c.borrow().save();
             }
         },
@@ -1516,7 +1330,7 @@ fn build_voice_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().voice_control_enabled = v;
+                fresh(&c).voice_control_enabled = v;
                 c.borrow().save();
             }
         },
@@ -1596,7 +1410,7 @@ fn build_keyboard_a11y_pane(
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().full_keyboard_access = v;
+                fresh(&c).full_keyboard_access = v;
                 c.borrow().save();
             }
         },
@@ -1632,7 +1446,7 @@ fn build_keyboard_a11y_pane(
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().sticky_keys = v;
+                fresh(&c).sticky_keys = v;
                 c.borrow().save();
                 set_gsetting_bool("org.gnome.desktop.a11y.keyboard", "stickykeys-enable", v);
             }
@@ -1647,7 +1461,7 @@ fn build_keyboard_a11y_pane(
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().slow_keys = v;
+                fresh(&c).slow_keys = v;
                 c.borrow().save();
                 set_gsetting_bool("org.gnome.desktop.a11y.keyboard", "slowkeys-enable", v);
             }
@@ -1664,7 +1478,7 @@ fn build_keyboard_a11y_pane(
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().onscreen_keyboard = v;
+                fresh(&c).onscreen_keyboard = v;
                 c.borrow().save();
                 set_gsetting_bool(
                     "org.gnome.desktop.a11y.applications",
@@ -1702,7 +1516,7 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().double_click_speed = v;
+                fresh(&c).double_click_speed = v;
                 c.borrow().save();
             }
         },
@@ -1716,7 +1530,7 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().spring_loading = v;
+                fresh(&c).spring_loading = v;
                 c.borrow().save();
             }
         },
@@ -1732,7 +1546,7 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().spring_loading_speed = v;
+                fresh(&c).spring_loading_speed = v;
                 c.borrow().save();
             }
         },
@@ -1746,7 +1560,7 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().ignore_trackpad_with_mouse = v;
+                fresh(&c).ignore_trackpad_with_mouse = v;
                 c.borrow().save();
             }
         },
@@ -1770,7 +1584,7 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().mouse_keys = v;
+                fresh(&c).mouse_keys = v;
                 c.borrow().save();
                 set_gsetting_bool("org.gnome.desktop.a11y.keyboard", "mousekeys-enable", v);
             }
@@ -1785,7 +1599,7 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().alternate_pointer_actions = v;
+                fresh(&c).alternate_pointer_actions = v;
                 c.borrow().save();
             }
         },
@@ -1799,7 +1613,7 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().head_pointer = v;
+                fresh(&c).head_pointer = v;
                 c.borrow().save();
             }
         },
@@ -1826,7 +1640,7 @@ fn build_switch_control_pane(
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().switch_control_enabled = v;
+                fresh(&c).switch_control_enabled = v;
                 c.borrow().save();
             }
         },
@@ -1883,7 +1697,7 @@ fn build_audio_a11y_pane(
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().flash_screen_on_alert = v;
+                fresh(&c).flash_screen_on_alert = v;
                 c.borrow().save();
                 set_gsetting_bool("org.gnome.desktop.wm.preferences", "visual-bell", v);
             }
@@ -1898,7 +1712,7 @@ fn build_audio_a11y_pane(
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().mono_audio = v;
+                fresh(&c).mono_audio = v;
                 c.borrow().save();
             }
         },
@@ -1918,11 +1732,11 @@ fn build_audio_a11y_pane(
         t("settings_accessibility.audio_bg_section"),
         Some(t("settings_accessibility.audio_bg_desc")),
         cfg.borrow().background_sounds,
-        true,
+        false,
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().background_sounds = v;
+                fresh(&c).background_sounds = v;
                 c.borrow().save();
             }
         },
@@ -1941,7 +1755,7 @@ fn build_audio_a11y_pane(
         {
             let c = cfg.clone();
             move |idx| {
-                c.borrow_mut().background_sound_idx = idx;
+                fresh(&c).background_sound_idx = idx;
                 c.borrow().save();
             }
         },
@@ -1957,7 +1771,7 @@ fn build_audio_a11y_pane(
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().background_sound_volume = v;
+                fresh(&c).background_sound_volume = v;
                 c.borrow().save();
             }
         },
@@ -2001,7 +1815,7 @@ fn build_audio_a11y_pane(
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().headphone_accommodations = v;
+                fresh(&c).headphone_accommodations = v;
                 c.borrow().save();
             }
         },
@@ -2202,7 +2016,7 @@ fn build_live_captions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().live_captions_enabled = v;
+                fresh(&c).live_captions_enabled = v;
                 c.borrow().save();
             }
         },
@@ -2278,7 +2092,7 @@ fn build_live_speech_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWin
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().live_speech_enabled = v;
+                fresh(&c).live_speech_enabled = v;
                 c.borrow().save();
                 if v {
                     let lang_code = malus_de_common::i18n::current_language().code();
@@ -2434,7 +2248,7 @@ fn build_siri_a11y_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindo
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().siri_detect_atypical_speech = v;
+                fresh(&c).siri_detect_atypical_speech = v;
                 c.borrow().save();
             }
         },
@@ -2520,7 +2334,7 @@ fn build_shortcut_a11y_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
         {
             let c = cfg.clone();
             move |v| {
-                c.borrow_mut().shortcut_speak_menu = v;
+                fresh(&c).shortcut_speak_menu = v;
                 c.borrow().save();
             }
         },

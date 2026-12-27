@@ -23,6 +23,7 @@ use crate::ui::cc_canvas::{
     spring, CcCanvas, MorphFrame, MorphRect, MorphValues, PanelParts, CC_CANVAS_WIDTH,
     MORPH_TOTAL_MS,
 };
+use crate::ui::{cc_control_panels as control_panels, cc_controls};
 use crate::ui::cc_dnd::{
     active_drag_hotspot, active_drag_payload, apply_glass_fill_button, attach_drag_source_with_preview, glass_anim,
     set_glass_notify, unpin_widget_from_tray, DragPayload, GlassShape,
@@ -149,6 +150,37 @@ pub fn redraw_control_center_surfaces() {
             ed.window.queue_draw();
         }
     }
+}
+
+/// Al editar, lo de dentro de una tarjeta no responde: solo se arrastra.
+fn set_tile_editing(surface: &gtk4::Widget, editing: bool) {
+    if editing {
+        surface.add_css_class("cc-tile-editing");
+    } else {
+        surface.remove_css_class("cc-tile-editing");
+    }
+    if let Some(content) = surface.downcast_ref::<Overlay>().and_then(|o| o.last_child()) {
+        content.set_can_target(!editing);
+    }
+}
+
+/// Abre el Centro de Control en «Editar controles», desde Ajustes.
+pub fn edit_control_center() {
+    let handles = CC_RUNTIME.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map(|rt| (rt.toggle_btn.clone(), rt.set_edit_mode_fn.clone(), rt.edit_mode.get()))
+    });
+    let Some((toggle, set_edit_mode, editing)) = handles else {
+        return;
+    };
+    if editing {
+        return;
+    }
+    toggle.set_active(true);
+    // Que se vea llegar antes de empezar a cambiarlo, y lejos del refresco de la apertura, que
+    // cancela los submenús.
+    glib::timeout_add_local_once(Duration::from_millis(280), move || set_edit_mode(true));
 }
 
 /// Abre el Centro de Control si estaba cerrado (usado cuando el usuario arrastra un icono de la bandeja).
@@ -807,6 +839,12 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         ("sound", sound_view),
         ("focus", focus_view),
         ("clipboard", clipboard_view),
+        ("power", control_panels::power(&cc_window)),
+        ("battery", control_panels::battery(&cc_window)),
+        ("timer", control_panels::timer()),
+        ("stopwatch", control_panels::stopwatch()),
+        ("alarm", control_panels::alarm()),
+        ("open_app", control_panels::open_app(&cc_window)),
     ] {
         parts.insert(name, panel.parts());
         refreshers.insert(name, refresh);
@@ -1053,7 +1091,8 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         })
     };
 
-    let origins: Rc<HashMap<&'static str, gtk4::Widget>> = Rc::new(HashMap::from([
+    // Los controles de la galería añaden el suyo al crear su tarjeta.
+    let origins: Rc<RefCell<HashMap<&'static str, gtk4::Widget>>> = Rc::new(RefCell::new(HashMap::from([
         ("wifi", wifi_tile.surface.clone().upcast()),
         ("bluetooth", bt_tile.surface.clone().upcast()),
         ("airdrop", airdrop_tile.surface.clone().upcast()),
@@ -1062,18 +1101,18 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         ("clipboard", clipboard_tile.button.clone().upcast()),
         ("display", display_card.surface.clone().upcast()),
         ("sound", sound_card.tile.surface.clone().upcast()),
-    ]));
+    ])));
 
     // Abre el panel `page` desde su tarjeta (nada en modo edición).
     let open_subview: Rc<dyn Fn(&'static str)> = {
         let (morph, stack, open) = (morph.clone(), stack.clone(), subview_open.clone());
         let (run, edit_mode) = (run_morph.clone(), edit_mode.clone());
-        let refreshers = refreshers.clone();
+        let (refreshers, origins) = (refreshers.clone(), origins.clone());
         Rc::new(move |page| {
             if edit_mode.get() || open.get() {
                 return;
             }
-            let Some(source) = origins.get(page).cloned() else {
+            let Some(source) = origins.borrow().get(page).cloned() else {
                 return;
             };
             let source_shape = glass_anim(&source).map_or(GlassShape::CAPSULE, |a| a.shape());
@@ -1115,10 +1154,16 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     // Tarjetas en la rejilla: quitar, arrastrar y cambiar de tamaño
     // ==========================================
     let rebuild_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    // Crea las tarjetas de una disposición que aún no existan: son muchas y casi nunca se usan todas.
+    let mount_slot: Rc<RefCell<Option<Rc<dyn Fn(&ControlCenterConfig)>>>> = Rc::default();
     let apply_layout: Rc<dyn Fn(&ControlCenterConfig, Option<ControlWidgetKind>)> = {
         let (grid, edit) = (grid.clone(), edit_mode.clone());
-        let sync = sync_glass.clone();
+        let (sync, mount) = (sync_glass.clone(), mount_slot.clone());
         Rc::new(move |cfg, dragging| {
+            let mount = mount.borrow().clone();
+            if let Some(mount) = mount {
+                mount(cfg);
+            }
             grid.set_layout(cfg, edit.get(), dragging);
             sync();
         })
@@ -1224,40 +1269,98 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             ),
         ),
     ];
-    let tile_surfaces: Vec<gtk4::Widget> =
-        all_tiles.iter().map(|(_, (surface, _, _))| surface.clone()).collect();
+    let tile_surfaces: Rc<RefCell<Vec<gtk4::Widget>>> = Rc::default();
 
-    for (kind, (surface, drag_from, on_span)) in all_tiles {
-        let (rebuild, editor) = (rebuild_slot.clone(), editor_handle.clone());
-        // Quitar deja su hueco: la rejilla no se compacta hasta salir de la edición.
-        grid.add_tile(kind, &surface, on_span, move || {
-            let mut cfg = ControlCenterConfig::load();
-            if cfg.remove_widget_preserve_layout(kind) {
-                let _ = cfg.save();
-                if let Some(ref f) = *rebuild.borrow() {
-                    f();
+    let mount_tile: Rc<dyn Fn(ControlWidgetKind, (gtk4::Widget, gtk4::Widget, OnSpan))> = {
+        let (grid, surfaces) = (grid.clone(), tile_surfaces.clone());
+        let (rebuild_slot, editor_handle) = (rebuild_slot.clone(), editor_handle.clone());
+        let (drag_begin, drag_end) = (drag_begin.clone(), drag_end.clone());
+        let edit_mode = edit_mode.clone();
+        Rc::new(move |kind, (surface, drag_from, on_span)| {
+            let (rebuild, editor) = (rebuild_slot.clone(), editor_handle.clone());
+            // Quitar deja su hueco: la rejilla no se compacta hasta salir de la edición.
+            grid.add_tile(kind, &surface, on_span, move || {
+                let mut cfg = ControlCenterConfig::load();
+                if cfg.remove_widget_preserve_layout(kind) {
+                    let _ = cfg.save();
+                    if let Some(ref f) = *rebuild.borrow() {
+                        f();
+                    }
+                    if let Some(ref ed) = *editor.borrow() {
+                        ed.refresh();
+                    }
                 }
-                if let Some(ref ed) = *editor.borrow() {
-                    ed.refresh();
-                }
+            });
+            let attach = |from: &gtk4::Widget, only_editing: bool| {
+                let (begin, edit) = (drag_begin.clone(), edit_mode.clone());
+                attach_drag_source_with_preview(
+                    from,
+                    &surface,
+                    DragPayload::FromControlCenter(kind),
+                    only_editing.then(|| -> Rc<dyn Fn() -> bool> { Rc::new(move || edit.get()) }),
+                    Some(Rc::new(move || begin(kind))),
+                    Some(drag_end.clone()),
+                );
+            };
+            attach(&drag_from, false);
+            // Las de barra se arrastran por el título; al editar, desde cualquier parte.
+            if drag_from != surface {
+                attach(&surface, true);
             }
-        });
-        let attach = |from: &gtk4::Widget, only_editing: bool| {
-            let (begin, edit) = (drag_begin.clone(), edit_mode.clone());
-            attach_drag_source_with_preview(
-                from,
-                &surface,
-                DragPayload::FromControlCenter(kind),
-                only_editing.then(|| -> Rc<dyn Fn() -> bool> { Rc::new(move || edit.get()) }),
-                Some(Rc::new(move || begin(kind))),
-                Some(drag_end.clone()),
-            );
-        };
-        attach(&drag_from, false);
-        // Pantalla y Sonido se arrastran por el título; al editar, desde cualquier parte.
-        if drag_from != surface {
-            attach(&surface, true);
-        }
+            set_tile_editing(&surface, edit_mode.get());
+            surfaces.borrow_mut().push(surface);
+        })
+    };
+    let own_kinds: Vec<ControlWidgetKind> = all_tiles.iter().map(|(kind, _)| *kind).collect();
+    for (kind, parts) in all_tiles {
+        mount_tile(kind, parts);
+    }
+    {
+        let mounted = RefCell::new(own_kinds);
+        let (edit, toggle) = (edit_mode.clone(), toggle_btn.clone());
+        let (open, origins) = (open_subview.clone(), origins.clone());
+        *mount_slot.borrow_mut() = Some(Rc::new(move |cfg: &ControlCenterConfig| {
+            for kind in cfg.widgets.iter().map(|w| w.kind) {
+                if mounted.borrow().contains(&kind) {
+                    continue;
+                }
+                mounted.borrow_mut().push(kind);
+                let press: Rc<dyn Fn()> = {
+                    let (edit, toggle, open) = (edit.clone(), toggle.clone(), open.clone());
+                    Rc::new(move || {
+                        if edit.get() || cc_controls::unavailable_reason(kind).is_some() {
+                            return;
+                        }
+                        match cc_controls::panel(kind) {
+                            Some(page) if cc_controls::opens_panel(kind) => open(page),
+                            _ if cc_controls::closes_panel(kind) => {
+                                toggle.set_active(false);
+                                glib::timeout_add_local_once(cc_controls::AFTER_CLOSE, move || {
+                                    cc_controls::run(kind);
+                                });
+                            }
+                            _ => cc_controls::run(kind),
+                        }
+                    })
+                };
+                let menu: Rc<dyn Fn()> = {
+                    let open = open.clone();
+                    Rc::new(move || {
+                        if let Some(page) = cc_controls::panel(kind) {
+                            open(page);
+                        }
+                    })
+                };
+                let tile = cc_controls::build_tile(kind, press, menu);
+                if let Some(page) = cc_controls::panel(kind) {
+                    origins.borrow_mut().insert(page, tile.surface.clone());
+                }
+                if let Some(reason) = cc_controls::unavailable_reason(kind) {
+                    tile.surface.set_tooltip_text(Some(reason));
+                }
+                mount_tile(kind, (tile.surface, tile.drag_from, tile.on_span));
+            }
+        }));
     }
 
     // Tirar de la esquina de una tarjeta: salta entre los tamaños que admite.
@@ -1466,17 +1569,8 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             edit_c.set(active);
             crate::ui::cc_dnd::set_cc_editing(active);
             // Al editar, lo de dentro de las tarjetas no responde: solo se arrastran.
-            for surface in &tile_surfaces {
-                if active {
-                    surface.add_css_class("cc-tile-editing");
-                } else {
-                    surface.remove_css_class("cc-tile-editing");
-                }
-                if let Some(content) =
-                    surface.downcast_ref::<Overlay>().and_then(|o| o.last_child())
-                {
-                    content.set_can_target(!active);
-                }
+            for surface in tile_surfaces.borrow().iter() {
+                set_tile_editing(surface, active);
             }
             if !active {
                 // Al salir del modo edición, compactar únicamente filas horizontales
@@ -1806,6 +1900,8 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             for refresh in &warm {
                 refresh();
             }
+            cc_controls::sync_power_mode();
+            cc_controls::refresh();
             let (wifi, bt, airdrop) = (wifi.clone(), bt.clone(), airdrop.clone());
             let (bright, bright_lock) = (bright.clone(), bright_lock.clone());
             glib::MainContext::default().spawn_local(async move {

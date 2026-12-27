@@ -99,11 +99,17 @@ fn nearest_size(sizes: &[(u8, u8)], w: f64, h: f64) -> Option<(u8, u8)> {
     sizes.iter().copied().min_by(|a, b| dist(a).total_cmp(&dist(b)))
 }
 
+/// Los que son una barra que se arrastra.
+pub fn is_slider(kind: ControlWidgetKind) -> bool {
+    use ControlWidgetKind::*;
+    matches!(kind, Display | Sound | KeyboardBrightness)
+}
+
 /// Forma del cristal de `kind` a un tamaño dado, también a mitad de un cambio de tamaño.
 pub fn tile_shape(kind: ControlWidgetKind, h: f64) -> GlassShape {
     match kind {
         ControlWidgetKind::NowPlaying => GlassShape::MEDIA,
-        ControlWidgetKind::Display | ControlWidgetKind::Sound => GlassShape::SLIDER,
+        _ if is_slider(kind) => GlassShape::SLIDER,
         _ => {
             let one = CC_CELL_SIZE as f64;
             let p = ((h - one) / STRIDE).clamp(0.0, 1.0);

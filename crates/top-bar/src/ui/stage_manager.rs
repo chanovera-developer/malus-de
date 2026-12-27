@@ -2,7 +2,7 @@
 
 use gtk4::prelude::*;
 use gtk4::{Button, Image};
-use malus_de_common::config::{ControlWidgetKind, DesktopDockConfig};
+use malus_de_common::config::DesktopDockConfig;
 use malus_de_common::i18n::t;
 use malus_de_common::ipc::{IpcClient, IpcMessage};
 use std::rc::Rc;
@@ -28,7 +28,7 @@ pub fn create_tray_button() -> (Button, Rc<dyn Fn()>) {
         .css_classes(["tiling-pill", "topbar-btn"])
         .tooltip_text(t("control_center.stage_manager_tooltip"))
         .has_frame(false)
-        .child(&Image::from_icon_name(ControlWidgetKind::StageManager.icon_name()))
+        .child(&Image::from_icon_name("sidebar-show-symbolic"))
         .build();
     btn.connect_clicked(|_| toggle());
     let shown = btn.clone();

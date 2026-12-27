@@ -9,6 +9,7 @@ use gtk4::{
 use malus_de_common::config::{next_local_hour_unix, DisplaysConfig, FocusConfig};
 use malus_de_common::i18n::t;
 use malus_de_common::ipc::{IpcClient, IpcMessage};
+use malus_de_common::night_shift::NightShiftConfig;
 use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -709,22 +710,15 @@ pub fn display(popover: &Window, brightness: &Scale, dark_btn: &Button) -> Subvi
     panel.body.append(&quick);
     panel.settings_footer(t("control_center.panel_display_settings"), popover, "displays");
 
-    let night_on = Rc::new(Cell::new(false));
     let refresh: Action = {
         let (dark, night, truesize) = (dark.clone(), night.clone(), truesize.clone());
-        let night_on = night_on.clone();
         Rc::new(move || {
             dark.set(malus_de_common::config::is_dark_mode_active());
-            night.set(night_on.get());
+            night.set(NightShiftConfig::load().enabled);
             let cfg = DisplaysConfig::load();
             // Enlaza la escala de dos monitores: con uno no pinta nada.
             truesize.root.set_visible(cfg.outputs.len() > 1);
             truesize.set(cfg.linked_physical_1to1);
-            let (night, night_on) = (night.clone(), night_on.clone());
-            glib::MainContext::default().spawn_local(async move {
-                night_on.set(BrightnessService::get_night_shift().await);
-                night.set(night_on.get());
-            });
         })
     };
     {
@@ -738,10 +732,10 @@ pub fn display(popover: &Window, brightness: &Scale, dark_btn: &Button) -> Subvi
     {
         let q = night.clone();
         night.button.connect_clicked(move |_| {
-            let on = !night_on.get();
-            night_on.set(on);
-            q.set(on);
+            let on = !NightShiftConfig::load().enabled;
             BrightnessService::set_night_shift(on);
+            q.set(on);
+            crate::ui::cc_controls::refresh();
         });
     }
     {

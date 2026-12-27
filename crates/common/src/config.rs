@@ -698,6 +698,20 @@ pub fn load_reduce_transparency() -> bool {
         .unwrap_or_else(crate::software_rendering::active)
 }
 
+/// Guarda «Reducir transparencia» sin tocar el resto de `appearance-settings.toml`.
+pub fn save_reduce_transparency(active: bool) -> std::io::Result<()> {
+    let path = appearance_settings_path();
+    let raw = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut settings: toml::Table = toml::from_str(&raw).map_err(std::io::Error::other)?;
+    settings.insert("reduce_transparency".into(), active.into());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, toml::to_string_pretty(&settings).map_err(std::io::Error::other)?)?;
+    invalidate_appearance_settings_cache();
+    Ok(())
+}
+
 /// Factor de escala que fuerza opacidad total (modo «Reducir transparencia»).
 pub const SOLID_GLASS_SCALE: f64 = 1000.0;
 
@@ -3243,6 +3257,9 @@ pub struct MenuBarConfig {
     /// Mostrar también una barra de menús (sin menú global) en las pantallas secundarias.
     #[serde(default)]
     pub show_on_secondary_displays: bool,
+    /// Controles puestos en la barra que no tienen su propio interruptor arriba, en su orden.
+    #[serde(default)]
+    pub pinned_controls: Vec<ControlWidgetKind>,
     /// Ajustes propios de la barra de cada pantalla secundaria, por identidad de pantalla
     /// (ver [`menubar_display_key`]). La barra principal usa los campos de arriba.
     /// Debe ir al final: TOML exige los valores simples antes que las tablas.
@@ -3365,6 +3382,7 @@ impl Default for MenuBarConfig {
             desktop_finder: false,
             clipboard: false,
             show_on_secondary_displays: false,
+            pinned_controls: Vec::new(),
             secondary_bars: std::collections::BTreeMap::new(),
         }
     }
@@ -3442,6 +3460,12 @@ impl MenuBarConfig {
             ControlWidgetKind::Focus => self.focus && self.focus_mode == 0,
             ControlWidgetKind::Display => self.display && self.display_mode == 0,
             ControlWidgetKind::Sound => self.sound,
+            ControlWidgetKind::Battery => self.battery,
+            ControlWidgetKind::FastUserSwitching => self.fast_user_switching,
+            ControlWidgetKind::KeyboardBrightness => self.keyboard_brightness,
+            ControlWidgetKind::PowerProfile => self.power_profile,
+            ControlWidgetKind::Timer => self.timer && self.timer_mode == 0,
+            _ => self.pinned_controls.contains(&kind),
         }
     }
 
@@ -3484,157 +3508,27 @@ impl MenuBarConfig {
                     self.sound_mode = 0;
                 }
             }
-        }
-    }
-}
-
-/// Controles disponibles en el Centro de Control estilo macOS Tahoe (extensible para futuros widgets).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ControlWidgetKind {
-    Wifi,
-    Bluetooth,
-    AirDrop,
-    NowPlaying,
-    StageManager,
-    ScreenMirroring,
-    DarkMode,
-    DesktopFinder,
-    Focus,
-    Display,
-    Sound,
-    Clipboard,
-}
-
-impl ControlWidgetKind {
-    pub const ALL: &'static [ControlWidgetKind] = &[
-        Self::Wifi,
-        Self::Bluetooth,
-        Self::AirDrop,
-        Self::NowPlaying,
-        Self::StageManager,
-        Self::ScreenMirroring,
-        Self::DarkMode,
-        Self::DesktopFinder,
-        Self::Focus,
-        Self::Display,
-        Self::Sound,
-        Self::Clipboard,
-    ];
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Wifi => "wifi",
-            Self::Bluetooth => "bluetooth",
-            Self::AirDrop => "air_drop",
-            Self::NowPlaying => "now_playing",
-            Self::StageManager => "stage_manager",
-            Self::ScreenMirroring => "screen_mirroring",
-            Self::DarkMode => "dark_mode",
-            Self::DesktopFinder => "desktop_finder",
-            Self::Focus => "focus",
-            Self::Display => "display",
-            Self::Sound => "sound",
-            Self::Clipboard => "clipboard",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<Self> {
-        match id.trim() {
-            "wifi" => Some(Self::Wifi),
-            "bluetooth" => Some(Self::Bluetooth),
-            "air_drop" | "airdrop" => Some(Self::AirDrop),
-            "now_playing" => Some(Self::NowPlaying),
-            "stage_manager" | "window_tiling" => Some(Self::StageManager),
-            "screen_mirroring" => Some(Self::ScreenMirroring),
-            "dark_mode" => Some(Self::DarkMode),
-            "desktop_finder" => Some(Self::DesktopFinder),
-            "focus" => Some(Self::Focus),
-            "display" => Some(Self::Display),
-            "sound" => Some(Self::Sound),
-            "clipboard" => Some(Self::Clipboard),
-            _ => None,
-        }
-    }
-
-    pub fn display_name(self, es: bool) -> &'static str {
-        let lang = if es {
-            crate::i18n::Language::Es
-        } else {
-            crate::i18n::Language::En
-        };
-        let key = match self {
-            Self::Wifi => "config_ui.widget_wifi",
-            Self::Bluetooth => "config_ui.widget_bluetooth",
-            Self::AirDrop => "config_ui.widget_air_drop",
-            Self::NowPlaying => "config_ui.widget_now_playing",
-            Self::StageManager => "config_ui.widget_stage_manager",
-            Self::ScreenMirroring => "config_ui.widget_screen_mirroring",
-            Self::DarkMode => "config_ui.widget_dark_mode",
-            Self::DesktopFinder => "config_ui.widget_desktop_finder",
-            Self::Focus => "config_ui.widget_focus",
-            Self::Display => "config_ui.widget_display",
-            Self::Sound => "config_ui.widget_sound",
-            Self::Clipboard => "config_ui.widget_clipboard",
-        };
-        crate::i18n::t_for(lang, key)
-    }
-
-    pub fn category_id(self) -> &'static str {
-        match self {
-            Self::Wifi | Self::Bluetooth | Self::AirDrop => "connectivity",
-            Self::NowPlaying => "now_playing",
-            Self::StageManager | Self::DesktopFinder | Self::Clipboard => "desktop",
-            Self::ScreenMirroring | Self::Display | Self::DarkMode => "display",
-            Self::Focus => "focus",
-            Self::Sound => "sound",
-        }
-    }
-
-    pub fn icon_name(self) -> &'static str {
-        match self {
-            Self::Wifi => "network-wireless-symbolic",
-            Self::Bluetooth => "bluetooth-active-symbolic",
-            Self::AirDrop => "network-wireless-hotspot-symbolic",
-            Self::NowPlaying => "audio-x-generic-symbolic",
-            Self::StageManager => "sidebar-show-symbolic",
-            Self::ScreenMirroring => "video-display-symbolic",
-            Self::DarkMode => "dark-mode-symbolic",
-            Self::DesktopFinder => "user-desktop-symbolic",
-            Self::Focus => "weather-clear-night-symbolic",
-            Self::Display => "display-brightness-symbolic",
-            Self::Sound => "audio-volume-high-symbolic",
-            Self::Clipboard => "edit-paste-symbolic",
-        }
-    }
-
-    pub fn default_span(self) -> (u8, u8) {
-        match self {
-            Self::Wifi | Self::Bluetooth | Self::AirDrop | Self::Focus | Self::Clipboard => (2, 1),
-            Self::NowPlaying => (2, 2),
-            Self::StageManager | Self::ScreenMirroring | Self::DarkMode | Self::DesktopFinder => {
-                (1, 1)
+            ControlWidgetKind::Battery => self.battery = visible,
+            ControlWidgetKind::FastUserSwitching => self.fast_user_switching = visible,
+            ControlWidgetKind::KeyboardBrightness => self.keyboard_brightness = visible,
+            ControlWidgetKind::PowerProfile => self.power_profile = visible,
+            ControlWidgetKind::Timer => {
+                self.timer = visible;
+                if visible {
+                    self.timer_mode = 0;
+                }
             }
-            Self::Display | Self::Sound => (4, 1),
-        }
-    }
-
-    /// Tamaños (columnas × filas) entre los que se puede cambiar en «Editar controles».
-    pub fn sizes(self) -> &'static [(u8, u8)] {
-        match self {
-            Self::Wifi | Self::Bluetooth => &[(1, 1), (2, 1), (2, 2)],
-            Self::NowPlaying => &[(2, 2), (4, 2)],
-            Self::Display | Self::Sound => &[(2, 1), (4, 1)],
-            Self::AirDrop
-            | Self::Focus
-            | Self::Clipboard
-            | Self::StageManager
-            | Self::ScreenMirroring
-            | Self::DarkMode
-            | Self::DesktopFinder => &[(1, 1), (2, 1)],
+            _ => {
+                self.pinned_controls.retain(|k| *k != kind);
+                if visible {
+                    self.pinned_controls.push(kind);
+                }
+            }
         }
     }
 }
+
+pub use crate::controls::{ControlCategory, ControlWidgetKind, SUGGESTED_CONTROLS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlWidgetEntry {
@@ -3668,6 +3562,9 @@ pub struct ControlCenterConfig {
     pub blur_enabled: bool,
     pub refraction_enabled: bool,
     pub refraction_intensity: f32,
+    /// Lanzador (`.desktop`) que abre el control «Abrir app».
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_app: Option<PathBuf>,
     pub widgets: Vec<ControlWidgetEntry>,
 }
 
@@ -3678,6 +3575,7 @@ impl Default for ControlCenterConfig {
             blur_enabled: false,
             refraction_enabled: true,
             refraction_intensity: DEFAULT_CONTROL_CENTER_REFRACTION_INTENSITY,
+            open_app: None,
             widgets: vec![
                 ControlWidgetEntry {
                     kind: ControlWidgetKind::Wifi,
@@ -3884,7 +3782,7 @@ impl ControlCenterConfig {
     /// y recompacta hacia arriba para evitar huecos vacíos.
     pub fn sync_with_menubar(&mut self, mb: &MenuBarConfig) -> bool {
         let before = self.widgets.len();
-        self.widgets.retain(|w| !mb.is_widget_in_tray(w.kind));
+        self.widgets.retain(|w| !(w.kind.lives_in_one_place() && mb.is_widget_in_tray(w.kind)));
         let changed = self.widgets.len() != before;
         if changed {
             self.repack_upward();
@@ -3896,7 +3794,7 @@ impl ControlCenterConfig {
     /// los demás controles (conserva los huecos de la rejilla durante el modo edición).
     pub fn sync_with_menubar_preserve_layout(&mut self, mb: &MenuBarConfig) -> bool {
         let before = self.widgets.len();
-        self.widgets.retain(|w| !mb.is_widget_in_tray(w.kind));
+        self.widgets.retain(|w| !(w.kind.lives_in_one_place() && mb.is_widget_in_tray(w.kind)));
         self.widgets.len() != before
     }
 
@@ -10028,9 +9926,11 @@ apps = []
         let mut cfg = ControlCenterConfig::default();
         // Disposición predeterminada actual: incluye Portapapeles y excluye StageManager y DesktopFinder.
         for &kind in ControlWidgetKind::ALL {
-            let expected = !matches!(
+            use ControlWidgetKind::*;
+            let expected = matches!(
                 kind,
-                ControlWidgetKind::StageManager | ControlWidgetKind::DesktopFinder
+                Wifi | Bluetooth | AirDrop | NowPlaying | Clipboard | DarkMode | ScreenMirroring
+                    | Focus | Display | Sound
             );
             assert_eq!(
                 cfg.contains(kind),
@@ -10038,7 +9938,7 @@ apps = []
                 "{kind:?} en la disposición por defecto"
             );
         }
-        assert_eq!(cfg.widgets.len(), ControlWidgetKind::ALL.len() - 2);
+        assert_eq!(cfg.widgets.len(), 10);
         assert!(cfg.contains(ControlWidgetKind::Wifi));
         assert!(cfg.contains(ControlWidgetKind::Clipboard));
         assert!(cfg.contains(ControlWidgetKind::Sound));
@@ -10097,7 +9997,7 @@ apps = []
         assert!((refract_cfg.clamped_background_opacity() - 0.0).abs() < 1e-5);
         assert!((refract_cfg.clamped_refraction_intensity() - 0.10).abs() < 1e-5);
 
-        // Toggle bidireccional en MenuBarConfig para los 11 controles
+        // Toggle bidireccional en MenuBarConfig para todos los controles
         let mut mb = MenuBarConfig::default();
         for &kind in ControlWidgetKind::ALL {
             mb.set_widget_in_tray(kind, true);

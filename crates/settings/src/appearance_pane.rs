@@ -66,6 +66,7 @@ fn accent_color_caption(idx: usize, custom_hex: &str) -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppearancePreferences {
     /// 0 = Claro, 1 = Obscuro, 2 = Automático
     pub mode_idx: usize,

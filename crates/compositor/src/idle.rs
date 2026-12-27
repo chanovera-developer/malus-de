@@ -118,6 +118,11 @@ impl IdleMachine {
         was_off
     }
 
+    /// Apaga ya las pantallas, porque lo pide el usuario; el bloqueo sigue su tiempo de siempre.
+    pub fn sleep(&mut self, now: Instant) {
+        self.enter(IdlePhase::DisplayOff, now);
+    }
+
     /// Avanza hasta `now` y devuelve si toca bloquear la sesión.
     pub fn tick(
         &mut self,
@@ -270,6 +275,12 @@ impl IdleState {
 
     pub fn displays_off(&self) -> bool {
         self.machine.phase() == IdlePhase::DisplayOff
+    }
+
+    /// «Poner la pantalla en reposo».
+    pub fn sleep_displays(&mut self) {
+        self.wake_motion = None;
+        self.machine.sleep(Instant::now());
     }
 
     /// Tiempo desde que toca tenerlas apagadas (cero si no toca).
@@ -719,6 +730,20 @@ mod tests {
         assert_eq!(m.phase(), IdlePhase::Active);
         // Y el plazo de la contraseña se olvida.
         assert!(!m.tick(t0 + 150 * S, t, false, false));
+        assert_eq!(m.phase(), IdlePhase::Active);
+    }
+
+    #[test]
+    fn sleeping_on_request_ignores_inhibitors_and_locks_on_time() {
+        let t0 = Instant::now();
+        let t = timeouts(600, 300);
+        let mut m = IdleMachine::new(t0);
+        m.sleep(t0 + 10 * S);
+        assert_eq!(m.phase(), IdlePhase::DisplayOff);
+        assert!(!m.tick(t0 + 309 * S, t, true, false));
+        assert_eq!(m.phase(), IdlePhase::DisplayOff);
+        assert!(m.tick(t0 + 310 * S, t, true, false));
+        assert!(m.activity(t0 + 311 * S));
         assert_eq!(m.phase(), IdlePhase::Active);
     }
 

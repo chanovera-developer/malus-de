@@ -1,70 +1,70 @@
+//! La galería de «Editar controles»: barra lateral con las categorías y, a la derecha, los controles
+//! que se pueden arrastrar al Centro de Control o a la barra de menús.
+
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, DrawingArea, EventControllerKey, FlowBox, Image, Label,
-    Orientation, Overlay, PolicyType, ScrolledWindow, SearchEntry, SelectionMode, Window,
+    Align, Box as GtkBox, Button, DrawingArea, EventControllerKey, Grid, Label, Orientation, Overlay,
+    PolicyType, ScrolledWindow, SearchEntry, Window,
 };
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
-use malus_de_common::config::{ControlCenterConfig, ControlWidgetKind, MenuBarConfig};
+use malus_de_common::config::{
+    ControlCategory, ControlCenterConfig, ControlWidgetKind, MenuBarConfig, SUGGESTED_CONTROLS,
+};
 use malus_de_common::i18n::t;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::ui::cc_dnd::{
-    attach_drag_source, squircle_path, unpin_widget_from_tray, DragPayload,
-};
+use crate::ui::cc_art::Art;
+use crate::ui::cc_controls::{self, unavailable_reason};
+use crate::ui::cc_dnd::{attach_drag_source_with_preview, capsule_path, squircle_path, DragPayload};
+use crate::ui::cc_glyphs::{CcGlyph, Glyph};
 
-#[derive(Clone, Copy)]
-struct EditorCategory {
-    id: &'static str,
-    label: &'static str,
-    icon_name: &'static str,
-    badge_class: &'static str,
+const WIDTH: i32 = 736;
+/// Alto deseado y lo que se deja libre arriba y abajo en pantallas pequeñas.
+const HEIGHT: i32 = 750;
+const SCREEN_MARGIN: i32 = 120;
+const SIDEBAR_WIDTH: i32 = 245;
+/// Lado de una celda y separación, como en el Centro de Control.
+const CELL: i32 = 64;
+const GAP: i32 = 12;
+
+type Rgb = (f64, f64, f64);
+
+const BLUE: Rgb = (0.17, 0.47, 0.86);
+const GRAY: Rgb = (0.42, 0.42, 0.45);
+const DARK: Rgb = (0.17, 0.17, 0.19);
+const PINK: Rgb = (0.86, 0.27, 0.40);
+const INDIGO: Rgb = (0.37, 0.36, 0.78);
+
+/// Glifo, escala y color de la insignia de una categoría.
+fn badge_look(category: ControlCategory) -> (Glyph, f64, Rgb) {
+    use ControlCategory as C;
+    let art = |art, color| (Glyph::Art(art), 0.70, color);
+    match category {
+        C::NowPlaying => art(Art::MusicNote, PINK),
+        C::Shortcuts => art(Art::Shortcut, INDIGO),
+        C::Battery => art(Art::Battery(100, false), (0.24, 0.66, 0.36)),
+        C::Lock => art(Art::Padlock, GRAY),
+        C::FastUser => art(Art::Person, BLUE),
+        C::Capture => art(Art::CaptureScreen, GRAY),
+        C::Home => art(Art::House, (0.88, 0.55, 0.20)),
+        C::Connectivity => (Glyph::Wifi(3), 0.78, BLUE),
+        C::Focus => (Glyph::Moon, 0.78, INDIGO),
+        C::Desktop => art(Art::AppWindows, BLUE),
+        C::Notes => art(Art::Note, (0.85, 0.66, 0.18)),
+        C::VoiceNotes => art(Art::Waveform, (0.80, 0.27, 0.27)),
+        C::Display => (Glyph::SunBig, 0.86, BLUE),
+        C::Clock => art(Art::Stopwatch, DARK),
+        C::Performance => art(Art::Gauge(2), (0.13, 0.55, 0.56)),
+        C::Sound => (Glyph::SpeakerWaves(3), 0.76, PINK),
+        C::Keyboard => art(Art::Keyboard, GRAY),
+        C::Utilities => art(Art::Calculator, GRAY),
+        C::A11y => art(Art::Accessibility, BLUE),
+        C::A11yHearing => art(Art::Ear, BLUE),
+        C::A11yMotor => art(Art::Hand, BLUE),
+        C::A11yVision => art(Art::Eye, BLUE),
+    }
 }
-
-const CATEGORIES: &[EditorCategory] = &[
-    EditorCategory {
-        id: "all",
-        label: "cc_editor.cat_all",
-        icon_name: "view-grid-symbolic",
-        badge_class: "cc-ed-cat-gray",
-    },
-    EditorCategory {
-        id: "connectivity",
-        label: "cc_editor.cat_connectivity",
-        icon_name: "network-wireless-symbolic",
-        badge_class: "cc-ed-cat-blue",
-    },
-    EditorCategory {
-        id: "now_playing",
-        label: "cc_editor.cat_now_playing",
-        icon_name: "audio-x-generic-symbolic",
-        badge_class: "cc-ed-cat-pink",
-    },
-    EditorCategory {
-        id: "focus",
-        label: "cc_editor.cat_focus",
-        icon_name: "weather-clear-night-symbolic",
-        badge_class: "cc-ed-cat-indigo",
-    },
-    EditorCategory {
-        id: "desktop",
-        label: "cc_editor.cat_desktop",
-        icon_name: "user-desktop-symbolic",
-        badge_class: "cc-ed-cat-dark",
-    },
-    EditorCategory {
-        id: "display",
-        label: "cc_editor.cat_display",
-        icon_name: "display-brightness-symbolic",
-        badge_class: "cc-ed-cat-blue",
-    },
-    EditorCategory {
-        id: "sound",
-        label: "cc_editor.cat_sound",
-        icon_name: "audio-volume-high-symbolic",
-        badge_class: "cc-ed-cat-pink",
-    },
-];
 
 pub struct ControlCenterEditorHandle {
     pub window: Window,
@@ -99,12 +99,13 @@ pub fn create_control_center_editor_window(
     on_config_changed: Rc<dyn Fn()>,
     on_done: Rc<dyn Fn()>,
 ) -> ControlCenterEditorHandle {
+    let height = window_height();
     let mut win_builder = Window::builder()
         .title(t("cc_editor.window_title"))
         .decorated(false)
         .resizable(false)
-        .default_width(720)
-        .default_height(540)
+        .default_width(WIDTH)
+        .default_height(height)
         .css_classes(["cc-editor-window"]);
     if let Some(a) = app {
         win_builder = win_builder.application(a);
@@ -124,8 +125,8 @@ pub fn create_control_center_editor_window(
     let shell = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .css_classes(["cc-editor-shell"])
-        .width_request(720)
-        .height_request(540)
+        .width_request(WIDTH)
+        .height_request(height)
         .build();
     shell.set_overflow(gtk4::Overflow::Hidden);
 
@@ -135,7 +136,7 @@ pub fn create_control_center_editor_window(
     let sidebar = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .css_classes(["cc-editor-sidebar"])
-        .width_request(224)
+        .width_request(SIDEBAR_WIDTH)
         .hexpand(false)
         .halign(Align::Start)
         .spacing(10)
@@ -234,8 +235,8 @@ pub fn create_control_center_editor_window(
     shell.append(&right_col);
 
     let squircle_container = Overlay::builder()
-        .width_request(720)
-        .height_request(540)
+        .width_request(WIDTH)
+        .height_request(height)
         .halign(Align::Fill)
         .valign(Align::Fill)
         .build();
@@ -268,7 +269,7 @@ pub fn create_control_center_editor_window(
             .and_then(|(cont, sb)| sb.compute_bounds(&cont))
             .map(|b| (b.x() + b.width()) as f64)
             .filter(|&sw| sw > 120.0 && sw < wf - 120.0)
-            .unwrap_or(224.0)
+            .unwrap_or(f64::from(SIDEBAR_WIDTH))
             .round();
         if dark {
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.04);
@@ -344,195 +345,53 @@ pub fn create_control_center_editor_window(
 
     window.set_child(Some(&squircle_container));
 
-    let selected_cat = Rc::new(RefCell::new(String::from("all")));
-    let search_text = Rc::new(RefCell::new(String::new()));
-    let cat_buttons: Rc<RefCell<Vec<(String, Button)>>> = Rc::new(RefCell::new(Vec::new()));
-
+    // `None` = todos los controles.
+    let selected: Rc<Cell<Option<ControlCategory>>> = Rc::default();
+    let query: Rc<RefCell<String>> = Rc::default();
+    let gallery = Rc::new(Gallery {
+        content: content_box,
+        scroll: content_scroll,
+        selected: selected.clone(),
+        query: query.clone(),
+        on_change: on_config_changed,
+        shown: RefCell::default(),
+        cards: RefCell::default(),
+    });
     let refresh_cards: Rc<dyn Fn()> = {
-        let content_c = content_box.clone();
-        let cat_c = selected_cat.clone();
-        let search_c = search_text.clone();
-        let on_cfg = on_config_changed.clone();
-        let self_refresh_holder: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-        let holder_inner = self_refresh_holder.clone();
-        let f: Rc<dyn Fn()> = Rc::new(move || {
-            let active_cat = cat_c.borrow().clone();
-            let query = search_c.borrow().trim().to_lowercase();
-            let mb_cfg = MenuBarConfig::load();
-            let mut cc_cfg = ControlCenterConfig::load();
-            cc_cfg.sync_with_menubar(&mb_cfg);
-
-            while let Some(child) = content_c.first_child() {
-                content_c.remove(&child);
-            }
-
-            if active_cat == "all" && query.is_empty() {
-                content_c.append(&build_whats_new_banner());
-            }
-
-            let sections: Vec<(&str, &str)> = if active_cat == "all" {
-                vec![
-                    ("connectivity", t("cc_editor.cat_connectivity")),
-                    ("now_playing", t("cc_editor.cat_now_playing")),
-                    ("desktop", t("cc_editor.cat_desktop")),
-                    ("focus", t("cc_editor.cat_focus")),
-                    ("display", t("cc_editor.cat_display")),
-                    ("sound", t("cc_editor.cat_sound")),
-                ]
-            } else {
-                CATEGORIES
-                    .iter()
-                    .find(|c| c.id == active_cat)
-                    .map(|c| vec![(c.id, t(c.label))])
-                    .unwrap_or_default()
-            };
-
-            let mut total_shown = 0usize;
-            for (sec_id, sec_title) in sections {
-                let matching: Vec<ControlWidgetKind> = ControlWidgetKind::ALL
-                    .iter()
-                    .copied()
-                    .filter(|k| k.category_id() == sec_id)
-                    .filter(|k| {
-                        if query.is_empty() {
-                            return true;
-                        }
-                        k.display_name(malus_de_common::is_spanish_locale()).to_lowercase().contains(&query)
-                            || sec_title.to_lowercase().contains(&query)
-                            || k.id().contains(&query)
-                    })
-                    .collect();
-
-                if matching.is_empty() {
-                    continue;
-                }
-                total_shown += matching.len();
-
-                let sec_lbl = Label::builder()
-                    .label(sec_title)
-                    .css_classes(["cc-editor-section-title"])
-                    .xalign(0.0)
-                    .build();
-                content_c.append(&sec_lbl);
-
-                let flow = FlowBox::builder()
-                    .selection_mode(SelectionMode::None)
-                    .column_spacing(12)
-                    .row_spacing(14)
-                    .homogeneous(false)
-                    .max_children_per_line(3)
-                    .min_children_per_line(1)
-                    .build();
-
-                for kind in matching {
-                    let in_cc = cc_cfg.contains(kind);
-                    let in_tray = mb_cfg.is_widget_in_tray(kind);
-                    let card = build_gallery_widget_card(
-                        kind,
-                        in_cc,
-                        in_tray,
-                        on_cfg.clone(),
-                        holder_inner.clone(),
-                    );
-                    flow.insert(&card, -1);
-                }
-                content_c.append(&flow);
-            }
-
-            if total_shown == 0 {
-                let empty = Label::builder()
-                    .label(t("cc_editor.empty"))
-                    .css_classes(["cc-editor-empty"])
-                    .margin_top(40)
-                    .build();
-                content_c.append(&empty);
-            }
-        });
-        *self_refresh_holder.borrow_mut() = Some(f.clone());
-        f
+        let gallery = gallery.clone();
+        Rc::new(move || gallery.refresh())
     };
 
-    // Poblar botones de categoría en la barra lateral
-    for cat in CATEGORIES {
-        let btn = Button::builder()
-            .css_classes(["cc-editor-cat-btn"])
-            .has_frame(false)
-            .halign(Align::Fill)
-            .valign(Align::Start)
-            .hexpand(true)
-            .vexpand(false)
-            .build();
-        if cat.id == "all" {
-            btn.add_css_class("cc-editor-cat-btn-active");
+    let rows: Rc<RefCell<Vec<(Option<ControlCategory>, Button)>>> = Rc::default();
+    let es = malus_de_common::is_spanish_locale();
+    let categories = std::iter::once(None).chain(ControlCategory::ALL.iter().copied().map(Some));
+    for category in categories {
+        let (glyph, scale, color) =
+            category.map_or((Glyph::Art(Art::Grid), 0.62, GRAY), badge_look);
+        let name = category.map_or(t("cc_editor.cat_all"), |c| c.display_name(es));
+        let row = category_row(glyph, scale, color, name);
+        if category.is_none() {
+            row.add_css_class("cc-editor-cat-btn-active");
         }
-
-        let row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(10)
-            .halign(Align::Fill)
-            .valign(Align::Center)
-            .hexpand(true)
-            .build();
-
-        let badge = GtkBox::builder()
-            .css_classes(["cc-editor-cat-badge", cat.badge_class])
-            .width_request(24)
-            .height_request(24)
-            .halign(Align::Start)
-            .valign(Align::Center)
-            .hexpand(false)
-            .vexpand(false)
-            .build();
-        let ico = Image::builder()
-            .icon_name(cat.icon_name)
-            .pixel_size(14)
-            .width_request(24)
-            .height_request(24)
-            .halign(Align::Center)
-            .valign(Align::Center)
-            .hexpand(false)
-            .vexpand(false)
-            .build();
-        badge.append(&ico);
-
-        let lbl = Label::builder()
-            .label(t(cat.label))
-            .css_classes(["cc-editor-cat-label"])
-            .halign(Align::Start)
-            .valign(Align::Center)
-            .xalign(0.0)
-            .ellipsize(gtk4::pango::EllipsizeMode::End)
-            .hexpand(true)
-            .vexpand(false)
-            .build();
-
-        row.append(&badge);
-        row.append(&lbl);
-        btn.set_child(Some(&row));
-
-        let cat_id = cat.id.to_string();
-        let sel_c = selected_cat.clone();
-        let btns_c = cat_buttons.clone();
-        let ref_c = refresh_cards.clone();
-        btn.connect_clicked(move |_| {
-            *sel_c.borrow_mut() = cat_id.clone();
-            for (id, b) in btns_c.borrow().iter() {
-                if id == &cat_id {
-                    b.add_css_class("cc-editor-cat-btn-active");
+        let (selected, siblings, refresh) = (selected.clone(), rows.clone(), refresh_cards.clone());
+        row.connect_clicked(move |_| {
+            selected.set(category);
+            for (other, row) in siblings.borrow().iter() {
+                if *other == category {
+                    row.add_css_class("cc-editor-cat-btn-active");
                 } else {
-                    b.remove_css_class("cc-editor-cat-btn-active");
+                    row.remove_css_class("cc-editor-cat-btn-active");
                 }
             }
-            ref_c();
+            refresh();
         });
-
-        cat_buttons.borrow_mut().push((cat.id.to_string(), btn.clone()));
-        cat_list.append(&btn);
+        rows.borrow_mut().push((category, row.clone()));
+        cat_list.append(&row);
     }
 
     // Búsqueda reactiva
     {
-        let search_c = search_text.clone();
+        let search_c = query;
         let ref_c = refresh_cards.clone();
         search_entry.connect_search_changed(move |entry| {
             *search_c.borrow_mut() = entry.text().to_string();
@@ -574,283 +433,519 @@ pub fn create_control_center_editor_window(
     }
 }
 
-fn build_whats_new_banner() -> GtkBox {
-    let banner = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .css_classes(["cc-editor-banner"])
-        .spacing(16)
-        .build();
+/// Lo que cabe en la pantalla más baja que haya, hasta el alto deseado.
+fn window_height() -> i32 {
+    let monitors = gtk4::gdk::Display::default().map(|d| d.monitors());
+    monitors
+        .into_iter()
+        .flat_map(|list| list.iter::<gtk4::gdk::Monitor>().flatten().collect::<Vec<_>>())
+        .map(|monitor| monitor.geometry().height() - SCREEN_MARGIN)
+        .min()
+        .map_or(HEIGHT, |free| free.clamp(420, HEIGHT))
+}
 
-    let text_col = GtkBox::builder()
+fn is_dark() -> bool {
+    malus_de_common::config::is_dark_mode_active()
+}
+
+/// Fila de la barra lateral: insignia squircle de color y nombre.
+fn category_row(glyph: Glyph, scale: f64, color: Rgb, name: &str) -> Button {
+    let badge = Overlay::builder().valign(Align::Center).css_classes(["cc-editor-cat-badge"]).build();
+    let face = DrawingArea::builder().content_width(26).content_height(26).build();
+    face.set_draw_func(move |_, cr, w, h| {
+        let shade = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, h as f64);
+        let light = |c: f64| c + (1.0 - c) * 0.16;
+        shade.add_color_stop_rgb(0.0, light(color.0), light(color.1), light(color.2));
+        shade.add_color_stop_rgb(1.0, color.0, color.1, color.2);
+        squircle_path(cr, 0.0, 0.0, w as f64, h as f64, 7.0);
+        if cr.set_source(&shade).is_ok() {
+            let _ = cr.fill();
+        }
+    });
+    badge.set_child(Some(&face));
+    badge.add_overlay(&CcGlyph::plain(glyph, scale).area);
+    let content = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(10)
+        .margin_start(10)
+        .margin_end(10)
+        .build();
+    content.append(&badge);
+    content.append(
+        &Label::builder()
+            .label(name)
+            .css_classes(["cc-editor-cat-label"])
+            .xalign(0.0)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .hexpand(true)
+            .build(),
+    );
+    let row = Button::builder()
+        .css_classes(["cc-editor-cat-btn"])
+        .has_frame(false)
+        .focus_on_click(false)
+        .height_request(38)
+        .build();
+    let back = DrawingArea::builder().can_target(false).hexpand(true).vexpand(true).build();
+    let weak = row.downgrade();
+    back.set_draw_func(move |_, cr, w, h| {
+        let Some(row) = weak.upgrade() else {
+            return;
+        };
+        let alpha = if row.has_css_class("cc-editor-cat-btn-active") {
+            0.15
+        } else if row.state_flags().contains(gtk4::StateFlags::PRELIGHT) {
+            0.07
+        } else {
+            return;
+        };
+        let (ink, alpha) = if is_dark() { (1.0, alpha) } else { (0.0, alpha * 0.62) };
+        squircle_path(cr, 0.0, 0.0, w as f64, h as f64, 11.0);
+        cr.set_source_rgba(ink, ink, ink, alpha);
+        let _ = cr.fill();
+    });
+    let redraw = back.clone();
+    row.connect_state_flags_changed(move |_, _| redraw.queue_draw());
+    let redraw = back.clone();
+    row.connect_css_classes_notify(move |_| redraw.queue_draw());
+    let layers = Overlay::new();
+    layers.set_child(Some(&back));
+    layers.add_overlay(&content);
+    layers.set_measure_overlay(&content, true);
+    row.set_child(Some(&layers));
+    row
+}
+
+/// Qué se está enseñando: categoría, búsqueda y si van las sugerencias.
+type Shown = (Option<ControlCategory>, String, bool);
+
+/// La parte derecha de la ventana.
+struct Gallery {
+    content: GtkBox,
+    scroll: ScrolledWindow,
+    selected: Rc<Cell<Option<ControlCategory>>>,
+    query: Rc<RefCell<String>>,
+    on_change: Rc<dyn Fn()>,
+    shown: RefCell<Option<Shown>>,
+    cards: RefCell<Vec<Card>>,
+}
+
+/// En minúsculas y sin tildes, para buscar y ordenar.
+fn plain(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' => 'a',
+            'é' => 'e',
+            'í' => 'i',
+            'ó' => 'o',
+            'ú' | 'ü' => 'u',
+            _ => c,
+        })
+        .collect()
+}
+
+/// Una sección con su título y sus controles, por orden alfabético.
+fn sections(selected: Option<ControlCategory>, query: &str, suggestions: bool, es: bool) -> Vec<(&'static str, Vec<ControlWidgetKind>)> {
+    let query = plain(query.trim());
+    let mut out = Vec::new();
+    if suggestions && selected.is_none() && query.is_empty() {
+        out.push((t("cc_editor.suggestions"), SUGGESTED_CONTROLS.to_vec()));
+    }
+    // Buscar mira en todas las categorías, esté elegida la que esté.
+    let wanted = |c: &&ControlCategory| !query.is_empty() || selected.is_none_or(|s| s == **c);
+    for category in ControlCategory::ALL.iter().filter(wanted) {
+        let title = category.display_name(es);
+        let mut kinds: Vec<_> = ControlWidgetKind::ALL
+            .iter()
+            .copied()
+            .filter(|k| k.category() == *category)
+            .filter(|k| {
+                query.is_empty()
+                    || plain(title).contains(&query)
+                    || plain(k.display_name(es)).contains(&query)
+            })
+            .collect();
+        kinds.sort_by_key(|k| plain(k.display_name(es)));
+        if !kinds.is_empty() {
+            out.push((title, kinds));
+        }
+    }
+    out
+}
+
+impl Gallery {
+    fn refresh(self: &Rc<Self>) {
+        let menubar = MenuBarConfig::load();
+        let wanted: Shown = (
+            self.selected.get(),
+            self.query.borrow().clone(),
+            menubar.show_gallery_suggestions,
+        );
+        if self.shown.borrow().as_ref() != Some(&wanted) {
+            self.rebuild(&wanted);
+            *self.shown.borrow_mut() = Some(wanted);
+        }
+        // Rehacerla movería la lista bajo el puntero: solo cambia la marca de cada control.
+        let config = ControlCenterConfig::load();
+        for card in self.cards.borrow().iter() {
+            card.show_state(config.contains(card.kind), menubar.is_widget_in_tray(card.kind));
+        }
+    }
+
+    fn rebuild(self: &Rc<Self>, (selected, query, suggestions): &Shown) {
+        while let Some(child) = self.content.first_child() {
+            self.content.remove(&child);
+        }
+        self.scroll.vadjustment().set_value(0.0);
+        let mut cards = Vec::new();
+        let everything = selected.is_none() && query.trim().is_empty();
+        if everything {
+            self.content.append(&whats_new_banner());
+        }
+        let columns = if everything { 3 } else { 2 };
+        let sections = sections(*selected, query, *suggestions, malus_de_common::is_spanish_locale());
+        for (i, (title, kinds)) in sections.iter().enumerate() {
+            if i > 0 {
+                self.content.append(
+                    &GtkBox::builder().css_classes(["cc-editor-separator"]).height_request(1).build(),
+                );
+            }
+            self.content.append(
+                &Label::builder().label(*title).css_classes(["cc-editor-section-title"]).xalign(0.0).build(),
+            );
+            let grid = Grid::builder()
+                .column_homogeneous(true)
+                .column_spacing(GAP)
+                .row_spacing(20)
+                .margin_bottom(6)
+                .build();
+            for (i, &kind) in kinds.iter().enumerate() {
+                let card = Card::new(kind, self);
+                grid.attach(&card.root, i as i32 % columns, i as i32 / columns, 1, 1);
+                cards.push(card);
+            }
+            // Con menos controles que columnas, las que faltan siguen ocupando su ancho.
+            for column in kinds.len() as i32..columns {
+                grid.attach(&GtkBox::new(Orientation::Vertical, 0), column, 0, 1, 1);
+            }
+            self.content.append(&grid);
+        }
+        if sections.is_empty() {
+            self.content.append(
+                &Label::builder()
+                    .label(t("cc_editor.empty"))
+                    .css_classes(["cc-editor-empty"])
+                    .margin_top(40)
+                    .build(),
+            );
+        }
+        self.cards.replace(cards);
+    }
+
+    /// Añade un control al Centro de Control, quitándolo de la barra si solo puede estar en un sitio.
+    fn add(self: &Rc<Self>, kind: ControlWidgetKind) {
+        if kind.lives_in_one_place() {
+            crate::ui::cc_dnd::unpin_widget_from_tray(kind);
+        }
+        let mut config = ControlCenterConfig::load();
+        if config.add_widget(kind) {
+            if let Err(err) = config.save() {
+                tracing::error!("No se pudo guardar el Centro de Control: {err}");
+            }
+        }
+        (self.on_change)();
+        self.refresh();
+    }
+}
+
+fn whats_new_banner() -> GtkBox {
+    let text = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(6)
+        .spacing(5)
         .hexpand(true)
         .valign(Align::Center)
         .build();
-
-    let title = Label::builder()
-        .label(t("cc_editor.whats_new_title"))
-        .css_classes(["cc-editor-banner-title"])
-        .xalign(0.0)
-        .build();
-
-    let body = Label::builder()
-        .label(t("cc_editor.whats_new_body"))
-        .css_classes(["cc-editor-banner-body"])
-        .wrap(true)
-        .xalign(0.0)
-        .build();
-
-    text_col.append(&title);
-    text_col.append(&body);
-
-    // Ilustración minimalista del Centro de Control flotante
-    let preview = DrawingArea::builder()
-        .content_width(142)
-        .content_height(92)
-        .halign(Align::End)
-        .valign(Align::Center)
-        .build();
-    preview.set_draw_func(|_, cr, w, h| {
-        let wf = w as f64;
-        let hf = h as f64;
-        // Fondo degradado tipo escritorio Tahoe
-        let pat = gtk4::cairo::LinearGradient::new(0.0, 0.0, wf, hf);
-        pat.add_color_stop_rgba(0.0, 0.48, 0.56, 0.85, 0.85);
-        pat.add_color_stop_rgba(0.55, 0.55, 0.45, 0.78, 0.88);
-        pat.add_color_stop_rgba(1.0, 0.72, 0.42, 0.62, 0.88);
-        let _ = cr.set_source(&pat);
-        rounded_rect_path(cr, 0.0, 0.0, wf, hf, 12.0);
-        let _ = cr.fill();
-
-        // Ventana de galería izquierda
-        cr.set_source_rgba(0.95, 0.96, 0.99, 0.72);
-        rounded_rect_path(cr, 10.0, 12.0, 74.0, 68.0, 8.0);
-        let _ = cr.fill();
-
-        // Píldoras del Centro de Control a la derecha
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.52);
-        rounded_rect_path(cr, 92.0, 12.0, 20.0, 11.0, 5.5);
-        let _ = cr.fill();
-        rounded_rect_path(cr, 92.0, 26.0, 20.0, 11.0, 5.5);
-        let _ = cr.fill();
-        rounded_rect_path(cr, 115.0, 12.0, 18.0, 25.0, 6.0);
-        let _ = cr.fill();
-        rounded_rect_path(cr, 92.0, 41.0, 41.0, 11.0, 5.5);
-        let _ = cr.fill();
-        rounded_rect_path(cr, 92.0, 56.0, 41.0, 11.0, 5.5);
+    text.append(
+        &Label::builder()
+            .label(t("cc_editor.whats_new_title"))
+            .css_classes(["cc-editor-banner-title"])
+            .xalign(0.0)
+            .build(),
+    );
+    text.append(
+        &Label::builder()
+            .label(t("cc_editor.whats_new_body"))
+            .css_classes(["cc-editor-banner-body"])
+            .wrap(true)
+            // Con ancho fijo su alto no depende del que le toque, que `Overlay` no tiene en cuenta.
+            .width_request(196)
+            .xalign(0.0)
+            .build(),
+    );
+    let content = GtkBox::builder().orientation(Orientation::Horizontal).spacing(14).build();
+    content.append(&text);
+    content.append(&crate::ui::cc_novelties::widget());
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+    content.set_margin_start(16);
+    content.set_margin_end(12);
+    let back = DrawingArea::builder().can_target(false).hexpand(true).vexpand(true).build();
+    back.set_draw_func(|_, cr, w, h| {
+        squircle_path(cr, 0.0, 0.0, w as f64, h as f64, 22.0);
+        cr.set_source_rgba(1.0, 1.0, 1.0, if is_dark() { 0.08 } else { 0.55 });
         let _ = cr.fill();
     });
-
-    banner.append(&text_col);
-    banner.append(&preview);
+    let layers = Overlay::builder().hexpand(true).build();
+    layers.set_child(Some(&back));
+    layers.add_overlay(&content);
+    layers.set_measure_overlay(&content, true);
+    let banner = GtkBox::new(Orientation::Vertical, 0);
+    banner.append(&layers);
     banner
 }
 
-fn build_gallery_widget_card(
+/// Un control de la galería: su tarjeta de muestra, con su nombre debajo.
+struct Card {
     kind: ControlWidgetKind,
-    in_cc: bool,
-    in_tray: bool,
-    on_config_changed: Rc<dyn Fn()>,
-    refresh_self: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
-) -> GtkBox {
-    let outer = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(6)
-        .halign(Align::Center)
-        .valign(Align::Start)
-        .build();
+    root: GtkBox,
+    button: Button,
+    badge: DrawingArea,
+    in_center: Rc<Cell<bool>>,
+}
 
-    let (col_span, row_span) = kind.default_span();
-    let tile_btn = Button::builder()
-        .css_classes(["cc-editor-preview-tile"])
-        .has_frame(false)
-        .tooltip_text(if in_cc {
-            t("cc_editor.card_in_cc_tooltip")
-        } else if in_tray {
-            t("cc_editor.card_in_tray_tooltip")
-        } else {
-            t("cc_editor.card_add_tooltip")
-        })
-        .build();
+fn text(label: &str, class: &str) -> Label {
+    Label::builder()
+        .label(label)
+        .css_classes([class])
+        .xalign(0.0)
+        .max_width_chars(1)
+        .hexpand(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .build()
+}
 
-    match (col_span, row_span) {
-        (1, 1) => {
-            tile_btn.set_size_request(76, 76);
-            tile_btn.add_css_class("cc-editor-preview-circle");
-            let ico = Image::builder()
-                .icon_name(kind.icon_name())
-                .pixel_size(18)
-                .halign(Align::Center)
-                .valign(Align::Center)
-                .build();
-            tile_btn.set_child(Some(&ico));
-        }
-        (2, 2) => {
-            tile_btn.set_size_request(132, 120);
-            tile_btn.add_css_class("cc-editor-preview-media");
-            let v = GtkBox::builder()
-                .orientation(Orientation::Vertical)
-                .spacing(6)
-                .valign(Align::Center)
-                .build();
-            let art = GtkBox::builder()
-                .css_classes(["cc-editor-preview-art"])
-                .width_request(36)
-                .height_request(36)
-                .halign(Align::Start)
-                .build();
-            let t_lbl = Label::builder()
-                .label(t("cc_editor.preview_not_playing"))
-                .css_classes(["cc-editor-preview-title"])
-                .xalign(0.0)
-                .build();
-            let ctrls = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .spacing(12)
-                .halign(Align::Center)
-                .build();
-            for n in [
-                "media-skip-backward-symbolic",
-                "media-playback-start-symbolic",
-                "media-skip-forward-symbolic",
-            ] {
-                let im = Image::from_icon_name(n);
-                im.set_pixel_size(14);
-                ctrls.append(&im);
-            }
-            v.append(&art);
-            v.append(&t_lbl);
-            v.append(&ctrls);
-            tile_btn.set_child(Some(&v));
-        }
-        (4, 1) => {
-            tile_btn.set_size_request(186, 66);
-            tile_btn.add_css_class("cc-editor-preview-pill");
-            let v = GtkBox::builder()
-                .orientation(Orientation::Vertical)
-                .spacing(8)
-                .valign(Align::Center)
-                .build();
-            let t = Label::builder()
-                .label(kind.display_name(malus_de_common::is_spanish_locale()))
-                .css_classes(["cc-editor-preview-title"])
-                .xalign(0.0)
-                .build();
-            let bar_row = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .spacing(6)
-                .valign(Align::Center)
-                .build();
-            let ico = Image::from_icon_name(kind.icon_name());
-            ico.set_pixel_size(14);
-            let bar = GtkBox::builder()
-                .css_classes(["cc-editor-preview-slider"])
-                .hexpand(true)
-                .valign(Align::Center)
-                .build();
-            bar_row.append(&ico);
-            bar_row.append(&bar);
-            v.append(&t);
-            v.append(&bar_row);
-            tile_btn.set_child(Some(&v));
-        }
-        _ => {
-            // 2x1 pill
-            tile_btn.set_size_request(152, 66);
-            tile_btn.add_css_class("cc-editor-preview-pill");
-            let row = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .spacing(10)
-                .valign(Align::Center)
-                .build();
-            let circle = GtkBox::builder()
-                .css_classes(["cc-editor-preview-icon-circle"])
-                .width_request(34)
-                .height_request(34)
-                .halign(Align::Center)
-                .valign(Align::Center)
-                .build();
-            let ico = Image::builder()
-                .icon_name(kind.icon_name())
-                .pixel_size(16)
-                .halign(Align::Center)
-                .valign(Align::Center)
-                .hexpand(true)
-                .vexpand(true)
-                .build();
-            circle.append(&ico);
+fn glyph_circle(glyph: Glyph) -> Overlay {
+    let circle = Overlay::builder().valign(Align::Center).halign(Align::Start).build();
+    let face = DrawingArea::builder().content_width(36).content_height(36).build();
+    face.set_draw_func(|_, cr, w, h| {
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.24);
+        capsule_path(cr, 0.0, 0.0, w as f64, h as f64);
+        let _ = cr.fill();
+    });
+    circle.set_child(Some(&face));
+    let scale = if matches!(glyph, Glyph::Art(_) | Glyph::Mirror | Glyph::StageManager | Glyph::Desktop) { 0.78 } else { 1.0 };
+    circle.add_overlay(&CcGlyph::plain(glyph, scale).area);
+    circle
+}
 
-            let t = Label::builder()
-                .label(kind.display_name(malus_de_common::is_spanish_locale()))
-                .css_classes(["cc-editor-preview-title"])
-                .xalign(0.0)
-                .ellipsize(gtk4::pango::EllipsizeMode::End)
-                .hexpand(true)
-                .build();
-            row.append(&circle);
-            row.append(&t);
-            tile_btn.set_child(Some(&row));
-        }
+/// Lo que hay dentro de la tarjeta, según su forma.
+fn card_content(kind: ControlWidgetKind, (cols, rows): (u8, u8)) -> gtk4::Widget {
+    let glyph = cc_controls::glyph(kind);
+    let name = kind.tile_name(malus_de_common::is_spanish_locale());
+    let column = || GtkBox::builder().orientation(Orientation::Vertical).margin_start(14).margin_end(14).build();
+    if cols == 1 {
+        return CcGlyph::plain(glyph, 1.22).area.upcast();
     }
-
-    let overlay = Overlay::new();
-    overlay.set_child(Some(&tile_btn));
-
-    let badge = Label::builder()
-        .label(if in_cc {
-            "✓"
-        } else if in_tray {
-            "↑"
-        } else {
-            "+"
-        })
-        .css_classes(if in_cc {
-            &["cc-editor-card-badge", "cc-editor-card-badge-added"][..]
-        } else {
-            &["cc-editor-card-badge"][..]
-        })
-        .halign(Align::End)
-        .valign(Align::Start)
-        .margin_top(4)
-        .margin_end(4)
-        .build();
-    overlay.add_overlay(&badge);
-
-    // Clic rápido: mueve/añade el control al Centro de Control (quitándolo de la barra si estaba allí)
-    {
-        let on_cfg = on_config_changed.clone();
-        let ref_self = refresh_self.clone();
-        tile_btn.connect_clicked(move |_| {
-            unpin_widget_from_tray(kind);
-            let mut cfg = ControlCenterConfig::load();
-            if cfg.add_widget(kind) {
-                let _ = cfg.save();
-            }
-            on_cfg();
-            if let Some(ref f) = *ref_self.borrow() {
-                f();
+    if kind == ControlWidgetKind::NowPlaying {
+        let card = column();
+        card.set_margin_top(14);
+        let art = DrawingArea::builder().content_width(40).content_height(40).halign(Align::Start).build();
+        art.set_draw_func(|_, cr, w, h| {
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.18);
+            squircle_path(cr, 0.0, 0.0, w as f64, h as f64, 9.0);
+            let _ = cr.fill();
+        });
+        card.append(&art);
+        let title = text(t("cc_editor.preview_not_playing"), "cc-editor-preview-title");
+        title.set_margin_top(16);
+        card.append(&title);
+        let controls = GtkBox::builder().spacing(16).halign(Align::Center).margin_top(14).build();
+        for glyph in [Glyph::Rewind, Glyph::Play, Glyph::Forward] {
+            controls.append(&CcGlyph::plain(glyph, 0.86).area);
+        }
+        card.append(&controls);
+        return card.upcast();
+    }
+    if rows == 2 {
+        let card = column();
+        card.set_margin_top(14);
+        card.append(&glyph_circle(glyph));
+        let title = text(name, "cc-editor-preview-title");
+        title.set_ellipsize(gtk4::pango::EllipsizeMode::None);
+        title.set_wrap(true);
+        title.set_vexpand(true);
+        title.set_valign(Align::End);
+        title.set_margin_bottom(14);
+        card.append(&title);
+        return card.upcast();
+    }
+    if crate::ui::cc_grid::is_slider(kind) {
+        let card = column();
+        card.set_valign(Align::Center);
+        card.set_spacing(9);
+        card.append(&text(name, "cc-editor-preview-title"));
+        let bar = DrawingArea::builder().content_height(4).hexpand(true).valign(Align::Center).build();
+        bar.set_draw_func(|_, cr, w, h| {
+            for (part, alpha) in [(1.0, 0.24), (0.62, 0.95)] {
+                cr.set_source_rgba(1.0, 1.0, 1.0, alpha);
+                capsule_path(cr, 0.0, 0.0, w as f64 * part, h as f64);
+                let _ = cr.fill();
             }
         });
+        let line = GtkBox::builder().spacing(7).build();
+        line.append(&CcGlyph::plain(glyph, 0.72).area);
+        line.append(&bar);
+        card.append(&line);
+        return card.upcast();
+    }
+    let row = GtkBox::builder().spacing(7).margin_start(11).margin_end(6).build();
+    row.append(&glyph_circle(glyph));
+    let title = text(name, "cc-editor-preview-title");
+    title.set_wrap(true);
+    title.set_lines(2);
+    title.set_valign(Align::Center);
+    row.append(&title);
+    row.upcast()
+}
+
+impl Card {
+    fn new(kind: ControlWidgetKind, gallery: &Rc<Gallery>) -> Self {
+        // Las de 4×1 se enseñan como las de 2×1: es lo que cabe en una columna.
+        let (cols, rows) = kind.default_span();
+        let span = (cols.min(2), rows);
+        let side = |cells: u8| i32::from(cells) * (CELL + GAP) - GAP;
+        let (width, height) = (side(span.0), side(span.1));
+
+        let face = DrawingArea::builder().content_width(width).content_height(height).build();
+        let button = Button::builder()
+            .css_classes(["cc-editor-preview-tile"])
+            .has_frame(false)
+            .focus_on_click(false)
+            .halign(Align::Center)
+            .build();
+        let weak = button.downgrade();
+        face.set_draw_func(move |_, cr, w, h| {
+            let hot = weak
+                .upgrade()
+                .is_some_and(|b| b.state_flags().contains(gtk4::StateFlags::PRELIGHT));
+            let (w, h) = (w as f64, h as f64);
+            let outline = |inset: f64| {
+                let (x, y, w, h) = (inset, inset, w - inset * 2.0, h - inset * 2.0);
+                if span.1 == 2 {
+                    squircle_path(cr, x, y, w, h, 30.0);
+                } else {
+                    capsule_path(cr, x, y, w, h);
+                }
+            };
+            let (r, g, b, alpha) =
+                if is_dark() { (0.47, 0.48, 0.52, 0.42) } else { (0.36, 0.37, 0.42, 0.74) };
+            outline(0.0);
+            cr.set_source_rgba(r, g, b, if hot { alpha + 0.14 } else { alpha });
+            let _ = cr.fill();
+            outline(0.5);
+            cr.set_source_rgba(1.0, 1.0, 1.0, if hot { 0.34 } else { 0.18 });
+            cr.set_line_width(1.0);
+            let _ = cr.stroke();
+        });
+        let content = card_content(kind, span);
+        content.set_can_target(false);
+        let layers = Overlay::new();
+        layers.set_child(Some(&face));
+        layers.add_overlay(&content);
+        button.set_child(Some(&layers));
+
+        // La marca verde «+» sale al pasar el ratón, arriba a la izquierda.
+        let in_center = Rc::new(Cell::new(false));
+        let badge = DrawingArea::builder()
+            .content_width(20)
+            .content_height(20)
+            .can_target(false)
+            .visible(false)
+            .halign(Align::Start)
+            .valign(Align::Start)
+            .build();
+        let there = in_center.clone();
+        badge.set_draw_func(move |_, cr, w, h| {
+            let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+            let (r, g, b) = if there.get() { GRAY } else { (0.20, 0.70, 0.33) };
+            cr.set_source_rgb(r, g, b);
+            cr.arc(cx, cy, cx, 0.0, std::f64::consts::TAU);
+            let _ = cr.fill();
+            cr.set_source_rgb(1.0, 1.0, 1.0);
+            cr.set_line_width(1.9);
+            cr.set_line_cap(gtk4::cairo::LineCap::Round);
+            if there.get() {
+                cr.move_to(cx - 4.0, cy + 0.2);
+                cr.line_to(cx - 1.2, cy + 3.0);
+                cr.line_to(cx + 4.2, cy - 3.2);
+            } else {
+                cr.move_to(cx - 4.4, cy);
+                cr.line_to(cx + 4.4, cy);
+                cr.move_to(cx, cy - 4.4);
+                cr.line_to(cx, cy + 4.4);
+            }
+            let _ = cr.stroke();
+        });
+        let stand = Overlay::builder().halign(Align::Center).build();
+        stand.set_child(Some(&button));
+        stand.add_overlay(&badge);
+        let (face_c, badge_c) = (face, badge.clone());
+        button.connect_state_flags_changed(move |button, _| {
+            badge_c.set_visible(button.state_flags().contains(gtk4::StateFlags::PRELIGHT));
+            face_c.queue_draw();
+        });
+
+        let root = GtkBox::builder().orientation(Orientation::Vertical).spacing(7).valign(Align::Start).build();
+        root.append(&stand);
+        root.append(
+            &Label::builder()
+                .label(kind.display_name(malus_de_common::is_spanish_locale()))
+                .css_classes(["cc-editor-card-caption"])
+                .justify(gtk4::Justification::Center)
+                .halign(Align::Center)
+                .wrap(true)
+                .max_width_chars(17)
+                .build(),
+        );
+        if let Some(reason) = unavailable_reason(kind) {
+            root.set_sensitive(false);
+            // Además de lo que GTK ya atenúa por estar desactivada.
+            root.set_opacity(0.85);
+            root.set_tooltip_text(Some(reason));
+        } else {
+            let weak = Rc::downgrade(gallery);
+            button.connect_clicked(move |_| {
+                if let Some(gallery) = weak.upgrade() {
+                    gallery.add(kind);
+                }
+            });
+            attach_drag_source_with_preview(
+                &button,
+                &button,
+                DragPayload::FromControlCenter(kind),
+                None,
+                None,
+                None,
+            );
+        }
+        Self { kind, root, button, badge, in_center }
     }
 
-    // Arrastre directo al Centro de Control o a la barra de menús
-    attach_drag_source(
-        &tile_btn,
-        DragPayload::FromControlCenter(kind),
-        None,
-        None,
-    );
-
-    let caption = Label::builder()
-        .label(kind.display_name(malus_de_common::is_spanish_locale()))
-        .css_classes(["cc-editor-card-caption"])
-        .halign(Align::Center)
-        .build();
-
-    outer.append(&overlay);
-    outer.append(&caption);
-    outer
+    fn show_state(&self, in_center: bool, in_tray: bool) {
+        if unavailable_reason(self.kind).is_some() {
+            return;
+        }
+        self.in_center.set(in_center);
+        self.badge.queue_draw();
+        self.button.set_tooltip_text(Some(t(if in_center {
+            "cc_editor.card_in_cc_tooltip"
+        } else if in_tray && self.kind.lives_in_one_place() {
+            "cc_editor.card_in_tray_tooltip"
+        } else {
+            "cc_editor.card_add_tooltip"
+        })));
+    }
 }
 
 fn apply_squircle_accent_button(btn: &Button, radius: f64, pad_v: i32, pad_h: i32) {
@@ -923,24 +1018,26 @@ fn apply_squircle_accent_button(btn: &Button, radius: f64, pad_v: i32, pad_h: i3
     btn.set_child(Some(&overlay));
 }
 
-fn rounded_rect_path(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
-    let r = r.min(w * 0.5).min(h * 0.5);
-    cr.new_sub_path();
-    cr.arc(x + w - r, y + r, r, -std::f64::consts::FRAC_PI_2, 0.0);
-    cr.arc(x + w - r, y + h - r, r, 0.0, std::f64::consts::FRAC_PI_2);
-    cr.arc(
-        x + r,
-        y + h - r,
-        r,
-        std::f64::consts::FRAC_PI_2,
-        std::f64::consts::PI,
-    );
-    cr.arc(
-        x + r,
-        y + r,
-        r,
-        std::f64::consts::PI,
-        3.0 * std::f64::consts::FRAC_PI_2,
-    );
-    cr.close_path();
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_gallery_offers_every_control_once_per_category() {
+        let all: Vec<_> = sections(None, "", false, true).into_iter().flat_map(|(_, kinds)| kinds).collect();
+        assert_eq!(all.len(), ControlWidgetKind::ALL.len());
+        assert!(ControlWidgetKind::ALL.iter().all(|k| all.contains(k)));
+        assert_eq!(sections(None, "", true, true)[0].1, SUGGESTED_CONTROLS);
+    }
+
+    #[test]
+    fn searching_looks_everywhere_and_by_category_name() {
+        let find = |query: &str| -> Vec<_> {
+            sections(Some(ControlCategory::Home), query, true, true).into_iter().flat_map(|(_, k)| k).collect()
+        };
+        assert_eq!(find("  crono "), [ControlWidgetKind::Stopwatch]);
+        assert_eq!(find("reloj").len(), 3);
+        assert!(find("nada de esto").is_empty());
+        assert!(sections(Some(ControlCategory::Home), "", true, true).len() == 1);
+    }
 }

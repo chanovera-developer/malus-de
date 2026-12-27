@@ -400,6 +400,8 @@ fn build_ui(app: &Application) {
         ui::theme::update_all_popovers_theme(is_dark);
     });
 
+    ui::cc_controls::init();
+
     let lang_restarting = std::rc::Rc::new(std::cell::Cell::new(false));
     glib::spawn_future_local(async move {
         while let Ok(msg) = rx.recv().await {
@@ -573,6 +575,9 @@ fn build_ui(app: &Application) {
                 malus_de_common::ipc::IpcMessage::ToggleNotificationCenter
                 | malus_de_common::ipc::IpcMessage::HideControlCenter => {
                     ui::control_center::close_control_center_if_not_editing();
+                }
+                malus_de_common::ipc::IpcMessage::EditControlCenter => {
+                    ui::control_center::edit_control_center();
                 }
                 malus_de_common::ipc::IpcMessage::LanguageChanged { .. } => {
                     if lang_restarting.replace(true) {

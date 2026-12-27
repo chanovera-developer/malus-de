@@ -1,7 +1,7 @@
 use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
-use gtk4::{Align, Button, DragSource, DrawingArea, Image, Overlay, PropagationPhase};
+use gtk4::{Align, Button, DragSource, DrawingArea, Overlay, PropagationPhase};
 use malus_de_common::config::{
     is_dark_mode_active, load_reduce_transparency, ControlCenterConfig, ControlWidgetKind,
     MenuBarConfig, DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY,
@@ -1087,7 +1087,6 @@ pub fn attach_drag_source_with_preview<W: IsA<gtk4::Widget>, P: IsA<gtk4::Widget
         });
     }
 
-    let icon_name = payload.kind().icon_name();
     let has_glass = Rc::new(Cell::new(false));
     let glass_b = has_glass.clone();
     source.connect_drag_begin(move |src, _| {
@@ -1113,9 +1112,9 @@ pub fn attach_drag_source_with_preview<W: IsA<gtk4::Widget>, P: IsA<gtk4::Widget
                 src.set_icon(Some(&live), hot_x, hot_y);
             }
         } else {
-            let img = Image::from_icon_name(icon_name);
-            img.set_pixel_size(24);
-            let p = gtk4::WidgetPaintable::new(Some(&img));
+            let glyph = crate::ui::cc_controls::glyph(payload.kind());
+            let glyph = crate::ui::cc_glyphs::CcGlyph::plain(glyph, 1.0).area;
+            let p = gtk4::WidgetPaintable::new(Some(&glyph));
             src.set_icon(Some(&p), 12, 12);
         }
         if let Some(ref cb) = on_begin {

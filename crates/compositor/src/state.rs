@@ -2046,6 +2046,7 @@ pub fn snap_modes_for_place(place: malus_de_common::ipc::WindowPlace) -> Option<
         P::RightAndLeft => &[RightHalf, LeftHalf],
         P::TopAndBottom => &[TopHalf, BottomHalf],
         P::BottomAndTop => &[BottomHalf, TopHalf],
+        P::LeftAndQuarters => &[LeftHalf, TopRightQuarter, BottomRightQuarter],
         P::Quarters => &[TopLeftQuarter, TopRightQuarter, BottomLeftQuarter, BottomRightQuarter],
         P::Center => return None,
     })
@@ -3734,6 +3735,18 @@ impl MalusState {
                         self.start_interactive_screenshot();
                     }
                 }
+                IpcMessage::OpenCaptureTools { start } => {
+                    use crate::screenshot_ui::ScreenshotUiMode as Mode;
+                    use malus_de_common::ipc::CaptureStart;
+                    if !self.screenshot_ui.is_open() {
+                        self.open_screenshot_ui(match start {
+                            CaptureStart::Last => None,
+                            CaptureStart::Area => Some(Mode::CaptureArea),
+                            CaptureStart::RecordScreen => Some(Mode::RecordFull),
+                            CaptureStart::RecordArea => Some(Mode::RecordArea),
+                        });
+                    }
+                }
                 IpcMessage::CaptureScreenshotForOutput {
                     destination,
                     output_name,
@@ -4013,6 +4026,7 @@ impl MalusState {
                         .broadcast(&IpcMessage::ReloadDisplaysConfig);
                 }
                 IpcMessage::ReloadDisplayBrightness => {
+                    crate::display_color::DisplayColor::reload();
                     self.pending_brightness_reload = true;
                 }
                 IpcMessage::ThemeTransitionPrepared { .. } => {}
@@ -4125,6 +4139,12 @@ impl MalusState {
                 IpcMessage::HideNotificationCenter => {
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::HideNotificationCenter);
+                }
+                IpcMessage::ToggleAppExpose => self.toggle_app_expose(),
+                IpcMessage::SleepDisplays => self.idle.sleep_displays(),
+                IpcMessage::EditControlCenter => {
+                    self.ipc_broadcaster
+                        .broadcast(&IpcMessage::EditControlCenter);
                 }
                 IpcMessage::HideControlCenter => {
                     self.ipc_broadcaster
@@ -14188,7 +14208,7 @@ mod tests {
     #[test]
     fn window_menu_places_every_window_once_and_centers_inside_the_usable_zone() {
         use malus_de_common::ipc::WindowPlace as P;
-        for (place, n) in [(P::Left, 1), (P::Restore, 1), (P::LeftAndRight, 2), (P::BottomAndTop, 2), (P::Quarters, 4)] {
+        for (place, n) in [(P::Left, 1), (P::Restore, 1), (P::LeftAndRight, 2), (P::BottomAndTop, 2), (P::LeftAndQuarters, 3), (P::Quarters, 4)] {
             let modes = super::snap_modes_for_place(place).unwrap();
             assert_eq!(modes.len(), n);
             assert!(modes.iter().enumerate().all(|(i, m)| !modes[..i].contains(m)));

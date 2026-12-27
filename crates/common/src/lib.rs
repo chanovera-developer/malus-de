@@ -3,6 +3,7 @@
 //! Contiene estructuras de configuración serializables, tipos de mensajes IPC
 //! para sockets Unix, gestión de temas y configuración de logging estructurado.
 
+pub mod accessibility;
 pub mod alert_sound;
 pub mod apps;
 pub mod archive;
@@ -12,6 +13,7 @@ pub mod clipboard;
 #[cfg(feature = "dbus")]
 pub mod bluetooth;
 pub mod config;
+pub mod controls;
 pub mod crash;
 pub mod field_css;
 pub mod file_chooser;
@@ -24,6 +26,7 @@ pub mod housekeeping;
 pub mod ipc;
 pub mod logging;
 pub mod memory;
+pub mod night_shift;
 pub mod pam_auth;
 pub mod paths;
 pub mod sandbox;

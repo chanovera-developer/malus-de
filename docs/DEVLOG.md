@@ -4,6 +4,26 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Barra de menús: galería de controles, 61 controles nuevos y rendimiento del procesador
+
+Hecho sobre un vídeo de Ajustes › Barra de menús y de «Editar controles» en macOS Tahoe.
+
+- **Catálogo** ([`controls.rs`](../crates/common/src/controls.rs)): 73 controles en 22 categorías, con nombre, tamaños y si ya funcionan. Son los del vídeo más **Rendimiento del procesador** (categoría propia).
+- **Galería** ([`control_center_editor.rs`](../crates/top-bar/src/ui/control_center_editor.rs)): barra lateral por categorías, sugerencias, buscador que ignora tildes y mira en todas, y marca verde al pasar el cursor. Un clic añade el control; también se arrastra al Centro de Control o a la barra.
+- **«Novedades»** ([`cc_novelties.rs`](../crates/top-bar/src/ui/cc_novelties.rs)): la animación del vídeo en vectores. Quieta si las animaciones están desactivadas. El final (soltar el control y volver a empezar) no salía en el vídeo y es propio.
+- **Controles** ([`cc_controls.rs`](../crates/top-bar/src/ui/cc_controls.rs), glifos en [`cc_art.rs`](../crates/top-bar/src/ui/cc_art.rs), paneles en [`cc_control_panels.rs`](../crates/top-bar/src/ui/cc_control_panels.rs)): alarma, cronómetro, temporizador, notas de voz y rápidas, capturas y grabaciones, ventanas en mosaico, sonidos de fondo, reposo de pantalla, accesibilidad… Los nuevos pueden estar a la vez en la barra y en el Centro de Control.
+- **Por implementar** (salen atenuados): Ejecutar atajo, Colección de la barra de menús, Protector de pantalla, Ambientación, Casa, True Tone, Identificar música, Atajos de voz, Subtítulos en vivo, Acceso total con teclado, Control por voz, Puntero con la cabeza, Teclado de accesibilidad, Teclas lentas, Teclas para el mouse, Tecleado fácil, Filtros de color, Texto flotante, Atenuar luces, Escritura flotante, Invertir (inteligente), Mostrar bordes y Zoom. Batería, brillo del teclado, calculadora y lector de pantalla se atenúan si el equipo no los tiene.
+- **Night Shift e Invertir colores** ([`display_color.rs`](../crates/compositor/src/display_color.rs)): los aplica el compositor en las tablas de gamma. Antes Night Shift escribía un ajuste de GNOME que aquí no lee nadie.
+- **Ajustes › Barra de menús:** orden e ilustración del vídeo, y selectores atenuados si el control no está marcado. «Agregar controles…» abre la galería, en lugar de un diálogo aparte.
+- **Accesibilidad:** la configuración pasa a `common` porque también la escribe el Centro de Control; Ajustes la relee antes de cada cambio. «Sonidos de fondo» ya suena.
+
+### Verificación
+- Pruebas: common 192, compositor 301, Ajustes 121, barra superior 79, `malus-de-ui` 51 y Dock 48. Encontraron dos fallos: el océano saturaba y buscar «crono» no daba con «Cronómetro».
+- Fuera de pantalla, en claro y oscuro: galería entera, añadir con clic y arrastrando a la barra, paneles, iconos fijados, mosaico de dos ventanas, ventanas de la app, captura y Ajustes. La grabación destapó que la marca de un control no cambiaba al añadirlo.
+- **Sin probar:** el color de Night Shift e Invertir y el reposo de la pantalla (necesitan una pantalla real), los sonidos y notas de voz dentro del entorno, el cambio rápido de usuario (sin gestor de sesiones aquí solo bloquea) y los controles que piden batería o teclado retroiluminado.
+
+---
+
 ## [2026-12-26] — Ajustes: controles segmentados squircle en seis secciones
 
 - **Ratón, Trackpad, Impresoras, Almacenamiento, Batería y Sonido:** sus botones segmentados estaban hechos a mano, con esquinas circulares. Ahora usan [`segmented`](../crates/ui/src/segmented.rs), y se borra su CSS.

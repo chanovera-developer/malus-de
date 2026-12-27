@@ -316,9 +316,6 @@ dlg_battery_title = "Opciones de batería"
 battery_show_pct = "Mostrar porcentaje en la barra de menús"
 battery_show_cc = "Mostrar en el centro de control"
 btn_go_battery = "Ir a Batería..."
-dlg_add_controls_title = "Agregar controles"
-dlg_add_controls_desc = "Selecciona los controles que deseas mostrar rápidamente en la barra de menús."
-btn_done = "Listo"
 
 [settings_wallpaper]
 fit_fill = "Llenar pantalla"

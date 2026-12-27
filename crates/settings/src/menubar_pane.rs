@@ -68,7 +68,6 @@ enum ControlRowExtra {
         option_keys: &'static [&'static str],
         get_mode: fn(&MenuBarConfig) -> usize,
         set_mode: fn(&mut MenuBarConfig, usize),
-        dim_when_unchecked: bool,
     },
 }
 
@@ -146,7 +145,6 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
                 option_keys: &FOCUS_MODE_OPTION_KEYS,
                 get_mode: |c| c.focus_mode as usize,
                 set_mode: |c, v| c.focus_mode = v as u8,
-                dim_when_unchecked: false,
             },
         },
         MenuBarControlSpec {
@@ -161,7 +159,6 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
                 option_keys: &VISIBILITY_MODE_OPTION_KEYS,
                 get_mode: |c| c.screen_mirroring_mode as usize,
                 set_mode: |c, v| c.screen_mirroring_mode = v as u8,
-                dim_when_unchecked: false,
             },
         },
         MenuBarControlSpec {
@@ -176,7 +173,6 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
                 option_keys: &VISIBILITY_MODE_OPTION_KEYS,
                 get_mode: |c| c.display_mode as usize,
                 set_mode: |c, v| c.display_mode = v as u8,
-                dim_when_unchecked: false,
             },
         },
         MenuBarControlSpec {
@@ -191,7 +187,6 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
                 option_keys: &VISIBILITY_MODE_OPTION_KEYS,
                 get_mode: |c| c.sound_mode as usize,
                 set_mode: |c, v| c.sound_mode = v as u8,
-                dim_when_unchecked: false,
             },
         },
         MenuBarControlSpec {
@@ -206,7 +201,6 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
                 option_keys: &VISIBILITY_MODE_OPTION_KEYS,
                 get_mode: |c| c.now_playing_mode as usize,
                 set_mode: |c, v| c.now_playing_mode = v as u8,
-                dim_when_unchecked: false,
             },
         },
         MenuBarControlSpec {
@@ -221,7 +215,6 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
                 option_keys: &USER_SWITCH_MODE_OPTION_KEYS,
                 get_mode: |c| c.fast_user_switching_mode as usize,
                 set_mode: |c, v| c.fast_user_switching_mode = v as u8,
-                dim_when_unchecked: true,
             },
         },
         MenuBarControlSpec {
@@ -266,7 +259,6 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
                 option_keys: &VISIBILITY_MODE_OPTION_KEYS,
                 get_mode: |c| c.timer_mode as usize,
                 set_mode: |c, v| c.timer_mode = v as u8,
-                dim_when_unchecked: false,
             },
         },
         MenuBarControlSpec {
@@ -472,8 +464,6 @@ pub fn create_menubar_pane(
 
     top_card.append(&auto_hide_row);
     top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    top_card.append(&secondary_row);
-    top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     top_card.append(&bg_row);
     top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
@@ -504,6 +494,8 @@ pub fn create_menubar_pane(
         set_recent_idx(recent_idx_for_count(c.recent_items_count));
     }));
     top_card.append(&recent_row);
+    top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    top_card.append(&secondary_row);
 
     pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
     pane.append(&secondary_box);
@@ -572,8 +564,8 @@ pub fn create_menubar_pane(
     banner_left.append(&add_btn_wrap);
 
     let preview_area = DrawingArea::new();
-    preview_area.set_content_width(148);
-    preview_area.set_content_height(78);
+    preview_area.set_content_width(190);
+    preview_area.set_content_height(104);
     preview_area.set_halign(Align::End);
     preview_area.set_valign(Align::Center);
     preview_area.set_draw_func(|_, cr, w, h| {
@@ -583,6 +575,25 @@ pub fn create_menubar_pane(
     banner_card.append(&banner_left);
     banner_card.append(&preview_area);
     pane.append(&surface::section_card(&banner_card, WIFI_CARD_SQUIRCLE_RADIUS));
+
+    // Lista principal de controles de la barra de menús
+    let controls_card = GtkBox::builder().orientation(Orientation::Vertical).build();
+    let specs = control_specs();
+    for (idx, spec) in specs.iter().enumerate() {
+        if idx > 0 {
+            controls_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+        }
+        build_control_row(
+            &controls_card,
+            spec,
+            parent_window,
+            &navigate,
+            &cfg,
+            &syncing,
+            &mut sync_hooks.borrow_mut(),
+        );
+    }
+    pane.append(&surface::section_card(&controls_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ------------------------------------------------------------------------
     // Tarjeta: Apariencia aislada del Centro de Control (Transparencia + Blur XOR Refracción)
@@ -840,25 +851,6 @@ pub fn create_menubar_pane(
     cc_card.append(&cc_lens_row);
     pane.append(&surface::section_card(&cc_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // Lista principal de controles de la barra de menús
-    let controls_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let specs = control_specs();
-    for (idx, spec) in specs.iter().enumerate() {
-        if idx > 0 {
-            controls_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-        }
-        build_control_row(
-            &controls_card,
-            spec,
-            parent_window,
-            &navigate,
-            &cfg,
-            &syncing,
-            &mut sync_hooks.borrow_mut(),
-        );
-    }
-    pane.append(&surface::section_card(&controls_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
     // Pie inferior: [Restablecer el centro de control...] [?]
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -903,14 +895,10 @@ pub fn create_menubar_pane(
         }
     });
 
-    {
-        let parent_c = parent_window.clone();
-        let cfg_c = cfg.clone();
-        let sync_c = sync_all.clone();
-        add_btn.connect_clicked(move |_| {
-            open_add_controls_dialog(&parent_c, &cfg_c, &sync_c);
-        });
-    }
+    // Abre el Centro de Control en edición, con la galería.
+    add_btn.connect_clicked(|_| {
+        let _ = IpcClient::send_command(IpcMessage::EditControlCenter);
+    });
 
     {
         let sync_c = sync_all.clone();
@@ -1318,7 +1306,6 @@ fn build_control_row(
                 option_keys,
                 get_mode,
                 set_mode,
-                dim_when_unchecked,
             } => {
                 let options: Vec<&str> = option_keys.iter().map(|k| t(k)).collect();
                 let (btn, set_idx) = crate::select_row::compact(&options, get_mode(&cfg.borrow()), {
@@ -1333,10 +1320,8 @@ fn build_control_row(
                         save_menubar_and_reload(&b);
                     }
                 });
-                if dim_when_unchecked {
-                    btn.set_sensitive(initial_checked);
-                    mode_widget_for_dim = Some(btn.clone());
-                }
+                btn.set_sensitive(initial_checked);
+                mode_widget_for_dim = Some(btn.clone());
                 row.append(&btn);
                 sync_hooks.push(Box::new(move |c| {
                     set_idx(get_mode(c));
@@ -1412,92 +1397,65 @@ fn build_control_row(
     parent_card.append(&row);
 }
 
+/// Barra de menús que se desvanece hacia la izquierda, con el Centro de Control saliendo por abajo.
 fn draw_control_center_illustration(cr: &gtk4::cairo::Context, w: f64, h: f64) {
+    use gtk4::cairo::LinearGradient;
+
+    const GAP: f64 = 7.0;
+    const UNIT: f64 = 34.0;
     let dark = libadwaita::StyleManager::default().is_dark();
-    let _ = cr.save();
+    let ink = if dark { 1.0 } else { 0.0 };
+    let bar_h = 17.0;
 
-    let (bar_r, bar_g, bar_b, bar_a) = if dark {
-        (1.0, 1.0, 1.0, 0.14)
-    } else {
-        (0.0, 0.0, 0.0, 0.09)
-    };
-    let (card_r, card_g, card_b, card_a) = if dark {
-        (1.0, 1.0, 1.0, 0.12)
-    } else {
-        (1.0, 1.0, 1.0, 0.72)
-    };
-    let (pill_r, pill_g, pill_b, pill_a) = if dark {
-        (1.0, 1.0, 1.0, 0.18)
-    } else {
-        (0.0, 0.0, 0.0, 0.07)
-    };
-
-    // Barra superior miniatura
-    cr.save().ok();
-    crate::squircle_path(cr, w, 12.0, 5.0);
-    cr.set_source_rgba(bar_r, bar_g, bar_b, bar_a);
+    let bar = LinearGradient::new(0.0, 0.0, w, 0.0);
+    bar.add_color_stop_rgba(0.0, ink, ink, ink, 0.0);
+    bar.add_color_stop_rgba(0.55, ink, ink, ink, if dark { 0.14 } else { 0.08 });
+    bar.add_color_stop_rgba(1.0, ink, ink, ink, if dark { 0.18 } else { 0.11 });
+    cr.rectangle(0.0, 0.0, w, bar_h);
+    let _ = cr.set_source(&bar);
     let _ = cr.fill();
-    cr.restore().ok();
 
-    for i in 0..6 {
-        let cx = w - 10.0 - (i as f64) * 11.0;
-        cr.arc(cx, 6.0, 2.2, 0.0, std::f64::consts::TAU);
-        cr.set_source_rgba(
-            if dark { 1.0 } else { 0.35 },
-            if dark { 1.0 } else { 0.37 },
-            if dark { 1.0 } else { 0.42 },
-            0.55,
-        );
-        let _ = cr.fill();
-    }
-
-    // Panel flotante tipo Centro de control debajo de la barra
-    let cc_x = 12.0;
-    let cc_y = 16.0;
-    let cc_w = w - 16.0;
-    let cc_h = h - 18.0;
-
-    cr.save().ok();
-    cr.translate(cc_x, cc_y);
-    crate::squircle_path(cr, cc_w, cc_h, 10.0);
-    cr.set_source_rgba(card_r, card_g, card_b, card_a);
-    let _ = cr.fill_preserve();
-    cr.set_source_rgba(
-        if dark { 1.0 } else { 0.0 },
-        if dark { 1.0 } else { 0.0 },
-        if dark { 1.0 } else { 0.0 },
-        if dark { 0.14 } else { 0.08 },
-    );
-    cr.set_line_width(1.0);
-    let _ = cr.stroke();
-    cr.restore().ok();
-
-    // Bloques internos del mini Centro de control (2 filas x 2 columnas)
-    let tile_rects = [
-        (cc_x + 7.0, cc_y + 7.0, 52.0, 22.0),
-        (cc_x + 65.0, cc_y + 7.0, 58.0, 22.0),
-        (cc_x + 7.0, cc_y + 34.0, 34.0, 20.0),
-        (cc_x + 46.0, cc_y + 34.0, 77.0, 20.0),
-    ];
-    for (idx, (x, y, tw, th)) in tile_rects.iter().enumerate() {
-        cr.save().ok();
-        cr.translate(*x, *y);
-        crate::squircle_path(cr, *tw, *th, 6.0);
-        cr.set_source_rgba(pill_r, pill_g, pill_b, pill_a);
-        let _ = cr.fill();
-        cr.restore().ok();
-
-        cr.arc(x + 9.0, y + th * 0.5, 4.5, 0.0, std::f64::consts::TAU);
-        let (ar, ag, ab) = if idx == 0 {
-            crate::accent_color()
+    // El segundo punto por la derecha es el Centro de Control abierto.
+    for i in 0..8 {
+        let cx = w - 11.0 - f64::from(i) * 15.0;
+        let alpha = (0.62 - f64::from(i) * 0.075).max(0.05);
+        cr.arc(cx, bar_h / 2.0, 3.6, 0.0, std::f64::consts::TAU);
+        if i == 1 {
+            let (r, g, b) = crate::accent_color();
+            cr.set_source_rgb(r, g, b);
         } else {
-            (0.55, 0.56, 0.60)
-        };
-        cr.set_source_rgba(ar, ag, ab, if idx == 0 { 0.85 } else { 0.45 });
+            cr.set_source_rgba(ink, ink, ink, alpha);
+        }
         let _ = cr.fill();
     }
 
-    let _ = cr.restore();
+    // Cuadrícula de 4 columnas pegada a la derecha: (columna, fila, ancho, alto) en casillas.
+    let tiles = [
+        (0.0, 0.0, 2.0, 1.0),
+        (2.0, 0.0, 2.0, 2.0),
+        (0.0, 1.0, 1.0, 1.0),
+        (1.0, 1.0, 1.0, 1.0),
+        (0.0, 2.0, 4.0, 1.0),
+    ];
+    let left = w - 4.0 * UNIT - 3.0 * GAP - 4.0;
+    let top = bar_h + 9.0;
+    let fade = LinearGradient::new(0.0, top, 0.0, h);
+    let tile_alpha = if dark { 0.24 } else { 0.17 };
+    fade.add_color_stop_rgba(0.0, ink, ink, ink, tile_alpha);
+    fade.add_color_stop_rgba(0.55, ink, ink, ink, tile_alpha);
+    fade.add_color_stop_rgba(1.0, ink, ink, ink, 0.0);
+    for (col, row, cols, rows) in tiles {
+        let (x, y) = (left + col * (UNIT + GAP), top + row * (UNIT + GAP));
+        let tw = cols * UNIT + (cols - 1.0) * GAP;
+        let th = rows * UNIT + (rows - 1.0) * GAP;
+        let _ = cr.save();
+        cr.translate(x, y);
+        crate::squircle_path(cr, tw, th, if rows > 1.0 { 13.0 } else { th / 2.0 });
+        cr.translate(-x, -y);
+        let _ = cr.set_source(&fade);
+        let _ = cr.fill();
+        let _ = cr.restore();
+    }
 }
 
 fn open_clock_options_dialog(parent: &ApplicationWindow, cfg: &Rc<RefCell<MenuBarConfig>>) {
@@ -1665,109 +1623,6 @@ fn open_battery_options_dialog(
     btn_row.append(&go_wrap);
     btn_row.append(&ok_wrap);
     vbox.append(&btn_row);
-
-    dialog.set_child(Some(&vbox));
-    crate::present_attached_modal(&dialog, parent);
-}
-
-fn open_add_controls_dialog(
-    parent: &ApplicationWindow,
-    cfg: &Rc<RefCell<MenuBarConfig>>,
-    sync_all: &Rc<dyn Fn(MenuBarConfig)>,
-) {
-    let dialog = gtk4::Window::builder()
-        .transient_for(parent)
-        .destroy_with_parent(true)
-        .modal(true)
-        .resizable(false)
-        .title(t("settings_menubar.dlg_add_controls_title"))
-        .default_width(450)
-        .default_height(480)
-        .build();
-    crate::attach_modal_scrim(&dialog, parent);
-
-    let vbox = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_top(18)
-        .margin_bottom(18)
-        .margin_start(20)
-        .margin_end(20)
-        .build();
-
-    vbox.append(
-        &Label::builder()
-            .label(t("settings_menubar.dlg_add_controls_desc"))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-
-    let scroll = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .vscrollbar_policy(PolicyType::Automatic)
-        .vexpand(true)
-        .build();
-    let card = GtkBox::builder().orientation(Orientation::Vertical).build();
-
-    let mut first = true;
-    for spec in control_specs().into_iter().filter(|s| s.has_checkbox) {
-        if !first {
-            card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-        }
-        first = false;
-        let row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(10)
-            .css_classes(["wifi-pref-row"])
-            .build();
-        let badge = badge::badge(
-            24,
-            spec.icon_name,
-            13,
-            12.0,
-            spec.top_rgb,
-            spec.bot_rgb,
-        );
-        badge.set_valign(Align::Center);
-        row.append(&badge);
-        row.append(
-            &Label::builder()
-                .label(spec.label)
-                .css_classes(["wifi-row-title"])
-                .xalign(0.0)
-                .hexpand(true)
-                .valign(Align::Center)
-                .build(),
-        );
-        let sw = Switch::builder()
-            .active((spec.get_checked)(&cfg.borrow()))
-            .css_classes(["macos-switch"])
-            .valign(Align::Center)
-            .build();
-        let cc = cfg.clone();
-        let sa = sync_all.clone();
-        let setter = spec.set_checked;
-        sw.connect_state_set(move |_, active| {
-            let mut next = cc.borrow().clone();
-            setter(&mut next, active);
-            save_menubar_and_reload(&next);
-            sa(next);
-            glib::Propagation::Proceed
-        });
-        row.append(&*sw);
-        card.append(&row);
-    }
-
-    scroll.set_child(Some(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS)));
-    vbox.append(&scroll);
-
-    let (ok_wrap, ok_btn) = button::pill(t("settings_menubar.btn_done"), surface::Pill::Accent);
-    ok_wrap.set_halign(Align::End);
-    let dlg_ok = dialog.clone();
-    ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_ok));
-    vbox.append(&ok_wrap);
 
     dialog.set_child(Some(&vbox));
     crate::present_attached_modal(&dialog, parent);

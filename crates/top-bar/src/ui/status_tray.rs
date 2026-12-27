@@ -235,10 +235,14 @@ pub fn create_status_tray_widget() -> GtkBox {
     attach_drag_source(
         &clipboard_widget,
         DragPayload::FromTray(ControlWidgetKind::Clipboard),
-        Some(open_cc_on_drag),
+        Some(open_cc_on_drag.clone()),
         None,
     );
     tray.append(&clipboard_widget);
+
+    // Los demás controles de la galería.
+    let (pinned, refresh_pinned) = super::cc_controls::pinned_icons(open_cc_on_drag);
+    tray.append(&pinned);
 
     // 6c. Ranura visual compacta [+] de destino en modo edición o mientras se arrastra un control al tray
     let drop_plus_slot = GtkBox::builder()
@@ -333,6 +337,7 @@ pub fn create_status_tray_widget() -> GtkBox {
         clipboard_widget.set_visible(cfg.clipboard);
         refresh_dark_mode_tray();
         refresh_stage_tray();
+        refresh_pinned();
         super::power_profile::refresh_power_profile_visibility();
         super::auto_tiling::refresh_auto_tiling_visibility();
         extras.refresh(&cfg);

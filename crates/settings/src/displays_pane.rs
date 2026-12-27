@@ -11,10 +11,10 @@ use malus_de_common::config::{
     DisplayModeConfig, DisplayOutputConfig, DisplaysConfig, WallpaperConfig, WallpaperMode,
 };
 use malus_de_common::ipc::{IpcClient, IpcMessage};
+use malus_de_common::night_shift::NightShiftConfig;
 use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use std::process::Command;
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
@@ -139,65 +139,12 @@ fn schedule_output_brightness(output_idx: usize, pct: f64) {
     }
 }
 
-fn read_night_shift_enabled() -> bool {
-    Command::new("gsettings")
-        .args([
-            "get",
-            "org.gnome.settings-daemon.plugins.color",
-            "night-light-enabled",
-        ])
-        .output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim()
-                .eq_ignore_ascii_case("true")
-        })
-        .unwrap_or(false)
-}
-
-fn write_night_shift_enabled(enabled: bool) {
-    let val = if enabled { "true" } else { "false" };
-    let _ = Command::new("gsettings")
-        .args([
-            "set",
-            "org.gnome.settings-daemon.plugins.color",
-            "night-light-enabled",
-            val,
-        ])
-        .spawn();
-}
-
-fn read_night_shift_temperature() -> u32 {
-    Command::new("gsettings")
-        .args([
-            "get",
-            "org.gnome.settings-daemon.plugins.color",
-            "night-light-temperature",
-        ])
-        .output()
-        .ok()
-        .and_then(|o| {
-            let txt = String::from_utf8_lossy(&o.stdout);
-            txt.split_whitespace()
-                .last()
-                .and_then(|s| s.parse::<u32>().ok())
-        })
-        .map(|v| v.clamp(2700, 5500))
-        .unwrap_or(4000)
-}
-
-fn write_night_shift_temperature(kelvin: u32) {
-    let val = kelvin.clamp(2700, 5500).to_string();
-    std::thread::spawn(move || {
-        let _ = Command::new("gsettings")
-            .args([
-                "set",
-                "org.gnome.settings-daemon.plugins.color",
-                "night-light-temperature",
-                &val,
-            ])
-            .status();
-    });
+/// Guarda Night Shift (el Centro de Control también lo cambia) y hace que el compositor lo aplique.
+fn update_night_shift(change: impl FnOnce(&mut NightShiftConfig)) {
+    let mut cfg = NightShiftConfig::load();
+    change(&mut cfg);
+    let _ = cfg.save();
+    let _ = IpcClient::send_command(IpcMessage::ReloadDisplayBrightness);
 }
 
 pub(crate) fn friendly_display_name(o: &DisplayOutputConfig) -> String {
@@ -1248,13 +1195,13 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
     card.append(&sched_row);
     card.append(&make_card_separator());
 
-    let initial_ns = read_night_shift_enabled();
+    let night_shift = NightShiftConfig::load();
     let (ns_row, _) = build_switch_row(
         t("settings_displays.night_shift_until_tomorrow"),
         None,
-        initial_ns,
+        night_shift.enabled,
         false,
-        |active| write_night_shift_enabled(active),
+        |active| update_night_shift(|cfg| cfg.enabled = active),
     );
     card.append(&ns_row);
     card.append(&make_card_separator());
@@ -1270,19 +1217,13 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
         .spacing(2)
         .hexpand(true)
         .build();
-    let temp_title_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .build();
-    temp_title_row.append(
+    temp_text.append(
         &Label::builder()
             .label(t("settings_displays.color_temp_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
-    temp_title_row.append(&make_pending_badge());
-    temp_text.append(&temp_title_row);
     temp_text.append(
         &Label::builder()
             .label(t("settings_displays.color_temp_desc"))
@@ -1299,16 +1240,16 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
         .width_request(180)
         .valign(Align::Center)
         .build();
-    let initial_temp = read_night_shift_temperature();
     // Invertido visualmente como macOS: izquierda Menos cálidos (5500K), derecha Más cálidos (2700K)
     let temp_slider = Scale::with_range(Orientation::Horizontal, 2700.0, 5500.0, 100.0);
     temp_slider.set_inverted(true);
-    temp_slider.set_value(initial_temp as f64);
+    temp_slider.set_value(f64::from(night_shift.temperature));
     temp_slider.set_draw_value(false);
     temp_slider.set_css_classes(&["bat-limit-slider"]);
     malus_de_ui::range::style(&temp_slider);
     temp_slider.connect_value_changed(|s| {
-        write_night_shift_temperature(s.value().round() as u32);
+        let kelvin = s.value().round() as u32;
+        update_night_shift(|cfg| cfg.temperature = kelvin);
     });
     let temp_labels = GtkBox::builder()
         .orientation(Orientation::Horizontal)

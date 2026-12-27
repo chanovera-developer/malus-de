@@ -1,7 +1,7 @@
 use malus_de_common::config::DisplaysConfig;
-use std::process::Command;
+use malus_de_common::night_shift::NightShiftConfig;
 
-/// Servicio para controlar el brillo de la pantalla y el Modo Noche (Night Shift)
+/// Brillo de la pantalla y Night Shift
 pub struct BrightnessService;
 
 impl BrightnessService {
@@ -63,37 +63,14 @@ impl BrightnessService {
         });
     }
 
-    /// Obtiene de forma asíncrona si Modo Noche (Night Shift) está activado
-    pub async fn get_night_shift() -> bool {
-        let (sender, receiver) = async_channel::bounded::<bool>(1);
-        std::thread::spawn(move || {
-            let mut enabled = false;
-            if let Ok(out) = Command::new("gsettings")
-                .args([
-                    "get",
-                    "org.gnome.settings-daemon.plugins.color",
-                    "night-light-enabled",
-                ])
-                .output()
-            {
-                let s = String::from_utf8_lossy(&out.stdout).trim().to_lowercase();
-                enabled = s == "true";
-            }
-            let _ = sender.send_blocking(enabled);
-        });
-        receiver.recv().await.unwrap_or(false)
-    }
-
-    /// Activa o desactiva Modo Noche (Night Shift)
+    /// Enciende o apaga Night Shift; lo aplica el compositor.
     pub fn set_night_shift(enabled: bool) {
-        let val_str = if enabled { "true" } else { "false" };
-        let _ = Command::new("gsettings")
-            .args([
-                "set",
-                "org.gnome.settings-daemon.plugins.color",
-                "night-light-enabled",
-                val_str,
-            ])
-            .spawn();
+        let cfg = NightShiftConfig { enabled, ..NightShiftConfig::load() };
+        if let Err(err) = cfg.save() {
+            tracing::error!("No se pudo guardar Night Shift: {err}");
+        }
+        let _ = malus_de_common::ipc::IpcClient::send_command(
+            malus_de_common::ipc::IpcMessage::ReloadDisplayBrightness,
+        );
     }
 }

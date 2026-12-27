@@ -139,6 +139,19 @@ pub enum WindowPlace {
     BottomAndTop,
     /// Hasta cuatro ventanas, la activa arriba a la izquierda.
     Quarters,
+    /// La activa a la izquierda y las dos de detrás en las esquinas de la derecha.
+    LeftAndQuarters,
+}
+
+/// Cómo abrir la herramienta de captura del compositor.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureStart {
+    /// Con lo último que se usó.
+    Last,
+    Area,
+    RecordScreen,
+    RecordArea,
 }
 
 /// Geometría lógica de una ventana relativa a la salida (monitor) donde está.
@@ -294,6 +307,12 @@ pub enum IpcMessage {
     ToggleMissionControl,
     /// Toggle Dispersión de Ventanas para Mostrar / Ocultar Escritorio (Super + D)
     ToggleShowDesktop,
+    /// Mostrar u ocultar las ventanas de la app activa
+    ToggleAppExpose,
+    /// Apagar las pantallas ya; se encienden con cualquier actividad
+    SleepDisplays,
+    /// Abrir el Centro de Control en «Editar controles»
+    EditControlCenter,
     /// Alternar Centro de Notificaciones / Centro de Control (esquina activa o atajo)
     ToggleNotificationCenter,
     /// Cerrar el Centro de Notificaciones si está abierto (p. ej. al abrir el Centro de Control o mostrar OSD de volumen/brillo)
@@ -326,6 +345,8 @@ pub enum IpcMessage {
         interactive: bool,
         record_video: bool,
     },
+    /// Abrir la barra de herramientas de captura en un modo concreto
+    OpenCaptureTools { start: CaptureStart },
     /// Inicia la grabación de pantalla con parámetros opcionales de recorte, audio y modo sin pérdidas
     StartScreenRecording {
         destination: String,

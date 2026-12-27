@@ -11,6 +11,7 @@ use std::cell::Cell;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::rc::Rc;
 
+use crate::ui::cc_art::{self, Art};
 use crate::ui::cc_dnd::vibrant_rgba;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +47,7 @@ pub enum Glyph {
     Laptop,
     Display,
     Focus,
+    Art(Art),
 }
 
 impl Glyph {
@@ -79,6 +81,7 @@ impl Glyph {
             Glyph::Laptop => (21.0, 14.0),
             Glyph::Display => (20.0, 17.0),
             Glyph::Focus => (21.0, 21.0),
+            Glyph::Art(_) => (24.0, 24.0),
         }
     }
 }
@@ -93,6 +96,16 @@ pub struct CcGlyph {
 
 impl CcGlyph {
     pub fn new(glyph: Glyph, scale: f64) -> Self {
+        Self::with_dims(glyph, scale, true)
+    }
+
+    /// Para fuera del cristal del Centro de Control (la galería y la barra), donde el compositor no
+    /// sustituye el color clave: las partes atenuadas van solo más transparentes.
+    pub fn plain(glyph: Glyph, scale: f64) -> Self {
+        Self::with_dims(glyph, scale, false)
+    }
+
+    fn with_dims(glyph: Glyph, scale: f64, vibrant: bool) -> Self {
         let cell = Rc::new(Cell::new(glyph));
         let area = DrawingArea::builder()
             .can_target(false)
@@ -107,7 +120,7 @@ impl CcGlyph {
             cr.scale(scale, scale);
             // La transparencia se aplica al glifo entero: así no se notan los solapes de sus trazos.
             cr.push_group();
-            draw(cr, g.get(), (c.red() as f64, c.green() as f64, c.blue() as f64, 1.0));
+            draw(cr, g.get(), (c.red() as f64, c.green() as f64, c.blue() as f64, 1.0), vibrant);
             if cr.pop_group_to_source().is_ok() {
                 let _ = cr.paint_with_alpha(c.alpha() as f64);
             }
@@ -135,7 +148,7 @@ impl CcGlyph {
     }
 }
 
-type Rgba = (f64, f64, f64, f64);
+pub type Rgba = (f64, f64, f64, f64);
 
 fn rounded_rect(cr: &Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     let r = r.min(w * 0.5).min(h * 0.5);
@@ -210,11 +223,11 @@ fn crescent(cr: &Context, r: f64) {
     let _ = cr.pop_group_to_source();
 }
 
-fn draw(cr: &Context, glyph: Glyph, fg: Rgba) {
+pub fn draw(cr: &Context, glyph: Glyph, fg: Rgba, vibrant: bool) {
     let main = |cr: &Context| cr.set_source_rgba(fg.0, fg.1, fg.2, fg.3);
     // Partes atenuadas: luz aditiva sobre el cristal cuando el glifo es blanco; en los demás
     // colores (azul sobre blanco), el mismo color más transparente.
-    let is_light = fg.0 > 0.95 && fg.1 > 0.95 && fg.2 > 0.95;
+    let is_light = vibrant && fg.0 > 0.95 && fg.1 > 0.95 && fg.2 > 0.95;
     let dim = |cr: &Context, amount: f64| {
         let c = if is_light {
             vibrant_rgba(amount)
@@ -227,6 +240,7 @@ fn draw(cr: &Context, glyph: Glyph, fg: Rgba) {
     cr.set_line_join(LineJoin::Round);
     main(cr);
     match glyph {
+        Glyph::Art(art) => cc_art::draw(cr, art, &main, &|cr| dim(cr, 0.40)),
         Glyph::Wifi(level) => {
             let (cy, spread) = (6.3, 0.80);
             let a0 = -FRAC_PI_2 - spread;

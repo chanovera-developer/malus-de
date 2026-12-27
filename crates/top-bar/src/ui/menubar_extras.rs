@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use crate::services::audio::MprisService;
 use crate::services::brightness::BrightnessService;
+use crate::services::{clock, keyboard_light};
 
 pub struct MenuBarExtraWidgets {
     pub battery: MenuButton,
@@ -203,17 +204,6 @@ fn resolve_user_names() -> (String, String) {
         None => acct.clone(),
     };
     (cap, acct)
-}
-
-fn find_kbd_backlight_dir() -> Option<PathBuf> {
-    let entries = std::fs::read_dir("/sys/class/leds").ok()?;
-    for e in entries.flatten() {
-        let name = e.file_name().to_string_lossy().to_string();
-        if name.contains("kbd_backlight") {
-            return Some(e.path());
-        }
-    }
-    None
 }
 
 pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
@@ -500,7 +490,6 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     // 8. Brillo del teclado
     let (kbd_btn, _kbd_pop, kbd_box) = make_extra_menu_button(t("tray.kbd_brightness_title"), 240);
     kbd_btn.set_child(Some(&Image::from_icon_name("keyboard-brightness-symbolic")));
-    let kbd_dir = find_kbd_backlight_dir();
     kbd_box.append(
         &Label::builder()
             .label(t("tray.kbd_brightness_title"))
@@ -508,17 +497,13 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
             .xalign(0.0)
             .build(),
     );
-    if let Some(dir) = kbd_dir {
-        let max_b = std::fs::read_to_string(dir.join("max_brightness")).ok().and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(100.0).max(1.0);
-        let cur_b = std::fs::read_to_string(dir.join("brightness")).ok().and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(0.0);
-        let ks = Scale::with_range(Orientation::Horizontal, 0.0, max_b, 1.0);
+    if keyboard_light::device().is_some() {
+        let ks = Scale::with_range(Orientation::Horizontal, 0.0, 100.0, 1.0);
         malus_de_ui::range::style(&ks);
         crate::ui::control_center::disable_scale_scroll(&ks);
         ks.set_draw_value(false);
-        ks.set_value(cur_b.clamp(0.0, max_b));
-        ks.connect_value_changed(move |sc| {
-            let _ = std::fs::write(dir.join("brightness"), format!("{}", sc.value().round() as u32));
-        });
+        ks.set_value(keyboard_light::level());
+        ks.connect_value_changed(|sc| keyboard_light::set_level(sc.value()));
         kbd_box.append(&ks);
     } else {
         kbd_box.append(
@@ -539,78 +524,16 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     timer_pill.append(&timer_lbl);
     timer_btn.set_child(Some(&timer_pill));
 
-    let timer_rem = Rc::new(Cell::new(0u32));
-    let timer_running = Rc::new(Cell::new(false));
-    let timer_source_id: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
     let timer_status = Label::builder()
         .label(t("tray.timer_idle"))
         .css_classes(["cc-tile-title"])
         .xalign(0.0)
         .build();
     timer_box.append(&timer_status);
-
-    let start_countdown_timer: Rc<dyn Fn()> = {
-        let tr = timer_rem.clone();
-        let run = timer_running.clone();
-        let tl = timer_lbl.clone();
-        let ts = timer_status.clone();
-        let tb = timer_btn.clone();
-        let src_slot = timer_source_id.clone();
-        Rc::new(move || {
-            if src_slot.borrow().is_some() {
-                return;
-            }
-            let tr = tr.clone();
-            let run = run.clone();
-            let tl = tl.clone();
-            let ts = ts.clone();
-            let tb = tb.clone();
-            let src_clear = src_slot.clone();
-            let id = glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
-                if !run.get() {
-                    let _ = src_clear.borrow_mut().take();
-                    return glib::ControlFlow::Break;
-                }
-                let left = tr.get();
-                if left > 0 {
-                    let next = left - 1;
-                    tr.set(next);
-                    let txt = format!("{:02}:{:02}", next / 60, next % 60);
-                    tl.set_label(&txt);
-                    tl.set_visible(true);
-                    ts.set_label(&tf("tray.timer_remaining", &[("time", &txt)]));
-                    glib::ControlFlow::Continue
-                } else {
-                    run.set(false);
-                    tl.set_visible(false);
-                    ts.set_label(t("tray.timer_finished"));
-                    let c = MenuBarConfig::load();
-                    tb.set_visible(c.timer && c.timer_mode == 0);
-                    let _ = src_clear.borrow_mut().take();
-                    glib::ControlFlow::Break
-                }
-            });
-            *src_slot.borrow_mut() = Some(id);
-        })
-    };
-
     let preset_row = GtkBox::builder().orientation(Orientation::Horizontal).spacing(6).homogeneous(true).build();
-    for mins in [1u32, 5, 10, 15] {
-        let pb = Button::builder().label(&format!("{mins}m")).css_classes(["cc-pill-btn"]).has_frame(false).build();
-        let tr = timer_rem.clone();
-        let run = timer_running.clone();
-        let tl = timer_lbl.clone();
-        let ts = timer_status.clone();
-        let start_cb = start_countdown_timer.clone();
-        pb.connect_clicked(move |_| {
-            tr.set(mins * 60);
-            run.set(true);
-            let txt = format!("{mins:02}:00");
-            tl.set_label(&txt);
-            tl.set_visible(true);
-            ts.set_label(&tf("tray.timer_remaining", &[("time", &txt)]));
-            start_cb();
-        });
+    for mins in [1u64, 5, 10, 15] {
+        let pb = Button::builder().label(format!("{mins}m")).css_classes(["cc-pill-btn"]).has_frame(false).build();
+        pb.connect_clicked(move |_| clock::start_timer(mins * 60));
         preset_row.append(&pb);
     }
     let stop_btn = Button::builder()
@@ -618,20 +541,24 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
         .css_classes(["popover-menu-item"])
         .has_frame(false)
         .build();
+    stop_btn.connect_clicked(|_| clock::stop_timer());
     {
-        let tr = timer_rem.clone();
-        let run = timer_running.clone();
-        let tl = timer_lbl.clone();
-        let ts = timer_status.clone();
-        let src_slot = timer_source_id.clone();
-        stop_btn.connect_clicked(move |_| {
-            tr.set(0);
-            run.set(false);
-            if let Some(id) = src_slot.borrow_mut().take() {
-                id.remove();
-            }
-            tl.set_visible(false);
-            ts.set_label(t("tray.timer_idle"));
+        let (button, label, status) = (timer_btn.downgrade(), timer_lbl, timer_status);
+        clock::on_change(move || {
+            let Some(button) = button.upgrade() else {
+                return false;
+            };
+            let left = clock::timer_left().map(clock::format_secs);
+            label.set_visible(left.is_some());
+            label.set_label(left.as_deref().unwrap_or_default());
+            status.set_label(&match &left {
+                Some(time) => tf("tray.timer_remaining", &[("time", time)]),
+                None => t("tray.timer_idle").to_string(),
+            });
+            // Puede estar elegido que solo se vea mientras corre.
+            let cfg = MenuBarConfig::load();
+            button.set_visible(cfg.timer && (cfg.timer_mode == 0 || left.is_some()));
+            true
         });
     }
     timer_box.append(&preset_row);
@@ -682,7 +609,6 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
         let tm_btn_c = tm_btn.clone();
         let kbd_btn_c = kbd_btn.clone();
         let timer_btn_c = timer_btn.clone();
-        let timer_run_c = timer_running.clone();
         let weather_btn_c = weather_btn.clone();
 
         Rc::new(move || {
@@ -744,7 +670,7 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
 
             tm_btn_c.set_visible(cfg.time_machine);
             kbd_btn_c.set_visible(cfg.keyboard_brightness);
-            timer_btn_c.set_visible(cfg.timer && (cfg.timer_mode == 0 || timer_run_c.get()));
+            timer_btn_c.set_visible(cfg.timer && (cfg.timer_mode == 0 || clock::timer_left().is_some()));
             weather_btn_c.set_visible(cfg.weather);
 
             if cfg.now_playing {

@@ -19,6 +19,7 @@ pub mod genie;
 pub mod glass_cache;
 pub mod grabs;
 pub mod hw_cursor;
+pub mod display_color;
 pub mod idle;
 pub mod magic_lamp;
 pub mod media_keys;
