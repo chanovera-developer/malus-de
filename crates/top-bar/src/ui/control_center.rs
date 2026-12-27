@@ -1251,15 +1251,15 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         (w.clone(), w, Rc::new(move |s| body.set_span(s)))
     };
     let button = |t: &ButtonTile| -> (gtk4::Widget, gtk4::Widget, OnSpan) {
-        let (w, body) = (t.button.clone().upcast::<gtk4::Widget>(), t.body.clone());
-        (w.clone(), w, Rc::new(move |s| body.set_span(s)))
+        let (w, tile) = (t.button.clone().upcast::<gtk4::Widget>(), t.clone());
+        (w.clone(), w, Rc::new(move |s| tile.set_span(s)))
     };
     let toggle = |t: &CircleTile| -> (gtk4::Widget, gtk4::Widget, OnSpan) {
         let (w, tile) = (t.button.clone().upcast::<gtk4::Widget>(), t.clone());
         (w.clone(), w, Rc::new(move |s| tile.set_span(s)))
     };
     let media: gtk4::Widget = media_surface.upcast();
-    let sound_span = sound_card.clone();
+    let (display_span, sound_span) = (display_card.clone(), sound_card.clone());
     let all_tiles: Vec<(ControlWidgetKind, (gtk4::Widget, gtk4::Widget, OnSpan))> = vec![
         (ControlWidgetKind::Wifi, conn(&wifi_tile)),
         (ControlWidgetKind::Bluetooth, conn(&bt_tile)),
@@ -1276,7 +1276,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             (
                 display_card.surface.clone().upcast(),
                 display_card.header.clone().upcast(),
-                Rc::new(|_| {}),
+                Rc::new(move |s| display_span.set_span(s)),
             ),
         ),
         (
@@ -1486,10 +1486,16 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             }
             enter(x, y)
         });
-        grid_drop.connect_motion(move |_, x, y| hover(x, y));
+        let over = grid.clone();
+        grid_drop.connect_motion(move |_, x, y| {
+            over.set_drag_position(Some((x, y)));
+            hover(x, y)
+        });
         {
             let (preview, apply) = (preview.clone(), apply_layout.clone());
+            let over = grid.clone();
             grid_drop.connect_leave(move |_| {
+                over.set_drag_position(None);
                 let original = {
                     let mut p = preview.borrow_mut();
                     if p.committed {
@@ -1508,6 +1514,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         {
             let (preview, rebuild, editor) =
                 (preview.clone(), rebuild_slot.clone(), editor_handle.clone());
+            let over = grid.clone();
             grid_drop.connect_drop(move |_, value, x, y| {
                 let payload = value
                     .get::<String>()
@@ -1519,6 +1526,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 };
                 let kind = payload.kind();
                 let cell = cell_under(x, y);
+                over.set_drag_position(Some((x, y)));
                 let cfg = {
                     let mut p = preview.borrow_mut();
                     p.committed = true;
@@ -2041,7 +2049,7 @@ fn arm_focus_expiry() {
     CC_FOCUS_TIMER.with(|c| *c.borrow_mut() = Some(id));
 }
 
-/// Tarjeta 2×2 de reproducción (MPRIS D-Bus).
+/// Tarjeta de reproducción (MPRIS D-Bus).
 fn create_now_playing_tile() -> (Overlay, Rc<dyn Fn()>) {
     let tile = media_tile();
     let current_bus = Rc::new(RefCell::new(String::new()));
@@ -2058,8 +2066,7 @@ fn create_now_playing_tile() -> (Overlay, Rc<dyn Fn()>) {
             let my_gen = gen.get().wrapping_add(1);
             gen.set(my_gen);
             let Some((url, _)) = art else {
-                pic.set_paintable(gdk::Paintable::NONE);
-                pic.set_visible(false);
+                pic.set_texture(None);
                 return;
             };
             let (pic, gen) = (pic.clone(), gen.clone());
@@ -2074,19 +2081,18 @@ fn create_now_playing_tile() -> (Overlay, Rc<dyn Fn()>) {
                 if gen.get() != my_gen {
                     return;
                 }
-                pic.set_paintable(texture.as_ref());
-                pic.set_visible(texture.is_some());
+                pic.set_texture(texture);
             });
         })
     };
 
     let refresh: Rc<dyn Fn()> = {
         let (title, artist) = (tile.title.clone(), tile.artist.clone());
-        let (play_glyph, bus) = (tile.play_glyph.clone(), current_bus.clone());
+        let (view, bus) = (tile.clone(), current_bus.clone());
         let buttons = [tile.prev.clone(), tile.play.clone(), tile.next.clone()];
         Rc::new(move || {
             let (title, artist) = (title.clone(), artist.clone());
-            let (play_glyph, bus) = (play_glyph.clone(), bus.clone());
+            let (view, bus) = (view.clone(), bus.clone());
             let (set_art, buttons) = (set_art.clone(), buttons.clone());
             glib::MainContext::default().spawn_local(async move {
                 let media = MprisService::get_current_media().await;
@@ -2103,7 +2109,7 @@ fn create_now_playing_tile() -> (Overlay, Rc<dyn Fn()>) {
                     set_art(None);
                     title.set_label(t("control_center.not_playing"));
                     artist.set_visible(false);
-                    play_glyph.set(Glyph::Play);
+                    view.show_playing(false);
                     return;
                 };
                 *bus.borrow_mut() = media.player_bus.clone();
@@ -2111,7 +2117,7 @@ fn create_now_playing_tile() -> (Overlay, Rc<dyn Fn()>) {
                 title.set_label(&media.title);
                 artist.set_label(&media.artist);
                 artist.set_visible(!media.artist.trim().is_empty());
-                play_glyph.set(if media.is_playing { Glyph::Pause } else { Glyph::Play });
+                view.show_playing(media.is_playing);
             });
         })
     };

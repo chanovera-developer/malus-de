@@ -38,6 +38,8 @@ const BADGE_OUTSET: i32 = 2;
 const HANDLE_BOX: i32 = 30;
 const HANDLE_OUTSET: i32 = 4;
 const HANDLE_RADIUS: f64 = 32.0;
+/// Hasta dónde baja el texto de una tarjeta de dos filas.
+const TEXT_FOOT: f64 = 123.0;
 const HANDLE_ARC_DEG: (f64, f64) = (20.7, 69.3);
 
 /// Muelle con amortiguamiento crítico que conserva la velocidad al cambiar de destino.
@@ -106,22 +108,22 @@ pub fn is_slider(kind: ControlWidgetKind) -> bool {
 }
 
 /// Forma del cristal de `kind` a un tamaño dado, también a mitad de un cambio de tamaño.
-pub fn tile_shape(kind: ControlWidgetKind, h: f64) -> GlassShape {
-    match kind {
-        ControlWidgetKind::NowPlaying => GlassShape::MEDIA,
-        _ if is_slider(kind) => GlassShape::SLIDER,
-        _ => {
-            let one = CC_CELL_SIZE as f64;
-            let p = ((h - one) / STRIDE).clamp(0.0, 1.0);
-            if p < 0.005 {
-                return GlassShape::CAPSULE;
-            }
-            let mix = |a: f64, b: f64| a + (b - a) * p;
-            GlassShape {
-                radius: mix(one * 0.5, GlassShape::MEDIA.radius),
-                exponent: mix(GlassShape::CAPSULE.exponent, GlassShape::MEDIA.exponent),
-            }
-        }
+pub fn tile_shape(kind: ControlWidgetKind, w: f64, h: f64) -> GlassShape {
+    if is_slider(kind) {
+        return GlassShape::SLIDER;
+    }
+    let one = CC_CELL_SIZE as f64;
+    let mix = |a: f64, b: f64, p: f64| a + (b - a) * p;
+    // «Ahora suena», alargada, tiene las esquinas de las barras; las demás son cápsulas.
+    let long = if kind == ControlWidgetKind::NowPlaying { ((w - one) / STRIDE).clamp(0.0, 1.0) } else { 0.0 };
+    let tall = ((h - one) / STRIDE).clamp(0.0, 1.0);
+    if long < 0.005 && tall < 0.005 {
+        return GlassShape::CAPSULE;
+    }
+    let low = mix(GlassShape::CAPSULE.exponent, GlassShape::SLIDER.exponent, long);
+    GlassShape {
+        radius: mix(one * 0.5, GlassShape::MEDIA.radius, tall),
+        exponent: mix(low, GlassShape::MEDIA.exponent, tall),
     }
 }
 
@@ -189,6 +191,8 @@ mod imp {
         pub(super) dragging: Cell<Option<ControlWidgetKind>>,
         pub(super) resizing: Cell<Option<ControlWidgetKind>>,
         pub(super) hovered: Cell<Option<ControlWidgetKind>>,
+        /// Por dónde va el puntero mientras se arrastra algo sobre la rejilla.
+        pub(super) drag_at: Cell<Option<(f64, f64)>>,
         pub(super) editing: Cell<bool>,
         pub(super) rows: Cell<u8>,
         pub(super) content_h: Cell<f64>,
@@ -242,7 +246,7 @@ mod imp {
                 }
                 let r = tile.rounded();
                 if let Some(anim) = glass_anim(&tile.widget) {
-                    anim.set_shape(tile_shape(tile.kind, r.h));
+                    anim.set_shape(tile_shape(tile.kind, r.w, r.h));
                 }
                 let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
                 place(&tile.widget, x, y, w.max(1), h.max(1));
@@ -355,16 +359,31 @@ fn resize_handle(thick: Rc<Cell<f64>>) -> DrawingArea {
     let area = DrawingArea::new();
     area.set_cursor_from_name(Some("nwse-resize"));
     area.set_draw_func(move |_, cr, w, h| {
-        let inset = HANDLE_OUTSET as f64 + HANDLE_RADIUS;
-        let (cx, cy) = (w as f64 - inset, h as f64 - inset);
-        cr.set_source_rgb(1.0, 1.0, 1.0);
-        cr.set_line_cap(gtk4::cairo::LineCap::Round);
-        cr.set_line_width(5.0 + 2.0 * thick.get());
-        let (a, b) = (HANDLE_ARC_DEG.0.to_radians(), HANDLE_ARC_DEG.1.to_radians());
-        cr.arc(cx, cy, HANDLE_RADIUS, a, b);
-        let _ = cr.stroke();
+        let outset = HANDLE_OUTSET as f64;
+        paint_handle(cr, w as f64 - outset, h as f64 - outset, 5.0 + 2.0 * thick.get());
     });
     area
+}
+
+/// La línea blanca de cambiar de tamaño, en la esquina `(x, y)` de una tarjeta.
+fn paint_handle(cr: &gtk4::cairo::Context, x: f64, y: f64, width: f64) {
+    cr.set_source_rgb(1.0, 1.0, 1.0);
+    cr.set_line_cap(gtk4::cairo::LineCap::Round);
+    cr.set_line_width(width);
+    let (a, b) = (HANDLE_ARC_DEG.0.to_radians(), HANDLE_ARC_DEG.1.to_radians());
+    cr.arc(x - HANDLE_RADIUS, y - HANDLE_RADIUS, HANDLE_RADIUS, a, b);
+    let _ = cr.stroke();
+}
+
+/// La copia que se arrastra de una tarjeta de `w` × `h`, con su línea blanca en la esquina: va en la
+/// misma imagen, así que no se separan. Sobresale un poco por abajo y por la derecha.
+pub fn picture_with_handle(picture: &gdk::Paintable, w: i32, h: i32) -> Option<gdk::Paintable> {
+    let (w, h, outset) = (w as f64, h as f64, HANDLE_OUTSET as f64);
+    let snapshot = gtk4::Snapshot::new();
+    picture.snapshot(&snapshot, w, h);
+    let area = graphene::Rect::new(0.0, 0.0, (w + outset) as f32, (h + outset) as f32);
+    paint_handle(&snapshot.append_cairo(&area), w, h, 5.0);
+    snapshot.to_paintable(Some(&graphene::Size::new(area.width(), area.height())))
 }
 
 impl CcGrid {
@@ -520,6 +539,11 @@ impl CcGrid {
         *self.imp().on_layout.borrow_mut() = Some(f);
     }
 
+    /// Por dónde va lo que se arrastra (`None` = fuera de la rejilla).
+    pub fn set_drag_position(&self, at: Option<(f64, f64)>) {
+        self.imp().drag_at.set(at);
+    }
+
     fn tile_at(&self, x: f64, y: f64) -> Option<ControlWidgetKind> {
         self.imp().tiles.borrow().iter().find_map(|t| {
             let r = t.rounded();
@@ -582,6 +606,14 @@ impl CcGrid {
             tile.alpha.target = 1.0;
             if dropped {
                 tile.alpha.snap(1.0);
+                // La línea blanca venía con la copia: si el puntero sigue encima, no parpadea.
+                let under = imp.drag_at.take().is_some_and(|(x, y)| {
+                    x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
+                });
+                imp.hovered.set(under.then_some(tile.kind));
+                if under && editing && tile.kind.sizes().len() > 1 {
+                    tile.handle_alpha.snap(1.0);
+                }
             }
             tile.placed = true;
             let span = (entry.col_span, entry.row_span);
@@ -596,7 +628,7 @@ impl CcGrid {
             let mut vacancies = imp.vacancies.borrow_mut();
             let target = dragging
                 .and_then(|k| cfg.widgets.iter().find(|w| w.kind == k))
-                .map(|e| (entry_rect(e), tile_shape(e.kind, span_px(e.row_span))));
+                .map(|e| (entry_rect(e), tile_shape(e.kind, span_px(e.col_span), span_px(e.row_span))));
             if dragging.is_none() {
                 vacancies.clear();
             }
@@ -815,7 +847,7 @@ impl CcGrid {
                 out.push(GridGlass {
                     widget: Some(tile.widget.clone()),
                     rect,
-                    shape: tile_shape(tile.kind, rect.h),
+                    shape: tile_shape(tile.kind, rect.w, rect.h),
                     alpha: tile.alpha.pos,
                     material: GlassMaterial::Glass,
                 });
@@ -832,16 +864,64 @@ enum BodyParts {
     Icon { under: Option<gtk4::Widget>, circle: gtk4::Widget, text: gtk4::Widget },
     /// Un contenido que ocupa toda la tarjeta.
     Fill(gtk4::Widget),
+    /// «Ahora suena».
+    Media(MediaParts),
 }
 
-/// Reparto del círculo (posición y lado) y del texto (x, centro vertical, opacidad) según el tamaño.
-fn icon_layout(w: f64, h: f64) -> ((f64, f64), (f64, f64, f64)) {
+/// Piezas de «Ahora suena»: en 2×2, portada, texto y tres botones uno bajo otro; en 4×1, en fila y sin
+/// el de retroceder; en 1×1 solo queda `small`.
+#[derive(Clone)]
+pub struct MediaParts {
+    pub art: gtk4::Widget,
+    pub info: gtk4::Widget,
+    pub prev: gtk4::Widget,
+    pub play: gtk4::Widget,
+    pub next: gtk4::Widget,
+    pub small: gtk4::Widget,
+}
+
+impl MediaParts {
+    fn all(&self) -> [&gtk4::Widget; 6] {
+        [&self.art, &self.info, &self.prev, &self.play, &self.next, &self.small]
+    }
+
+    /// Rectángulo y opacidad de cada pieza, en el orden de [`Self::all`].
+    fn layout(w: f64, h: f64) -> [(MorphRect, f64); 6] {
+        let mix = |a: f64, b: f64, p: f64| a + (b - a) * p;
+        let one = CC_CELL_SIZE as f64;
+        let tall = ((h - one) / STRIDE).clamp(0.0, 1.0);
+        // Lo de la tarjeta grande y el icono suelto se cruzan mientras crece la primera celda.
+        let big = ((w - one) / STRIDE * 1.6 - 0.3).clamp(0.0, 1.0);
+        let button = |strip: f64, card: f64| {
+            let (cx, cy) = (mix(w - strip, w * 0.5 + card, tall), mix(32.0, 111.0, tall));
+            MorphRect { x: cx - 20.5, y: cy - 11.0, w: 41.0, h: 22.0 }
+        };
+        let info_x = mix(64.0, 14.0, tall);
+        let info_w = mix(w - 64.0 - 82.0, w - 26.0, tall).max(1.0);
+        [
+            (MorphRect { x: 14.0, y: mix(12.0, 14.0, tall), w: 40.0, h: 40.0 }, big),
+            (MorphRect { x: info_x, y: mix(12.5, 61.0, tall), w: info_w, h: 39.0 }, big),
+            (button(58.5, -41.0), big * (tall * 2.0 - 1.0).clamp(0.0, 1.0)),
+            (button(58.5, 0.0), big),
+            (button(28.0, 41.0), big),
+            (MorphRect { x: 0.0, y: 0.0, w: one, h: one }, 1.0 - big),
+        ]
+    }
+}
+
+/// Reparto del círculo (posición y lado) y del texto (x, y, opacidad) según el tamaño. El texto, de
+/// `text_h` px de alto, va centrado en una fila y pegado al pie en dos.
+fn icon_layout(w: f64, h: f64, text_h: f64) -> ((f64, f64), (f64, f64, f64)) {
     let mix = |a: f64, b: f64, p: f64| a + (b - a) * p.clamp(0.0, 1.0);
     let small = (CC_PILL_WIDTH as f64 - w) / STRIDE;
     let tall = (h - CC_CELL_SIZE as f64) / STRIDE;
     (
         (mix(14.0, 0.0, small), mix(36.0, CC_CELL_SIZE as f64, small)),
-        (mix(56.0, 14.0, tall), mix(32.0, 106.0, tall), ((w - 90.0) / 40.0).clamp(0.0, 1.0)),
+        (
+            mix(56.0, 14.0, tall),
+            mix(32.0 - text_h * 0.5, TEXT_FOOT - text_h, tall),
+            ((w - 90.0) / 40.0).clamp(0.0, 1.0),
+        ),
     )
 }
 
@@ -889,7 +969,8 @@ mod body_imp {
             match self.parts.borrow().as_ref() {
                 Some(BodyParts::Fill(child)) => place(child, 0.0, 0.0, width, height),
                 Some(BodyParts::Icon { under, circle, text }) => {
-                    let ((at, side), (x, cy, alpha)) = icon_layout(width as f64, height as f64);
+                    let reparto = |text_h| icon_layout(width as f64, height as f64, text_h);
+                    let ((at, side), (x, _, alpha)) = reparto(0.0);
                     if let Some(under) = under {
                         place(under, 0.0, 0.0, width, height);
                     }
@@ -899,7 +980,17 @@ mod body_imp {
                     if alpha > 0.0 {
                         let tw = (width as f64 - x - 11.0).round() as i32;
                         let th = text.measure(Orientation::Vertical, tw).1;
-                        place(text, x.round(), (cy - th as f64 * 0.5).round(), tw, th);
+                        let y = reparto(th as f64).1 .1;
+                        place(text, x.round(), y.round(), tw, th);
+                    }
+                }
+                Some(BodyParts::Media(parts)) => {
+                    let layout = MediaParts::layout(width as f64, height as f64);
+                    for (piece, (r, alpha)) in parts.all().into_iter().zip(layout) {
+                        piece.set_child_visible(alpha > 0.0);
+                        if alpha > 0.0 {
+                            place(piece, r.x.round(), r.y.round(), r.w.round() as i32, r.h.round() as i32);
+                        }
                     }
                 }
                 None => {}
@@ -918,7 +1009,7 @@ mod body_imp {
                 Some(BodyParts::Fill(child)) => body.snapshot_child(child, snapshot),
                 Some(BodyParts::Icon { under, circle, text }) => {
                     let (_, (_, _, alpha)) =
-                        icon_layout(body.width() as f64, body.height() as f64);
+                        icon_layout(body.width() as f64, body.height() as f64, 0.0);
                     if let Some(under) = under {
                         body.snapshot_child(under, snapshot);
                     }
@@ -927,6 +1018,22 @@ mod body_imp {
                         snapshot.push_opacity(alpha);
                         body.snapshot_child(text, snapshot);
                         snapshot.pop();
+                    }
+                }
+                Some(BodyParts::Media(parts)) => {
+                    let layout = MediaParts::layout(body.width() as f64, body.height() as f64);
+                    for (piece, (_, alpha)) in parts.all().into_iter().zip(layout) {
+                        if !piece.is_child_visible() {
+                            continue;
+                        }
+                        // Sin capa cuando está entera: el color clave no admite mezclas.
+                        if alpha < 0.997 {
+                            snapshot.push_opacity(alpha);
+                        }
+                        body.snapshot_child(piece, snapshot);
+                        if alpha < 0.997 {
+                            snapshot.pop();
+                        }
                     }
                 }
                 None => {}
@@ -956,6 +1063,11 @@ impl TileBody {
                 text.set_parent(&obj);
                 text.set_can_target(false);
             }
+            BodyParts::Media(parts) => {
+                for piece in parts.all() {
+                    piece.set_parent(&obj);
+                }
+            }
         }
         *obj.imp().parts.borrow_mut() = Some(parts);
         obj
@@ -963,6 +1075,10 @@ impl TileBody {
 
     pub fn fill(child: &impl IsA<gtk4::Widget>) -> Self {
         Self::with(BodyParts::Fill(child.clone().upcast()))
+    }
+
+    pub fn media(parts: MediaParts) -> Self {
+        Self::with(BodyParts::Media(parts))
     }
 
     pub fn icon(
@@ -1043,13 +1159,23 @@ mod tests {
     #[test]
     fn shape_and_contents_follow_the_size() {
         let wifi = ControlWidgetKind::Wifi;
-        assert_eq!(tile_shape(wifi, 64.0), GlassShape::CAPSULE);
-        assert_eq!(tile_shape(wifi, 140.0), GlassShape::MEDIA);
-        let mid = tile_shape(wifi, 102.0);
+        assert_eq!(tile_shape(wifi, 140.0, 64.0), GlassShape::CAPSULE);
+        assert_eq!(tile_shape(wifi, 140.0, 140.0), GlassShape::MEDIA);
+        let mid = tile_shape(wifi, 140.0, 102.0);
         assert!((mid.radius - 39.0).abs() < 1e-9 && (mid.exponent - 2.5).abs() < 1e-9);
 
-        assert_eq!(icon_layout(140.0, 64.0), ((14.0, 36.0), (56.0, 32.0, 1.0)));
-        assert_eq!(icon_layout(140.0, 140.0), ((14.0, 36.0), (14.0, 106.0, 1.0)));
-        assert_eq!(icon_layout(64.0, 64.0), ((0.0, 64.0), (56.0, 32.0, 0.0)));
+        assert_eq!(icon_layout(140.0, 64.0, 30.0), ((14.0, 36.0), (56.0, 17.0, 1.0)));
+        assert_eq!(icon_layout(140.0, 140.0, 30.0), ((14.0, 36.0), (14.0, TEXT_FOOT - 30.0, 1.0)));
+        assert_eq!(icon_layout(140.0, 140.0, 15.0).1 .1, TEXT_FOOT - 15.0, "pegado al pie");
+        assert_eq!(icon_layout(64.0, 64.0, 30.0), ((0.0, 64.0), (56.0, 17.0, 0.0)));
+
+        let media = ControlWidgetKind::NowPlaying;
+        assert_eq!(tile_shape(media, 64.0, 64.0), GlassShape::CAPSULE);
+        assert_eq!(tile_shape(media, 140.0, 140.0), GlassShape::MEDIA);
+        assert_eq!(tile_shape(media, 292.0, 64.0), GlassShape::SLIDER);
+        let shown = |w, h| MediaParts::layout(w, h).map(|(_, alpha)| alpha > 0.5);
+        assert_eq!(shown(64.0, 64.0), [false, false, false, false, false, true]);
+        assert_eq!(shown(292.0, 64.0), [true, true, false, true, true, false]);
+        assert_eq!(shown(140.0, 140.0), [true, true, true, true, true, false]);
     }
 }

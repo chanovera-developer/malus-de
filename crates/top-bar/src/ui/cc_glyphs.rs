@@ -35,6 +35,9 @@ pub enum Glyph {
     Rewind,
     Play,
     Pause,
+    /// Reproducir y pausar dentro de un aro: «Ahora suena» en 1×1.
+    PlayRing,
+    PauseRing,
     Forward,
     Clipboard,
     Chevron,
@@ -71,6 +74,7 @@ impl Glyph {
             Glyph::Rewind | Glyph::Forward => (22.6, 13.0),
             Glyph::Play => (18.0, 20.4),
             Glyph::Pause => (15.0, 18.0),
+            Glyph::PlayRing | Glyph::PauseRing => (22.6, 22.6),
             Glyph::Clipboard => (14.0, 18.0),
             Glyph::Chevron => (6.4, 11.0),
             Glyph::ChevronDown => (11.0, 6.4),
@@ -91,7 +95,7 @@ impl Glyph {
 pub struct CcGlyph {
     pub area: DrawingArea,
     glyph: Rc<Cell<Glyph>>,
-    scale: f64,
+    scale: Rc<Cell<f64>>,
 }
 
 impl CcGlyph {
@@ -113,11 +117,12 @@ impl CcGlyph {
             .valign(Align::Center)
             .css_classes(["cct-glyph"])
             .build();
-        let g = cell.clone();
+        let scale = Rc::new(Cell::new(scale));
+        let (g, k) = (cell.clone(), scale.clone());
         area.set_draw_func(move |area, cr, w, h| {
             let c = area.color();
             cr.translate(w as f64 * 0.5, h as f64 * 0.5);
-            cr.scale(scale, scale);
+            cr.scale(k.get(), k.get());
             // La transparencia se aplica al glifo entero: así no se notan los solapes de sus trazos.
             cr.push_group();
             draw(cr, g.get(), (c.red() as f64, c.green() as f64, c.blue() as f64, 1.0), vibrant);
@@ -139,10 +144,18 @@ impl CcGlyph {
         }
     }
 
+    /// Cambia de dibujo y de tamaño a la vez.
+    pub fn set_scaled(&self, glyph: Glyph, scale: f64) {
+        self.scale.set(scale);
+        self.glyph.set(glyph);
+        self.apply_size();
+        self.area.queue_draw();
+    }
+
     fn apply_size(&self) {
         let (w, h) = self.glyph.get().size();
         // Par: así el centro cae en el borde de un píxel y los trazos simétricos quedan nítidos.
-        let even = |v: f64| ((v * self.scale / 2.0).ceil() * 2.0) as i32;
+        let even = |v: f64| ((v * self.scale.get() / 2.0).ceil() * 2.0) as i32;
         self.area.set_content_width(even(w));
         self.area.set_content_height(even(h));
     }
@@ -394,6 +407,17 @@ pub fn draw(cr: &Context, glyph: Glyph, fg: Rgba, vibrant: bool) {
             for x in [-6.6, 2.0] {
                 rounded_rect(cr, x, -8.6, 4.6, 17.2, 1.4);
                 let _ = cr.fill();
+            }
+        }
+        Glyph::PlayRing | Glyph::PauseRing => {
+            arc_stroke(cr, 0.0, 0.0, 10.0, 0.0, TAU, 2.0);
+            if glyph == Glyph::PlayRing {
+                soft_polygon(cr, &[(-2.8, -4.1), (4.4, 0.0), (-2.8, 4.1)], 0.8);
+            } else {
+                for x in [-3.7, 1.3] {
+                    rounded_rect(cr, x, -4.4, 2.4, 8.8, 0.7);
+                    let _ = cr.fill();
+                }
             }
         }
         Glyph::Clipboard => {

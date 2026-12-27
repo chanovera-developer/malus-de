@@ -2,6 +2,7 @@ use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Align, Button, DragSource, DrawingArea, Overlay, PropagationPhase};
+use crate::ui::cc_grid::{picture_with_handle, CcGrid};
 use malus_de_common::config::{
     is_dark_mode_active, load_reduce_transparency, ControlCenterConfig, ControlWidgetKind,
     MenuBarConfig, DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY,
@@ -1113,6 +1114,26 @@ fn send_drag_glass(widget: &gtk4::Widget, w: i32, h: i32) -> bool {
     IpcClient::send_command(IpcMessage::SetControlCenterDragGlass { region: Some(region) }).is_ok()
 }
 
+/// Llama a `f` cuando se haya pintado el próximo fotograma de `widget`, o ya si no se ve.
+fn after_next_paint(widget: Option<gtk4::Widget>, f: impl FnOnce() + 'static) {
+    let Some((root, clock)) = widget.and_then(|w| w.root()).and_then(|r| {
+        let clock = r.frame_clock().filter(|_| r.is_mapped())?;
+        Some((r, clock))
+    }) else {
+        return f();
+    };
+    let once: Rc<RefCell<Option<(glib::SignalHandlerId, Box<dyn FnOnce()>)>>> = Rc::default();
+    let pending = once.clone();
+    let id = clock.connect_after_paint(move |clock| {
+        if let Some((id, f)) = pending.take() {
+            clock.disconnect(id);
+            f();
+        }
+    });
+    once.replace(Some((id, Box::new(f))));
+    root.queue_draw();
+}
+
 /// Variante de `attach_drag_source` que permite usar un widget distinto (`preview`) como imagen
 /// flotante bajo el cursor (p. ej. arrastrar desde la cabecera de Pantalla/Sonido mostrando toda la píldora)
 /// y opcionalmente condicionar el inicio del arrastre (`can_start`).
@@ -1171,7 +1192,14 @@ pub fn attach_drag_source_with_preview<W: IsA<gtk4::Widget>, P: IsA<gtk4::Widget
                 ACTIVE_DRAG_HOTSPOT.with(|c| c.set(Some((hot_x as f64, hot_y as f64))));
             }
             glass_b.set(send_drag_glass(&preview_ref, w, h));
-            if frozen.intrinsic_width() > 0 && frozen.intrinsic_height() > 0 {
+            // Desde la rejilla de «Editar controles» se lleva la línea de cambiar de tamaño.
+            let resizable = CC_EDITING.with(Cell::get)
+                && payload.kind().sizes().len() > 1
+                && preview_ref.parent().is_some_and(|p| p.is::<CcGrid>());
+            let marked = if resizable { picture_with_handle(&frozen, w, h) } else { None };
+            if let Some(marked) = marked {
+                src.set_icon(Some(&marked), hot_x, hot_y);
+            } else if frozen.intrinsic_width() > 0 && frozen.intrinsic_height() > 0 {
                 src.set_icon(Some(&frozen), hot_x, hot_y);
             } else {
                 src.set_icon(Some(&live), hot_x, hot_y);
@@ -1187,14 +1215,18 @@ pub fn attach_drag_source_with_preview<W: IsA<gtk4::Widget>, P: IsA<gtk4::Widget
         }
     });
 
-    source.connect_drag_end(move |_, _, _| {
+    source.connect_drag_end(move |src, _, _| {
         set_active_drag_payload(None);
         ACTIVE_DRAG_HOTSPOT.with(|c| c.set(None));
         if let Some(ref cb) = on_end {
             cb();
         }
         if has_glass.replace(false) {
-            let _ = IpcClient::send_command(IpcMessage::SetControlCenterDragGlass { region: None });
+            // La copia no se quita hasta que la tarjeta está pintada en su sitio: si no, su contenido
+            // desaparecía durante un fotograma.
+            after_next_paint(src.widget(), || {
+                let _ = IpcClient::send_command(IpcMessage::SetControlCenterDragGlass { region: None });
+            });
         }
     });
 

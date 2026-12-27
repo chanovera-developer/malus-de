@@ -545,9 +545,9 @@ pub fn build_tile(kind: ControlWidgetKind, press: Rc<dyn Fn()>, menu: Rc<dyn Fn(
             let tile = keyboard_tile(keyboard_light::level());
             tile.scale.connect_value_changed(|scale| keyboard_light::set_level(scale.value()));
             return Tile {
-                surface: tile.surface.upcast(),
-                drag_from: tile.header.upcast(),
-                on_span: Rc::new(|_| {}),
+                surface: tile.surface.clone().upcast(),
+                drag_from: tile.header.clone().upcast(),
+                on_span: Rc::new(move |span| tile.set_span(span)),
             };
         }
         ControlWidgetKind::PowerProfile | ControlWidgetKind::Battery => {
@@ -563,11 +563,10 @@ pub fn build_tile(kind: ControlWidgetKind, press: Rc<dyn Fn()>, menu: Rc<dyn Fn(
                 view.sub.set_label(now.detail.as_deref().unwrap_or_default());
                 true
             });
-            let body = tile.body.clone();
             Tile {
                 surface: tile.button.clone().upcast(),
-                drag_from: tile.button.upcast(),
-                on_span: Rc::new(move |span| body.set_span(span)),
+                drag_from: tile.button.clone().upcast(),
+                on_span: Rc::new(move |span| tile.set_span(span)),
             }
         }
         _ => {

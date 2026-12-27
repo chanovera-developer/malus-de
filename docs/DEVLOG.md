@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — «Editar controles»: tamaños como en macOS y línea blanca al mover
+
+Medido en una grabación que recorre los tamaños de casi todos los controles. Corrige los que el 21 se dedujeron sin verlos.
+
+- **Hasta dónde crecen** (`ControlWidgetKind::sizes`): los botones, 1×1, 2×1 y 2×2 (antes solo Wi-Fi y Bluetooth llegaban a 2×2); «Ahora suena», 1×1, 2×2 y 4×1 (antes 2×2 y 4×2); los rangos siguen en 2×1 y 4×1. Enfoque no se ve en 2×2 y sigue la regla de los demás botones.
+- **«Ahora suena»** (`MediaParts`): en 4×1 va en fila, con portada, título, reproducir y avanzar; en 1×1 toda la tarjeta es el botón de reproducir, dentro de un aro. Las piezas se recolocan en cada fotograma.
+- **Portada de «Ahora suena»** (`Cover`): esquina squircle de 15 pt con n = 3,2, ajustada a la grabación; antes era circular de 7 px. El hueco vacío y la carátula comparten la forma.
+- **2×2:** el texto se apoya en el pie, tenga una línea o dos, y el título de Enfoque cabe en una. Los interruptores apagados llevan el glifo sin círculo.
+- **Rangos en 2×1:** un solo icono, el del extremo alto, y el botón de salidas de Sonido junto al título.
+- **Línea blanca:** va dibujada en la copia que se arrastra (`picture_with_handle`), así que se ve durante todo el movimiento y no se separa. En macOS desaparece al arrastrar y al soltar vuelve desplazada; eso no se ha copiado. Al soltar sigue a la vista si el puntero queda sobre la tarjeta.
+- **Al soltar**, el contenido desaparecía un fotograma: la copia se quitaba antes de pintarse la tarjeta en su sitio (`after_next_paint`). También se quita el marco azul de GTK alrededor de la rejilla.
+
+### Verificación
+- Pruebas: common 189. Barra superior, 79 de 80: `opening_and_closing_a_camera…` no puede correr con las instancias de inotify del usuario agotadas (128, la mayoría de procesos de Antigravity).
+- Fuera de pantalla: arrastrar y soltar «Ahora suena» y Wi-Fi fotograma a fotograma; los tamaños nuevos de «Ahora suena», Modo oscuro, Enfoque, Organizador visual, Sonido y Pantalla; y, en claro y en oscuro, reproducir y pausar en 4×1 y 1×1.
+- **Sin probar:** en la sesión real.
+
+---
+
 ## [2026-12-27] — Centro de Control: entrada, salida, rangos e iconos medidos en una grabación de macOS
 
 - **Entrada:** el telón está entero desde el primer fotograma y el contenido aparece encima con un muelle sin rebote (`CC_REVEAL_OMEGA`), el cristal algo por detrás y «Editar controles» el último. A la vez, todo encoge un 0,7 % hasta su tamaño.

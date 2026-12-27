@@ -6,10 +6,9 @@ use crate::i18n::{t_for, Language};
 
 type Span = (u8, u8);
 
-const CONNECTION: &[Span] = &[(1, 1), (2, 1), (2, 2)];
-const BUTTON: &[Span] = &[(1, 1), (2, 1)];
+const BUTTON: &[Span] = &[(1, 1), (2, 1), (2, 2)];
 const SLIDER: &[Span] = &[(2, 1), (4, 1)];
-const MEDIA: &[Span] = &[(2, 2), (4, 2)];
+const MEDIA: &[Span] = &[(1, 1), (2, 2), (4, 1)];
 const SQUARE: &[Span] = &[(2, 2)];
 
 /// Categorías de la galería, en el orden de su barra lateral.
@@ -121,8 +120,8 @@ macro_rules! controls {
 }
 
 controls! {
-    Wifi "wifi" Connectivity (2, 1), CONNECTION, true;
-    Bluetooth "bluetooth" Connectivity (2, 1), CONNECTION, true;
+    Wifi "wifi" Connectivity (2, 1), BUTTON, true;
+    Bluetooth "bluetooth" Connectivity (2, 1), BUTTON, true;
     AirDrop "air_drop" Connectivity (2, 1), BUTTON, true;
     NowPlaying "now_playing" NowPlaying (2, 2), MEDIA, true;
     StageManager "stage_manager" Desktop (1, 1), BUTTON, true;

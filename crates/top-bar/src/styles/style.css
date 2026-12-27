@@ -1798,8 +1798,7 @@ window.cc-floating-window button.cct-plain.cct-action:disabled {
 
 /* Reproducción */
 window.cc-floating-window .cct-art {
-    background: var(--cct-art);
-    border-radius: 7px;
+    color: var(--cct-art);
 }
 
 window.cc-floating-window button.cct-plain.cct-skip,
@@ -1819,6 +1818,13 @@ window.cc-floating-window button.cct-plain.cct-transport.cct-live:hover {
 
 window.cc-floating-window button.cct-plain.cct-transport.cct-live:active {
     color: var(--cct-sub);
+}
+
+/* Al arrastrar un control, el sitio lo marca su silueta: sin el marco de GTK alrededor. */
+window.cc-floating-window:drop(active),
+window.cc-floating-window *:drop(active) {
+    box-shadow: none;
+    outline: none;
 }
 
 /* Barras: 4 pt y sin tirador hasta que el ratón entra en la tarjeta; en los paneles, siempre (6 pt). */
