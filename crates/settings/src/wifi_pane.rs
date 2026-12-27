@@ -7,9 +7,10 @@ use malus_de_common::system_proxy::{
 };
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Entry, Image, Label, MenuButton,
-    Orientation, Overlay, PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner,
+    Orientation, Overlay, PolicyType, Popover, ScrolledWindow, Spinner,
 };
 use malus_de_common::i18n::{t, tf};
+use malus_de_common::wifi;
 use malus_de_ui::switch::MacSwitch as Switch;
 
 /// Con superelipse n=4.2, r=19.0 px iguala la profundidad visual de esquina (~2.9 px) de `border-radius: 10px` en el sidebar.
@@ -26,6 +27,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WifiPreferences {
@@ -1225,20 +1227,9 @@ fn populate_wifi_list_card(
                     return;
                 }
                 if net_click.known || !net_click.is_secured() {
-                    connect_wifi_async(
-                        net_click.ssid.clone(),
-                        None,
-                        net_click.known,
-                        &ban_click,
-                        &rel_click,
-                    );
+                    connect_wifi_async(&win_click, net_click.ssid.clone(), &ban_click, &rel_click);
                 } else {
-                    show_password_prompt_dialog(
-                        &win_click,
-                        &net_click.ssid,
-                        &ban_click,
-                        &rel_click,
-                    );
+                    show_password_prompt_dialog(&win_click, &net_click.ssid, None, &rel_click);
                 }
             })
         };
@@ -1455,138 +1446,32 @@ fn wifi_signal_icon_name(signal: u8) -> &'static str {
     }
 }
 
-/// Conecta a una red Wi-Fi (abierta, protegida o oculta) usando D-Bus
-/// (`org.freedesktop.NetworkManager.AddAndActivateConnection`), evitando tanto exponer la
-/// contraseña en `/proc/<pid>/cmdline` como la inyección de opciones `-` en `nmcli` (ADR 0024, B7).
-fn connect_wifi_dbus(ssid: &str, password: Option<&str>, hidden: bool) -> Result<(), String> {
-    use std::collections::HashMap;
-    use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
-
-    if ssid.is_empty() {
-        return Err(t("settings_wifi.err_empty_ssid").to_string());
-    }
-
-    let conn = zbus::blocking::Connection::system()
-        .map_err(|e| tf("settings_wifi.err_dbus_connect", &[("err", &e.to_string())]))?;
-
-    let devices_msg = conn
-        .call_method(
-            Some("org.freedesktop.NetworkManager"),
-            "/org/freedesktop/NetworkManager",
-            Some("org.freedesktop.NetworkManager"),
-            "GetDevices",
-            &(),
-        )
-        .map_err(|e| tf("settings_wifi.err_nm_get_devices", &[("err", &e.to_string())]))?;
-    let devices: Vec<OwnedObjectPath> = devices_msg
-        .body()
-        .deserialize()
-        .map_err(|e| tf("settings_wifi.err_nm_read_devices", &[("err", &e.to_string())]))?;
-
-    let mut wifi_device: Option<OwnedObjectPath> = None;
-    for dev in devices {
-        let prop_msg = conn.call_method(
-            Some("org.freedesktop.NetworkManager"),
-            dev.as_str(),
-            Some("org.freedesktop.DBus.Properties"),
-            "Get",
-            &("org.freedesktop.NetworkManager.Device", "DeviceType"),
-        );
-        if let Ok(reply) = prop_msg {
-            if let Ok(val) = reply.body().deserialize::<zbus::zvariant::OwnedValue>() {
-                if u32::try_from(&val).ok() == Some(2) {
-                    wifi_device = Some(dev);
-                    break;
-                }
-            }
-        }
-    }
-
-    let device_path = wifi_device
-        .ok_or_else(|| t("settings_wifi.err_no_wifi_interface").to_string())?;
-
-    let mut connection_section: HashMap<&str, Value<'_>> = HashMap::new();
-    connection_section.insert("id", Value::from(ssid));
-    connection_section.insert("type", Value::from("802-11-wireless"));
-    connection_section.insert("autoconnect", Value::from(true));
-
-    let mut wireless_section: HashMap<&str, Value<'_>> = HashMap::new();
-    wireless_section.insert("ssid", Value::from(ssid.as_bytes().to_vec()));
-    wireless_section.insert("mode", Value::from("infrastructure"));
-    if hidden {
-        wireless_section.insert("hidden", Value::from(true));
-    }
-
-    let mut ipv4_section: HashMap<&str, Value<'_>> = HashMap::new();
-    ipv4_section.insert("method", Value::from("auto"));
-
-    let mut ipv6_section: HashMap<&str, Value<'_>> = HashMap::new();
-    ipv6_section.insert("method", Value::from("auto"));
-
-    let mut settings: HashMap<&str, HashMap<&str, Value<'_>>> = HashMap::new();
-    settings.insert("connection", connection_section);
-    settings.insert("802-11-wireless", wireless_section);
-    if let Some(pw) = password {
-        let mut security_section: HashMap<&str, Value<'_>> = HashMap::new();
-        security_section.insert("key-mgmt", Value::from("wpa-psk"));
-        security_section.insert("psk", Value::from(pw));
-        settings.insert("802-11-wireless-security", security_section);
-    }
-    settings.insert("ipv4", ipv4_section);
-    settings.insert("ipv6", ipv6_section);
-
-    let specific_object = ObjectPath::try_from("/")
-        .map_err(|e| tf("settings_wifi.err_invalid_object_path", &[("err", &e.to_string())]))?;
-
-    conn.call_method(
-        Some("org.freedesktop.NetworkManager"),
-        "/org/freedesktop/NetworkManager",
-        Some("org.freedesktop.NetworkManager"),
-        "AddAndActivateConnection",
-        &(settings, device_path.as_ref(), specific_object),
-    )
-    .map_err(|e| tf("settings_wifi.err_nm_rejected", &[("err", &e.to_string())]))?;
-
-    Ok(())
-}
-
-fn connect_wifi_async(
-    ssid: String,
-    password: Option<String>,
-    known: bool,
-    banner: &Label,
-    trigger_reload: &Rc<dyn Fn(bool)>,
-) {
+/// Se une a una red conocida o abierta; si al final hace falta la contraseña, la pide.
+fn connect_wifi_async(parent: &ApplicationWindow, ssid: String, banner: &Label, trigger_reload: &Rc<dyn Fn(bool)>) {
     banner.set_label(&tf("settings_wifi.connecting_to", &[("ssid", &ssid)]));
     banner.set_visible(true);
-
-    let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
-    std::thread::spawn(move || {
-        let res = if let Some(pw) = password {
-            connect_wifi_dbus(&ssid, Some(&pw), false)
-        } else if known {
-            run_nmcli(&["connection", "up", "id", &ssid])
-                .map(|_| ())
-                .or_else(|_| connect_wifi_dbus(&ssid, None, false))
-        } else {
-            connect_wifi_dbus(&ssid, None, false)
-        };
-        let _ = tx.send_blocking(res);
-    });
-
-    let b = banner.clone();
-    let rel = trigger_reload.clone();
+    let target = ssid.clone();
+    let work = gtk4::gio::spawn_blocking(move || wifi::join(&target, None, false, &AtomicBool::new(false)));
+    let (parent, banner, reload) = (parent.clone(), banner.clone(), trigger_reload.clone());
     glib::spawn_future_local(async move {
-        match rx.recv().await {
-            Ok(Ok(())) => b.set_visible(false),
-            Ok(Err(err)) => {
-                b.set_label(&tf("settings_wifi.connect_error", &[("err", &err)]));
-                b.set_visible(true);
+        match work.await {
+            Ok(Err(why)) if why.asks_password() => {
+                banner.set_visible(false);
+                show_password_prompt_dialog(&parent, &ssid, Some(&why), &reload);
             }
-            Err(_) => b.set_visible(false),
+            Ok(result) => show_join_result(&banner, &ssid, result),
+            Err(_) => banner.set_visible(false),
         }
-        rel(true);
+        reload(true);
     });
+}
+
+fn show_join_result(banner: &Label, ssid: &str, result: Result<(), wifi::JoinError>) {
+    if let Err(why) = &result {
+        let title = tf("dialogs.wifi_not_joined", &[("ssid", ssid)]);
+        banner.set_label(&format!("{title}. {}", why.message()));
+    }
+    banner.set_visible(result.is_err());
 }
 
 /// Activa o desactiva «Conexión automática» de un perfil y refresca el panel.
@@ -1683,10 +1568,11 @@ fn forget_wifi_async(ssid: String, banner: &Label, trigger_reload: &Rc<dyn Fn(bo
     });
 }
 
+/// `why`: el fallo que obliga a preguntar, si lo hubo.
 fn show_password_prompt_dialog(
     parent: &ApplicationWindow,
     ssid: &str,
-    banner: &Label,
+    why: Option<&wifi::JoinError>,
     trigger_reload: &Rc<dyn Fn(bool)>,
 ) {
     let dialog = gtk4::Window::builder()
@@ -1694,68 +1580,28 @@ fn show_password_prompt_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title(&tf("settings_wifi.password_dialog_title", &[("ssid", &ssid)]))
-        .default_width(360)
+        .decorated(false)
+        .default_width(340)
         .build();
-
-    let vbox = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_top(18)
-        .margin_bottom(18)
-        .margin_start(20)
-        .margin_end(20)
-        .build();
-
-    let title = Label::builder()
-        .label(&tf("settings_wifi.password_required_prompt", &[("ssid", &ssid)]))
-        .css_classes(["card-section-title"])
-        .wrap(true)
-        .xalign(0.0)
-        .build();
-
-    let pw_entry = PasswordEntry::builder()
-        .show_peek_icon(true)
-        .placeholder_text(t("settings_wifi.password_placeholder"))
-        .hexpand(true)
-        .build();
-
-    let actions = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .halign(Align::End)
-        .build();
-    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
-    let (ok_wrap, ok_btn) = button::pill(t("settings_wifi.connect_button"), surface::Pill::Accent);
-    actions.append(&cancel_wrap);
-    actions.append(&ok_wrap);
-
-    let d_cancel = dialog.clone();
-    cancel_btn.connect_clicked(move |_| crate::close_attached_modal(&d_cancel));
-
-    let submit_action = {
-        let d_ok = dialog.clone();
-        let entry_c = pw_entry.clone();
-        let ssid_owned = ssid.to_string();
-        let ban_c = banner.clone();
-        let rel_c = trigger_reload.clone();
-        Rc::new(move || {
-            let pw = entry_c.text().to_string();
-            crate::close_attached_modal(&d_ok);
-            connect_wifi_async(ssid_owned.clone(), Some(pw), false, &ban_c, &rel_c);
-        })
-    };
-
-    let sub_btn = submit_action.clone();
-    ok_btn.connect_clicked(move |_| sub_btn());
-    let sub_act = submit_action.clone();
-    pw_entry.connect_activate(move |_| sub_act());
-
-    vbox.append(&title);
-    vbox.append(&pw_entry);
-    vbox.append(&actions);
-    dialog.set_child(Some(&vbox));
+    let (weak, reload) = (dialog.downgrade(), trigger_reload.clone());
+    let content = malus_de_dialogs::wifi::content(
+        ssid,
+        why,
+        move || {
+            if let Some(d) = weak.upgrade() {
+                crate::close_attached_modal(&d);
+            }
+        },
+        move || reload(true),
+    );
+    dialog.set_child(Some(&content.root));
+    let entry = content.entry.clone();
+    dialog.connect_close_request(move |_| {
+        content.cancel();
+        glib::Propagation::Proceed
+    });
     crate::present_attached_modal(&dialog, parent);
+    entry.grab_focus();
 }
 
 fn show_hidden_network_dialog(
@@ -1917,24 +1763,16 @@ fn show_hidden_network_dialog(
 
         ban_c.set_label(&tf("settings_wifi.connecting_hidden", &[("ssid", &ssid)]));
         ban_c.set_visible(true);
-        let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
-        std::thread::spawn(move || {
-            let res = if open {
-                connect_wifi_dbus(&ssid, None, true)
-            } else {
-                connect_wifi_dbus(&ssid, Some(&pw), true)
-            };
-            let _ = tx.send_blocking(res);
+        let target = ssid.clone();
+        let work = gtk4::gio::spawn_blocking(move || {
+            let password = Some(pw.as_str()).filter(|_| !open);
+            wifi::join(&target, password, true, &AtomicBool::new(false))
         });
         let b = ban_c.clone();
         let r = rel_c.clone();
         glib::spawn_future_local(async move {
-            match rx.recv().await {
-                Ok(Ok(())) => b.set_visible(false),
-                Ok(Err(e)) => {
-                    b.set_label(&tf("settings_wifi.connect_error", &[("err", &e)]));
-                    b.set_visible(true);
-                }
+            match work.await {
+                Ok(result) => show_join_result(&b, &ssid, result),
                 Err(_) => b.set_visible(false),
             }
             r(true);

@@ -40,6 +40,8 @@ pub mod system_proxy;
 pub mod vpn_prefs;
 pub mod theme;
 pub mod wayland;
+#[cfg(feature = "dbus")]
+pub mod wifi;
 
 /// Versión actual de Branches (compartida con el cuadro «Acerca de Branches» en la barra superior).
 pub const BRANCHES_VERSION: &str = "0.2.0-beta.1";

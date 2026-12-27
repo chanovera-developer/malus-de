@@ -1,4 +1,5 @@
 pub mod empty_trash;
+pub mod wifi;
 
 use gtk4::prelude::*;
 use gtk4::{

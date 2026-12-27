@@ -4,6 +4,28 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Conectarse a otra red Wi-Fi desde Malus
+
+Las redes se veían, pero solo se podía cambiar a otra con `nmcli`.
+
+### Causas
+- **Centro de Control y menú Wi-Fi de la barra:** no pedían la contraseña de una red nueva. Mandaban el perfil sin seguridad, NetworkManager lo rechazaba y el error se descartaba: al pulsar no pasaba nada.
+- **Ajustes:** pedía la contraseña, pero daba la conexión por buena en cuanto NetworkManager aceptaba la orden, antes de saber si valía. Con una contraseña mal escrita, el perfil se quedaba guardado, la red pasaba a «conocida» y ya no se volvía a preguntar.
+- Las redes solo WPA3 se guardaban como WPA2.
+
+### Cambios
+- **Un solo camino** para los tres sitios: [`wifi::join`](../crates/common/src/wifi.rs) detecta la seguridad de la red, espera el resultado de verdad (señales `StateChanged`) y, si falla, borra el perfil que creó. Si la red ya estaba guardada, cambia su contraseña en lugar de crear otro perfil.
+- **Un solo diálogo** de contraseña ([`dialogs/src/wifi.rs`](../crates/dialogs/src/wifi.rs)): sigue abierto mientras conecta y, si la contraseña no vale, lo dice y deja corregirla. Sale también con una red conocida cuya contraseña guardada ya no sirve.
+- Los demás fallos (fuera de alcance, sin dirección IP, red no compatible…) se cuentan: en Ajustes, dentro de la ventana; desde la barra, con una notificación.
+
+### Verificación
+- Pruebas: common 200 (con `dbus`), diálogos 7, barra 80 y Ajustes 122, todas bien.
+- Fuera de pantalla, con un NetworkManager simulado. Centro de Control: red nueva con la contraseña mal y luego bien, y red conocida con una contraseña antigua. Ajustes: lo mismo, más una red abierta y cancelar con `Esc`.
+- **Sin probar:** con una red real, el menú Wi-Fi de la barra (comparte el código con el Centro de Control), WPA3 y redes ocultas.
+- **Sigue sin poderse:** crear desde Malus una red de empresa (802.1X) o WEP nueva. Ahora se avisa; si ya está guardada, sí conecta.
+
+---
+
 ## [2026-12-27] — ⌘N abre otra ventana de Branches
 
 El menú Archivo ya anunciaba el atajo, pero nadie lo atendía. Ahora `Super + N` (o `Ctrl + N`) abre una ventana en el sitio elegido en los ajustes de Branches, igual que «Nueva ventana» (`BranchesWindow::open_default`). Comprobado fuera de pantalla, con las dos ventanas agrupadas en Mission Control.

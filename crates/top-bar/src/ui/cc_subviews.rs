@@ -73,6 +73,7 @@ fn is_showing(popover: &glib::WeakRef<Window>, stack: &glib::WeakRef<Stack>, pag
 
 struct WifiPanel {
     list: GtkBox,
+    popover: glib::WeakRef<Window>,
     switch: Switch,
     others_open: Cell<bool>,
     /// Pone al día la tarjeta de la rejilla.
@@ -103,16 +104,18 @@ impl WifiPanel {
             lock.area.add_css_class("cct-lock");
             r.trailing(&lock.area);
         }
-        let (this, ssid, in_use) = (self.clone(), net.ssid.clone(), net.in_use);
+        let (this, net) = (self.clone(), net.clone());
         r.button.connect_clicked(move |_| {
-            if in_use {
+            if net.in_use {
                 return;
             }
-            let (this, ssid) = (this.clone(), ssid.clone());
-            glib::MainContext::default().spawn_local(async move {
-                let _ = NetworkService::connect_to_ssid(&ssid).await;
-                this.reload();
-            });
+            let (this, popover) = (this.clone(), this.popover.clone());
+            let hide = move || {
+                if let Some(p) = popover.upgrade() {
+                    p.set_visible(false);
+                }
+            };
+            crate::ui::wifi_join::connect(&net, hide, move || this.reload());
         });
         r.button
     }
@@ -156,6 +159,7 @@ pub fn wifi(popover: &Window, on_changed: Action) -> Subview {
     let mut panel = Panel::new(t("tray.wifi")).with_switch(&switch);
     let state = Rc::new(WifiPanel {
         list: vbox(),
+        popover: popover.downgrade(),
         switch: switch.clone(),
         others_open: Cell::new(false),
         on_changed,

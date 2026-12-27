@@ -130,6 +130,15 @@ window.malus-power-window.background {
     font-weight: 700;
 }
 
+.malus-wifi-icon {
+    color: @accent_color;
+}
+
+.malus-wifi-error {
+    color: @error_color;
+    font-size: 12px;
+}
+
 window.malus-crash-window,
 window.malus-crash-window.background {
     background-color: @window_bg_color;

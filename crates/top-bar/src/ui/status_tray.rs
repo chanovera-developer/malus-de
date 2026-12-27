@@ -925,7 +925,7 @@ async fn refresh_wifi_tray_list(
             row_btn.set_child(Some(&row_content));
             crate::ui::system_menu::attach_tray_squircle_button(&row_btn, false, false, 2, 6);
 
-            let target = net.ssid.clone();
+            let target = net.clone();
             let cb_c = content_box.clone();
             let sw_c = wifi_switch.clone();
             let upd_c = is_upd_sw.clone();
@@ -933,18 +933,19 @@ async fn refresh_wifi_tray_list(
             let ico_c = tray_icon.clone();
 
             row_btn.connect_clicked(move |_| {
-                info!("Conectando a red Wi-Fi desde menú de tray: {}", target);
-                let t = target.clone();
                 let cb = cb_c.clone();
                 let sw = sw_c.clone();
                 let upd = upd_c.clone();
                 let po = po_c.clone();
                 let ico = ico_c.clone();
 
-                glib::MainContext::default().spawn_local(async move {
-                    let _ = NetworkService::connect_to_ssid(&t).await;
-                    update_wifi_tray_icon(&ico).await;
-                    refresh_wifi_tray_list(&cb, &sw, &upd, &po, &ico).await;
+                let menu = po.clone();
+                crate::ui::wifi_join::connect(&target, move || menu.popdown(), move || {
+                    let (cb, sw, upd, po, ico) = (cb.clone(), sw.clone(), upd.clone(), po.clone(), ico.clone());
+                    glib::spawn_future_local(async move {
+                        update_wifi_tray_icon(&ico).await;
+                        refresh_wifi_tray_list(&cb, &sw, &upd, &po, &ico).await;
+                    });
                 });
             });
 

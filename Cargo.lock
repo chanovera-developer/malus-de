@@ -2448,6 +2448,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "malus-de-common",
+ "malus-de-dialogs",
  "malus-de-ui",
  "qrcode 0.14.1",
  "serde",

@@ -265,68 +265,6 @@ impl NetworkService {
         (true, networks)
     }
 
-    /// Conecta a una red Wi-Fi vía D-Bus de NetworkManager (sin invocar `nmcli`, inmune a
-    /// inyección de opciones `-` en SSIDs; ADR 0024, B7).
-    pub async fn connect_to_ssid(ssid: &str) -> bool {
-        use std::collections::HashMap;
-        use zbus::zvariant::ObjectPath;
-
-        if ssid.is_empty() {
-            return false;
-        }
-        let Ok(conn) = Connection::system().await else {
-            return false;
-        };
-        let Some(dev_str) = Self::find_wifi_device(&conn).await else {
-            return false;
-        };
-        let Ok(dev_path) = ObjectPath::try_from(dev_str.as_str()) else {
-            return false;
-        };
-        let Ok(root_obj) = ObjectPath::try_from("/") else {
-            return false;
-        };
-
-        // 1. Si ya existe un perfil guardado para este SSID, activarlo directamente.
-        let saved = Self::saved_wifi_profiles(&conn).await;
-        if let Some((profile, _)) = saved.iter().find(|(_, s)| s == ssid.as_bytes()) {
-            return conn
-                .call_method(
-                    Some("org.freedesktop.NetworkManager"),
-                    "/org/freedesktop/NetworkManager",
-                    Some("org.freedesktop.NetworkManager"),
-                    "ActivateConnection",
-                    &(profile.as_ref(), dev_path.as_ref(), root_obj.as_ref()),
-                )
-                .await
-                .is_ok();
-        }
-
-        // 2. Red abierta nueva: crear y activar conexión directamente vía D-Bus.
-        let mut connection_section: HashMap<&str, Value<'_>> = HashMap::new();
-        connection_section.insert("id", Value::from(ssid));
-        connection_section.insert("type", Value::from("802-11-wireless"));
-        connection_section.insert("autoconnect", Value::from(true));
-
-        let mut wireless_section: HashMap<&str, Value<'_>> = HashMap::new();
-        wireless_section.insert("ssid", Value::from(ssid.as_bytes().to_vec()));
-        wireless_section.insert("mode", Value::from("infrastructure"));
-
-        let mut settings: HashMap<&str, HashMap<&str, Value<'_>>> = HashMap::new();
-        settings.insert("connection", connection_section);
-        settings.insert("802-11-wireless", wireless_section);
-
-        conn.call_method(
-            Some("org.freedesktop.NetworkManager"),
-            "/org/freedesktop/NetworkManager",
-            Some("org.freedesktop.NetworkManager"),
-            "AddAndActivateConnection",
-            &(settings, dev_path.as_ref(), root_obj.as_ref()),
-        )
-        .await
-        .is_ok()
-    }
-
     // Auxiliares privados
 
     /// Perfiles Wi-Fi guardados en NetworkManager: ruta D-Bus y SSID.

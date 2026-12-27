@@ -27,5 +27,6 @@ pub mod recording_indicator;
 pub mod stage_manager;
 pub mod sni_tray;
 pub mod status_tray;
+mod wifi_join;
 pub mod system_menu;
 pub mod theme;
