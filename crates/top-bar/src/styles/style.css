@@ -78,7 +78,7 @@ window.malus-topbar menubutton>button>box>image.arrow {
 window.malus-topbar button.topbar-btn,
 window.malus-topbar menubutton.topbar-btn>button,
 window.malus-topbar menubutton>button,
-window.malus-topbar label.clock-label {
+window.malus-topbar .clock-label {
     background: transparent;
     background-color: transparent;
     border: none;
@@ -101,7 +101,7 @@ menubutton.control-center-toggle image {
 window.malus-topbar button.topbar-btn:hover,
 window.malus-topbar menubutton.topbar-btn>button:hover,
 window.malus-topbar menubutton>button:hover,
-window.malus-topbar label.clock-label:hover {
+window.malus-topbar .clock-label:hover {
     background-color: rgba(255, 255, 255, 0.08);
     border-radius: 12px;
     box-shadow: none;
@@ -1820,11 +1820,40 @@ window.cc-floating-window button.cct-plain.cct-transport.cct-live:active {
     color: var(--cct-sub);
 }
 
-/* Al arrastrar un control, el sitio lo marca su silueta: sin el marco de GTK alrededor. */
+/* Al arrastrar un control, el sitio lo marca su silueta (o la ranura [+] de la barra): sin el marco
+   de GTK alrededor. */
+.status-tray-box:drop(active),
 window.cc-floating-window:drop(active),
 window.cc-floating-window *:drop(active) {
     box-shadow: none;
     outline: none;
+}
+
+/* Modos de energía en el panel de Batería de la barra: las filas del Centro de Control con los círculos
+   de los paneles de la barra. El margen negativo pone el círculo a la altura del título. */
+.tray-power-modes {
+    margin: 0 -14px;
+}
+
+.tray-power-modes button.cct-plain,
+.tray-power-modes button.cct-plain:hover,
+.tray-power-modes button.cct-plain:active {
+    background: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    min-height: 0;
+    font-weight: 400;
+}
+
+.tray-power-modes .cct-circle {
+    background: alpha(currentColor, 0.10);
+    border-radius: 999px;
+}
+
+.tray-power-modes .cct-circle.cct-circle-on {
+    background: @accent_bg_color;
+    color: #ffffff;
 }
 
 /* Barras: 4 pt y sin tirador hasta que el ratón entra en la tarjeta; en los paneles, siempre (6 pt). */

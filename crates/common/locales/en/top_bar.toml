@@ -59,6 +59,13 @@ month_dec = "Dec"
 date_format = "{month} {day}"
 am = "AM"
 pm = "PM"
+say_one_oclock = "It's one o'clock"
+say_oclock = "It's {hour} o'clock"
+say_one_past = "It's one {past}"
+say_past = "It's {hour} {past}"
+say_quarter = "fifteen"
+say_half = "thirty"
+say_minutes = "{minute}"
 
 [apple_menu]
 tooltip = "Malus DE Menu"
@@ -642,7 +649,6 @@ empty = "No controls found"
 whats_new_title = "What's New"
 whats_new_body = "Control Center is more flexible than ever: you can customize it around your priorities by resizing and rearranging items. You can also add your favorite controls to the menu bar."
 card_in_cc_tooltip = "In Control Center (drag to move to the menu bar)"
-card_in_tray_tooltip = "In the menu bar (click or drag to move to Control Center)"
 card_add_tooltip = "Click or drag it to add it"
 
 [privacy]

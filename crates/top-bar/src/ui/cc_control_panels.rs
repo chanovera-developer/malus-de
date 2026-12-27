@@ -28,7 +28,7 @@ fn vbox() -> GtkBox {
 }
 
 /// Los modos del procesador, con el que está en uso marcado.
-fn power_modes(list: &GtkBox) -> Action {
+pub fn power_modes(list: &GtkBox) -> Action {
     let list = list.clone();
     let supported: Rc<RefCell<Vec<PowerMode>>> = Rc::new(RefCell::new(PowerMode::ALL.to_vec()));
     let fill: Action = {

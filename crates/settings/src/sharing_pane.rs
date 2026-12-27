@@ -393,6 +393,7 @@ impl Pane {
             &tf("settings_general.sharing_install_title", &[("package", package)]),
             &tf("settings_general.sharing_install_body", &[("service", kind.title()), ("package", package)]),
             t("settings_general.sharing_install_btn"),
+            surface::Pill::Accent,
             move || {
                 if let Some(pane) = weak.upgrade() {
                     pane.apply(kind, true, start);

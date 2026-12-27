@@ -2574,12 +2574,7 @@ impl MalusState {
         self.control_center_cfg = config.clone();
         self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
         tracing::info!(
-            "🎨 [ControlCenterConfig] Recargado: blur={}, refraction={}, effective_blur={}, effective_refraction={}, intensity={:.2}, bg_opacity={:.2}",
-            config.blur_enabled,
-            config.refraction_enabled,
-            config.effective_blur_enabled(),
-            config.effective_refraction_enabled(),
-            config.clamped_refraction_intensity(),
+            "🎨 [ControlCenterConfig] Recargado: bg_opacity={:.2}",
             config.clamped_background_opacity(),
         );
     }
@@ -11906,12 +11901,11 @@ impl MalusState {
         scale: f64,
     ) -> Option<crate::cc_glass::Scene> {
         let region = self.dnd_icon_glass?;
-        if !self.cc_glass_ready || !self.control_center_cfg.effective_refraction_enabled() {
+        if !self.cc_glass_ready {
             return None;
         }
         let at = (loc + self.dnd_icon_offset.to_f64()).to_physical(scale).to_i32_round();
-        let lens = self.control_center_cfg.clamped_refraction_intensity() / 0.65;
-        crate::cc_glass::Scene::dragged(at, region, scale, lens)
+        crate::cc_glass::Scene::dragged(at, region, scale, 1.0)
     }
 
     pub fn active_dnd_icon_draw_location(&mut self) -> Option<Point<f64, Logical>> {

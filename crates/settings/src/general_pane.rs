@@ -1,6 +1,7 @@
 use malus_de_ui::{badge, button, surface};
 use malus_de_ui::select::Select;
 use gtk4::prelude::*;
+use malus_de_common::config::MenuBarConfig;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, Entry, Image, Label,
@@ -38,7 +39,6 @@ pub struct GeneralPreferences {
     pub autofill_keyring_provider: bool,
     pub delete_verification_codes: bool,
     pub ntp_server: String,
-    pub clock_24h: bool,
     pub auto_timezone: bool,
     pub preferred_languages: Vec<String>,
     pub region: String,
@@ -72,7 +72,6 @@ impl Default for GeneralPreferences {
             autofill_keyring_provider: true,
             delete_verification_codes: false,
             ntp_server: "pool.ntp.org".to_string(),
-            clock_24h: false,
             auto_timezone: true,
             preferred_languages: vec!["Español (México) — principal".to_string()],
             region: "México".to_string(),
@@ -2313,7 +2312,7 @@ fn build_datetime_subpane(
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     let (r_now, now_val_lbl) = info_kv_row(
         t("settings_general.subpanel_datetime"),
-        &format_current_datetime(prefs.borrow().clock_24h),
+        &format_current_datetime(MenuBarConfig::load().clock_24h),
     );
     c2.append(&r_now);
     c2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
@@ -2321,12 +2320,13 @@ fn build_datetime_subpane(
     c2.append(&pref_switch_row(
         t("settings_general.datetime_24h"),
         None,
-        prefs.borrow().clock_24h,
+        MenuBarConfig::load().clock_24h,
         {
-            let p = prefs.clone();
             move |use_24h| {
-                p.borrow_mut().clock_24h = use_24h;
-                p.borrow().save();
+                // El reloj de la barra de menús es el de todo el sistema.
+                let mut menubar = MenuBarConfig::load();
+                menubar.clock_24h = use_24h;
+                crate::menubar_pane::save_menubar_and_reload(&menubar);
                 now_lbl_c.set_label(&format_current_datetime(use_24h));
                 let gsettings = gtk4::gio::Settings::new("org.gnome.desktop.interface");
                 let _ = gsettings.set_string("clock-format", if use_24h { "24h" } else { "12h" });
@@ -2360,13 +2360,12 @@ fn build_datetime_subpane(
     pane.append(&surface::section_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let refresh: Rc<dyn Fn()> = {
-        let p_c = prefs.clone();
         let s_c = sys_snap.clone();
         let nl = now_val_lbl;
         let tzl = tz_val_lbl;
         let cl = city_val_lbl;
         Rc::new(move || {
-            nl.set_label(&format_current_datetime(p_c.borrow().clock_24h));
+            nl.set_label(&format_current_datetime(MenuBarConfig::load().clock_24h));
             let tz = s_c.borrow().timezone.clone();
             tzl.set_label(&tz);
             cl.set_label(&friendly_timezone_city(&tz));

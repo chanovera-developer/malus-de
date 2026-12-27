@@ -44,6 +44,8 @@ pub struct SniPixmap {
 pub struct SniItem {
     /// `bus/ruta`, como lo anuncia el watcher.
     pub key: String,
+    /// De qué app es (ver `malus_de_common::menubar_apps`); vacío si no se sabe.
+    pub app: String,
     /// Nombre de bus al que se llaman los métodos.
     pub service: String,
     pub path: String,
@@ -157,6 +159,7 @@ struct Tracked {
     service: String,
     path: String,
     owner: String,
+    app: Option<String>,
 }
 
 /// Arranca el watcher y el host en un hilo propio. Devuelve el canal de cambios.
@@ -255,11 +258,20 @@ async fn run(ui_tx: async_channel::Sender<SniEvent>) -> zbus::Result<()> {
                     Err(_) => continue,
                 };
                 let key = format!("{service}{path}");
+                let app = match zbus::names::BusName::try_from(owner.as_str()) {
+                    Ok(name) => dbus
+                        .get_connection_unix_process_id(name)
+                        .await
+                        .ok()
+                        .and_then(malus_de_common::menubar_apps::app_id_of_process),
+                    Err(_) => None,
+                };
                 let entry = Tracked {
                     key: key.clone(),
                     service,
                     path,
                     owner,
+                    app,
                 };
                 let is_new = !tracked.iter().any(|t| t.key == key);
                 if is_new {
@@ -425,6 +437,7 @@ fn item_from_properties(entry: &Tracked, props: &HashMap<String, OwnedValue>) ->
         .is_some_and(|v| matches!(unwrap(v), Value::Bool(true)));
     SniItem {
         key: entry.key.clone(),
+        app: entry.app.clone().unwrap_or_else(|| string("Id")),
         service: entry.service.clone(),
         path: entry.path.clone(),
         id: string("Id"),

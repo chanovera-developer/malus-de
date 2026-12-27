@@ -88,6 +88,7 @@ pub(crate) fn show_mac_confirm(
     title: &str,
     body: &str,
     confirm_label: &str,
+    look: surface::Pill,
     on_confirm: impl Fn() + 'static,
 ) {
     let dialog = alert_window(parent, title, 320);
@@ -100,7 +101,7 @@ pub(crate) fn show_mac_confirm(
         .halign(gtk4::Align::End)
         .build();
     let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
-    let (ok_wrap, ok_btn) = button::pill(confirm_label, surface::Pill::Accent);
+    let (ok_wrap, ok_btn) = button::pill(confirm_label, look);
     cancel_wrap.set_width_request(88);
     ok_wrap.set_width_request(88);
     buttons.append(&cancel_wrap);

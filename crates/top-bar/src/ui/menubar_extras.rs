@@ -12,6 +12,7 @@ use std::rc::Rc;
 use crate::services::audio::MprisService;
 use crate::services::brightness::BrightnessService;
 use crate::services::{clock, keyboard_light};
+use crate::ui::power_profile::PowerMode;
 
 pub struct MenuBarExtraWidgets {
     pub battery: MenuButton,
@@ -242,6 +243,27 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     });
     bat_box.append(&bat_pop_title);
     bat_box.append(&bat_pop_status);
+    // Modo de energía: siempre o, si se elige en Ajustes, solo cuando no es el equilibrado.
+    let modes = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).build();
+    modes.append(&Separator::new(Orientation::Horizontal));
+    modes.append(
+        &Label::builder()
+            .label(t("control_center.panel_power_mode"))
+            .css_classes(["cc-tile-subtitle"])
+            .xalign(0.0)
+            .build(),
+    );
+    let mode_list =
+        GtkBox::builder().orientation(Orientation::Vertical).css_classes(["tray-power-modes"]).build();
+    modes.append(&mode_list);
+    let refresh_modes = super::cc_control_panels::power_modes(&mode_list);
+    let modes_shown = modes.clone();
+    bat_pop.connect_show(move |_| {
+        let always = MenuBarConfig::load().battery_energy_mode == 0;
+        modes_shown.set_visible(always || super::cc_controls::power_mode() != PowerMode::Balanced);
+        refresh_modes();
+    });
+    bat_box.append(&modes);
     bat_box.append(&Separator::new(Orientation::Horizontal));
     bat_box.append(&bat_settings_btn);
 

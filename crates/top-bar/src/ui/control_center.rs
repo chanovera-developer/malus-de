@@ -26,7 +26,7 @@ use crate::ui::cc_canvas::{
 use crate::ui::{cc_control_panels as control_panels, cc_controls};
 use crate::ui::cc_dnd::{
     active_drag_hotspot, active_drag_payload, apply_glass_fill_button, attach_drag_source_with_preview, glass_anim,
-    on_glass_change, unpin_widget_from_tray, DragPayload, GlassShape,
+    on_glass_change, DragPayload, GlassShape,
 };
 use crate::ui::cc_glyphs::Glyph;
 use crate::ui::cc_grid::{nearest_cell, CcGrid};
@@ -1406,20 +1406,9 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
 
     // Función de reconstrucción de la rejilla (carga la configuración guardada y la coloca)
     let rebuild_grid: Rc<dyn Fn()> = {
-        let edit_c = edit_mode.clone();
         let apply_c = apply_layout.clone();
         Rc::new(move || {
-            let mb_cfg = malus_de_common::config::MenuBarConfig::load();
-            let mut cfg = ControlCenterConfig::load();
-            let synced = if edit_c.get() {
-                cfg.sync_with_menubar_preserve_layout(&mb_cfg)
-            } else {
-                cfg.sync_with_menubar(&mb_cfg)
-            };
-            if synced {
-                let _ = cfg.save();
-            }
-            apply_c(&cfg, None);
+            apply_c(&ControlCenterConfig::load(), None);
         })
     };
     *rebuild_slot.borrow_mut() = Some(rebuild_grid.clone());
@@ -1533,9 +1522,6 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                     p.stop_dwell();
                     arranged(&p, kind, Some(cell))
                 };
-                if matches!(payload, DragPayload::FromTray(_)) {
-                    unpin_widget_from_tray(kind);
-                }
                 let _ = cfg.save();
                 if let Some(ref f) = *rebuild.borrow() {
                     f();
@@ -1565,9 +1551,6 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 return false;
             };
             preview.borrow_mut().committed = true;
-            if let DragPayload::FromTray(kind) = payload {
-                unpin_widget_from_tray(kind);
-            }
             let mut cfg = ControlCenterConfig::load();
             if cfg.add_widget(payload.kind()) {
                 let _ = cfg.save();

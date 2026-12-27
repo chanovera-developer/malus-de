@@ -1,13 +1,38 @@
-use glib::ControlFlow;
 use gtk4::prelude::*;
-use gtk4::{GestureClick, Label};
+use gtk4::{Align, Box as GtkBox, DrawingArea, GestureClick, Label, Orientation};
 use malus_de_common::i18n::{current_language, t, t_for, tf_for, Language};
 use std::cell::{Cell, RefCell};
+use std::f64::consts::{FRAC_PI_2, TAU};
 use std::time::Duration;
+
+/// Lado del reloj de agujas.
+const FACE: i32 = 16;
+
+/// Reloj de una barra: el texto y, si se elige el analógico, la esfera en lugar de las cifras.
+#[derive(Clone)]
+struct ClockView {
+    root: GtkBox,
+    label: Label,
+    face: DrawingArea,
+}
+
+struct WeakClock {
+    root: glib::WeakRef<GtkBox>,
+    label: glib::WeakRef<Label>,
+    face: glib::WeakRef<DrawingArea>,
+}
+
+impl WeakClock {
+    fn upgrade(&self) -> Option<ClockView> {
+        Some(ClockView { root: self.root.upgrade()?, label: self.label.upgrade()?, face: self.face.upgrade()? })
+    }
+}
 
 thread_local! {
     /// Relojes de todas las barras de menús (una por pantalla).
-    static CLOCK_LABELS: RefCell<Vec<glib::WeakRef<Label>>> = const { RefCell::new(Vec::new()) };
+    static CLOCKS: RefCell<Vec<WeakClock>> = const { RefCell::new(Vec::new()) };
+    /// Último minuto del día que se ha dicho en voz alta.
+    static ANNOUNCED: Cell<Option<u32>> = const { Cell::new(None) };
     static BLINK_STATE: Cell<bool> = const { Cell::new(true) };
     static CACHED_MENUBAR_CFG: RefCell<Option<malus_de_common::config::MenuBarConfig>> = const { RefCell::new(None) };
     static CLOCK_TIMER_ID: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
@@ -32,7 +57,7 @@ fn schedule_next_clock_tick() {
     });
 
     let cfg = cached_menubar_config();
-    let needs_1s = cfg.clock_show_seconds || cfg.clock_flash_separators;
+    let needs_1s = !cfg.clock_analog && (cfg.clock_show_seconds || cfg.clock_flash_separators);
     let delay_secs = if needs_1s {
         1u64
     } else {
@@ -48,6 +73,7 @@ fn schedule_next_clock_tick() {
         });
         BLINK_STATE.with(|b| b.set(!b.get()));
         if update_all_clocks() {
+            announce_if_due();
             schedule_next_clock_tick();
         }
     });
@@ -57,16 +83,46 @@ fn schedule_next_clock_tick() {
     });
 }
 
-pub fn create_clock_widget() -> Label {
-    let mut builder = Label::builder().css_classes(["clock-label", "topbar-btn"]);
-
-    if let Some(cursor) = gtk4::gdk::Cursor::from_name("pointer", None) {
-        builder = builder.cursor(&cursor);
+/// Dice la hora si se ha pedido y acaba de llegar el minuto que toca.
+fn announce_if_due() {
+    let cfg = cached_menubar_config();
+    let Ok(now) = glib::DateTime::now_local() else { return };
+    let (hour, minute) = (now.hour() as u32, now.minute() as u32);
+    if !cfg.announces_at(minute) || ANNOUNCED.replace(Some(hour * 60 + minute)) == Some(hour * 60 + minute) {
+        return;
     }
+    let text = malus_de_common::speech::spoken_time(hour, minute);
+    let spoken =
+        malus_de_common::speech::say(&text, &cfg.clock_voice, cfg.clock_voice_rate, cfg.clock_voice_volume);
+    if let Err(err) = spoken {
+        tracing::warn!("No se pudo decir la hora: {err}");
+    }
+}
 
-    let clock_label = builder
+pub fn create_clock_widget() -> GtkBox {
+    let clock = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(6)
+        .css_classes(["clock-label", "topbar-btn"])
         .tooltip_text(t("clock.tooltip"))
         .build();
+    if let Some(cursor) = gtk4::gdk::Cursor::from_name("pointer", None) {
+        clock.set_cursor(Some(&cursor));
+    }
+    let label = Label::new(None);
+    let face = DrawingArea::builder()
+        .content_width(FACE)
+        .content_height(FACE)
+        .valign(Align::Center)
+        .visible(false)
+        .build();
+    face.set_draw_func(|area, cr, w, h| {
+        if let Ok(now) = glib::DateTime::now_local() {
+            draw_face(cr, f64::from(w.min(h)), &area.color(), now.hour(), now.minute());
+        }
+    });
+    clock.append(&label);
+    clock.append(&face);
     let click = GestureClick::new();
     click.set_button(1);
     click.connect_released(|_, _, _, _| {
@@ -77,21 +133,39 @@ pub fn create_clock_widget() -> Label {
             );
         });
     });
-    clock_label.add_controller(click);
+    clock.add_controller(click);
 
-    let first = CLOCK_LABELS.with(|cell| {
-        let mut labels = cell.borrow_mut();
-        labels.retain(|w| w.upgrade().is_some());
-        labels.push(gtk4::prelude::ObjectExt::downgrade(&clock_label));
-        labels.len() == 1
+    let first = CLOCKS.with(|cell| {
+        let mut clocks = cell.borrow_mut();
+        clocks.retain(|c| c.upgrade().is_some());
+        clocks.push(WeakClock { root: clock.downgrade(), label: label.downgrade(), face: face.downgrade() });
+        clocks.len() == 1
     });
 
-    update_clock(&clock_label);
+    update_clock(&ClockView { root: clock.clone(), label, face });
     if first {
         schedule_next_clock_tick();
     }
 
-    clock_label
+    clock
+}
+
+/// Esfera de `side` px con las dos agujas.
+fn draw_face(cr: &gtk4::cairo::Context, side: f64, color: &gtk4::gdk::RGBA, hour: i32, minute: i32) {
+    let c = side / 2.0;
+    cr.set_source_color(color);
+    cr.set_line_width(1.5);
+    cr.set_line_cap(gtk4::cairo::LineCap::Round);
+    cr.arc(c, c, c - 1.25, 0.0, TAU);
+    let _ = cr.stroke();
+    let minutes = f64::from(minute) / 60.0;
+    let hours = (f64::from(hour % 12) + minutes) / 12.0;
+    for (turn, length) in [(hours, c * 0.42), (minutes, c * 0.62)] {
+        let angle = turn * TAU - FRAC_PI_2;
+        cr.move_to(c, c);
+        cr.line_to(c + angle.cos() * length, c + angle.sin() * length);
+        let _ = cr.stroke();
+    }
 }
 
 pub fn refresh_clock_now() {
@@ -105,15 +179,15 @@ pub fn refresh_clock_now() {
 
 /// Actualiza los relojes vivos de todas las barras; `false` si ya no queda ninguno.
 fn update_all_clocks() -> bool {
-    let labels: Vec<Label> = CLOCK_LABELS.with(|cell| {
-        let mut labels = cell.borrow_mut();
-        labels.retain(|w| w.upgrade().is_some());
-        labels.iter().filter_map(|w| w.upgrade()).collect()
+    let clocks: Vec<ClockView> = CLOCKS.with(|cell| {
+        let mut clocks = cell.borrow_mut();
+        clocks.retain(|c| c.upgrade().is_some());
+        clocks.iter().filter_map(WeakClock::upgrade).collect()
     });
-    for lbl in &labels {
-        update_clock(lbl);
+    for clock in &clocks {
+        update_clock(clock);
     }
-    !labels.is_empty()
+    !clocks.is_empty()
 }
 
 fn localized_weekday_short(day_of_week: i32, lang: Language) -> &'static str {
@@ -196,27 +270,45 @@ pub fn format_clock_datetime(
         time_part.push_str(am_pm);
     }
 
-    if date_parts.is_empty() {
+    if cfg.clock_analog {
+        // La hora la da la esfera.
+        date_parts.join(" ")
+    } else if date_parts.is_empty() {
         time_part
     } else {
         format!("{}  {time_part}", date_parts.join(" "))
     }
 }
 
-fn update_clock(label: &Label) {
+fn update_clock(clock: &ClockView) {
     let cfg = cached_menubar_config();
     let blink_on = BLINK_STATE.with(|b| b.get());
-    if let Ok(now) = glib::DateTime::now_local() {
-        let formatted = format_clock_datetime(&now, &cfg, blink_on, current_language());
-        let text = formatted.as_str();
-        if label.text() != text {
-            label.set_text(text);
-        }
+    let Ok(now) = glib::DateTime::now_local() else { return };
+    let text = format_clock_datetime(&now, &cfg, blink_on, current_language());
+    if clock.label.text() != text {
+        clock.label.set_text(&text);
+    }
+    clock.label.set_visible(!text.is_empty());
+    clock.face.set_visible(cfg.clock_analog);
+    if cfg.clock_analog {
+        clock.face.queue_draw();
+        // Sin cifras a la vista, la hora queda en el texto de ayuda y para los lectores de pantalla.
+        let digits = malus_de_common::config::MenuBarConfig { clock_analog: false, ..cfg };
+        let spoken = format_clock_datetime(&now, &digits, true, current_language());
+        set_tooltip(&clock.root, &spoken);
+        clock.root.update_property(&[gtk4::accessible::Property::Label(&spoken)]);
+    } else {
+        set_tooltip(&clock.root, t("clock.tooltip"));
+        clock.root.reset_property(gtk4::AccessibleProperty::Label);
     }
 }
 
-#[allow(dead_code)]
-fn _keep_control_flow(_: ControlFlow) {}
+/// Volver a ponerlo cada segundo cerraría el que esté abierto.
+fn set_tooltip(widget: &GtkBox, text: &str) {
+    if widget.tooltip_text().as_deref() != Some(text) {
+        widget.set_tooltip_text(Some(text));
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -241,5 +333,10 @@ mod tests {
             format_clock_datetime(&dt, &cfg, true, Language::En),
             "Fri Nov 27  5:05 PM"
         );
+        cfg.clock_analog = true;
+        assert_eq!(format_clock_datetime(&dt, &cfg, true, Language::Es), "vie 27 nov");
+        cfg.clock_show_date = 2;
+        cfg.clock_show_day_of_week = false;
+        assert_eq!(format_clock_datetime(&dt, &cfg, true, Language::Es), "");
     }
 }

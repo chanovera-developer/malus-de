@@ -15,6 +15,8 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib, Box as GtkBox, Button, Image, Orientation, Popover};
 use tracing::warn;
 
+use malus_de_common::menubar_apps::{MenuBarApp, MenuBarApps};
+
 use crate::services::dbusmenu::DbusMenuService;
 use crate::services::status_notifier::{self as sni, SniEvent, SniItem, SniPixmap, SniStatus};
 
@@ -37,6 +39,8 @@ thread_local! {
     static TRAYS: RefCell<Vec<Rc<Tray>>> = const { RefCell::new(Vec::new()) };
     static SEARCH_PATHS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     static STARTED: Cell<bool> = const { Cell::new(false) };
+    /// Apps conocidas y cuáles se dejan ver en la barra.
+    static APPS: RefCell<MenuBarApps> = RefCell::new(MenuBarApps::load());
 }
 
 /// Arranca el watcher (una vez por proceso) y aplica sus cambios a todas las barras.
@@ -57,6 +61,7 @@ fn handle_event(event: SniEvent) {
     TRAYS.with(|t| t.borrow_mut().retain(|tray| tray.container.upgrade().is_some()));
     match event {
         SniEvent::Upsert(item) => {
+            remember_app(&item);
             ITEMS.with(|items| {
                 let mut items = items.borrow_mut();
                 match items.iter_mut().find(|i| i.key == item.key) {
@@ -77,6 +82,59 @@ fn handle_event(event: SniEvent) {
             }
         }
     }
+}
+
+/// Apunta la app la primera vez que pone un icono, para que Ajustes la ofrezca.
+fn remember_app(item: &SniItem) {
+    if item.app.is_empty() || APPS.with(|a| a.borrow().apps.contains_key(&item.app)) {
+        return;
+    }
+    let mut apps = MenuBarApps::load();
+    apps.apps.entry(item.app.clone()).or_insert_with(|| {
+        let (name, icon) = describe_app(item);
+        MenuBarApp { name, icon, allowed: true }
+    });
+    if let Err(err) = apps.save() {
+        warn!("No se pudo guardar la app {} de la barra: {err}", item.app);
+    }
+    APPS.with(|a| a.replace(apps));
+}
+
+/// Nombre e icono de la app: los de su lanzador o, si no se encuentra, los que da su icono.
+fn describe_app(item: &SniItem) -> (String, String) {
+    let same = |other: &str| other.eq_ignore_ascii_case(&item.app);
+    let launcher = gtk4::gio::AppInfo::all().into_iter().find(|info| {
+        info.id().is_some_and(|id| same(id.trim_end_matches(".desktop")))
+            || info.executable().file_name().is_some_and(|exe| same(&exe.to_string_lossy()))
+    });
+    match launcher {
+        Some(info) => {
+            let icon = info.icon().and_then(|icon| IconExt::to_string(&icon));
+            (info.name().to_string(), icon.map(String::from).unwrap_or_default())
+        }
+        None => {
+            let name = [&item.title, &item.tooltip, &item.app].into_iter().find(|s| !s.trim().is_empty());
+            (name.cloned().unwrap_or_default(), item.icon_name.clone())
+        }
+    }
+}
+
+/// Muestra u oculta los iconos según lo elegido en Ajustes.
+pub fn refresh_allowed() {
+    APPS.with(|a| a.replace(MenuBarApps::load()));
+    let trays = TRAYS.with(|t| t.borrow().clone());
+    for tray in trays {
+        for entry in tray.buttons.borrow().values() {
+            entry.button.set_visible(is_shown(&entry.item.borrow()));
+        }
+        if let Some(container) = tray.container.upgrade() {
+            tray.update_visibility(&container);
+        }
+    }
+}
+
+fn is_shown(item: &SniItem) -> bool {
+    item.status != SniStatus::Passive && APPS.with(|a| a.borrow().is_allowed(&item.app))
 }
 
 /// Caja de iconos de apps para una barra.
@@ -205,7 +263,7 @@ fn build_button(item: &SniItem) -> TrayButton {
 fn apply_item(button: &Button, image: &Image, item: &SniItem) {
     let tooltip = item.tooltip_text();
     button.set_tooltip_text((!tooltip.is_empty()).then_some(tooltip));
-    button.set_visible(item.status != SniStatus::Passive);
+    button.set_visible(is_shown(item));
     apply_icon(image, item);
 }
 

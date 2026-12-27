@@ -118,6 +118,7 @@ pub fn create_status_tray_widget() -> GtkBox {
     let tray = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(4)
+        .css_classes(["status-tray-box"])
         .build();
 
     let open_cc_on_drag: Rc<dyn Fn()> = Rc::new(|| {
@@ -312,7 +313,8 @@ pub fn create_status_tray_widget() -> GtkBox {
                     pin_widget_to_tray(kind);
                     true
                 }
-                DragPayload::FromTray(_) => false,
+                // Soltado donde estaba: se queda.
+                DragPayload::FromTray(_) => true,
             }
         });
         target_widget.add_controller(drop_target);

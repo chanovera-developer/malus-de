@@ -18,8 +18,31 @@ pub fn blue(size: i32, icon_name: &str, icon_px: i32, radius: f64) -> Overlay {
 /// filo blanco tenue y el icono `icon_name` a `icon_px` en el centro. El glifo lleva la clase
 /// `mui-badge-glyph` (blanco, en style.css).
 pub fn badge(size: i32, icon_name: &str, icon_px: i32, radius: f64, top: impl Into<Rgba>, bottom: impl Into<Rgba>) -> Overlay {
+    let badge = drawn(size, radius, top, bottom, |_, _| {});
+    badge.add_overlay(
+        &Image::builder()
+            .icon_name(icon_name)
+            .pixel_size(icon_px)
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .css_classes(["mui-badge-glyph"])
+            .build(),
+    );
+    badge
+}
+
+/// Como [`badge`], con el glifo dibujado por `glyph` (recibe el lado) para los que llevan más de un color.
+/// El filo de las claras es oscuro: en blanco no se distinguirían de la tarjeta.
+pub fn drawn(
+    size: i32,
+    radius: f64,
+    top: impl Into<Rgba>,
+    bottom: impl Into<Rgba>,
+    glyph: impl Fn(&gtk4::cairo::Context, f64) + 'static,
+) -> Overlay {
     crate::style::ensure();
     let (top, bottom) = (top.into(), bottom.into());
+    let light = top.r.min(top.g).min(top.b) > 0.9;
     let overlay = Overlay::builder().width_request(size).height_request(size).halign(Align::Center).valign(Align::Start).build();
     let bg = DrawingArea::builder().content_width(size).content_height(size).can_target(false).build();
     bg.set_draw_func(move |_, cr, w, h| {
@@ -33,18 +56,12 @@ pub fn badge(size: i32, icon_name: &str, icon_px: i32, radius: f64, top: impl In
         shape::squircle(cr, 0.5, 0.5, w - 1.0, h - 1.0, radius);
         let _ = cr.set_source(&grad);
         let _ = cr.fill_preserve();
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.22);
+        let (rim, alpha) = if light { (0.0, 0.14) } else { (1.0, 0.22) };
+        cr.set_source_rgba(rim, rim, rim, alpha);
         cr.set_line_width(1.0);
         let _ = cr.stroke();
+        glyph(cr, w);
     });
-    let icon = Image::builder()
-        .icon_name(icon_name)
-        .pixel_size(icon_px)
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .css_classes(["mui-badge-glyph"])
-        .build();
     overlay.set_child(Some(&bg));
-    overlay.add_overlay(&icon);
     overlay
 }

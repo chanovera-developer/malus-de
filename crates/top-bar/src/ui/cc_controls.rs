@@ -682,14 +682,7 @@ mod tests {
 
     #[test]
     fn everything_offered_does_something() {
-        use ControlWidgetKind::*;
-        // Los que tienen tarjeta propia en `control_center`.
-        let own = [
-            Wifi, Bluetooth, AirDrop, NowPlaying, StageManager, ScreenMirroring, DarkMode,
-            DesktopFinder, Focus, Display, Sound, Clipboard,
-        ];
         for &kind in ControlWidgetKind::ALL {
-            assert_eq!(kind.lives_in_one_place(), own.contains(&kind), "{kind:?}");
             if !kind.is_implemented() {
                 assert!(unavailable_reason(kind).is_some(), "{kind:?}");
                 assert!(panel(kind).is_none(), "{kind:?}");

@@ -76,10 +76,6 @@ pub struct OsdLook {
     pub is_dark: bool,
     /// Opacidad del color de fondo (`0` = solo cristal).
     pub bg_opacity: f32,
-    pub blur: bool,
-    pub refraction: bool,
-    /// Fuerza de la lente (`0.65` = macOS).
-    pub refraction_intensity: f32,
     /// El cristal lo pone el shader del Centro de Control: aquí solo se pinta el contenido.
     pub glass: bool,
 }
@@ -91,14 +87,10 @@ impl OsdLook {
         is_dark: bool,
         glass_ready: bool,
     ) -> Self {
-        let refraction = cfg.effective_refraction_enabled();
         Self {
             is_dark,
             bg_opacity: cfg.clamped_background_opacity(),
-            blur: cfg.effective_blur_enabled(),
-            refraction,
-            refraction_intensity: cfg.clamped_refraction_intensity(),
-            glass: refraction && glass_ready,
+            glass: glass_ready,
         }
     }
 }
@@ -108,8 +100,6 @@ pub struct OsdFrame {
     rect: Rectangle<i32, Physical>,
     alpha: f32,
     look: OsdLook,
-    mask: Vec<u8>,
-    mask_size: (i32, i32),
     element: MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
@@ -134,7 +124,7 @@ pub fn render_osd_frame(
                 OSD_CORNER_EXPONENT as f32,
                 osd.alpha,
                 scale,
-                look.refraction_intensity / 0.65,
+                1.0,
             );
             let _ = frame.with_context(|gl| {
                 blur.capture_background_region(gl, projection, screen, scene.region(screen));
@@ -142,53 +132,38 @@ pub fn render_osd_frame(
             });
         } else {
             let _ = frame.with_context(|gl| {
-                if look.refraction {
-                    let pad = (32.0 * scale).round() as i32;
-                    let around = Rectangle::new(
-                        osd.rect.loc - Point::from((pad, pad)),
-                        osd.rect.size + Size::from((pad * 2, pad * 2)),
-                    );
-                    blur.capture_background_region(gl, projection, screen, around);
-                    // Brillo del fondo: ajusta el tinte de legibilidad.
-                    if backdrop_luma::due(backdrop_luma::Glass::Osd) {
-                        if let Some(luma) = blur.sample_luma(gl, projection, screen, osd.rect) {
-                            backdrop_luma::record(backdrop_luma::Glass::Osd, luma);
-                        }
+                let pad = (32.0 * scale).round() as i32;
+                let around = Rectangle::new(
+                    osd.rect.loc - Point::from((pad, pad)),
+                    osd.rect.size + Size::from((pad * 2, pad * 2)),
+                );
+                blur.capture_background_region(gl, projection, screen, around);
+                // Brillo del fondo: ajusta el tinte de legibilidad.
+                if backdrop_luma::due(backdrop_luma::Glass::Osd) {
+                    if let Some(luma) = blur.sample_luma(gl, projection, screen, osd.rect) {
+                        backdrop_luma::record(backdrop_luma::Glass::Osd, luma);
                     }
                 }
                 if let Some(shadow) = shadow {
                     render_osd_shadow(shadow, gl, projection, scale, osd);
                 }
-                if look.refraction {
-                    blur.set_refract_frost(
-                        crate::blur::CC_TILE_BODY_BLUR_PT,
-                        crate::blur::CC_TILE_LENS_GAIN,
-                    );
-                    blur.render_refraction_blur_with_exponent_alpha(
-                        gl,
-                        projection,
-                        screen,
-                        osd.rect,
-                        (OSD_CORNER_RADIUS * scale) as f32,
-                        OSD_CORNER_EXPONENT as f32,
-                        scale as f32,
-                        look.refraction_intensity,
-                        true,
-                        osd.alpha,
-                    );
-                    blur.set_refract_frost(0.0, 1.0);
-                } else if look.blur {
-                    blur.render_blur_masked(
-                        gl,
-                        projection,
-                        screen,
-                        osd.rect,
-                        Some(&osd.mask),
-                        osd.mask_size.0,
-                        osd.mask_size.1,
-                        osd.alpha,
-                    );
-                }
+                blur.set_refract_frost(
+                    crate::blur::CC_TILE_BODY_BLUR_PT,
+                    crate::blur::CC_TILE_LENS_GAIN,
+                );
+                blur.render_refraction_blur_with_exponent_alpha(
+                    gl,
+                    projection,
+                    screen,
+                    osd.rect,
+                    (OSD_CORNER_RADIUS * scale) as f32,
+                    OSD_CORNER_EXPONENT as f32,
+                    scale as f32,
+                    malus_de_common::config::CONTROL_CENTER_LENS,
+                    true,
+                    osd.alpha,
+                );
+                blur.set_refract_frost(0.0, 1.0);
             });
         }
     } else if let Some(shadow) = shadow {
@@ -454,7 +429,6 @@ struct OsdCacheKey {
     scale_milli: i32,
     fill_milli: i32,
     glass: bool,
-    refraction: bool,
     is_dark: bool,
     accent: [u8; 3],
     icon: OsdIconKind,
@@ -486,8 +460,6 @@ pub struct MediaKeysState {
     cache_key: Option<OsdCacheKey>,
     render_buffer: Option<MemoryRenderBuffer>,
     render_buffer_size: (i32, i32),
-    mask_buffer: Vec<u8>,
-    mask_size: (i32, i32),
 }
 
 impl Default for MediaKeysState {
@@ -534,8 +506,6 @@ impl MediaKeysState {
             cache_key: None,
             render_buffer: None,
             render_buffer_size: (0, 0),
-            mask_buffer: Vec::new(),
-            mask_size: (0, 0),
         }
     }
 
@@ -1012,8 +982,6 @@ impl MediaKeysState {
             rect,
             alpha,
             look,
-            mask: self.mask_buffer.clone(),
-            mask_size: self.mask_size,
             element,
         })
     }
@@ -1058,7 +1026,6 @@ impl MediaKeysState {
             is_dark: look.is_dark,
             fill_a: if solid { 0.96 } else { look.bg_opacity.clamp(0.0, 0.95) as f64 },
             glass: look.glass && !solid,
-            refraction: look.refraction,
             // Tinte de legibilidad según el brillo del fondo (con «Reducir transparencia» el
             // relleno ya es opaco, y el cristal del Centro de Control lleva el suyo).
             tint: if solid || look.glass {
@@ -1078,7 +1045,6 @@ impl MediaKeysState {
             scale_milli: (scale * 1000.0).round() as i32,
             fill_milli: (paint.fill_a * 1000.0).round() as i32,
             glass: paint.glass,
-            refraction: paint.refraction,
             is_dark: paint.is_dark,
             accent: [ar, ag, ab].map(|v| (v * 255.0).round() as u8),
             icon: osd.icon,
@@ -1091,7 +1057,7 @@ impl MediaKeysState {
 
         let needs_rebuild = self.cache_key.as_ref() != Some(&key)
             || self.render_buffer.is_none()
-            || self.mask_size != (phys_w, phys_h);
+            || self.render_buffer_size != (phys_w, phys_h);
 
         if needs_rebuild {
             let osd_clone = osd.clone();
@@ -1111,18 +1077,6 @@ impl MediaKeysState {
         osd: &ActiveOsd,
     ) -> Option<()> {
         let data = paint_osd(phys_w, phys_h, scale, paint, osd)?;
-
-        let mut mask_surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
-        {
-            let mctx = Context::new(&mask_surface).ok()?;
-            mctx.scale(scale, scale);
-            append_osd_shape(&mctx, 0.0);
-            mctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-            let _ = mctx.fill();
-        }
-        mask_surface.flush();
-        self.mask_buffer = mask_surface.data().ok()?.to_vec();
-        self.mask_size = (phys_w, phys_h);
 
         if self.render_buffer.is_none() || self.render_buffer_size != (phys_w, phys_h) {
             self.render_buffer = Some(MemoryRenderBuffer::new(
@@ -1154,7 +1108,6 @@ struct OsdPaint {
     is_dark: bool,
     fill_a: f64,
     glass: bool,
-    refraction: bool,
     tint: f64,
     accent: (f64, f64, f64),
 }
@@ -1217,7 +1170,7 @@ fn paint_osd(w: i32, h: i32, scale: f64, paint: OsdPaint, osd: &ActiveOsd) -> Op
             ctx.set_source_rgba(0.0, 0.0, 0.0, paint.tint);
             let _ = ctx.fill();
         }
-        draw_crystal_glass_rim(&ctx, paint.is_dark, paint.refraction);
+        draw_crystal_glass_rim(&ctx, paint.is_dark);
     }
 
     // Texto blanco en los dos temas, salvo sobre un fondo claro casi opaco.
@@ -1723,7 +1676,7 @@ fn draw_osd_vector_icon(
 /// Reflejo de cristal curvo de los widgets del Centro de Control (`cc_dnd::draw_crystal_glass_rim`)
 /// para cuando el cristal no lo pone el compositor: capas emplumadas que siguen los bordes superior e inferior y se desvanecen
 /// en los laterales, más intensas arriba que abajo.
-fn draw_crystal_glass_rim(ctx: &Context, is_dark: bool, refraction_enabled: bool) {
+fn draw_crystal_glass_rim(ctx: &Context, is_dark: bool) {
     let (w, h) = (OSD_WIDTH as f64, OSD_HEIGHT as f64);
     let reduce_transparency = malus_de_common::config::load_reduce_transparency();
     let effective_r = (w * 0.5).min(h * 0.5);
@@ -1735,31 +1688,15 @@ fn draw_crystal_glass_rim(ctx: &Context, is_dark: bool, refraction_enabled: bool
     append_osd_shape(ctx, 0.0);
     ctx.clip();
 
-    // 1. Velo interior sutil arriba y abajo (con refracción lo aporta el shader GPU)
-    if !reduce_transparency && !refraction_enabled {
-        let sheen = cairo::LinearGradient::new(0.0, 0.0, 0.0, h);
-        let (ts, bs) = if is_dark { (0.055, 0.03) } else { (0.12, 0.06) };
-        sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, ts);
-        sheen.add_color_stop_rgba((top_stop * 0.68).min(0.45), 1.0, 1.0, 1.0, ts * 0.22);
-        sheen.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.0);
-        sheen.add_color_stop_rgba((1.0 - top_stop * 0.55).max(0.55), 1.0, 1.0, 1.0, bs * 0.25);
-        sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, bs);
-        let _ = ctx.set_source(&sheen);
-        ctx.rectangle(0.0, 0.0, w, h);
-        let _ = ctx.fill();
-    }
-
-    // 2. Capas emplumadas + filo exterior
+    // Capas emplumadas + filo exterior
     let (top_peak, bot_peak) = if reduce_transparency {
         if is_dark { (0.14, 0.08) } else { (0.22, 0.14) }
-    } else if refraction_enabled {
-        if is_dark { (0.15, 0.11) } else { (0.20, 0.16) }
     } else if is_dark {
-        (0.24, 0.15)
+        (0.15, 0.11)
     } else {
-        (0.34, 0.22)
+        (0.20, 0.16)
     };
-    let feather_layers: &[(f64, f64, f64)] = if refraction_enabled && !reduce_transparency {
+    let feather_layers: &[(f64, f64, f64)] = if !reduce_transparency {
         &[(1.10, 2.2, 0.24), (0.55, 0.85, 0.72)]
     } else {
         &[(1.80, 5.2, 0.22), (1.20, 3.0, 0.34), (0.75, 1.3, 0.52), (0.55, 0.9, 0.78)]
@@ -1828,7 +1765,6 @@ mod tests {
         is_dark: false,
         fill_a: 0.0,
         glass: true,
-        refraction: true,
         tint: 0.0,
         accent: (0.0, 0.5, 1.0),
     };

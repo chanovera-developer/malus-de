@@ -4,6 +4,30 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Barra de menús en Ajustes como en macOS y controles en los dos sitios a la vez
+
+Medido en una grabación que recorre la sección entera, con sus modales.
+
+- **Un control puede estar en la barra y en el Centro de Control.** Se revoca la regla que lo quitaba de un sitio al ponerlo en el otro (`sync_with_menubar`, `lives_in_one_place`). Para quitarlo de la barra: su casilla en Ajustes o, en «Editar controles», arrastrarlo fuera de ella.
+- **Apariencia del Centro de Control:** solo queda «Transparencia de los widgets», ahora de Transparente a Sólido. Se van el fondo esmerilado, la refracción y la intensidad de la lente, que ya no hacían nada; las claves antiguas del archivo se ignoran.
+- **Opciones de reloj…** ([`menubar_options.rs`](../crates/settings/src/menubar_options.rs)): fecha, estilo digital o analógico, separadores, segundos y «Pronunciar la hora» (cada hora, media o cuarto) con la voz, la velocidad y el volumen. Habla con `spd-say` ([`speech.rs`](../crates/common/src/speech.rs)).
+- **Opciones de batería…:** porcentaje y modo de energía, que se elige desde el panel de Batería de la barra.
+- **Permitir en la barra de menús** ([`menubar_apps.rs`](../crates/common/src/menubar_apps.rs)): la barra apunta las apps que ponen un icono y Ajustes decide cuáles se ven.
+- **El resto de la sección:** orden de macOS en «Ocultar y mostrar…», ilustración nueva, iconos dibujados, casillas grises sin borde y confirmación al restablecer. Se conserva «Mostrar en la pantalla secundaria».
+- **General > Fecha y hora:** «24 horas» cambia ahora el reloj de la barra; antes guardaba un ajuste que nadie leía.
+
+### Corregido de paso
+- **Los iconos de apps externas no aparecían nunca:** la caja nace oculta y preguntaba con `is_visible()`, que también exige que los padres se vean. Ahora usa `get_visible()`.
+- El anillo de foco de las cápsulas (`surface::pill`) era el rectángulo de GTK; ahora sigue el squircle.
+- Arrastrar un control sobre la barra la rodeaba con el marco azul de GTK.
+
+### Verificación
+- Pruebas: common 193, ui 55, Ajustes 122, barra superior 79 de 80 y compositor 304 de 305. Las dos que fallan, `opening_and_closing_a_camera…` y `reactive_inotify_indexer…`, no pueden vigilar archivos: están agotadas las 128 instancias de inotify que el sistema da a cada usuario.
+- Fuera de pantalla, en claro y en oscuro: la sección y sus cuatro modales, y el panel de Batería con el modo de energía siempre visible y solo cuando no es el equilibrado. En un solo tema: marcar Wi-Fi y verlo en los dos sitios, arrastrar Bluetooth a la barra, sacar Wi-Fi de ella, y ocultar y devolver el icono de una app simulada.
+- **Sin probar:** en la sesión real; que la hora se oiga; una app real de la bandeja.
+
+---
+
 ## [2026-12-27] — «Editar controles»: tamaños como en macOS y línea blanca al mover
 
 Medido en una grabación que recorre los tamaños de casi todos los controles. Corrige los que el 21 se dedujeron sin verlos.

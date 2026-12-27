@@ -1867,7 +1867,7 @@ fn confirm_removal(parent: &ApplicationWindow, item: Item, on_done: impl Fn(&Ite
     };
     let parent_c = parent.clone();
     let on_done = Rc::new(on_done);
-    show_mac_confirm(parent, &title, &body, t("settings_general.storage_info_delete_btn"), move || {
+    show_mac_confirm(parent, &title, &body, t("settings_general.storage_info_delete_btn"), surface::Pill::Accent, move || {
         let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
         let it = item.clone();
         std::thread::spawn(move || {
@@ -1992,6 +1992,7 @@ fn show_list(cat: Category, parent: &ApplicationWindow, on_changed: Rc<dyn Fn()>
                     t("settings_general.storage_info_empty_trash_title"),
                     &body,
                     t("settings_general.storage_info_empty_trash_btn"),
+                    surface::Pill::Accent,
                     move || {
                         let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
                         std::thread::spawn(move || {

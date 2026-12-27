@@ -741,7 +741,7 @@ impl Gallery {
         // Rehacerla movería la lista bajo el puntero: solo cambia la marca de cada control.
         let config = ControlCenterConfig::load();
         for card in self.cards.borrow().iter() {
-            card.show_state(config.contains(card.kind), menubar.is_widget_in_tray(card.kind));
+            card.show_state(config.contains(card.kind));
         }
     }
 
@@ -813,11 +813,8 @@ impl Gallery {
         self.cards.replace(cards);
     }
 
-    /// Añade un control al Centro de Control, quitándolo de la barra si solo puede estar en un sitio.
+    /// Añade un control al Centro de Control.
     fn add(self: &Rc<Self>, kind: ControlWidgetKind) {
-        if kind.lives_in_one_place() {
-            crate::ui::cc_dnd::unpin_widget_from_tray(kind);
-        }
         let mut config = ControlCenterConfig::load();
         if config.add_widget(kind) {
             if let Err(err) = config.save() {
@@ -965,7 +962,7 @@ impl Card {
         Self { kind, root, button, badge, in_center }
     }
 
-    fn show_state(&self, in_center: bool, in_tray: bool) {
+    fn show_state(&self, in_center: bool) {
         if unavailable_reason(self.kind).is_some() {
             return;
         }
@@ -973,8 +970,6 @@ impl Card {
         self.badge.queue_draw();
         self.button.set_tooltip_text(Some(t(if in_center {
             "cc_editor.card_in_cc_tooltip"
-        } else if in_tray && self.kind.lives_in_one_place() {
-            "cc_editor.card_in_tray_tooltip"
         } else {
             "cc_editor.card_add_tooltip"
         })));

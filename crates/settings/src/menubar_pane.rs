@@ -1,12 +1,13 @@
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, range, surface};
 use gtk4::prelude::*;
 use gtk4::{
-    Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, Label,
-    Orientation, PolicyType, Scale, ScrolledWindow,
+    Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, Image, Label,
+    Orientation, PolicyType, ScrolledWindow,
 };
 use malus_de_common::config::{ControlCenterConfig, MenuBarConfig};
 use malus_de_common::i18n::t;
 use malus_de_common::ipc::{IpcClient, IpcMessage};
+use malus_de_common::menubar_apps::MenuBarApps;
 use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -23,22 +24,31 @@ const RECENT_OPTIONS: [(u32, Option<&str>); 7] = [
     (50, None),
 ];
 
-const AUTO_HIDE_OPTION_KEYS: [&str; 4] = [
-    "settings_menubar.auto_hide_fullscreen",
-    "settings_menubar.auto_hide_always",
-    "settings_menubar.auto_hide_desktop",
-    "settings_menubar.auto_hide_never",
+/// Insignias de la lista de controles.
+const BADGE_SIZE: i32 = 20;
+const BADGE_RADIUS: f64 = 10.0;
+
+const ILLUSTRATION_WIDTH: i32 = 222;
+const ILLUSTRATION_HEIGHT: i32 = 92;
+
+/// La mayor opacidad de los controles del Centro de Control (casi sólidos).
+const MAX_CC_OPACITY: f64 = 0.95;
+
+/// Modos de ocultación (`auto_hide_mode`), en el orden del menú.
+const AUTO_HIDE_OPTIONS: [(u8, &str); 4] = [
+    (1, "settings_menubar.auto_hide_always"),
+    (2, "settings_menubar.auto_hide_desktop"),
+    (0, "settings_menubar.auto_hide_fullscreen"),
+    (3, "settings_menubar.auto_hide_never"),
 ];
+
+fn auto_hide_index(mode: u8) -> usize {
+    AUTO_HIDE_OPTIONS.iter().position(|(m, _)| *m == mode).unwrap_or(2)
+}
 
 const VISIBILITY_MODE_OPTION_KEYS: [&str; 2] = [
     "settings_menubar.vis_always",
     "settings_menubar.vis_when_active",
-];
-
-const FOCUS_MODE_OPTION_KEYS: [&str; 3] = [
-    "settings_menubar.vis_always",
-    "settings_menubar.vis_when_active",
-    "settings_menubar.vis_dont_show",
 ];
 
 const USER_SWITCH_MODE_OPTION_KEYS: [&str; 3] = [
@@ -53,6 +63,8 @@ struct MenuBarControlSpec {
     icon_name: &'static str,
     top_rgb: (f64, f64, f64),
     bot_rgb: (f64, f64, f64),
+    /// Glifo dibujado en lugar del icono, para las insignias de más de un color.
+    drawn: Option<fn(&gtk4::cairo::Context, f64)>,
     has_checkbox: bool,
     get_checked: fn(&MenuBarConfig) -> bool,
     set_checked: fn(&mut MenuBarConfig, bool),
@@ -78,6 +90,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "preferences-system-time-symbolic",
             top_rgb: (0.64, 0.65, 0.68),
             bot_rgb: (0.48, 0.49, 0.52),
+            drawn: None,
             has_checkbox: false,
             get_checked: |_| true,
             set_checked: |_, _| {},
@@ -88,6 +101,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "system-search-symbolic",
             top_rgb: (0.20, 0.56, 0.99),
             bot_rgb: (0.04, 0.42, 0.92),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.canopy,
             set_checked: |c, v| c.canopy = v,
@@ -98,6 +112,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "network-wireless-symbolic",
             top_rgb: (0.16, 0.56, 0.99),
             bot_rgb: (0.03, 0.44, 0.94),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.wifi,
             set_checked: |c, v| c.wifi = v,
@@ -108,6 +123,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "bluetooth-active-symbolic",
             top_rgb: (0.15, 0.52, 0.98),
             bot_rgb: (0.04, 0.39, 0.88),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.bluetooth,
             set_checked: |c, v| c.bluetooth = v,
@@ -118,6 +134,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "battery-level-100-symbolic",
             top_rgb: (0.31, 0.82, 0.41),
             bot_rgb: (0.18, 0.69, 0.29),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.battery,
             set_checked: |c, v| c.battery = v,
@@ -128,6 +145,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "emblem-shared-symbolic",
             top_rgb: (0.35, 0.72, 0.99),
             bot_rgb: (0.17, 0.56, 0.95),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.airdrop,
             set_checked: |c, v| c.airdrop = v,
@@ -138,11 +156,16 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "weather-clear-night-symbolic",
             top_rgb: (0.43, 0.41, 0.94),
             bot_rgb: (0.32, 0.30, 0.82),
+            drawn: None,
             has_checkbox: true,
-            get_checked: |c| c.focus,
-            set_checked: |c, v| c.focus = v,
+            // El modo 2 («No mostrar») ya no se ofrece: es la casilla desmarcada.
+            get_checked: |c| c.focus && c.focus_mode != 2,
+            set_checked: |c, v| {
+                c.focus = v;
+                c.focus_mode = c.focus_mode.min(1);
+            },
             extra: ControlRowExtra::ModeSelector {
-                option_keys: &FOCUS_MODE_OPTION_KEYS,
+                option_keys: &VISIBILITY_MODE_OPTION_KEYS,
                 get_mode: |c| c.focus_mode as usize,
                 set_mode: |c, v| c.focus_mode = v as u8,
             },
@@ -152,6 +175,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "video-display-symbolic",
             top_rgb: (0.28, 0.74, 0.98),
             bot_rgb: (0.11, 0.55, 0.90),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.screen_mirroring,
             set_checked: |c, v| c.screen_mirroring = v,
@@ -166,6 +190,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "display-brightness-symbolic",
             top_rgb: (0.20, 0.56, 0.99),
             bot_rgb: (0.04, 0.43, 0.91),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.display,
             set_checked: |c, v| c.display = v,
@@ -180,6 +205,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "audio-volume-high-symbolic",
             top_rgb: (0.98, 0.30, 0.35),
             bot_rgb: (0.86, 0.16, 0.22),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.sound,
             set_checked: |c, v| c.sound = v,
@@ -192,8 +218,9 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
         MenuBarControlSpec {
             label: t("settings_menubar.ctrl_now_playing"),
             icon_name: "multimedia-player-symbolic",
-            top_rgb: (0.98, 0.26, 0.44),
-            bot_rgb: (0.86, 0.14, 0.32),
+            top_rgb: (1.0, 1.0, 1.0),
+            bot_rgb: (0.94, 0.94, 0.95),
+            drawn: Some(draw_now_playing),
             has_checkbox: true,
             get_checked: |c| c.now_playing,
             set_checked: |c, v| c.now_playing = v,
@@ -208,6 +235,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "avatar-default-symbolic",
             top_rgb: (0.64, 0.65, 0.68),
             bot_rgb: (0.48, 0.49, 0.52),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.fast_user_switching,
             set_checked: |c, v| c.fast_user_switching = v,
@@ -222,6 +250,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "input-keyboard-symbolic",
             top_rgb: (0.64, 0.65, 0.68),
             bot_rgb: (0.48, 0.49, 0.52),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.input_source,
             set_checked: |c, v| c.input_source = v,
@@ -230,8 +259,9 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
         MenuBarControlSpec {
             label: t("settings_menubar.ctrl_time_machine"),
             icon_name: "document-open-recent-symbolic",
-            top_rgb: (0.24, 0.78, 0.72),
-            bot_rgb: (0.12, 0.62, 0.57),
+            top_rgb: (1.0, 1.0, 1.0),
+            bot_rgb: (0.94, 0.94, 0.95),
+            drawn: Some(draw_time_machine),
             has_checkbox: true,
             get_checked: |c| c.time_machine,
             set_checked: |c, v| c.time_machine = v,
@@ -242,6 +272,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "keyboard-brightness-symbolic",
             top_rgb: (0.64, 0.65, 0.68),
             bot_rgb: (0.48, 0.49, 0.52),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.keyboard_brightness,
             set_checked: |c, v| c.keyboard_brightness = v,
@@ -252,6 +283,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "alarm-symbolic",
             top_rgb: (0.98, 0.62, 0.16),
             bot_rgb: (0.89, 0.47, 0.05),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.timer,
             set_checked: |c, v| c.timer = v,
@@ -266,6 +298,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "weather-few-clouds-symbolic",
             top_rgb: (0.31, 0.71, 0.99),
             bot_rgb: (0.16, 0.53, 0.94),
+            drawn: Some(draw_weather),
             has_checkbox: true,
             get_checked: |c| c.weather,
             set_checked: |c, v| c.weather = v,
@@ -276,6 +309,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "power-profile-balanced-symbolic",
             top_rgb: (0.28, 0.76, 0.52),
             bot_rgb: (0.16, 0.62, 0.39),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.power_profile,
             set_checked: |c, v| c.power_profile = v,
@@ -286,6 +320,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             icon_name: "view-grid-symbolic",
             top_rgb: (0.36, 0.52, 0.96),
             bot_rgb: (0.22, 0.37, 0.85),
+            drawn: None,
             has_checkbox: true,
             get_checked: |c| c.window_tiling,
             set_checked: |c, v| c.window_tiling = v,
@@ -294,44 +329,25 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
     ]
 }
 
-fn save_menubar_and_reload(cfg: &MenuBarConfig) {
+pub(crate) fn save_menubar_and_reload(cfg: &MenuBarConfig) {
     let _ = cfg.save();
     let _ = IpcClient::send_command(IpcMessage::ReloadMenuBarConfig);
 }
 
-fn save_cc_appearance_and_reload(appearance: &ControlCenterConfig) {
+fn save_cc_opacity_and_reload(opacity: f32) {
     let mut latest = ControlCenterConfig::load();
-    latest.background_opacity = appearance.background_opacity;
-    latest.blur_enabled = appearance.blur_enabled;
-    latest.refraction_enabled = appearance.refraction_enabled;
-    latest.refraction_intensity = appearance.refraction_intensity;
+    latest.background_opacity = opacity;
     let _ = latest.save();
     let _ = IpcClient::send_command(IpcMessage::ReloadControlCenterConfig);
 }
 
-fn cc_opacity_to_transparency_pct(opacity: f32) -> f64 {
-    ((1.0 - (opacity.clamp(0.0, 0.95) / 0.95)) * 100.0)
-        .round()
-        .clamp(0.0, 100.0) as f64
-}
-
-fn cc_transparency_pct_to_opacity(pct: f64) -> f32 {
-    (((1.0 - (pct.clamp(0.0, 100.0) / 100.0)) * 0.95).clamp(0.0, 0.95)) as f32
-}
-
-fn cc_intensity_to_pct(intensity: f32) -> f64 {
-    (intensity.clamp(0.10, 1.50) * 100.0)
-        .round()
-        .clamp(10.0, 150.0) as f64
-}
-
-fn cc_pct_to_intensity(pct: f64) -> f32 {
-    (pct.clamp(10.0, 150.0) / 100.0).clamp(0.10, 1.50) as f32
+/// Línea entre las filas de una tarjeta.
+pub(crate) fn hairline() -> GtkBox {
+    GtkBox::builder().css_classes(["wifi-hairline-sep"]).build()
 }
 
 pub fn create_menubar_pane(
     parent_window: &ApplicationWindow,
-    navigate: Rc<dyn Fn(&str)>,
 ) -> (ScrolledWindow, Rc<dyn Fn()>) {
     let scrolled = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Automatic)
@@ -349,11 +365,8 @@ pub fn create_menubar_pane(
         .build();
 
     let cfg = Rc::new(RefCell::new(MenuBarConfig::load()));
-    let cc_cfg = Rc::new(RefCell::new(ControlCenterConfig::load()));
     let syncing = Rc::new(Cell::new(false));
     let sync_hooks: Rc<RefCell<Vec<Box<dyn Fn(&MenuBarConfig)>>>> =
-        Rc::new(RefCell::new(Vec::new()));
-    let cc_sync_hooks: Rc<RefCell<Vec<Box<dyn Fn(&ControlCenterConfig)>>>> =
         Rc::new(RefCell::new(Vec::new()));
 
     // ------------------------------------------------------------------------
@@ -378,11 +391,11 @@ pub fn create_menubar_pane(
         },
     );
 
-    let auto_hide_labels: Vec<&str> = AUTO_HIDE_OPTION_KEYS.iter().map(|k| t(k)).collect();
+    let auto_hide_labels = AUTO_HIDE_OPTIONS.map(|(_, key)| t(key));
     let (auto_hide_row, set_auto_hide_idx) = build_dropdown_row(
         t("settings_menubar.auto_hide_label"),
         &auto_hide_labels,
-        cfg.borrow().auto_hide_mode as usize,
+        auto_hide_index(cfg.borrow().auto_hide_mode),
         {
             let cfg_c = cfg.clone();
             let sync_c = syncing.clone();
@@ -391,7 +404,7 @@ pub fn create_menubar_pane(
                 if sync_c.get() {
                     return;
                 }
-                let mode = idx as u8;
+                let mode = AUTO_HIDE_OPTIONS[idx].0;
                 let auto_hides = matches!(mode, 1 | 2);
                 let mut b = cfg_c.borrow_mut();
                 b.auto_hide_mode = mode;
@@ -406,7 +419,7 @@ pub fn create_menubar_pane(
         },
     );
     sync_hooks.borrow_mut().push(Box::new(move |c| {
-        set_auto_hide_idx(c.auto_hide_mode as usize);
+        set_auto_hide_idx(auto_hide_index(c.auto_hide_mode));
     }));
     sync_hooks.borrow_mut().push(Box::new(move |c| {
         bg_sw.set_active(c.show_background);
@@ -463,9 +476,9 @@ pub fn create_menubar_pane(
     }
 
     top_card.append(&auto_hide_row);
-    top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    top_card.append(&hairline());
     top_card.append(&bg_row);
-    top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    top_card.append(&hairline());
 
     let recent_owned: Vec<String> = RECENT_OPTIONS
         .iter()
@@ -494,7 +507,7 @@ pub fn create_menubar_pane(
         set_recent_idx(recent_idx_for_count(c.recent_items_count));
     }));
     top_card.append(&recent_row);
-    top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    top_card.append(&hairline());
     top_card.append(&secondary_row);
 
     pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
@@ -529,65 +542,51 @@ pub fn create_menubar_pane(
     // ------------------------------------------------------------------------
     // Sección: Controles de la barra de menús
     // ------------------------------------------------------------------------
-    pane.append(
-        &Label::builder()
-            .label(t("settings_menubar.section_controls"))
-            .css_classes(["wifi-section-title"])
-            .xalign(0.0)
-            .margin_top(6)
-            .build(),
-    );
+    pane.append(&section_title(t("settings_menubar.section_controls")));
 
-    // Banner descriptivo con miniatura del Centro de control y botón Agregar controles...
-    let banner_card = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
+    // Qué son, con el dibujo pegado a la esquina de la tarjeta y botón «Agregar controles…»
+    let banner = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .height_request(ILLUSTRATION_HEIGHT)
         .css_classes(["wifi-pref-row"])
         .build();
-    let banner_left = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(10)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-    banner_left.append(
+    banner.append(
         &Label::builder()
             .label(t("settings_menubar.banner_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
+            .margin_end(ILLUSTRATION_WIDTH)
             .build(),
     );
     let (add_btn_wrap, add_btn) =
         button::pill(t("settings_menubar.btn_add_controls"), surface::Pill::Soft);
     add_btn_wrap.set_halign(Align::Start);
-    banner_left.append(&add_btn_wrap);
-
-    let preview_area = DrawingArea::new();
-    preview_area.set_content_width(190);
-    preview_area.set_content_height(104);
-    preview_area.set_halign(Align::End);
-    preview_area.set_valign(Align::Center);
-    preview_area.set_draw_func(|_, cr, w, h| {
+    banner.append(&add_btn_wrap);
+    let illustration = DrawingArea::builder()
+        .content_width(ILLUSTRATION_WIDTH)
+        .halign(Align::End)
+        .can_target(false)
+        .build();
+    illustration.set_draw_func(|_, cr, w, h| {
         draw_control_center_illustration(cr, w as f64, h as f64);
     });
-
-    banner_card.append(&banner_left);
-    banner_card.append(&preview_area);
-    pane.append(&surface::section_card(&banner_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    let banner_card = surface::section_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS);
+    banner_card.add_overlay(&illustration);
+    pane.append(&banner_card);
 
     // Lista principal de controles de la barra de menús
     let controls_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let specs = control_specs();
     for (idx, spec) in specs.iter().enumerate() {
         if idx > 0 {
-            controls_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+            controls_card.append(&hairline());
         }
         build_control_row(
             &controls_card,
             spec,
             parent_window,
-            &navigate,
             &cfg,
             &syncing,
             &mut sync_hooks.borrow_mut(),
@@ -595,260 +594,50 @@ pub fn create_menubar_pane(
     }
     pane.append(&surface::section_card(&controls_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // ------------------------------------------------------------------------
-    // Tarjeta: Apariencia aislada del Centro de Control (Transparencia + Blur XOR Refracción)
-    // ------------------------------------------------------------------------
-    pane.append(
+    let refresh_apps = build_allowed_apps(&pane);
+
+    // Apariencia del Centro de Control: lo que se ve el fondo por los controles.
+    pane.append(&section_title(t("settings_menubar.section_cc_appearance")));
+    let cc_card = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["wifi-pref-row", "dock-sliders-row"])
+        .build();
+    cc_card.append(
         &Label::builder()
-            .label(t("settings_menubar.section_cc_appearance"))
-            .css_classes(["wifi-section-title"])
+            .label(t("settings_menubar.cc_bg_transparency_label"))
+            .css_classes(["wifi-row-title"])
             .xalign(0.0)
-            .margin_top(6)
             .build(),
     );
-
-    let cc_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-
-    let make_range_header = |title: &str, initial_val: &str| -> (GtkBox, Label) {
-        let header = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(8)
-            .hexpand(true)
-            .build();
-        header.append(
+    let opacity_scale = range::new(0.0, MAX_CC_OPACITY, 0.01);
+    opacity_scale.set_hexpand(true);
+    range::add_marks(&opacity_scale, &[(0.0, None), (MAX_CC_OPACITY / 2.0, None), (MAX_CC_OPACITY, None)]);
+    opacity_scale.set_value(f64::from(ControlCenterConfig::load().clamped_background_opacity()));
+    {
+        let sync_c = syncing.clone();
+        opacity_scale.connect_value_changed(move |s| {
+            if !sync_c.get() {
+                save_cc_opacity_and_reload(s.value() as f32);
+            }
+        });
+    }
+    cc_card.append(&opacity_scale);
+    let ends = GtkBox::builder().css_classes(["dock-range-marks"]).build();
+    for (key, align) in [
+        ("settings_menubar.cc_bg_transparency_clear", Align::Start),
+        ("settings_menubar.cc_bg_transparency_solid", Align::End),
+    ] {
+        ends.append(
             &Label::builder()
-                .label(title)
-                .css_classes(["wifi-row-title"])
-                .xalign(0.0)
-                .hexpand(true)
-                .build(),
-        );
-        let value_lbl = Label::builder()
-            .label(initial_val)
-            .css_classes(["dock-range-value"])
-            .xalign(1.0)
-            .build();
-        header.append(&value_lbl);
-        (header, value_lbl)
-    };
-
-    let make_range_marks = |left: &str, right: &str| -> GtkBox {
-        let marks_box = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(12)
-            .hexpand(true)
-            .css_classes(["dock-range-marks"])
-            .build();
-        marks_box.append(
-            &Label::builder()
-                .label(left)
-                .halign(Align::Start)
+                .label(t(key))
+                .halign(align)
                 .hexpand(true)
                 .css_classes(["dock-range-mark-label"])
                 .build(),
         );
-        marks_box.append(
-            &Label::builder()
-                .label(right)
-                .halign(Align::End)
-                .css_classes(["dock-range-mark-label"])
-                .build(),
-        );
-        marks_box
-    };
-
-    // Transparencia aislada de los widgets del Centro de Control
-    let init_cc_transparency =
-        cc_opacity_to_transparency_pct(cc_cfg.borrow().clamped_background_opacity());
-    let cc_bg_row = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(8)
-        .css_classes(["wifi-pref-row", "dock-sliders-row"])
-        .build();
-    let (cc_bg_header, cc_bg_val_lbl) = make_range_header(
-        t("settings_menubar.cc_bg_transparency_label"),
-        &format!("{init_cc_transparency:.0}%"),
-    );
-    cc_bg_row.append(&cc_bg_header);
-    let cc_bg_adj = Adjustment::new(init_cc_transparency, 0.0, 100.0, 2.0, 5.0, 0.0);
-    let cc_bg_slider = Scale::builder()
-        .orientation(Orientation::Horizontal)
-        .adjustment(&cc_bg_adj)
-        .draw_value(false)
-        .css_classes(["bat-limit-slider", "dock-range-slider"])
-        .hexpand(true)
-        .build();
-    malus_de_ui::range::style(&cc_bg_slider);
-    cc_bg_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
-    cc_bg_slider.add_mark(50.0, gtk4::PositionType::Bottom, None);
-    cc_bg_slider.add_mark(100.0, gtk4::PositionType::Bottom, None);
-    {
-        let cc = cc_cfg.clone();
-        let sc = syncing.clone();
-        let lbl = cc_bg_val_lbl.clone();
-        cc_bg_slider.connect_value_changed(move |s| {
-            let pct = s.value().round().clamp(0.0, 100.0);
-            lbl.set_label(&format!("{pct:.0}%"));
-            if sc.get() {
-                return;
-            }
-            let mut b = cc.borrow_mut();
-            b.background_opacity = cc_transparency_pct_to_opacity(pct);
-            save_cc_appearance_and_reload(&b);
-        });
     }
-    {
-        let sld = cc_bg_slider.clone();
-        let lbl = cc_bg_val_lbl.clone();
-        cc_sync_hooks.borrow_mut().push(Box::new(move |c| {
-            let pct = cc_opacity_to_transparency_pct(c.clamped_background_opacity());
-            lbl.set_label(&format!("{pct:.0}%"));
-            sld.set_value(pct);
-        }));
-    }
-    cc_bg_row.append(&cc_bg_slider);
-    cc_bg_row.append(&make_range_marks(
-        t("settings_menubar.cc_bg_transparency_solid"),
-        t("settings_menubar.cc_bg_transparency_clear"),
-    ));
-    cc_card.append(&cc_bg_row);
-    cc_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    // Capas visuales (excluyentes): Fondo esmerilado XOR Refracción de luz -> Intensidad del lente
-    let init_cc_blur = cc_cfg.borrow().effective_blur_enabled();
-    let init_cc_refract = cc_cfg.borrow().effective_refraction_enabled();
-    let init_cc_lens_pct = cc_intensity_to_pct(cc_cfg.borrow().clamped_refraction_intensity());
-
-    let cc_lens_row = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(8)
-        .css_classes(["wifi-pref-row", "dock-sliders-row"])
-        .build();
-    let (cc_lens_header, cc_lens_val_lbl) = make_range_header(
-        t("settings_menubar.cc_refraction_intensity_label"),
-        &format!("{init_cc_lens_pct:.0}%"),
-    );
-    cc_lens_row.append(&cc_lens_header);
-    let cc_lens_adj = Adjustment::new(init_cc_lens_pct, 10.0, 150.0, 5.0, 10.0, 0.0);
-    let cc_lens_slider = Scale::builder()
-        .orientation(Orientation::Horizontal)
-        .adjustment(&cc_lens_adj)
-        .draw_value(false)
-        .css_classes(["bat-limit-slider", "dock-range-slider"])
-        .hexpand(true)
-        .build();
-    malus_de_ui::range::style(&cc_lens_slider);
-    cc_lens_slider.add_mark(10.0, gtk4::PositionType::Bottom, None);
-    cc_lens_slider.add_mark(65.0, gtk4::PositionType::Bottom, None);
-    cc_lens_slider.add_mark(150.0, gtk4::PositionType::Bottom, None);
-    {
-        let cc = cc_cfg.clone();
-        let sc = syncing.clone();
-        let lbl = cc_lens_val_lbl.clone();
-        cc_lens_slider.connect_value_changed(move |s| {
-            let pct = s.value().round().clamp(10.0, 150.0);
-            lbl.set_label(&format!("{pct:.0}%"));
-            if sc.get() {
-                return;
-            }
-            let mut b = cc.borrow_mut();
-            b.refraction_intensity = cc_pct_to_intensity(pct);
-            save_cc_appearance_and_reload(&b);
-        });
-    }
-    cc_lens_row.append(&cc_lens_slider);
-    cc_lens_row.append(&make_range_marks(
-        t("settings_menubar.cc_refraction_intensity_subtle"),
-        t("settings_menubar.cc_refraction_intensity_strong"),
-    ));
-    cc_lens_slider.set_sensitive(init_cc_refract);
-    cc_lens_row.set_opacity(if init_cc_refract { 1.0 } else { 0.55 });
-
-    let cc_blur_sw_slot: Rc<RefCell<Option<Switch>>> = Rc::new(RefCell::new(None));
-    let (cc_refract_row, cc_refract_sw) = build_switch_row_with_sub(
-        t("settings_menubar.cc_refraction_layer_label"),
-        t("settings_menubar.cc_refraction_layer_sub"),
-        init_cc_refract,
-        {
-            let cc = cc_cfg.clone();
-            let sc = syncing.clone();
-            let l_row = cc_lens_row.clone();
-            let l_sld = cc_lens_slider.clone();
-            let blur_slot = cc_blur_sw_slot.clone();
-            move |active| {
-                if sc.get() {
-                    return;
-                }
-                let mut b = cc.borrow_mut();
-                b.refraction_enabled = active;
-                if active {
-                    b.blur_enabled = false;
-                    if let Some(ref b_sw) = *blur_slot.borrow() {
-                        sc.set(true);
-                        b_sw.set_active(false);
-                        sc.set(false);
-                    }
-                }
-                l_sld.set_sensitive(active);
-                l_row.set_opacity(if active { 1.0 } else { 0.55 });
-                save_cc_appearance_and_reload(&b);
-            }
-        },
-    );
-
-    let (cc_blur_row, cc_blur_sw) = build_switch_row_with_sub(
-        t("settings_menubar.cc_blur_layer_label"),
-        t("settings_menubar.cc_blur_layer_sub"),
-        init_cc_blur,
-        {
-            let cc = cc_cfg.clone();
-            let sc = syncing.clone();
-            let refr_sw = cc_refract_sw.clone();
-            let l_row = cc_lens_row.clone();
-            let l_sld = cc_lens_slider.clone();
-            move |active| {
-                if sc.get() {
-                    return;
-                }
-                let mut b = cc.borrow_mut();
-                b.blur_enabled = active;
-                if active {
-                    b.refraction_enabled = false;
-                    sc.set(true);
-                    refr_sw.set_active(false);
-                    sc.set(false);
-                    l_sld.set_sensitive(false);
-                    l_row.set_opacity(0.55);
-                }
-                save_cc_appearance_and_reload(&b);
-            }
-        },
-    );
-    *cc_blur_sw_slot.borrow_mut() = Some(cc_blur_sw.clone());
-    {
-        let b_sw = cc_blur_sw.clone();
-        let r_sw = cc_refract_sw.clone();
-        let l_row = cc_lens_row.clone();
-        let l_lbl = cc_lens_val_lbl.clone();
-        let l_sld = cc_lens_slider.clone();
-        cc_sync_hooks.borrow_mut().push(Box::new(move |c| {
-            let eff_blur = c.effective_blur_enabled();
-            let eff_refr = c.effective_refraction_enabled();
-            let pct = cc_intensity_to_pct(c.clamped_refraction_intensity());
-            b_sw.set_active(eff_blur);
-            r_sw.set_active(eff_refr);
-            l_sld.set_sensitive(eff_refr);
-            l_row.set_opacity(if eff_refr { 1.0 } else { 0.55 });
-            l_lbl.set_label(&format!("{pct:.0}%"));
-            l_sld.set_value(pct);
-        }));
-    }
-
-    cc_card.append(&cc_blur_row);
-    cc_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    cc_card.append(&cc_refract_row);
-    cc_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    cc_card.append(&cc_lens_row);
+    cc_card.append(&ends);
     pane.append(&surface::section_card(&cc_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Pie inferior: [Restablecer el centro de control...] [?]
@@ -880,78 +669,149 @@ pub fn create_menubar_pane(
         }
     });
 
-    let sync_cc: Rc<dyn Fn(ControlCenterConfig)> = Rc::new({
-        let cc_c = cc_cfg.clone();
-        let sync_c = syncing.clone();
-        let hooks_c = cc_sync_hooks;
-        move |next_cc: ControlCenterConfig| {
-            *cc_c.borrow_mut() = next_cc;
-            let snapshot = cc_c.borrow().clone();
-            sync_c.set(true);
-            for hook in hooks_c.borrow().iter() {
-                hook(&snapshot);
-            }
-            sync_c.set(false);
-        }
-    });
-
     // Abre el Centro de Control en edición, con la galería.
     add_btn.connect_clicked(|_| {
         let _ = IpcClient::send_command(IpcMessage::EditControlCenter);
     });
 
-    {
-        let sync_c = sync_all.clone();
-        let sync_cc_c = sync_cc.clone();
-        reset_btn.connect_clicked(move |_| {
-            let defaults = MenuBarConfig::default();
-            let cc_defaults = ControlCenterConfig::default();
-            let _ = cc_defaults.save();
-            save_menubar_and_reload(&defaults);
-            sync_c(defaults);
-            sync_cc_c(cc_defaults);
-        });
-    }
+    // Solo la disposición: ni la apariencia ni lo que hay en la barra de menús.
+    let window = parent_window.clone();
+    reset_btn.connect_clicked(move |_| {
+        crate::mac_dialogs::show_mac_confirm(
+            &window,
+            t("settings_menubar.reset_cc_title"),
+            t("settings_menubar.reset_cc_body"),
+            t("settings_menubar.reset_cc_confirm"),
+            surface::Pill::Destructive,
+            || {
+                let mut cc = ControlCenterConfig::load();
+                cc.widgets = ControlCenterConfig::default().widgets;
+                let _ = cc.save();
+                let _ = IpcClient::send_command(IpcMessage::ReloadControlCenterConfig);
+            },
+        );
+    });
 
     let refresh: Rc<dyn Fn()> = Rc::new(move || {
         sync_all(MenuBarConfig::load());
-        sync_cc(ControlCenterConfig::load());
+        syncing.set(true);
+        opacity_scale.set_value(f64::from(ControlCenterConfig::load().clamped_background_opacity()));
+        syncing.set(false);
+        refresh_apps();
     });
 
     // La barra de menús también cambia estos ajustes (su menú contextual): seguirlos para no
     // sobrescribirlos al guardar desde aquí.
     {
-        let file = gtk4::gio::File::for_path(MenuBarConfig::config_path());
-        if let Ok(monitor) =
-            file.monitor_file(gtk4::gio::FileMonitorFlags::NONE, gtk4::gio::Cancellable::NONE)
-        {
-            let refresh_w = Rc::downgrade(&refresh);
-            let cfg_c = cfg.clone();
-            monitor.connect_changed(move |_, _, _, event| {
-                if !matches!(
-                    event,
-                    gtk4::gio::FileMonitorEvent::ChangesDoneHint
-                        | gtk4::gio::FileMonitorEvent::Created
-                ) {
-                    return;
-                }
-                let next = MenuBarConfig::load();
-                if *cfg_c.borrow() == next {
-                    return;
-                }
-                if let Some(refresh) = refresh_w.upgrade() {
-                    refresh();
-                }
-            });
-            // Vive lo que viva el panel.
-            unsafe {
-                scrolled.set_data("menubar-config-monitor", monitor);
+        let (known, refresh) = (cfg.clone(), Rc::downgrade(&refresh));
+        let changed: Rc<dyn Fn()> = Rc::new(move || {
+            if let Some(refresh) = refresh.upgrade().filter(|_| *known.borrow() != MenuBarConfig::load()) {
+                refresh();
             }
-        }
+        });
+        follow_file(&scrolled, &MenuBarConfig::config_path(), &changed);
+        // El aviso solo guarda una referencia débil.
+        scrolled.connect_destroy(move |_| {
+            let _ = &changed;
+        });
     }
 
     scrolled.set_child(Some(&pane));
     (scrolled, refresh)
+}
+
+fn section_title(text: &str) -> Label {
+    Label::builder().label(text).css_classes(["wifi-section-title"]).xalign(0.0).margin_top(6).build()
+}
+
+/// «Permitir en la barra de menús»: las apps que han puesto alguna vez un icono en ella. Devuelve la
+/// función que relee la lista.
+fn build_allowed_apps(pane: &GtkBox) -> Rc<dyn Fn()> {
+    let heading = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).build();
+    heading.append(&section_title(t("settings_menubar.section_allowed")));
+    heading.append(
+        &Label::builder()
+            .label(t("settings_menubar.allowed_desc"))
+            .css_classes(["card-section-sub"])
+            .wrap(true)
+            .xalign(0.0)
+            .build(),
+    );
+    pane.append(&heading);
+    let list = GtkBox::builder().orientation(Orientation::Vertical).build();
+    pane.append(&surface::section_card(&list, WIFI_CARD_SQUIRCLE_RADIUS));
+
+    let shown: RefCell<Option<MenuBarApps>> = RefCell::default();
+    let refresh: Rc<dyn Fn()> = Rc::new(move || {
+        let known = MenuBarApps::load();
+        if shown.borrow().as_ref() == Some(&known) {
+            return;
+        }
+        while let Some(child) = list.first_child() {
+            list.remove(&child);
+        }
+        if known.apps.is_empty() {
+            list.append(
+                &Label::builder()
+                    .label(t("settings_menubar.allowed_none"))
+                    .css_classes(["card-section-sub", "wifi-pref-row"])
+                    .xalign(0.0)
+                    .build(),
+            );
+        }
+        let mut apps: Vec<_> = known.apps.iter().collect();
+        apps.sort_by_key(|(_, app)| app.name.to_lowercase());
+        for (i, (id, app)) in apps.into_iter().enumerate() {
+            if i > 0 {
+                list.append(&hairline());
+            }
+            let id = id.clone();
+            let (row, _) = build_switch_row(&app.name, app.allowed, move |allowed| {
+                let mut apps = MenuBarApps::load();
+                if let Some(app) = apps.apps.get_mut(&id) {
+                    app.allowed = allowed;
+                    let _ = apps.save();
+                    let _ = IpcClient::send_command(IpcMessage::ReloadMenuBarConfig);
+                }
+            });
+            row.prepend(&app_icon(&app.icon));
+            list.append(&row);
+        }
+        shown.replace(Some(known));
+    });
+    refresh();
+    follow_file(pane, &MenuBarApps::config_path(), &refresh);
+    refresh
+}
+
+fn app_icon(icon: &str) -> Image {
+    let image = Image::builder().pixel_size(20).build();
+    if icon.starts_with('/') && std::path::Path::new(icon).is_file() {
+        image.set_from_file(Some(icon));
+    } else {
+        let known = gtk4::IconTheme::for_display(&image.display()).has_icon(icon);
+        image.set_icon_name(Some(if known { icon } else { "application-x-executable" }));
+    }
+    image
+}
+
+/// Llama a `refresh` cuando otro proceso cambia el archivo `path`, mientras viva `owner`.
+fn follow_file(owner: &impl IsA<gtk4::Widget>, path: &std::path::Path, refresh: &Rc<dyn Fn()>) {
+    let file = gtk4::gio::File::for_path(path);
+    let Ok(monitor) = file.monitor_file(gtk4::gio::FileMonitorFlags::NONE, gtk4::gio::Cancellable::NONE) else {
+        return;
+    };
+    let refresh = Rc::downgrade(refresh);
+    monitor.connect_changed(move |_, _, _, event| {
+        use gtk4::gio::FileMonitorEvent::{ChangesDoneHint, Created};
+        if let (ChangesDoneHint | Created, Some(refresh)) = (event, refresh.upgrade()) {
+            refresh();
+        }
+    });
+    let monitor = RefCell::new(Some(monitor));
+    owner.connect_destroy(move |_| {
+        monitor.take();
+    });
 }
 
 /// Pantalla secundaria conectada: identidad (clave de sus ajustes) y nombre legible.
@@ -1075,11 +935,11 @@ fn build_secondary_bar_sections(
                 }
             });
 
-            let auto_hide_labels: Vec<&str> = AUTO_HIDE_OPTION_KEYS.iter().map(|k| t(k)).collect();
+            let auto_hide_labels = AUTO_HIDE_OPTIONS.map(|(_, key)| t(key));
             let (auto_hide_row, set_auto_hide_idx) = build_dropdown_row(
                 t("settings_menubar.auto_hide_label"),
                 &auto_hide_labels,
-                bar.auto_hide_mode as usize,
+                auto_hide_index(bar.auto_hide_mode),
                 {
                     let cfg_c = cfg.clone();
                     let sync_c = syncing.clone();
@@ -1090,7 +950,7 @@ fn build_secondary_bar_sections(
                         if sync_c.get() {
                             return;
                         }
-                        let mode = idx as u8;
+                        let mode = AUTO_HIDE_OPTIONS[idx].0;
                         let mut b = cfg_c.borrow_mut();
                         let mut bar = b.secondary_bar(&key);
                         bar.auto_hide_mode = mode;
@@ -1111,12 +971,12 @@ fn build_secondary_bar_sections(
                 let key = key.clone();
                 setters.borrow_mut().push(Box::new(move |c| {
                     let bar = c.secondary_bar(&key);
-                    set_auto_hide_idx(bar.auto_hide_mode as usize);
+                    set_auto_hide_idx(auto_hide_index(bar.auto_hide_mode));
                     bg_sw.set_active(bar.show_background);
                 }));
             }
             card.append(&auto_hide_row);
-            card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+            card.append(&hairline());
             card.append(&bg_row);
             container.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
         }
@@ -1132,54 +992,7 @@ fn recent_idx_for_count(count: u32) -> usize {
         .unwrap_or(2)
 }
 
-fn build_switch_row_with_sub<F: Fn(bool) + 'static>(
-    title: &str,
-    subtitle: &str,
-    initial: bool,
-    on_toggle: F,
-) -> (GtkBox, Switch) {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    let text_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-    text_col.append(
-        &Label::builder()
-            .label(title)
-            .css_classes(["wifi-row-title"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    text_col.append(
-        &Label::builder()
-            .label(subtitle)
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    row.append(&text_col);
-    let sw = Switch::builder()
-        .active(initial)
-        .css_classes(["macos-switch"])
-        .valign(Align::Center)
-        .build();
-    sw.connect_state_set(move |_, active| {
-        on_toggle(active);
-        glib::Propagation::Proceed
-    });
-    row.append(&*sw);
-    (row, sw)
-}
-
-fn build_switch_row<F: Fn(bool) + 'static>(
+pub(crate) fn build_switch_row<F: Fn(bool) + 'static>(
     title: &str,
     initial: bool,
     on_toggle: F,
@@ -1212,7 +1025,7 @@ fn build_switch_row<F: Fn(bool) + 'static>(
     (row, sw)
 }
 
-fn build_dropdown_row<F: Fn(usize) + 'static>(
+pub(crate) fn build_dropdown_row<F: Fn(usize) + 'static>(
     title: &str,
     options: &[&str],
     initial_idx: usize,
@@ -1238,19 +1051,84 @@ fn build_dropdown_row<F: Fn(usize) + 'static>(
     (row, set_selected)
 }
 
+fn control_badge(spec: &MenuBarControlSpec) -> gtk4::Overlay {
+    let badge = match spec.drawn {
+        Some(draw) => badge::drawn(BADGE_SIZE, BADGE_RADIUS, spec.top_rgb, spec.bot_rgb, draw),
+        None => badge::badge(BADGE_SIZE, spec.icon_name, 12, BADGE_RADIUS, spec.top_rgb, spec.bot_rgb),
+    };
+    badge.set_valign(Align::Center);
+    badge
+}
+
+/// Onda roja que se apaga hacia la derecha.
+fn draw_now_playing(cr: &gtk4::cairo::Context, side: f64) {
+    cr.set_line_width(side * 0.065);
+    cr.set_line_cap(gtk4::cairo::LineCap::Round);
+    for (i, height) in [0.50, 0.42, 0.24, 0.13, 0.02].into_iter().enumerate() {
+        let x = side * (0.31 + i as f64 * 0.105);
+        cr.set_source_rgb(0.95, 0.22, 0.37);
+        cr.move_to(x, side * (0.5 - height / 2.0));
+        cr.line_to(x, side * (0.5 + height / 2.0));
+        let _ = cr.stroke();
+    }
+}
+
+/// Reloj blanco sobre un círculo verde azulado, con la flecha que va hacia atrás.
+fn draw_time_machine(cr: &gtk4::cairo::Context, side: f64) {
+    use std::f64::consts::{PI, TAU};
+    let c = side / 2.0;
+    cr.arc(c, c, side * 0.38, 0.0, TAU);
+    cr.set_source_rgb(0.09, 0.71, 0.65);
+    let _ = cr.fill();
+    cr.set_source_rgb(1.0, 1.0, 1.0);
+    cr.set_line_width(side * 0.06);
+    cr.set_line_cap(gtk4::cairo::LineCap::Round);
+    let r = side * 0.235;
+    cr.arc(c, c, r, -PI * 0.95, PI * 0.80);
+    let _ = cr.stroke();
+    cr.move_to(c, c - r * 0.55);
+    cr.line_to(c, c);
+    cr.line_to(c + r * 0.42, c + r * 0.30);
+    let _ = cr.stroke();
+    // Punta de la flecha, a la izquierda.
+    let (x, y) = (c - r, c - side * 0.02);
+    cr.move_to(x - side * 0.075, y - side * 0.05);
+    cr.line_to(x + side * 0.075, y - side * 0.05);
+    cr.line_to(x, y + side * 0.06);
+    cr.close_path();
+    let _ = cr.fill();
+}
+
+/// Nube blanca con el sol asomando por detrás.
+fn draw_weather(cr: &gtk4::cairo::Context, side: f64) {
+    use std::f64::consts::TAU;
+    let disc = |x: f64, y: f64, r: f64| {
+        cr.new_sub_path();
+        cr.arc(side * x, side * y, side * r, 0.0, TAU);
+    };
+    disc(0.66, 0.37, 0.16);
+    cr.set_source_rgb(1.0, 0.80, 0.20);
+    let _ = cr.fill();
+    disc(0.32, 0.60, 0.135);
+    disc(0.48, 0.50, 0.185);
+    disc(0.66, 0.61, 0.125);
+    cr.rectangle(side * 0.32, side * 0.55, side * 0.34, side * 0.185);
+    cr.set_source_rgb(1.0, 1.0, 1.0);
+    let _ = cr.fill();
+}
+
 fn build_control_row(
     parent_card: &GtkBox,
     spec: &MenuBarControlSpec,
     parent_window: &ApplicationWindow,
-    navigate: &Rc<dyn Fn(&str)>,
     cfg: &Rc<RefCell<MenuBarConfig>>,
     syncing: &Rc<Cell<bool>>,
     sync_hooks: &mut Vec<Box<dyn Fn(&MenuBarConfig)>>,
 ) {
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
+        .spacing(8)
+        .css_classes(["wifi-pref-row", "menubar-control-row"])
         .build();
 
     let initial_checked = (spec.get_checked)(&cfg.borrow());
@@ -1267,16 +1145,7 @@ fn build_control_row(
         let sync_c = syncing.clone();
         row.append(&chk);
 
-        let badge = badge::badge(
-            26,
-            spec.icon_name,
-            14,
-            13.0,
-            spec.top_rgb,
-            spec.bot_rgb,
-        );
-        badge.set_valign(Align::Center);
-        row.append(&badge);
+        row.append(&control_badge(spec));
 
         row.append(
             &Label::builder()
@@ -1296,9 +1165,8 @@ fn build_control_row(
                     button::pill(t("settings_menubar.btn_battery_options"), surface::Pill::Soft);
                 let pw = parent_window.clone();
                 let cc = cfg.clone();
-                let nav_c = navigate.clone();
                 opt_btn.connect_clicked(move |_| {
-                    open_battery_options_dialog(&pw, &cc, &nav_c);
+                    crate::menubar_options::open_battery_options(&pw, &cc);
                 });
                 row.append(&opt_wrap);
             }
@@ -1362,16 +1230,7 @@ fn build_control_row(
             .build();
         row.append(&spacer);
 
-        let badge = badge::badge(
-            26,
-            spec.icon_name,
-            14,
-            13.0,
-            spec.top_rgb,
-            spec.bot_rgb,
-        );
-        badge.set_valign(Align::Center);
-        row.append(&badge);
+        row.append(&control_badge(spec));
 
         row.append(
             &Label::builder()
@@ -1389,7 +1248,7 @@ fn build_control_row(
         let pw = parent_window.clone();
         let cc = cfg.clone();
         opt_btn.connect_clicked(move |_| {
-            open_clock_options_dialog(&pw, &cc);
+            crate::menubar_options::open_clock_options(&pw, &cc);
         });
         row.append(&opt_wrap);
     }
@@ -1397,235 +1256,80 @@ fn build_control_row(
     parent_card.append(&row);
 }
 
-/// Barra de menús que se desvanece hacia la izquierda, con el Centro de Control saliendo por abajo.
+/// Barra de menús que se desvanece hacia la izquierda, con el Centro de Control debajo. Pegada a la
+/// esquina de la tarjeta, que la recorta; medidas de macOS, desde el borde derecho.
 fn draw_control_center_illustration(cr: &gtk4::cairo::Context, w: f64, h: f64) {
-    use gtk4::cairo::LinearGradient;
+    use gtk4::cairo::{LinearGradient, Operator};
+    use std::f64::consts::TAU;
 
-    const GAP: f64 = 7.0;
-    const UNIT: f64 = 34.0;
-    let dark = libadwaita::StyleManager::default().is_dark();
-    let ink = if dark { 1.0 } else { 0.0 };
-    let bar_h = 17.0;
+    const BAR: f64 = 11.0;
+    let ink = if libadwaita::StyleManager::default().is_dark() { 1.0 } else { 0.0 };
+    let alpha = if ink > 0.5 { 0.17 } else { 0.13 };
+    let _ = cr.save();
+    // La tarjeta entera: solo se ven sus esquinas derechas.
+    cr.translate(0.5 - w, 0.5);
+    crate::squircle_path(cr, 2.0 * w - 1.0, h - 1.0, WIFI_CARD_SQUIRCLE_RADIUS);
+    cr.translate(w - 0.5, -0.5);
+    cr.clip();
 
+    let pill = |x: f64, y: f64, pw: f64, ph: f64, radius: f64| {
+        let _ = cr.save();
+        cr.translate(w - x, y);
+        crate::squircle_path(cr, pw, ph, radius);
+        let _ = cr.restore();
+    };
+    let dot = |x: f64, y: f64, r: f64| {
+        cr.new_sub_path();
+        cr.arc(w - x, y, r, 0.0, TAU);
+    };
+    cr.push_group();
     let bar = LinearGradient::new(0.0, 0.0, w, 0.0);
     bar.add_color_stop_rgba(0.0, ink, ink, ink, 0.0);
-    bar.add_color_stop_rgba(0.55, ink, ink, ink, if dark { 0.14 } else { 0.08 });
-    bar.add_color_stop_rgba(1.0, ink, ink, ink, if dark { 0.18 } else { 0.11 });
-    cr.rectangle(0.0, 0.0, w, bar_h);
+    bar.add_color_stop_rgba(0.24, ink, ink, ink, alpha);
+    cr.rectangle(0.0, 0.0, w, BAR);
     let _ = cr.set_source(&bar);
     let _ = cr.fill();
-
-    // El segundo punto por la derecha es el Centro de Control abierto.
-    for i in 0..8 {
-        let cx = w - 11.0 - f64::from(i) * 15.0;
-        let alpha = (0.62 - f64::from(i) * 0.075).max(0.05);
-        cr.arc(cx, bar_h / 2.0, 3.6, 0.0, std::f64::consts::TAU);
-        if i == 1 {
-            let (r, g, b) = crate::accent_color();
-            cr.set_source_rgb(r, g, b);
-        } else {
-            cr.set_source_rgba(ink, ink, ink, alpha);
+    cr.set_source_rgba(ink, ink, ink, alpha);
+    for (x, y, tw, th, radius) in [
+        (95.0, 15.0, 44.5, 21.0, 10.5),
+        (48.0, 15.0, 44.5, 45.0, 11.0),
+        (95.0, 62.0, 44.5, 21.0, 10.5),
+        // La última asoma por el borde de abajo.
+        (95.0, 86.0, 91.5, h, 9.0),
+    ] {
+        pill(x, y, tw, th, radius);
+        let _ = cr.fill();
+    }
+    for (x, y) in [(84.5, 49.0), (61.0, 49.0), (37.5, 72.5), (14.0, 72.5)] {
+        dot(x, y, 10.5);
+        let _ = cr.fill();
+    }
+    // Lo de dentro se recorta y deja ver la tarjeta.
+    cr.set_operator(Operator::DestOut);
+    cr.set_source_rgb(0.0, 0.0, 0.0);
+    for i in 0..7 {
+        dot(114.0 - f64::from(i) * 11.25, BAR / 2.0, 2.7);
+    }
+    let _ = cr.fill();
+    pill(37.5, 3.5, 32.0, 4.0, 2.0);
+    let _ = cr.fill();
+    for y in [25.5, 72.5] {
+        dot(84.5, y, 6.3);
+        let _ = cr.fill();
+        for (dy, length) in [(-3.0, 13.0), (3.0, 17.0)] {
+            pill(75.0, y + dy - 1.0, length, 2.0, 1.0);
+            let _ = cr.fill();
         }
+    }
+    pill(43.0, 19.0, 15.5, 15.5, 5.0);
+    let _ = cr.fill();
+    for (y, length) in [(21.5, 11.0), (26.0, 14.0), (30.5, 12.0)] {
+        pill(24.0, y, length, 2.0, 1.0);
         let _ = cr.fill();
     }
-
-    // Cuadrícula de 4 columnas pegada a la derecha: (columna, fila, ancho, alto) en casillas.
-    let tiles = [
-        (0.0, 0.0, 2.0, 1.0),
-        (2.0, 0.0, 2.0, 2.0),
-        (0.0, 1.0, 1.0, 1.0),
-        (1.0, 1.0, 1.0, 1.0),
-        (0.0, 2.0, 4.0, 1.0),
-    ];
-    let left = w - 4.0 * UNIT - 3.0 * GAP - 4.0;
-    let top = bar_h + 9.0;
-    let fade = LinearGradient::new(0.0, top, 0.0, h);
-    let tile_alpha = if dark { 0.24 } else { 0.17 };
-    fade.add_color_stop_rgba(0.0, ink, ink, ink, tile_alpha);
-    fade.add_color_stop_rgba(0.55, ink, ink, ink, tile_alpha);
-    fade.add_color_stop_rgba(1.0, ink, ink, ink, 0.0);
-    for (col, row, cols, rows) in tiles {
-        let (x, y) = (left + col * (UNIT + GAP), top + row * (UNIT + GAP));
-        let tw = cols * UNIT + (cols - 1.0) * GAP;
-        let th = rows * UNIT + (rows - 1.0) * GAP;
-        let _ = cr.save();
-        cr.translate(x, y);
-        crate::squircle_path(cr, tw, th, if rows > 1.0 { 13.0 } else { th / 2.0 });
-        cr.translate(-x, -y);
-        let _ = cr.set_source(&fade);
-        let _ = cr.fill();
-        let _ = cr.restore();
-    }
-}
-
-fn open_clock_options_dialog(parent: &ApplicationWindow, cfg: &Rc<RefCell<MenuBarConfig>>) {
-    let dialog = gtk4::Window::builder()
-        .transient_for(parent)
-        .destroy_with_parent(true)
-        .modal(true)
-        .resizable(false)
-        .title(t("settings_menubar.dlg_clock_title"))
-        .default_width(430)
-        .build();
-    crate::attach_modal_scrim(&dialog, parent);
-
-    let vbox = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_top(18)
-        .margin_bottom(18)
-        .margin_start(20)
-        .margin_end(20)
-        .build();
-
-    let card = GtkBox::builder().orientation(Orientation::Vertical).build();
-
-    let (date_row, _) = build_dropdown_row(
-        t("settings_menubar.clock_show_date"),
-        &[
-            t("settings_menubar.clock_date_when_space"),
-            t("settings_menubar.clock_date_always"),
-            t("settings_menubar.clock_date_never"),
-        ],
-        cfg.borrow().clock_show_date as usize,
-        {
-            let cc = cfg.clone();
-            move |idx| {
-                let mut b = cc.borrow_mut();
-                b.clock_show_date = idx as u8;
-                save_menubar_and_reload(&b);
-            }
-        },
-    );
-    card.append(&date_row);
-
-    let switches: [(&str, fn(&MenuBarConfig) -> bool, fn(&mut MenuBarConfig, bool)); 5] = [
-        (
-            t("settings_menubar.clock_show_dow"),
-            |c| c.clock_show_day_of_week,
-            |c, v| c.clock_show_day_of_week = v,
-        ),
-        (
-            t("settings_menubar.clock_24h"),
-            |c| c.clock_24h,
-            |c, v| c.clock_24h = v,
-        ),
-        (
-            t("settings_menubar.clock_am_pm"),
-            |c| c.clock_show_am_pm,
-            |c, v| c.clock_show_am_pm = v,
-        ),
-        (
-            t("settings_menubar.clock_seconds"),
-            |c| c.clock_show_seconds,
-            |c, v| c.clock_show_seconds = v,
-        ),
-        (
-            t("settings_menubar.clock_flash_sep"),
-            |c| c.clock_flash_separators,
-            |c, v| c.clock_flash_separators = v,
-        ),
-    ];
-
-    for (title, getter, setter) in switches {
-        card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-        let initial = getter(&cfg.borrow());
-        let cc = cfg.clone();
-        let (row, _) = build_switch_row(title, initial, move |active| {
-            let mut b = cc.borrow_mut();
-            setter(&mut b, active);
-            save_menubar_and_reload(&b);
-        });
-        card.append(&row);
-    }
-
-    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    let (ok_wrap, ok_btn) = button::pill(t("common.ok"), surface::Pill::Accent);
-    ok_wrap.set_halign(Align::End);
-    let dlg_c = dialog.clone();
-    ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_c));
-    vbox.append(&ok_wrap);
-
-    dialog.set_child(Some(&vbox));
-    crate::present_attached_modal(&dialog, parent);
-}
-
-fn open_battery_options_dialog(
-    parent: &ApplicationWindow,
-    cfg: &Rc<RefCell<MenuBarConfig>>,
-    navigate: &Rc<dyn Fn(&str)>,
-) {
-    let dialog = gtk4::Window::builder()
-        .transient_for(parent)
-        .destroy_with_parent(true)
-        .modal(true)
-        .resizable(false)
-        .title(t("settings_menubar.dlg_battery_title"))
-        .default_width(420)
-        .build();
-    crate::attach_modal_scrim(&dialog, parent);
-
-    let vbox = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_top(18)
-        .margin_bottom(18)
-        .margin_start(20)
-        .margin_end(20)
-        .build();
-
-    let card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let (pct_row, _) = build_switch_row(
-        t("settings_menubar.battery_show_pct"),
-        cfg.borrow().battery_show_percentage,
-        {
-            let cc = cfg.clone();
-            move |active| {
-                let mut b = cc.borrow_mut();
-                b.battery_show_percentage = active;
-                save_menubar_and_reload(&b);
-            }
-        },
-    );
-    card.append(&pct_row);
-    card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    let (cc_row, _) = build_switch_row(
-        t("settings_menubar.battery_show_cc"),
-        cfg.borrow().battery_show_in_control_center,
-        {
-            let cc = cfg.clone();
-            move |active| {
-                let mut b = cc.borrow_mut();
-                b.battery_show_in_control_center = active;
-                save_menubar_and_reload(&b);
-            }
-        },
-    );
-    card.append(&cc_row);
-    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    let btn_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .halign(Align::End)
-        .build();
-    let (go_wrap, go_btn) = button::pill(t("settings_menubar.btn_go_battery"), surface::Pill::Soft);
-    let dlg_nav = dialog.clone();
-    let nav_c = navigate.clone();
-    go_btn.connect_clicked(move |_| {
-        crate::close_attached_modal(&dlg_nav);
-        nav_c("battery");
-    });
-    let (ok_wrap, ok_btn) = button::pill(t("common.ok"), surface::Pill::Accent);
-    let dlg_ok = dialog.clone();
-    ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_ok));
-    btn_row.append(&go_wrap);
-    btn_row.append(&ok_wrap);
-    vbox.append(&btn_row);
-
-    dialog.set_child(Some(&vbox));
-    crate::present_attached_modal(&dialog, parent);
+    let _ = cr.pop_group_to_source();
+    let _ = cr.paint();
+    let _ = cr.restore();
 }
 
 #[cfg(test)]
@@ -1666,17 +1370,18 @@ mod tests {
     }
 
     #[test]
-    fn cc_appearance_slider_conversions_roundtrip_and_clamp() {
-        assert_eq!(cc_opacity_to_transparency_pct(0.95), 0.0);
-        assert_eq!(cc_opacity_to_transparency_pct(0.0), 100.0);
-        assert!((cc_transparency_pct_to_opacity(0.0) - 0.95).abs() < 1e-5);
-        assert!((cc_transparency_pct_to_opacity(100.0) - 0.0).abs() < 1e-5);
-        let mid_opacity = cc_transparency_pct_to_opacity(50.0);
-        assert_eq!(cc_opacity_to_transparency_pct(mid_opacity), 50.0);
+    fn every_hiding_mode_is_offered_once_and_found_again() {
+        for mode in 0..4 {
+            assert_eq!(AUTO_HIDE_OPTIONS[auto_hide_index(mode)].0, mode);
+        }
+    }
 
-        assert_eq!(cc_intensity_to_pct(0.65), 65.0);
-        assert_eq!(cc_intensity_to_pct(3.0), 150.0);
-        assert_eq!(cc_intensity_to_pct(0.0), 10.0);
-        assert!((cc_pct_to_intensity(65.0) - 0.65).abs() < 1e-5);
+    #[test]
+    fn a_focus_set_to_never_show_reads_as_unchecked_and_can_come_back() {
+        let focus = control_specs().into_iter().find(|s| s.icon_name.contains("night")).unwrap();
+        let mut cfg = MenuBarConfig { focus: true, focus_mode: 2, ..Default::default() };
+        assert!(!(focus.get_checked)(&cfg));
+        (focus.set_checked)(&mut cfg, true);
+        assert!((focus.get_checked)(&cfg));
     }
 }

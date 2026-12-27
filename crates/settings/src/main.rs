@@ -32,6 +32,7 @@ mod gtk_test;
 mod keyboard_pane;
 mod lockscreen_pane;
 mod login_items_pane;
+mod menubar_options;
 mod menubar_pane;
 mod mouse_pane;
 mod network_pane;
@@ -1238,7 +1239,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                     }
                     "menubar" => {
                         let (pane, rf) =
-                            menubar_pane::create_menubar_pane(&win_c, nav_gen_c.clone());
+                            menubar_pane::create_menubar_pane(&win_c);
                         configure_right_pane_widget(pane.upcast_ref());
                         stack_c.add_named(&pane, Some("menubar"));
                         refreshers_c.borrow_mut().insert("menubar".to_string(), rf);

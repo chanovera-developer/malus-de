@@ -3211,12 +3211,31 @@ pub struct MenuBarConfig {
     pub clock_show_am_pm: bool,
     pub clock_show_seconds: bool,
     pub clock_flash_separators: bool,
+    /// Reloj de agujas en vez de cifras.
+    #[serde(default)]
+    pub clock_analog: bool,
+    /// Decir la hora en voz alta.
+    #[serde(default)]
+    pub clock_announce: bool,
+    /// 0 = cada hora, 1 = cada media hora, 2 = cada cuarto de hora.
+    #[serde(default)]
+    pub clock_announce_interval: u8,
+    /// Voz que la dice; vacía, la del sistema.
+    #[serde(default)]
+    pub clock_voice: String,
+    /// Velocidad y volumen de la voz, de −100 a 100.
+    #[serde(default)]
+    pub clock_voice_rate: i32,
+    #[serde(default)]
+    pub clock_voice_volume: i32,
 
     // Opciones de batería
     pub battery_show_percentage: bool,
-    pub battery_show_in_control_center: bool,
+    /// Modo de energía en el menú de la batería: 0 = siempre, 1 = solo si no es el equilibrado.
+    #[serde(default)]
+    pub battery_energy_mode: u8,
 
-    // Visibilidad y modo de controles individuales en barra de menús / centro de control
+    // Visibilidad y modo de cada control en la barra de menús (no cambian el Centro de Control)
     pub canopy: bool,
     pub wifi: bool,
     pub bluetooth: bool,
@@ -3350,8 +3369,14 @@ impl Default for MenuBarConfig {
             clock_show_am_pm: false,
             clock_show_seconds: false,
             clock_flash_separators: false,
+            clock_analog: false,
+            clock_announce: false,
+            clock_announce_interval: 0,
+            clock_voice: String::new(),
+            clock_voice_rate: 0,
+            clock_voice_volume: 0,
             battery_show_percentage: true,
-            battery_show_in_control_center: true,
+            battery_energy_mode: 0,
             canopy: false,
             wifi: false,
             bluetooth: false,
@@ -3389,6 +3414,16 @@ impl Default for MenuBarConfig {
 }
 
 impl MenuBarConfig {
+    /// Si al llegar a ese minuto toca decir la hora.
+    pub fn announces_at(&self, minute: u32) -> bool {
+        let every = match self.clock_announce_interval {
+            1 => 30,
+            2 => 15,
+            _ => 60,
+        };
+        self.clock_announce && minute % every == 0
+    }
+
     pub fn config_path() -> PathBuf {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         PathBuf::from(home).join(".config/malus-de/menubar.toml")
@@ -3551,17 +3586,15 @@ impl ControlWidgetEntry {
 /// Opacidad de fondo predeterminada de los widgets del Centro de Control (independiente del deslizador global).
 pub const DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY: f32 = 0.0;
 
-/// Intensidad óptica predeterminada del lente de refracción Liquid Glass del Centro de Control (`0.10..=1.50`).
-pub const DEFAULT_CONTROL_CENTER_REFRACTION_INTENSITY: f32 = 0.65;
+/// Fuerza de la lente de las tarjetas del Centro de Control y de los globos de volumen y brillo cuando
+/// no las dibuja `cc_glass`.
+pub const CONTROL_CENTER_LENS: f32 = 0.65;
 
 /// Disposición persistente de la cuadrícula de 4 columnas y apariencia Liquid Glass del Centro de Control (`~/.config/malus-de/control-center.toml`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ControlCenterConfig {
     pub background_opacity: f32,
-    pub blur_enabled: bool,
-    pub refraction_enabled: bool,
-    pub refraction_intensity: f32,
     /// Lanzador (`.desktop`) que abre el control «Abrir app».
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_app: Option<PathBuf>,
@@ -3572,9 +3605,6 @@ impl Default for ControlCenterConfig {
     fn default() -> Self {
         Self {
             background_opacity: DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY,
-            blur_enabled: false,
-            refraction_enabled: true,
-            refraction_intensity: DEFAULT_CONTROL_CENTER_REFRACTION_INTENSITY,
             open_app: None,
             widgets: vec![
                 ControlWidgetEntry {
@@ -3680,21 +3710,6 @@ impl ControlCenterConfig {
         self.background_opacity.clamp(0.0, 0.95)
     }
 
-    /// Indica si el desenfoque esmerilado clásico del Centro de Control está efectivamente activo (excluyente con `refraction_enabled`).
-    pub fn effective_blur_enabled(&self) -> bool {
-        self.blur_enabled && !self.refraction_enabled
-    }
-
-    /// Indica si la capa de refracción Liquid Glass del Centro de Control está activa (excluyente con el blur clásico).
-    pub fn effective_refraction_enabled(&self) -> bool {
-        self.refraction_enabled
-    }
-
-    /// Intensidad calibrada del lente de refracción del Centro de Control (`0.10` = sutil, `0.65` = equilibrado, `1.50` = fuerte).
-    pub fn clamped_refraction_intensity(&self) -> f32 {
-        self.refraction_intensity.clamp(0.10, 1.50)
-    }
-
     pub fn save(&self) -> std::io::Result<()> {
         let path = Self::config_path();
         if let Some(parent) = path.parent() {
@@ -3775,26 +3790,6 @@ impl ControlCenterConfig {
     pub fn remove_widget_preserve_layout(&mut self, kind: ControlWidgetKind) -> bool {
         let before = self.widgets.len();
         self.widgets.retain(|w| w.kind != kind);
-        self.widgets.len() != before
-    }
-
-    /// Excluye del Centro de Control cualquier widget que ya esté fijado en la barra superior
-    /// y recompacta hacia arriba para evitar huecos vacíos.
-    pub fn sync_with_menubar(&mut self, mb: &MenuBarConfig) -> bool {
-        let before = self.widgets.len();
-        self.widgets.retain(|w| !(w.kind.lives_in_one_place() && mb.is_widget_in_tray(w.kind)));
-        let changed = self.widgets.len() != before;
-        if changed {
-            self.repack_upward();
-        }
-        changed
-    }
-
-    /// Excluye del Centro de Control cualquier widget fijado en la barra superior sin desplazar
-    /// los demás controles (conserva los huecos de la rejilla durante el modo edición).
-    pub fn sync_with_menubar_preserve_layout(&mut self, mb: &MenuBarConfig) -> bool {
-        let before = self.widgets.len();
-        self.widgets.retain(|w| !(w.kind.lives_in_one_place() && mb.is_widget_in_tray(w.kind)));
         self.widgets.len() != before
     }
 
@@ -9971,31 +9966,14 @@ apps = []
             toml::from_str(&raw).expect("deserializar ControlCenterConfig");
         assert_eq!(parsed, cfg);
 
-        // Apariencia aislada del Centro de Control (opacidad, desenfoque XOR refracción e intensidad)
-        assert!((parsed.clamped_background_opacity() - DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY).abs() < 1e-5);
-        assert!(!parsed.effective_blur_enabled());
-        assert!(parsed.effective_refraction_enabled());
-        assert!((parsed.clamped_refraction_intensity() - DEFAULT_CONTROL_CENTER_REFRACTION_INTENSITY).abs() < 1e-5);
-
-        let mut blur_cfg = ControlCenterConfig::default();
-        blur_cfg.blur_enabled = true;
-        blur_cfg.refraction_enabled = false;
-        assert!(blur_cfg.effective_blur_enabled());
-        assert!(!blur_cfg.effective_refraction_enabled());
-
-        let mut refract_cfg = ControlCenterConfig::default();
-        refract_cfg.background_opacity = 1.5;
-        refract_cfg.blur_enabled = true;
-        refract_cfg.refraction_enabled = true;
-        refract_cfg.refraction_intensity = 3.0;
-        assert!((refract_cfg.clamped_background_opacity() - 0.95).abs() < 1e-5);
-        assert!(!refract_cfg.effective_blur_enabled());
-        assert!(refract_cfg.effective_refraction_enabled());
-        assert!((refract_cfg.clamped_refraction_intensity() - 1.50).abs() < 1e-5);
-        refract_cfg.background_opacity = -0.2;
-        refract_cfg.refraction_intensity = 0.0;
-        assert!((refract_cfg.clamped_background_opacity() - 0.0).abs() < 1e-5);
-        assert!((refract_cfg.clamped_refraction_intensity() - 0.10).abs() < 1e-5);
+        // Apariencia: solo la opacidad; las claves retiradas de versiones anteriores se ignoran.
+        let mut old = toml::from_str::<ControlCenterConfig>(
+            "background_opacity = 1.5\nblur_enabled = true\nrefraction_enabled = false\nrefraction_intensity = 3.0\n",
+        )
+        .expect("configuración anterior");
+        assert!((old.clamped_background_opacity() - 0.95).abs() < 1e-5);
+        old.background_opacity = -0.2;
+        assert_eq!(old.clamped_background_opacity(), 0.0);
 
         // Toggle bidireccional en MenuBarConfig para todos los controles
         let mut mb = MenuBarConfig::default();
@@ -10007,32 +9985,6 @@ apps = []
                 !mb.is_widget_in_tray(kind),
                 "{kind:?} debe retirarse del tray"
             );
-        }
-
-        // Sincronización con la top-bar: los iconos presentes en top-bar (Bluetooth, Wi-Fi, Sonido)
-        // se excluyen del Centro de Control y los restantes se recompactan sin solapamientos
-        let mut mb_tray = MenuBarConfig::default();
-        mb_tray.wifi = true;
-        mb_tray.bluetooth = true;
-        mb_tray.sound = true;
-        mb_tray.window_tiling = false;
-        let mut cc_synced = ControlCenterConfig::default();
-        assert!(cc_synced.sync_with_menubar(&mb_tray));
-        assert!(!cc_synced.contains(ControlWidgetKind::Wifi));
-        assert!(!cc_synced.contains(ControlWidgetKind::Bluetooth));
-        assert!(!cc_synced.contains(ControlWidgetKind::Sound));
-        assert!(cc_synced.contains(ControlWidgetKind::AirDrop));
-        assert!(cc_synced.contains(ControlWidgetKind::NowPlaying));
-        assert!(cc_synced.contains(ControlWidgetKind::Display));
-        // Sin solapamientos tras recompactar
-        for i in 0..cc_synced.widgets.len() {
-            for j in (i + 1)..cc_synced.widgets.len() {
-                let a = cc_synced.widgets[i];
-                let b = cc_synced.widgets[j];
-                let x_ov = a.col < b.col + b.col_span && a.col + a.col_span > b.col;
-                let y_ov = a.row < b.row + b.row_span && a.row + a.row_span > b.row;
-                assert!(!(x_ov && y_ov), "Solapamiento entre {a:?} y {b:?}");
-            }
         }
 
         // Rejilla completa en modo edición: quitar o mover deja huecos editables.

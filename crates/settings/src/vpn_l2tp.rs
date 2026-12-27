@@ -1209,6 +1209,7 @@ pub(crate) fn show_l2tp_dialog(
                         &tf("settings_vpn.config_delete_title", &[("name", &current_name)]),
                         t("settings_vpn.config_delete_body"),
                         t("settings_vpn.delete_button"),
+                        surface::Pill::Accent,
                         move || {
                             let first = {
                                 let mut all = sets.borrow_mut();

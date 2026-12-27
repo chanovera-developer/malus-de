@@ -60,7 +60,6 @@ fn build_topbar_glass_css(opacity: f64) -> String {
              window.malus-topbar button.topbar-btn, \
              window.malus-topbar menubutton.topbar-btn>button, \
              window.malus-topbar menubutton>button, \
-             window.malus-topbar label.clock-label, \
              window.malus-topbar .active-app-name, \
              window.malus-topbar .global-menu-item, \
              window.malus-topbar .clock-label, \
@@ -80,7 +79,7 @@ fn build_topbar_glass_css(opacity: f64) -> String {
              window.malus-topbar button.topbar-btn:hover, \
              window.malus-topbar menubutton.topbar-btn>button:hover, \
              window.malus-topbar menubutton>button:hover, \
-             window.malus-topbar label.clock-label:hover {{ \
+             window.malus-topbar .clock-label:hover {{ \
                  background-color: alpha(@window_fg_color, 0.08); \
              }} \
              window.malus-topbar button.topbar-btn:active, \
@@ -536,6 +535,7 @@ fn build_ui(app: &Application) {
                         malus_de_common::config::load_liquid_glass_opacity(),
                     );
                     ui::status_tray::refresh_tray_visibility();
+                    ui::sni_tray::refresh_allowed();
                     ui::control_center::refresh_control_center_layout();
                     ui::control_center::redraw_control_center_surfaces();
                     ui::power_profile::refresh_power_profile_visibility();

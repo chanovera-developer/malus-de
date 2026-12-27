@@ -204,17 +204,6 @@ impl ControlWidgetKind {
         }
     }
 
-    /// Los controles de siempre están en un solo sitio: en la barra o en el Centro de Control. Los
-    /// demás pueden estar en los dos, como en macOS.
-    pub fn lives_in_one_place(self) -> bool {
-        use ControlWidgetKind::*;
-        matches!(
-            self,
-            Wifi | Bluetooth | AirDrop | NowPlaying | StageManager | ScreenMirroring | DarkMode
-                | DesktopFinder | Focus | Display | Sound | Clipboard
-        )
-    }
-
     /// Nombre que cabe dentro de la pastilla: el corto si lo tiene y, si no, el normal.
     pub fn tile_name(self, es: bool) -> &'static str {
         let key = match self {

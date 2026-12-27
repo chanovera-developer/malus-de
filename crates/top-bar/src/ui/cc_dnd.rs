@@ -299,13 +299,13 @@ pub fn set_compositor_vibrant(ready: bool) -> bool {
 
 /// El cristal de las tarjetas (lente, filo, tinte y brillos) lo dibuja el compositor.
 pub fn compositor_glass() -> bool {
-    CC_VIBRANT_READY.with(Cell::get) && current_cc_appearance().1 && !load_reduce_transparency()
+    CC_VIBRANT_READY.with(Cell::get) && !load_reduce_transparency()
 }
 
 /// Los textos secundarios se pintan en el color clave que el compositor convierte en luz. Solo sin
 /// fondo propio: sobre un relleno opaco la luz no tendría dónde sumarse.
 fn vibrant_text() -> bool {
-    compositor_glass() && current_cc_appearance().0 <= 0.001
+    compositor_glass() && cc_background_opacity() <= 0.001
 }
 
 /// Modo «Editar controles»: las tarjetas dejan de iluminarse al pasar el ratón.
@@ -338,7 +338,6 @@ thread_local! {
     static ACTIVE_DRAG_HOTSPOT: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
     static CC_APPEARANCE_LOADED: Cell<bool> = const { Cell::new(false) };
     static CC_BG_OPACITY: Cell<f32> = const { Cell::new(DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY) };
-    static CC_REFRACTION_ENABLED: Cell<bool> = const { Cell::new(false) };
     static CC_GLASS_AREAS: RefCell<Vec<glib::WeakRef<DrawingArea>>> = const { RefCell::new(Vec::new()) };
     /// Estados animados del cristal, por widget.
     static GLASS_ANIMS: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, Rc<GlassAnim>)>> = const { RefCell::new(Vec::new()) };
@@ -392,7 +391,6 @@ fn ensure_cc_appearance_loaded() {
     if !loaded {
         let cfg = ControlCenterConfig::load();
         CC_BG_OPACITY.with(|c| c.set(cfg.clamped_background_opacity()));
-        CC_REFRACTION_ENABLED.with(|c| c.set(cfg.effective_refraction_enabled()));
         CC_APPEARANCE_LOADED.with(|c| c.set(true));
     }
 }
@@ -406,12 +404,10 @@ pub(super) fn register_cc_glass_area(area: &DrawingArea) {
     });
 }
 
-/// Recarga la apariencia aislada del Centro de Control (`background_opacity`, `refraction_enabled`)
-/// desde `control-center.toml` y solicita el redibujado inmediato de todas sus tarjetas Cairo.
+/// Recarga la apariencia del Centro de Control (`background_opacity`) desde `control-center.toml` y solicita el redibujado inmediato de todas sus tarjetas Cairo.
 pub fn reload_control_center_appearance() {
     let cfg = ControlCenterConfig::load();
     CC_BG_OPACITY.with(|c| c.set(cfg.clamped_background_opacity()));
-    CC_REFRACTION_ENABLED.with(|c| c.set(cfg.effective_refraction_enabled()));
     CC_APPEARANCE_LOADED.with(|c| c.set(true));
     CC_TEXT_CONTRAST_WIDGETS.with(|cell| {
         cell.borrow_mut().retain(|w| match w.upgrade() {
@@ -435,11 +431,9 @@ pub fn reload_control_center_appearance() {
     });
 }
 
-fn current_cc_appearance() -> (f64, bool) {
+fn cc_background_opacity() -> f64 {
     ensure_cc_appearance_loaded();
-    let opacity = CC_BG_OPACITY.with(|c| c.get()) as f64;
-    let refraction = CC_REFRACTION_ENABLED.with(|c| c.get());
-    (opacity, refraction)
+    f64::from(CC_BG_OPACITY.with(Cell::get))
 }
 
 /// Devuelve el control que se está arrastrando actualmente dentro de `malus-de-top-bar` (si hay uno).
@@ -586,7 +580,6 @@ fn draw_crystal_glass_rim(
     shape: GlassShape,
     is_dark: bool,
     hover: f64,
-    refraction_enabled: bool,
 ) {
     if w <= 4.0 || h <= 4.0 {
         return;
@@ -602,22 +595,7 @@ fn draw_crystal_glass_rim(
     shape.path(cr, x, y, w, h);
     cr.clip();
 
-    // 1. Velo interior sutil en los bordes superior e inferior
-    // En modo refracción Liquid Glass, el shader GPU ya aporta transmisión adaptativa y bisel óptico.
-    if !reduce_transparency && !refraction_enabled {
-        let sheen = gtk4::cairo::LinearGradient::new(x, y, x, y + h);
-        let (ts, bs) = if is_dark { (0.055, 0.03) } else { (0.12, 0.06) };
-        sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, ts);
-        sheen.add_color_stop_rgba((top_stop * 0.68).min(0.45), 1.0, 1.0, 1.0, ts * 0.22);
-        sheen.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.0);
-        sheen.add_color_stop_rgba((1.0 - top_stop * 0.55).max(0.55), 1.0, 1.0, 1.0, bs * 0.25);
-        sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, bs);
-        let _ = cr.set_source(&sheen);
-        cr.rectangle(x, y, w, h);
-        let _ = cr.fill();
-    }
-
-    // 2. Capas emplumadas difuminadas + filo exterior (idéntico al Dock)
+    // Capas emplumadas difuminadas + filo exterior (idéntico al Dock)
     let hover_boost = 1.0 + 0.15 * hover.clamp(0.0, 1.0);
     let (top_peak, bot_peak) = if reduce_transparency {
         if is_dark {
@@ -625,19 +603,13 @@ fn draw_crystal_glass_rim(
         } else {
             (0.22 * hover_boost, 0.14 * hover_boost)
         }
-    } else if refraction_enabled {
-        if is_dark {
-            (0.15 * hover_boost, 0.11 * hover_boost)
-        } else {
-            (0.20 * hover_boost, 0.16 * hover_boost)
-        }
     } else if is_dark {
-        (0.24 * hover_boost, 0.15 * hover_boost)
+        (0.15 * hover_boost, 0.11 * hover_boost)
     } else {
-        (0.34 * hover_boost, 0.22 * hover_boost)
+        (0.20 * hover_boost, 0.16 * hover_boost)
     };
 
-    let feather_layers: &[(f64, f64, f64)] = if refraction_enabled && !reduce_transparency {
+    let feather_layers: &[(f64, f64, f64)] = if !reduce_transparency {
         &[(1.10, 2.2, 0.24), (0.55, 0.85, 0.72)]
     } else {
         &[
@@ -712,7 +684,7 @@ fn draw_glass_surface(
     }
 
     let dark = is_dark_mode_active();
-    let (isolated_opacity, refraction_enabled) = current_cc_appearance();
+    let isolated_opacity = cc_background_opacity();
     let base_a = if load_reduce_transparency() {
         0.96
     } else {
@@ -776,7 +748,6 @@ fn draw_glass_surface(
         shape,
         dark,
         hover,
-        refraction_enabled,
     );
 }
 
@@ -1215,6 +1186,16 @@ pub fn attach_drag_source_with_preview<W: IsA<gtk4::Widget>, P: IsA<gtk4::Widget
         }
     });
 
+    // Editando, sacar un icono de la barra y soltarlo donde no va nada lo quita de ella.
+    source.connect_drag_cancel(move |_, _, _| {
+        if let DragPayload::FromTray(kind) = payload {
+            if crate::ui::control_center::is_edit_mode_active() {
+                unpin_widget_from_tray(kind);
+            }
+        }
+        false
+    });
+
     source.connect_drag_end(move |src, _, _| {
         set_active_drag_payload(None);
         ACTIVE_DRAG_HOTSPOT.with(|c| c.set(None));
@@ -1233,7 +1214,7 @@ pub fn attach_drag_source_with_preview<W: IsA<gtk4::Widget>, P: IsA<gtk4::Widget
     trigger.add_controller(source);
 }
 
-/// Mueve un control desde el Centro de Control hacia la bandeja del sistema (evitando duplicados).
+/// Pone un control en la barra de menús. En el Centro de Control sigue si ya estaba.
 pub fn pin_widget_to_tray(kind: ControlWidgetKind) {
     let mut mb_cfg = MenuBarConfig::load();
     if !mb_cfg.is_widget_in_tray(kind) {
@@ -1241,19 +1222,7 @@ pub fn pin_widget_to_tray(kind: ControlWidgetKind) {
         let _ = mb_cfg.save();
         let _ = IpcClient::send_command(IpcMessage::ReloadMenuBarConfig);
     }
-
-    let mut cc_cfg = ControlCenterConfig::load();
-    let removed = if crate::ui::control_center::is_edit_mode_active() {
-        cc_cfg.remove_widget_preserve_layout(kind)
-    } else {
-        cc_cfg.remove_widget(kind)
-    };
-    if removed {
-        let _ = cc_cfg.save();
-    }
-
     crate::ui::status_tray::refresh_tray_visibility();
-    crate::ui::control_center::refresh_control_center_layout();
 }
 
 /// Retira un control de la bandeja del sistema de la barra superior.

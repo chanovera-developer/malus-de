@@ -59,6 +59,13 @@ month_dec = "dic"
 date_format = "{day} {month}"
 am = "a. m."
 pm = "p. m."
+say_one_oclock = "Es la una en punto"
+say_oclock = "Son las {hour} en punto"
+say_one_past = "Es la una {past}"
+say_past = "Son las {hour} {past}"
+say_quarter = "y cuarto"
+say_half = "y media"
+say_minutes = "y {minute}"
 
 [apple_menu]
 tooltip = "Menú Malus DE"
@@ -642,7 +649,6 @@ empty = "No se encontraron controles"
 whats_new_title = "Novedades"
 whats_new_body = "El centro de control es más flexible que nunca: puedes personalizarlo de acuerdo a tus prioridades al cambiar el tamaño y el orden de los elementos. También puedes agregar tus controles favoritos a la barra de menús."
 card_in_cc_tooltip = "En el Centro de Control (arrastra para mover a la barra de menús)"
-card_in_tray_tooltip = "En la barra de menús (clic o arrastra para moverlo al Centro de Control)"
 card_add_tooltip = "Haz clic o arrástralo para añadirlo"
 
 [privacy]

@@ -2310,7 +2310,6 @@ pub fn run_winit() -> Result<()> {
                                                 / base.size.w.max(1) as f32)
                                                 .clamp(0.0, 1.0);
                                             if blur.has_control_center_glass()
-                                                && state.control_center_cfg.effective_refraction_enabled()
                                             {
                                                 cc_scene = crate::cc_glass::Scene::build(
                                                     base,
@@ -2318,7 +2317,7 @@ pub fn run_winit() -> Result<()> {
                                                     state.control_center_reveal,
                                                     visible_frac,
                                                     1.0,
-                                                    state.control_center_cfg.clamped_refraction_intensity() / 0.65,
+                                                    1.0,
                                                 )
                                                     .map(|scene| scene.zoomed(super::control_center_pivot(base, screen_size), state.control_center_zoom));
                                                 continue;
@@ -2801,15 +2800,6 @@ pub fn run_winit() -> Result<()> {
                                             );
                                         }
                                     }
-                                    let cc_blur_enabled = state
-                                        .control_center_cfg
-                                        .effective_blur_enabled();
-                                    let cc_refract_enabled = state
-                                        .control_center_cfg
-                                        .effective_refraction_enabled();
-                                    let cc_refract_intensity = state
-                                        .control_center_cfg
-                                        .clamped_refraction_intensity();
                                     // Tarjetas del Centro de Control: cuerpo esmerilado (~9 pt) y lente de borde más ancha y marcada.
                                     // La lente crece desde 0 al abrir y se apaga al cerrar (animación por capas).
                                     let cc_lens_t = state.control_center_reveal.2;
@@ -2837,31 +2827,18 @@ pub fn run_winit() -> Result<()> {
                                                 0.85 * vis_alpha,
                                             );
                                         }
-                                        if cc_refract_enabled {
-                                            blur.render_refraction_blur_with_exponent_alpha(
-                                                gl,
-                                                &projection,
-                                                screen_size,
-                                                phys_rect,
-                                                radius,
-                                                exp,
-                                                1.0,
-                                                (cc_refract_intensity * cc_lens).max(0.002),
-                                                true,
-                                                vis_alpha.powf(0.6),
-                                            );
-                                        } else if cc_blur_enabled {
-                                            blur.render_blur_with_exponent_alpha(
-                                                gl,
-                                                &projection,
-                                                screen_size,
-                                                phys_rect,
-                                                radius,
-                                                exp,
-                                                true,
-                                                vis_alpha.powf(0.6),
-                                            );
-                                        }
+                                        blur.render_refraction_blur_with_exponent_alpha(
+                                            gl,
+                                            &projection,
+                                            screen_size,
+                                            phys_rect,
+                                            radius,
+                                            exp,
+                                            1.0,
+                                            (malus_de_common::config::CONTROL_CENTER_LENS * cc_lens).max(0.002),
+                                            true,
+                                            vis_alpha.powf(0.6),
+                                        );
                                     }
                                     blur.set_refract_frost(0.0, 1.0);
                                     let nc_blur_enabled = state
@@ -3108,7 +3085,7 @@ pub fn run_winit() -> Result<()> {
                                         is_dark_theme,
                                         (
                                             &state.control_gallery_glass,
-                                            state.control_center_cfg.clamped_refraction_intensity() / 0.65,
+                                            1.0,
                                         ),
                                     );
                                 }
