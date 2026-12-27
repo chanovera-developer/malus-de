@@ -4,6 +4,19 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-26] — Compositor: sin glitches con la gráfica saturada
+
+- **Síntoma:** parpadeos y restos de fotogramas mientras otro programa cargaba la gráfica (aquí, grabaciones de Malus DE fuera de pantalla). En la sesión: 2906 «Page flip commit failed (ResourceBusy)» y 57 «Timeout de VBlank», todos en los minutos de esas grabaciones y ninguno mientras solo se compilaba.
+- **Causa** ([`drm.rs`](../crates/compositor/src/backend/drm.rs)): a los 250 ms sin VBlank se daba el fotograma por mostrado. Eso soltaba el búfer que seguía en pantalla y se pintaba encima. El núcleo rechazaba el siguiente y se reintentaba al instante, repintando la pantalla entera en bucle con la gráfica ya saturada.
+- **Arreglo:** el VBlank se da por perdido al segundo (`FLIP_LOST_AFTER`), y si el núcleo responde «ocupado» se espera al fotograma anterior en lugar de repetir.
+- **Prioridad alta en la gráfica** para el compositor (`EGL_IMG_context_priority`), como hacen otros compositores. Si el controlador no la concede, sigue con la normal.
+
+### Verificación
+- Compositor: 297 pruebas.
+- **Sin probar:** la sesión real, que necesita reiniciarse. El backend DRM no se puede probar fuera de pantalla.
+
+---
+
 ## [2026-12-26] — Aspecto: lente de cristal en rangos e interruptores, selectores y Personalización
 
 Medido sobre un vídeo del panel Aspecto de macOS Tahoe.

@@ -6,7 +6,7 @@ use smithay::{
             Format, Fourcc,
         },
         drm::{DrmDevice, DrmDeviceFd, DrmEvent, GbmBufferedSurface},
-        egl::{EGLContext, EGLDisplay},
+        egl::{context::ContextPriority, EGLContext, EGLDisplay},
         input::{
             AbsolutePositionEvent, Axis, ButtonState, Event, GestureBeginEvent, GestureEndEvent,
             GesturePinchUpdateEvent, GestureSwipeUpdateEvent, InputEvent, KeyboardKeyEvent,
@@ -555,7 +555,13 @@ fn open_first_working_drm_gpu(
                 continue;
             }
         };
-        let egl_context = match EGLContext::new(&egl_display) {
+        // Prioridad alta en la gráfica: que otra app la sature no retrasa el escritorio. Si el
+        // controlador no la concede, la normal.
+        let egl_context = match EGLContext::new_with_priority(&egl_display, ContextPriority::High)
+            .or_else(|err| {
+                warn!("Sin prioridad alta en la gráfica: {err:?}");
+                EGLContext::new(&egl_display)
+            }) {
             Ok(ctx) => ctx,
             Err(err) => {
                 warn!("⚠️ {:?} no soportó EGLContext: {:?}", path, err);
@@ -583,6 +589,20 @@ fn open_first_working_drm_gpu(
             errors.join("; ")
         }
     );
+}
+
+/// Cuándo se da por perdido el VBlank de un fotograma entregado. Con la gráfica saturada tarda
+/// cientos de milisegundos, y darlo por mostrado antes de tiempo suelta el búfer que sigue en
+/// pantalla: se pintaría encima de lo que se está viendo.
+const FLIP_LOST_AFTER: Duration = Duration::from_secs(1);
+
+/// Si el núcleo rechazó el fotograma porque el anterior aún no ha salido.
+fn is_flip_busy<E: std::error::Error + Send + Sync + 'static>(
+    err: &smithay::backend::drm::GbmBufferedSurfaceError<E>,
+) -> bool {
+    use smithay::backend::drm::{DrmError, GbmBufferedSurfaceError};
+    matches!(err, GbmBufferedSurfaceError::DrmError(DrmError::Access(access))
+        if access.source.kind() == std::io::ErrorKind::ResourceBusy)
 }
 
 struct DrmOutputSurface {
@@ -736,13 +756,13 @@ impl DrmOutputSurface {
 
     fn is_flip_pending(&self) -> bool {
         self.flip_pending.map_or(false, |submitted_at| {
-            submitted_at.elapsed() < Duration::from_millis(250)
+            submitted_at.elapsed() < FLIP_LOST_AFTER
         })
     }
 
     fn recover_expired_flip(&mut self) {
         if let Some(submitted_at) = self.flip_pending {
-            if submitted_at.elapsed() >= Duration::from_millis(250) {
+            if submitted_at.elapsed() >= FLIP_LOST_AFTER {
                 warn!(
                     "⏱️ Timeout de VBlank DRM en {} ({:?}); liberando frame pendiente en swapchain",
                     self.output.name(),
@@ -10081,9 +10101,12 @@ pub fn run_drm() -> Result<()> {
                 }
 
                 if let Err(e) = out_surface.surface.queue_buffer(None, None, ()) {
+                    // Ocupada: se espera al VBlank del anterior. Reintentar enseguida repintaría la
+                    // pantalla entera una y otra vez, y con la gráfica ya saturada.
+                    let busy = is_flip_busy(&e);
                     warn!("Error al encolar buffer en DRM: {:?}", e);
                     let _ = out_surface.surface.frame_submitted();
-                    out_surface.flip_pending = None;
+                    out_surface.flip_pending = busy.then(Instant::now);
                     out_surface.pending_damage_buffers = out_surface.pending_damage_buffers.max(1);
                 } else if frame_rendered {
                     out_surface.flip_pending = Some(Instant::now());
