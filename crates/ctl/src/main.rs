@@ -58,13 +58,13 @@ enum Commands {
         action: RecordingAction,
     },
 
-    /// Controla la integración móvil con Malus Link (KDE Connect)
+    /// Controla la integración móvil con el teléfono (KDE Connect)
     Link {
         #[command(subcommand)]
         action: LinkAction,
     },
 
-    /// Controla la compatibilidad de Malus Link con AirDrop (AWDL/owly) para compartir con MacBook y iPhone
+    /// Controla la compatibilidad de PollenDrop con AirDrop (AWDL/owly) para compartir con MacBook y iPhone
     #[command(name = "airdrop")]
     AirDrop {
         #[command(subcommand)]

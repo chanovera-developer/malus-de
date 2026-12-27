@@ -1020,12 +1020,22 @@ pub fn resolve_computer_name() -> String {
 }
 
 pub fn notify_airdrop(summary: &str, body: &str) {
+    notify_as("PollenDrop", summary, body);
+}
+
+/// Aviso del teléfono: es de Continuidad, no de PollenDrop.
+pub fn notify_phone(summary: &str, body: &str) {
+    notify_as(t("settings_general.continuity_section"), summary, body);
+}
+
+fn notify_as(app: &str, summary: &str, body: &str) {
+    let app = format!("--app-name={app}");
     let summary = summary.to_string();
     let body = body.to_string();
     std::thread::spawn(move || {
         let _ = Command::new("notify-send")
             .args([
-                "--app-name=Malus Link",
+                app.as_str(),
                 "--icon=network-wireless-hotspot-symbolic",
                 "--",
                 &summary,
@@ -1053,7 +1063,7 @@ fn build_ask_notify_args(
     timeout: Duration,
 ) -> Vec<String> {
     vec![
-        "--app-name=Malus Link".to_string(),
+        "--app-name=PollenDrop".to_string(),
         "--icon=network-wireless-hotspot-symbolic".to_string(),
         "--urgency=critical".to_string(),
         format!("--expire-time={}", timeout.as_millis()),

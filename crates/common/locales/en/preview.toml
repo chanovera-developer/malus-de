@@ -234,7 +234,7 @@ profile_body = "The profile says how the image’s colors should be read. The pi
 profile_label = "Profile:"
 
 # Compartir, imprimir, voz y dispositivos
-share_link = "AirDrop and Malus Link…"
+share_link = "AirDrop and PollenDrop…"
 share_mail = "Mail"
 share_copy = "Copy"
 share_open_with = "Open With…"

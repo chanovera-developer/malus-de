@@ -391,7 +391,7 @@ echo "🍏 [2/3] Iniciando Shell Unificado (malus-de-shell)..."
 "$BIN_DIR/malus-de-shell" &
 SHELL_PID=$!
 
-# 3. Iniciar Demonio Malus Link & AirDrop (D-Bus org.malus_de.Link)
+# 3. Iniciar Demonio PollenDrop & AirDrop (D-Bus org.malus_de.Link)
 echo "📡 [3/3] Iniciando Demonio de Enlace y AirDrop (malus-de-link)..."
 "$BIN_DIR/malus-de-link" &
 LINK_PID=$!

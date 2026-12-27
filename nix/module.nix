@@ -35,7 +35,7 @@ in
         type = types.bool;
         default = true;
         description = ''
-          Abrir los puertos de Malus Link: 53317 (envío de archivos entre equipos) y 1714-1764
+          Abrir los puertos de PollenDrop: 53317 (envío de archivos entre equipos) y 1714-1764
           (teléfono), TCP y UDP.
         '';
       };

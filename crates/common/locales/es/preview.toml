@@ -234,7 +234,7 @@ profile_body = "El perfil indica cómo deben leerse los colores de la imagen. Lo
 profile_label = "Perfil:"
 
 # Compartir, imprimir, voz y dispositivos
-share_link = "AirDrop y Malus Link…"
+share_link = "AirDrop y PollenDrop…"
 share_mail = "Correo"
 share_copy = "Copiar"
 share_open_with = "Abrir con…"

@@ -141,8 +141,8 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 
 - **Izquierda:** menú del sistema, nombre de la aplicación activa y su menú global (`com.canonical.dbusmenu` u `org.gtk.Menus`, con un menú estándar para las que no lo exportan).
 - **Derecha:** bandeja de aplicaciones (StatusNotifierItem), indicadores de estado, Centro de Control y reloj, que abre el Centro de Notificaciones. Qué iconos se muestran se elige en Ajustes.
-- **Menús de estado:** Wi-Fi, Bluetooth, sonido con mezclador por aplicación, batería y perfil de energía, mosaico automático, Malus Link y grabación en curso.
-- **Centro de Control:** cuadrícula editable de controles (Wi-Fi, Bluetooth, Malus Link, reproducción, modo oscuro, Concentración, pantalla, sonido, portapapeles) con subvistas.
+- **Menús de estado:** Wi-Fi, Bluetooth, sonido con mezclador por aplicación, batería y perfil de energía, mosaico automático, PollenDrop y grabación en curso.
+- **Centro de Control:** cuadrícula editable de controles (Wi-Fi, Bluetooth, PollenDrop, reproducción, modo oscuro, Concentración, pantalla, sonido, portapapeles) con subvistas.
 - **Cámara y micrófono en uso:** aviso verde y naranja junto a los iconos de estado. Al pulsarlo dice qué aplicación los usa y lleva a Ajustes → Privacidad.
 - **Pendiente:** el aviso de pantalla compartida, que llegará con M20.
 
@@ -207,7 +207,7 @@ Explorador de archivos, inspirado en Finder. Es el predeterminado del sistema y 
 - **Vistas:** iconos (con posición libre o cuadrícula), lista, columnas y galería, con agrupación por secciones.
 - **Navegación:** pestañas, vista dividida, barra de ruta y barra lateral con favoritos, ubicaciones y etiquetas.
 - **Operaciones:** en segundo plano, con progreso, conflictos, deshacer y rehacer. Renombrado por lotes, compresión, carpetas inteligentes y papelera.
-- **Más:** Quick Look, texto en vivo, terminal incrustada, red (SMB, SFTP, NFS) y Malus Link.
+- **Más:** Quick Look, texto en vivo, terminal incrustada, red (SMB, SFTP, NFS) y PollenDrop.
 - Detalle en el [ADR 0006](docs/decisiones/0006-branches-pendiente.md) y el [ADR 0015](docs/decisiones/0015-branches-beta-pendiente.md).
 - **Pendiente:** panel Abrir/Guardar (M31) y sección Nube (M34).
 
@@ -283,7 +283,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M3** | Menú global y del sistema | ✅ | |
 | **M4** | Centro de Control | ✅ | Cuadrícula editable y subvistas. |
 | **M5** | Animación Genie | ✅ | También escala, Hoyo Negro y gelatina. |
-| **M6** | Malus Link | 🟡 | LocalSend implementado; falta probarlo con sus aplicaciones oficiales. |
+| **M6** | PollenDrop | 🟡 | LocalSend implementado; falta probarlo con sus aplicaciones oficiales. |
 | **M7** | Sesión e instalador | ✅ | Cinco formas de entrar y cuatro familias de distribuciones. |
 | **M8** | Varias pantallas y teclado latam | ✅ | Quedan detalles de escalado ([ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md)). |
 | **M9** | Portapapeles | ✅ | |
@@ -433,7 +433,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 
 **Hace falta otro equipo, un teléfono o un servidor**
 
-- [ ] **Malus Link:** con las aplicaciones oficiales de LocalSend en Android, iOS y Windows, en los dos sentidos y en «Sólo contactos».
+- [ ] **PollenDrop:** con las aplicaciones oficiales de LocalSend en Android, iOS y Windows, en los dos sentidos y en «Sólo contactos».
 - [ ] **Graft:** emparejar dos equipos, y compartir control, pantalla y ventanas.
 - [ ] **Teléfono Android:** pantalla, audio, teclado, cámara y KDE Connect, por USB y por Wi-Fi.
 - [ ] **Compartir:** activar cada servicio y entrar desde otro equipo.

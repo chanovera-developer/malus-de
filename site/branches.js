@@ -183,7 +183,7 @@
       row("apps", "system-software-install", W.apps) + row("desktop", "user-desktop", W.desktop) + row("documents", "folder-documents", W.documents) +
       row("downloads", "folder-download", W.downloads) + row("pictures", "folder-pictures", W.pictures) + row("projects", "folder-projects", W.projects) +
       "<h6>" + W.places + '</h6><div class="bf-side-gray">' + row("home", "user-home", "malus") + row("computer", "drive-harddisk", W.computer) +
-      row("link", "network-wireless", "Malus Link") + row("network", "network-workgroup", W.network) + row("trash", "user-trash", W.trash) +
+      row("link", "network-wireless", "PollenDrop") + row("network", "network-workgroup", W.network) + row("trash", "user-trash", W.trash) +
       "</div><h6>" + W.tags + "</h6>" + TAGS.slice(0, 2).map(function (t) {
         return '<div class="bf-side-row bf-side-tag"><s style="background:' + t[1] + '"></s><span>' + W[t[0]] + "</span></div>";
       }).join("") + "</div></aside>" +

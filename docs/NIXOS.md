@@ -53,7 +53,7 @@ Después, `sudo nixos-rebuild switch` y reinicia.
 | Opción | Por defecto | Qué hace |
 |---|---|---|
 | `services.desktopManager.malus.enable` | `false` | El escritorio y los servicios que usa: NetworkManager, Bluetooth, PipeWire, Flatpak, polkit, llavero y portales |
-| `services.desktopManager.malus.openFirewall` | `true` | Abre los puertos de Malus Link: 53317 y 1714–1764, TCP y UDP |
+| `services.desktopManager.malus.openFirewall` | `true` | Abre los puertos de PollenDrop: 53317 y 1714–1764, TCP y UDP |
 | `services.desktopManager.malus.package` | el de este repositorio | Cambiar el paquete. `package.override { withPhone = false; }` quita `scrcpy` y `adb` |
 | `services.displayManager.malus-greeter.enable` | `false` | La pantalla de inicio de sesión de Malus. Sin ella, elige «Malus DE» en la que ya uses |
 

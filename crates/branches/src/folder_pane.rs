@@ -478,7 +478,7 @@ impl FolderPane {
             .build();
         container.append(&all_tags_scroll);
 
-        // Vista integrada Malus Link (estilo AirDrop de macOS Finder)
+        // Vista integrada PollenDrop (estilo AirDrop de macOS Finder)
         let malus_link_view = crate::malus_link_view::MalusLinkView::new();
         container.append(malus_link_view.widget());
 

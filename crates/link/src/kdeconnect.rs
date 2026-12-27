@@ -8,7 +8,7 @@
 //! - Plugins: batería, Buscar mi teléfono, portapapeles (con filtro anti-bucle/secretos),
 //!   notificaciones con descarte y respuesta rápida (`NotificationReplied`), archivos y MPRIS.
 
-use crate::airdrop::notify_airdrop;
+use crate::airdrop::notify_phone;
 use crate::graft::sha256_hex;
 use crate::protocol::NetworkPacket;
 use gio::prelude::*;
@@ -903,7 +903,7 @@ fn handle_kdeconnect_packet(
                         p.pending_incoming_pair = true;
                         let name = p.name.clone();
                         drop(st);
-                        notify_airdrop(
+                        notify_phone(
                             "Solicitud de emparejamiento KDE Connect",
                             &format!(
                                 "«{name}» quiere emparejarse con este equipo. Ábrelo en Ajustes › Teléfono Android para confirmar."
@@ -949,7 +949,7 @@ fn handle_kdeconnect_packet(
                 }
             }
             if let Some((name, pct)) = low_alert {
-                notify_airdrop(
+                notify_phone(
                     "Batería baja en el teléfono",
                     &format!("{name} tiene {pct} % de batería."),
                 );
@@ -1082,7 +1082,7 @@ fn handle_kdeconnect_packet(
             }
             if let Some(url) = pkt.body.get("url").and_then(|v| v.as_str()) {
                 if malus_de_common::graft::is_valid_graft_url(url) {
-                    notify_airdrop("Enlace recibido del teléfono", url);
+                    notify_phone("Enlace recibido del teléfono", url);
                     let _ = Command::new("xdg-open")
                         .arg(url)
                         .stdin(Stdio::null())
@@ -1109,7 +1109,7 @@ fn handle_kdeconnect_packet(
                     if let Ok(saved) =
                         receive_kdeconnect_payload(ip, port, &certs, &fp, &downloads_dir, &fname, size as u64)
                     {
-                        notify_airdrop(
+                        notify_phone(
                             "Archivo recibido del teléfono",
                             &format!("Guardado en {}", saved.display()),
                         );
@@ -1431,7 +1431,7 @@ fn detect_kdeconnect_conflict() -> Option<String> {
         .ok()?;
     if reply.body().deserialize::<bool>().unwrap_or(false) {
         Some(
-            "Se detectó kdeconnectd o GSConnect en ejecución (`org.kde.kdeconnect`). Malus Link desactivó su motor KDE Connect para no conflictuar por el puerto 1716."
+            "Se detectó kdeconnectd o GSConnect en ejecución (`org.kde.kdeconnect`). Malus DE desactivó su motor KDE Connect para no conflictuar por el puerto 1716."
                 .to_string(),
         )
     } else {

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Abre el puerto de Malus Link (LocalSend) en el cortafuegos: 53317 por TCP para los archivos
-# y por UDP para que los equipos se encuentren. Como root: lo usa install-session.sh, y Malus Link
+# Abre el puerto de PollenDrop (LocalSend) en el cortafuegos: 53317 por TCP para los archivos
+# y por UDP para que los equipos se encuentren. Como root: lo usa install-session.sh, y PollenDrop
 # con pkexec cuando el usuario pulsa «Permitir» (crates/link/src/firewall.rs).
 #
 # Uso: malus-de-link-firewall.sh [zona de firewalld]
@@ -47,9 +47,9 @@ if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>
     echo "firewalld, zona $zone"
 elif command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status 2>/dev/null | grep -q '^Status: active'; then
     for proto in tcp udp; do
-        ufw allow "$PORT/$proto" comment 'Malus Link (LocalSend)' >/dev/null
+        ufw allow "$PORT/$proto" comment 'PollenDrop (LocalSend)' >/dev/null
         if [ "$WITH_KDC" = "1" ]; then
-            ufw allow "1714:1764/$proto" comment 'Malus Link (KDE Connect)' >/dev/null
+            ufw allow "1714:1764/$proto" comment 'Malus DE (KDE Connect)' >/dev/null
         fi
     done
     (umask 022 && mkdir -p "${UFW_MARKER%/*}" && : >"$UFW_MARKER") || true

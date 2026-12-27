@@ -464,20 +464,20 @@ if [ ! -f "/usr/libexec/xdg-desktop-portal-gtk" ] && [ ! -f "/usr/lib/xdg-deskto
     fi
 fi
 
-# Malus Link (LocalSend): openssl crea su certificado; sin él las transferencias van sin cifrar y
+# PollenDrop (LocalSend): openssl crea su certificado; sin él las transferencias van sin cifrar y
 # los móviles, que cifran por defecto, pueden no conectar.
 if ! command -v openssl >/dev/null 2>&1; then
-    echo "📡 Instalando openssl para Malus Link..."
+    echo "📡 Instalando openssl para PollenDrop..."
     if command -v dnf >/dev/null 2>&1; then
         dnf install -y openssl
     elif command -v apt-get >/dev/null 2>&1; then
         apt-get update && apt-get install -y openssl
     elif command -v pacman >/dev/null 2>&1; then
         pacman -S --noconfirm --needed openssl
-    fi || echo "   ⚠ No se pudo instalar openssl; Malus Link funcionará sin cifrar"
+    fi || echo "   ⚠ No se pudo instalar openssl; PollenDrop funcionará sin cifrar"
 fi
 if LINK_FIREWALL="$(sh "$SCRIPT_DIR/malus-de-link-firewall.sh" --with-kdeconnect)"; then
-    echo "   ✔ Malus Link: puertos 53317 y 1714–1764 TCP/UDP ($LINK_FIREWALL)"
+    echo "   ✔ PollenDrop: puertos 53317 y 1714–1764 TCP/UDP ($LINK_FIREWALL)"
 else
     echo "   ⚠ No se pudieron abrir los puertos 53317 y 1714–1764; otros equipos o teléfonos podrían no conectar"
 fi

@@ -56,7 +56,7 @@ struct Args {
     #[arg(long = "info", value_name = "RUTA")]
     info: Option<PathBuf>,
 
-    /// Abrir diálogo de compartir vía AirDrop / Malus Link para una ruta
+    /// Abrir diálogo de compartir vía AirDrop / PollenDrop para una ruta
     #[arg(long = "share", value_name = "RUTA")]
     share: Option<PathBuf>,
 

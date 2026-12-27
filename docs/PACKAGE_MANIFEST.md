@@ -118,7 +118,7 @@ sudo dnf install -y \
 
 > **Tienda:** `flatpak` es opcional: sin él la Tienda funciona con los paquetes de Fedora y ofrece instalarlo al pedir una app de Flathub. `cpio` extrae el catálogo de Fedora. No hacen falta `gnome-software` ni `PackageKit`.
 
-> **Malus Link (LocalSend, Graft y KDE Connect):** `openssl` crea el certificado con el que se cifran las transferencias. Además hay que abrir los puertos `53317` (LocalSend/Graft) y `1714–1764` (KDE Connect) por TCP y UDP en el cortafuegos; [`scripts/install-session.sh`](../scripts/install-session.sh) lo hace con [`scripts/malus-de-link-firewall.sh --with-kdeconnect`](../scripts/malus-de-link-firewall.sh) en firewalld (zona predeterminada) y en ufw. Si al activar la recepción sigue cerrado, Malus Link ofrece abrirlo.
+> **PollenDrop (LocalSend, Graft y KDE Connect):** `openssl` crea el certificado con el que se cifran las transferencias. Además hay que abrir los puertos `53317` (LocalSend/Graft) y `1714–1764` (KDE Connect) por TCP y UDP en el cortafuegos; [`scripts/install-session.sh`](../scripts/install-session.sh) lo hace con [`scripts/malus-de-link-firewall.sh --with-kdeconnect`](../scripts/malus-de-link-firewall.sh) en firewalld (zona predeterminada) y en ufw. Si al activar la recepción sigue cerrado, PollenDrop ofrece abrirlo.
 
 > **Actualizaciones automáticas:** `automate-install.sh` las activa con [`scripts/malus-de-auto-updates.sh`](../scripts/malus-de-auto-updates.sh): buscar y descargar a diario, sin instalar. En Fedora usa `dnf5-automatic.timer`, en Debian `apt-daily.timer` y en Arch `checkupdates --download` (`pacman-contrib`). Ajustes > General > Actualización de software las activa o desactiva después.
 

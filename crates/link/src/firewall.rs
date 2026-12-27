@@ -54,7 +54,7 @@ pub fn check_when_receiving(localsend: Arc<LocalSendEngine>) {
             return;
         }
         warn!("🧱 [LocalSend] El cortafuegos cierra el puerto {LOCALSEND_DEFAULT_PORT}: {blocked:?}");
-        // Queda en el menú de Malus Link aunque se cierre la notificación.
+        // Queda en el menú de PollenDrop aunque se cierre la notificación.
         localsend.set_last_error(Some(t("link.firewall_status").to_string()));
         if PROMPT_ACTIVE.swap(true, Ordering::SeqCst) {
             return;

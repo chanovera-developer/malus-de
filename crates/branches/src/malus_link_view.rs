@@ -53,7 +53,7 @@ impl MalusLinkView {
             .css_classes(["branches-link-view", "branches-content-area"])
             .build();
 
-        // 1. Cabecera de identidad del usuario (avatar circular 48x48 + badge azul Malus Link + nombre)
+        // 1. Cabecera de identidad del usuario (avatar circular 48x48 + badge azul PollenDrop + nombre)
         let header = GtkBox::builder()
             .orientation(Orientation::Horizontal)
             .spacing(12)
@@ -645,7 +645,7 @@ fn draw_user_avatar_with_badge(
     cr.arc(cx, cy, r - 0.5, 0.0, 2.0 * PI);
     let _ = cr.stroke();
 
-    // 2. Badge azul redondeado de Malus Link en la esquina inferior derecha
+    // 2. Badge azul redondeado de PollenDrop en la esquina inferior derecha
     let badge_s = 18.0;
     let bx = (w - badge_s - 2.0).max(cx + r - badge_s * 0.68);
     let by = (cy + r - badge_s + 2.0).min(h - badge_s - 1.0);
@@ -666,7 +666,7 @@ fn draw_user_avatar_with_badge(
     rounded_rect_path(cr, bx, by, badge_s, badge_s, br);
     let _ = cr.fill();
 
-    // Ondas concéntricas blancas estilo AirDrop / Malus Link
+    // Ondas concéntricas blancas estilo AirDrop / PollenDrop
     let icx = bx + badge_s * 0.5;
     let icy = by + badge_s * 0.54;
     cr.set_source_rgba(1.0, 1.0, 1.0, 0.96);

@@ -4,6 +4,17 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Malus Link pasa a llamarse PollenDrop
+
+El polen viaja por el aire de un árbol a otro, que es lo que hace la función con los archivos.
+
+- **Cambia el nombre visible:** escritorio en español e inglés, notificaciones, `malus-ctl`, instalador, web y documentación. La página de Ajustes es ahora «PollenDrop y continuidad», con las mismas secciones. En el buscador de Ajustes, «malus link» sigue funcionando.
+- **No cambian los nombres internos:** `malus-de-link`, `org.malus_de.Link`, `crates/link` ni las marcas del cortafuegos. Así siguen valiendo las instalaciones, los contactos y los equipos emparejados.
+- **El teléfono es de Continuidad:** los textos de KDE Connect que decían «Malus Link» ya no llevan el nombre de PollenDrop.
+- Las entradas anteriores de este diario conservan el nombre antiguo.
+
+---
+
 ## [2026-12-27] — Malus Link ya no pide la contraseña al activarse
 
 Al activar la recepción, Malus Link lee las reglas de firewalld para saber si el puerto está abierto. Fedora trae dos políticas de polkit: la de escritorio deja leerlas y la de servidor pide la contraseña. Con la segunda salía el diálogo cada vez, aunque el puerto ya estuviera abierto.

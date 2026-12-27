@@ -482,7 +482,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     ));
     pane.append(&surface::section_card(&g1, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // Grupo 2: Malus Link y continuidad
+    // Grupo 2: PollenDrop y continuidad
     let g3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     g3.append(&build_hub_nav_row(
         badge::blue(
@@ -1769,7 +1769,7 @@ fn build_airdrop_subpane(
             .xalign(0.0)
             .build(),
     );
-    // Visibilidad real de Malus Link: se lee del demonio al abrir y se cambia por D-Bus
+    // Visibilidad real de PollenDrop: se lee del demonio al abrir y se cambia por D-Bus
     // (lo mismo que hace el Centro de Control). La preferencia guardada es el valor de
     // reserva si el demonio no responde.
     let ad_opts = [
@@ -3105,7 +3105,7 @@ fn selector_row<F: Fn(usize) + 'static>(
     row
 }
 
-/// Modos de visibilidad de Malus Link en el orden del selector (los de `org.malus_de.Link`).
+/// Modos de visibilidad de PollenDrop en el orden del selector (los de `org.malus_de.Link`).
 const AIRDROP_MODES: [&str; 3] = ["off", "contacts", "everyone"];
 
 pub(crate) fn airdrop_mode_index(mode: &str) -> usize {
@@ -3132,7 +3132,7 @@ pub(crate) fn link_dbus_call(method: &str, args: Option<&glib::Variant>, reply: 
     .ok()
 }
 
-/// Modo de visibilidad actual de Malus Link, o `None` si el demonio no responde.
+/// Modo de visibilidad actual de PollenDrop, o `None` si el demonio no responde.
 fn link_airdrop_mode() -> Option<String> {
     link_dbus_call("GetAirDropMode", None, "(s)")?.get::<(String,)>().map(|(m,)| m)
 }

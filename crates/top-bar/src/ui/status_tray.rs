@@ -132,7 +132,7 @@ pub fn create_status_tray_widget() -> GtkBox {
     let kb_widget = create_keyboard_tray_button();
     tray.append(&kb_widget);
 
-    // 1. Malus Link / AirDrop Menu Extra
+    // 1. PollenDrop / AirDrop Menu Extra
     let link_widget = create_link_tray_button();
     attach_drag_source(
         &link_widget,
@@ -2370,7 +2370,7 @@ async fn refresh_volume_tray_ui(
 }
 
 // ==========================================
-// 4. Malus Link / AirDrop Menu Extra
+// 4. PollenDrop / AirDrop Menu Extra
 // ==========================================
 
 fn create_link_tray_button() -> MenuButton {

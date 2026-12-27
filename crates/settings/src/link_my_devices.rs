@@ -1,4 +1,4 @@
-//! «Mis equipos» (Graft, ADR 0018 Fase 1): modal de Ajustes > General > Malus Link y continuidad
+//! «Mis equipos» (Graft, ADR 0018 Fase 1): modal de Ajustes > General > PollenDrop y continuidad
 //! para gestionar los equipos propios emparejados y añadir uno nuevo mediante código de 6 dígitos
 //! (SPAKE2 sobre TLS mutuo, sin cuentas en la nube).
 

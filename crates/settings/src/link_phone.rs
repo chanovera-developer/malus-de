@@ -1,4 +1,4 @@
-//! «Teléfono Android» (ADR 0019): sección de Ajustes > General > Malus Link y continuidad
+//! «Teléfono Android» (ADR 0019): sección de Ajustes > General > PollenDrop y continuidad
 //! con Duplicación de pantalla (`adb`/`scrcpy` + QR/código Wi-Fi), Cámara del teléfono como
 //! webcam (`v4l2loopback` + PipeWire) y Continuidad nativa (protocolo KDE Connect).
 

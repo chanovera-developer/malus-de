@@ -2,16 +2,16 @@
 
 **Fecha:** 2026-12-19 (actualizado 2026-12-23: Fases 1–5 implementadas)
 **Estado:** Implementado parcialmente (Fases 0–5 ✅; Fase 6 pendiente). Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
-**Módulos afectados:** `crates/link` (identidad TLS, emparejamiento, canal de actividad); `crates/common` (tipos de actividad e IPC); `crates/settings` (Malus Link y continuidad: «Mis equipos», interruptor «Graft»); `crates/dock` (icono de Graft); `crates/branches` y las demás apps que adopten Graft; `crates/clipboard` (fase del portapapeles universal)
+**Módulos afectados:** `crates/link` (identidad TLS, emparejamiento, canal de actividad); `crates/common` (tipos de actividad e IPC); `crates/settings` (PollenDrop y continuidad: «Mis equipos», interruptor «Graft»); `crates/dock` (icono de Graft); `crates/branches` y las demás apps que adopten Graft; `crates/clipboard` (fase del portapapeles universal)
 
 ---
 
 ## Contexto
 En macOS, Handoff permite empezar algo en un dispositivo y seguirlo en otro: el Dock del segundo muestra el icono de la app y, al pulsarlo, abre lo mismo en el mismo punto. Apple lo apoya en dos cosas: Bluetooth LE para saber qué dispositivos están cerca, e iCloud para saber que son del mismo dueño y pueden confiar entre sí.
 
-Malus DE no tiene versión móvil ni cuentas, pero la misma idea tiene sentido entre dos equipos con Malus (sobremesa y portátil). En Malus se llama **Graft** (injerto): unir una rama de un árbol a otro, en la línea de Malus, Branches y Canopy. En Ajustes > General > Malus Link y continuidad ya existe el interruptor «Graft» (preferencia `handoff_enabled`, nombre heredado), marcado «por implementar».
+Malus DE no tiene versión móvil ni cuentas, pero la misma idea tiene sentido entre dos equipos con Malus (sobremesa y portátil). En Malus se llama **Graft** (injerto): unir una rama de un árbol a otro, en la línea de Malus, Branches y Canopy. En Ajustes > General > PollenDrop y continuidad ya existe el interruptor «Graft» (preferencia `handoff_enabled`, nombre heredado), marcado «por implementar».
 
-La pregunta inicial era si hace falta un sistema de cuentas para empezar. **No hace falta.** La cuenta de iCloud solo resuelve la confianza entre dispositivos, y eso se puede conseguir emparejando los equipos. Malus Link ya tiene casi todo lo necesario:
+La pregunta inicial era si hace falta un sistema de cuentas para empezar. **No hace falta.** La cuenta de iCloud solo resuelve la confianza entre dispositivos, y eso se puede conseguir emparejando los equipos. PollenDrop ya tiene casi todo lo necesario:
 
 - **Descubrimiento** de equipos cercanos en la red local (LocalSend: multicast `224.0.0.167:53317` y servidor HTTPS en el mismo puerto).
 - **Identidad por equipo:** cada equipo tiene un certificado TLS propio (`ensure_tls_identity`), y su huella SHA-256 es su identificador.
@@ -30,7 +30,7 @@ Esto vale para compartir archivos con un aviso de aceptación. No vale para Graf
 ## Decisión
 
 ### 1. Confianza por emparejamiento, no por cuenta
-- **«Mis equipos» es una lista aparte de «Contactos de Malus Link conocidos».** Un contacto puede enviarte archivos en «Sólo contactos»; un equipo tuyo, además, ve tu actividad y comparte el portapapeles. Nunca se pasa de una lista a la otra automáticamente.
+- **«Mis equipos» es una lista aparte de «Contactos de PollenDrop conocidos».** Un contacto puede enviarte archivos en «Sólo contactos»; un equipo tuyo, además, ve tu actividad y comparte el portapapeles. Nunca se pasa de una lista a la otra automáticamente.
 - **Se entra en «Mis equipos» solo emparejando de forma explícita** (punto 3). Enviar un archivo no empareja.
 - **La identidad es la huella SHA-256 del certificado TLS**, comprobada en cada conexión (punto 2).
 
@@ -38,13 +38,13 @@ Esto vale para compartir archivos con un aviso de aceptación. No vale para Graf
 - **Al conectar como cliente:** calcular la SHA-256 del certificado que presenta el otro equipo y compararla con la huella esperada (la del anuncio o la guardada al emparejar). Si no coincide, se corta la conexión.
 - **Al conectar como cliente, además:** presentar nuestro certificado como certificado de cliente, para que el otro equipo pueda comprobarnos.
 - **Al recibir como servidor:** pedir certificado de cliente (`TlsAuthenticationMode::Requested`, opcional). Si el emisor presenta uno y su huella no es la que anuncia, se rechaza siempre, sea cual sea la visibilidad. Las peticiones del canal de Graft solo se atienden si el certificado del cliente está en «Mis equipos».
-- **Emisores sin certificado de cliente (apps LocalSend):** las apps oficiales no presentan certificado de cliente, así que con lo anterior no se podría comprobar a un contacto que use LocalSend. En «Sólo contactos», si la huella anunciada es de un contacto y no llegó certificado, Malus Link **se conecta de vuelta a la IP de origen** de la conexión, en el puerto anunciado, y exige que el certificado que encuentre tenga esa huella. Suplantar a un contacto exigiría entonces, además, falsificar su IP en la red (ARP spoofing).
+- **Emisores sin certificado de cliente (apps LocalSend):** las apps oficiales no presentan certificado de cliente, así que con lo anterior no se podría comprobar a un contacto que use LocalSend. En «Sólo contactos», si la huella anunciada es de un contacto y no llegó certificado, PollenDrop **se conecta de vuelta a la IP de origen** de la conexión, en el puerto anunciado, y exige que el certificado que encuentre tenga esa huella. Suplantar a un contacto exigiría entonces, además, falsificar su IP en la red (ARP spoofing).
 - **Emisores por HTTP:** no tienen certificado, así que su identidad no se puede comprobar. En «Todos» se aceptan como siempre; en «Sólo contactos» se rechazan.
 - **Compatibilidad:** las apps LocalSend siguen pudiendo enviar y recibir como hasta ahora, sin acceso al canal de Graft. Su huella en HTTPS es la SHA-256 del DER de su certificado, la misma que se comprueba aquí.
 - **Renovación:** si un equipo regenera su certificado, deja de ser reconocido y hay que emparejarlo otra vez. Es lo esperado: un certificado nuevo es una identidad nueva.
 
 ### 3. Emparejamiento con un código de un solo uso (PAKE)
-1. En el equipo A, Ajustes > Malus Link y continuidad > «Mis equipos» > «Añadir equipo…» muestra un código de 6 dígitos y espera unos minutos.
+1. En el equipo A, Ajustes > PollenDrop y continuidad > «Mis equipos» > «Añadir equipo…» muestra un código de 6 dígitos y espera unos minutos.
 2. En el equipo B se elige A en la lista de equipos cercanos y se escribe el código.
 3. Los dos ejecutan **SPAKE2** (crate `spake2`, RustCrypto) con el código como contraseña, sobre la conexión TLS e incluyendo las dos huellas en la transcripción. Si el código coincide, los dos obtienen la misma clave y cada uno confirma la huella del otro.
 4. Cada equipo guarda al otro en «Mis equipos» con su nombre, modelo y fecha.
@@ -76,7 +76,7 @@ pub struct GraftActivity {
 }
 ```
 
-- **Publicación:** las apps publican y retiran su actividad por D-Bus en el demonio de Malus Link (`org.malus_de.Link.Graft`: `PublishActivity(app_id, json)` y `ClearActivity(app_id)`). Cada app guarda la suya; el demonio solo anuncia la de la app que tiene el foco, según `ActiveAppChanged` del compositor.
+- **Publicación:** las apps publican y retiran su actividad por D-Bus en el demonio de PollenDrop (`org.malus_de.Link.Graft`: `PublishActivity(app_id, json)` y `ClearActivity(app_id)`). Cada app guarda la suya; el demonio solo anuncia la de la app que tiene el foco, según `ActiveAppChanged` del compositor.
 - **Anuncio:** el multicast solo dice que hay una actividad nueva (un contador), nunca su contenido. Los equipos de «Mis equipos» piden el contenido por el canal TLS mutuo (`GET /api/malus/v1/graft/activity`). Así nadie en la red ve títulos, rutas ni URLs.
 - **Caducidad:** una actividad sin cambios deja de ofrecerse a los 8 minutos, y deja de ofrecerse al bloquear la pantalla o suspender el equipo.
 - **Requisito de proximidad:** misma red local. No se usa Bluetooth LE en la primera versión. Queda como mejora para detectar proximidad física y no ofrecer Graft entre equipos en salas distintas de la misma red.
@@ -87,7 +87,7 @@ pub struct GraftActivity {
   - **URL:** se abre con la app indicada o con el navegador predeterminado.
   - **Archivo:**
     - Si la misma ruta existe en este equipo con el mismo tamaño y fecha (por ejemplo, una carpeta sincronizada del ADR 0017), se abre la copia local.
-    - Si no, se pide el archivo al equipo de origen por Malus Link y se guarda en Descargas.
+    - Si no, se pide el archivo al equipo de origen por PollenDrop y se guarda en Descargas.
   - **Estado de la app:** se lanza la app con `--graft <ruta a un JSON temporal>` o por activación D-Bus. Una app que no lo admite se abre con el destino (URL o archivo) y se ignora el resto.
 - Si hay varios equipos con actividad, se muestra la más reciente.
 
@@ -99,14 +99,14 @@ Va sobre el mismo canal y la misma confianza:
 - Hoy `SyncClipboard` del demonio solo registra un mensaje; esta fase lo implementa.
 
 ### 8. Ajustes
-En Ajustes > General > Malus Link y continuidad:
+En Ajustes > General > PollenDrop y continuidad:
 - **Interruptor «Graft»**, con la descripción «Continúa en este equipo lo que empezaste en otro de tus equipos con Malus, y al revés…»: activa o desactiva publicar y recibir actividad. La preferencia sigue llamándose `handoff_enabled` para no perder el valor guardado. Se quita la marca «por implementar» cuando la fase 4 esté hecha.
 - **Fila nueva «Mis equipos»:** lista de equipos emparejados con «Añadir equipo…» y «Quitar».
-- El texto del modal «Acerca de Malus Link y la privacidad» y la fila de «Datos y la privacidad» se amplían con Graft: qué se comparte, con quién y cuánto dura.
+- El texto del modal «Acerca de PollenDrop y la privacidad» y la fila de «Datos y la privacidad» se amplían con Graft: qué se comparte, con quién y cuánto dura.
 
 ## Alternativas descartadas
 - **Cuenta de Malus con servidor desde el principio:** exige servidores, registro y su política de privacidad. Contradice «no necesitas una cuenta de Malus» y no hace falta para equipos en la misma red. Queda como posible forma de unirse al grupo (punto 4) y para Graft entre redes distintas (con un relay).
-- **KDE Connect:** su protocolo y su emparejamiento resuelven algo parecido, pero está pensado para teléfono ↔ equipo y no tiene concepto de actividad de app. Duplicaría el descubrimiento que ya hace Malus Link.
+- **KDE Connect:** su protocolo y su emparejamiento resuelven algo parecido, pero está pensado para teléfono ↔ equipo y no tiene concepto de actividad de app. Duplicaría el descubrimiento que ya hace PollenDrop.
 - **Confiar en la huella declarada,** como hace hoy «Sólo contactos»: suplantable desde la misma red (ver Contexto).
 - **Mandar la actividad en el multicast:** cualquiera en la red vería títulos y rutas.
 
@@ -125,7 +125,7 @@ En Ajustes > General > Malus Link y continuidad:
 
 ## Fases
 
-### Fase 0 — Identidad comprobada en Malus Link ✅ (2026-12-19)
+### Fase 0 — Identidad comprobada en PollenDrop ✅ (2026-12-19)
 - [x] Cliente: comparar la SHA-256 del certificado del otro equipo con la huella esperada y cortar si no coincide (`PeerAuth`, `connect_peer_stream`). Presentar nuestro certificado como certificado de cliente.
 - [x] Servidor: pedir certificado de cliente y pasar su huella a los manejadores HTTP (`wrap_incoming_stream`). Un certificado que no corresponde a la huella anunciada se rechaza en `register` y `prepare-upload`.
 - [x] «Sólo contactos» decide con la huella comprobada: por el certificado de cliente o, sin él, conectándose de vuelta al emisor (`verify_sender_by_callback`).

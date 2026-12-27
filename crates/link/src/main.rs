@@ -785,7 +785,7 @@ impl LinkServer {
 fn main() -> Result<()> {
     init_logging("malus_de_link");
     let _ = malus_de_common::i18n::init();
-    info!("Iniciando Malus Link Daemon (LocalSend v2.1 Wi-Fi/LAN + Graft + AirDrop AWDL opcional)...");
+    info!("Iniciando PollenDrop Daemon (LocalSend v2.1 Wi-Fi/LAN + Graft + AirDrop AWDL opcional)...");
 
     let is_running = Arc::new(AtomicBool::new(true));
     let airdrop_engine = Arc::new(Mutex::new(AirDropEngine::new()));

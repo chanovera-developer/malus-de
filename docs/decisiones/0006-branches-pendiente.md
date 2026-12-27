@@ -45,7 +45,7 @@
   - Asignación/eliminación múltiple desde menú contextual (selector de puntos de color) y menú de barra superior (`win.toggle_tag`).
   - Renderizado de indicadores visuales en las 4 vistas y sincronización con el atributo extendido `user.malus.tags` vía `gio::File`.
 
-## 7. Quick Look Enriquecido, Búsqueda Recursiva y Compartir con Malus Link — ✅ Implementado (`381f293`, `c65e758`..`c4e9dff`) *(con 2 mejoras opcionales)*
+## 7. Quick Look Enriquecido, Búsqueda Recursiva y Compartir con PollenDrop — ✅ Implementado (`381f293`, `c65e758`..`c4e9dff`) *(con 2 mejoras opcionales)*
 - **Dónde ocurre:** [`crates/branches/src/quick_look.rs`](../../crates/branches/src/quick_look.rs), [`crates/branches/src/styles/macos-branches.css`](../../crates/branches/src/styles/macos-branches.css), [`crates/branches/src/fs_backend.rs`](../../crates/branches/src/fs_backend.rs), [`crates/branches/src/folder_pane.rs`](../../crates/branches/src/folder_pane.rs) y [`crates/branches/src/app_window.rs`](../../crates/branches/src/app_window.rs).
 - **Implementado:**
   - **Quick Look estilo macOS (`Espacio` abrir/cerrar):** HUD flotante integrado en `Overlay` con transición *zoom + fade* sin disparar *Black Hole* del compositor (más exención en [`crates/compositor/src/state.rs`](../../crates/compositor/src/state.rs) para `--quick-look`), caché LRU de 24 entradas (`PreviewCache`), decodificación RGBA fuera del hilo UI (`DecodedRgbaFrame`) y precarga predictiva al seleccionar o navegar con `←`/`→`.

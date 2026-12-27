@@ -1,4 +1,4 @@
-//! Contenido de Malus Link: estado, opciones de recepción con ✓, dispositivos cercanos,
+//! Contenido de PollenDrop: estado, opciones de recepción con ✓, dispositivos cercanos,
 //! compatibilidad con AirDrop y acciones. Uno solo para el menú de la bandeja
 //! (`status_tray`) y la subvista del Centro de Control: cada uno pone alrededor su título y su
 //! marco. Las explicaciones van en las ayudas emergentes para que no crezca.
@@ -26,7 +26,7 @@ pub(crate) fn build(close: Rc<dyn Fn()>, on_mode: Rc<dyn Fn(&str)>) -> LinkPanel
     let root = GtkBox::builder().orientation(Orientation::Vertical).build();
 
     // Estado: puede ser largo (nombre del equipo, puerto…), así que una sola línea, completo en
-    // la ayuda emergente. La descripción de Malus Link, en la suya.
+    // la ayuda emergente. La descripción de PollenDrop, en la suya.
     let status_lbl = Label::builder()
         .label(t("tray.airdrop_checking"))
         .css_classes(["cc-item-subtitle"])
@@ -374,12 +374,12 @@ pub(crate) fn build(close: Rc<dyn Fn()>, on_mode: Rc<dyn Fn(&str)>) -> LinkPanel
     LinkPanel { widget: root, refresh }
 }
 
-/// Ancho del menú de Malus Link en la bandeja: el de los menús de la bandeja.
+/// Ancho del menú de PollenDrop en la bandeja: el de los menús de la bandeja.
 pub(crate) const WIDTH: i32 = 260;
 /// Alto máximo de la lista de dispositivos cercanos; con más, se desplaza.
 const PEERS_MAX_HEIGHT: i32 = 150;
 
-/// Pone el estado de Malus Link en su línea, recortado, y entero en la ayuda emergente.
+/// Pone el estado de PollenDrop en su línea, recortado, y entero en la ayuda emergente.
 fn set_link_status(label: &Label, text: &str) {
     label.set_label(text);
     label.set_tooltip_text(Some(text));

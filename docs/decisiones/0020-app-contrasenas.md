@@ -105,7 +105,7 @@ En Ajustes > General > Autorrelleno y contraseñas, el botón «Abrir Contraseñ
 - **Permitir contacto con sitios web:**
   - Descarga el icono del sitio y consulta `/.well-known/change-password`.
   - Los sitios ven la IP del equipo, nunca usuario ni contraseña.
-- **Modal «Acerca de Contraseñas y la privacidad…»,** con el mismo diseño que el de Malus Link, y una fila nueva en «Datos y la privacidad».
+- **Modal «Acerca de Contraseñas y la privacidad…»,** con el mismo diseño que el de PollenDrop, y una fila nueva en «Datos y la privacidad».
 
 ### 6. Ventana de Configuración
 Igual que la de macOS:
@@ -143,7 +143,7 @@ Igual que la de macOS:
   - Se implementarán con el navegador propio (proveedor WebAuthn integrado) o, antes, desde la extensión, si la API de los navegadores lo permite.
   - Lo mismo para «Actualizar a llaves de acceso automáticamente».
 - **Grupos compartidos y sincronización entre tus equipos:** dependen de Graft (ADR 0018), en concreto de «Mis equipos» y del grupo de equipos con su clave.
-  - Compartir con otras personas exigirá además un canal entre usuarios (Malus Link con contactos o una cuenta futura).
+  - Compartir con otras personas exigirá además un canal entre usuarios (PollenDrop con contactos o una cuenta futura).
   - «Nuevo grupo para compartir…» queda desactivado hasta entonces.
 - **Autorrelleno fuera del navegador** (Edición > Autorrelleno > Contraseñas… en cualquier app):
   - Un selector en el menú global que escribe el usuario o la contraseña en el campo enfocado (`PasteIntoFocusedWindow` del compositor), sin dejarlo en el historial del portapapeles.

@@ -648,7 +648,7 @@ if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
 fi
 
 # ------------------------------------------------------------------------------
-# 2. Iniciar Shell Unificado (Barra, Dock, Notificaciones e Iconos del Escritorio) y Malus Link
+# 2. Iniciar Shell Unificado (Barra, Dock, Notificaciones e Iconos del Escritorio) y PollenDrop
 #    (El fondo de pantalla lo renderiza nativamente malus-de-compositor en GPU, ADR 0026)
 # ------------------------------------------------------------------------------
 echo "🍏 [1/2] Iniciando Shell Unificado (malus-de-shell)..."
@@ -666,7 +666,7 @@ echo "🍏 [1/2] Iniciando Shell Unificado (malus-de-shell)..."
 ) &
 SHELL_PID=$!
 
-echo "📡 [2/2] Iniciando Malus Link & AirDrop (malus-de-link)..."
+echo "📡 [2/2] Iniciando PollenDrop & AirDrop (malus-de-link)..."
 "$BIN_DIR/malus-de-link" &
 LINK_PID=$!
 

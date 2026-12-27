@@ -1590,7 +1590,7 @@ impl BranchesWindow {
             .popover(&tags_direct_popover)
             .build();
 
-        // Malus Link (AirDrop equivalente en Malus DE)
+        // PollenDrop (AirDrop equivalente en Malus DE)
         let malus_link_btn = Button::builder()
             .child(&make_dual_content(
                 "network-wireless-symbolic",
@@ -3726,7 +3726,7 @@ impl BranchesWindow {
         container.append(&make_share_row(
             "network-wireless-symbolic",
             Some("badge-blue"),
-            "Malus Link",
+            "PollenDrop",
             "win.share_malus_link",
         ));
         container.append(&make_share_row(
@@ -8260,7 +8260,7 @@ pub fn share_paths_via_malus_link(
                 .map_err(|e| e.to_string())?;
             let (devices,) = reply
                 .get::<(Vec<(String, String, u32)>,)>()
-                .ok_or_else(|| "Respuesta inválida de Malus Link".to_string())?;
+                .ok_or_else(|| "Respuesta inválida de PollenDrop".to_string())?;
             Ok(devices)
         })();
         let _ = tx.send(res);
@@ -8360,9 +8360,9 @@ pub fn share_paths_via_malus_link(
             }
             Ok(Err(err)) => {
                 let mut alert = gtk4::AlertDialog::builder().message(if es {
-                    format!("Malus Link no está disponible: {}", err)
+                    format!("PollenDrop no está disponible: {}", err)
                 } else {
-                    format!("Malus Link is unavailable: {}", err)
+                    format!("PollenDrop is unavailable: {}", err)
                 });
                 let _ = &mut alert;
                 alert.build().show(parent_opt.as_ref());

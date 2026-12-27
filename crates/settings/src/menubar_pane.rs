@@ -1349,7 +1349,7 @@ mod tests {
                 "Wi-Fi",
                 "Bluetooth",
                 "Batería",
-                "Malus Link",
+                "PollenDrop",
                 "Enfoque",
                 "Duplicar pantalla",
                 "Pantalla",

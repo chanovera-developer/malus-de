@@ -1,4 +1,4 @@
-//! Paneles de submenú del Centro de Control: Wi-Fi, Bluetooth, AirDrop (Malus Link), Enfoque,
+//! Paneles de submenú del Centro de Control: Wi-Fi, Bluetooth, AirDrop (PollenDrop), Enfoque,
 //! Pantalla, Duplicar pantalla, Sonido y Portapapeles. Las piezas están en `cc_panel`.
 
 use gtk4::prelude::*;
@@ -373,7 +373,7 @@ pub fn bluetooth(stack: &Stack, popover: &Window, on_changed: Action) -> Subview
 }
 
 // ---------------------------------------------------------------------------------------------
-// AirDrop (Malus Link)
+// AirDrop (PollenDrop)
 // ---------------------------------------------------------------------------------------------
 
 pub fn airdrop(popover: &Window, on_mode: Rc<dyn Fn(&str)>) -> Subview {

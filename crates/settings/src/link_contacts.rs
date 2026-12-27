@@ -1,4 +1,4 @@
-//! «Contactos de Malus Link conocidos»: el modal de Ajustes > General > Malus Link y continuidad
+//! «Contactos de PollenDrop conocidos»: el modal de Ajustes > General > PollenDrop y continuidad
 //! con los equipos de «Sólo contactos» y un botón para quitar cada uno. La lista la lleva
 //! `malus-de-link`; aquí solo se pide por D-Bus.
 
@@ -57,7 +57,7 @@ impl Contact {
     }
 }
 
-/// Los contactos, o `None` si Malus Link no responde.
+/// Los contactos, o `None` si PollenDrop no responde.
 fn fetch_contacts() -> Option<Vec<Contact>> {
     let (json,) = link_dbus_call("GetContactsJson", None, "(s)")?.get::<(String,)>()?;
     serde_json::from_str(&json).ok()

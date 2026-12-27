@@ -1,5 +1,5 @@
-//! «Acerca de Malus Link y la privacidad»: el modal de Ajustes > General > Malus Link y
-//! continuidad. Dos páginas que comparten el pie: el texto de Malus Link y, desde «Consulta
+//! «Acerca de PollenDrop y la privacidad»: el modal de Ajustes > General > PollenDrop y
+//! continuidad. Dos páginas que comparten el pie: el texto de PollenDrop y, desde «Consulta
 //! cómo se utiliza tu información…», «Datos y la privacidad», con una lista desplegable por
 //! función. Sólo se desplaza el texto; el pie queda fijo y el texto se desvanece bajo él.
 
@@ -18,7 +18,7 @@ use malus_de_common::i18n::t;
 const BODY_HEIGHT: i32 = 400;
 const BLUE: (f64, f64, f64) = (0.04, 0.52, 1.0);
 
-/// Párrafos del texto de Malus Link (página 1 y fila «Malus Link» de la página 2).
+/// Párrafos del texto de PollenDrop (página 1 y fila «PollenDrop» de la página 2).
 fn link_paragraphs() -> [&'static str; 5] {
     [
         t("settings_general.link_privacy_p1"),

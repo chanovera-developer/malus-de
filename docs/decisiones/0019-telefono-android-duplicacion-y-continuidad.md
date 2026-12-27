@@ -2,12 +2,12 @@
 
 **Fecha:** 2026-12-19 (actualizado 2026-12-23: Fases 1–5 implementadas)
 **Estado:** Implementado parcialmente (Fases 1–5 ✅; Fase 6 de empaquetado COPR pendiente). Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
-**Módulos afectados:** `crates/link` (duplicación y cámara con adb/scrcpy, protocolo KDE Connect); `crates/settings` (sección del teléfono en Malus Link y continuidad); `crates/notifications` (notificaciones del teléfono); `crates/top-bar` (widget del teléfono en el Centro de Control); `crates/clipboard`; `crates/ctl` (`malus-ctl link`); `automate-install.sh`, `docs/PACKAGE_MANIFEST.md`
+**Módulos afectados:** `crates/link` (duplicación y cámara con adb/scrcpy, protocolo KDE Connect); `crates/settings` (sección del teléfono en PollenDrop y continuidad); `crates/notifications` (notificaciones del teléfono); `crates/top-bar` (widget del teléfono en el Centro de Control); `crates/clipboard`; `crates/ctl` (`malus-ctl link`); `automate-install.sh`, `docs/PACKAGE_MANIFEST.md`
 
 ---
 
 ## Contexto
-En Ajustes > General > Malus Link y continuidad, la sección «Widgets y duplicación del teléfono», con el interruptor «Widgets del teléfono», viene de macOS. Allí, el Mac muestra los widgets del iPhone y lo duplica en una ventana (Duplicación del iPhone). Está marcada «por implementar».
+En Ajustes > General > PollenDrop y continuidad, la sección «Widgets y duplicación del teléfono», con el interruptor «Widgets del teléfono», viene de macOS. Allí, el Mac muestra los widgets del iPhone y lo duplica en una ventana (Duplicación del iPhone). Está marcada «por implementar».
 
 ### Lo que no se puede hacer
 - **iPhone (widgets y duplicación):** usan protocolos cerrados de Apple que solo funcionan entre un iPhone y un Mac con la misma cuenta de Apple. No hay forma documentada ni fiable de hacerlo desde Linux.
@@ -30,7 +30,7 @@ En Ajustes > General > Malus Link y continuidad, la sección «Widgets y duplica
 - Dentro, tres partes: **Duplicación** (punto 2), **Cámara del teléfono** (punto 3, usa lo mismo que la duplicación) y **Continuidad** (punto 4). Un teléfono puede usar cualquier combinación.
 
 ### 2. Duplicación con scrcpy
-- **Motor:** `scrcpy` como proceso hijo, lanzado y vigilado por el demonio de Malus Link (`crates/link/src/phone_mirror.rs`). Ajustes y la barra solo hablan con el demonio por D-Bus, nunca con adb ni scrcpy.
+- **Motor:** `scrcpy` como proceso hijo, lanzado y vigilado por el demonio `malus-de-link` (`crates/link/src/phone_mirror.rs`). Ajustes y la barra solo hablan con el demonio por D-Bus, nunca con adb ni scrcpy.
 - **Detección de teléfonos:** `adb track-devices` en un hilo, para saber al momento qué teléfonos hay conectados por USB o Wi-Fi y si están autorizados.
 - **Emparejamiento por Wi-Fi (Android 11+), con código QR:**
   1. Ajustes muestra un código QR con un nombre y una contraseña de un solo uso (`WIFI:T:ADB;S:<nombre>;P:<contraseña>;;`), el mismo formato que usa Android Studio.
@@ -70,8 +70,8 @@ La cámara del teléfono, normalmente mucho mejor que la del portátil, se ofrec
   - Detectar la apertura con `v4l2loopback` se estudia en la fase 0. Si no es posible, se enciende y apaga desde Ajustes y desde el widget del Centro de Control.
 - **Indicador:** mientras la cámara del teléfono está en uso, la barra muestra el indicador de cámara, como con cualquier webcam.
 
-### 4. Continuidad con el protocolo de KDE Connect, implementado en Malus Link
-- **Implementación propia en Rust,** dentro del demonio de Malus Link y sobre el esbozo actual. No se usa el demonio de KDE (`kdeconnectd`) (ver alternativas).
+### 4. Continuidad con el protocolo de KDE Connect, implementado en `malus-de-link`
+- **Implementación propia en Rust,** dentro del demonio `malus-de-link` y sobre el esbozo actual. No se usa el demonio de KDE (`kdeconnectd`) (ver alternativas).
 - **Transporte:**
   - Identidad por UDP en el puerto 1716.
   - Conexión TCP en el rango 1714–1764 con TLS y certificado propio autofirmado. Es una identidad aparte de la de LocalSend, porque KDE Connect liga el certificado al `deviceId`.
@@ -84,9 +84,9 @@ La cámara del teléfono, normalmente mucho mejor que la del portátil, se ofrec
   2. **Buscar mi teléfono:** lo hace sonar aunque esté en silencio.
   3. **Portapapeles:** en los dos sentidos, con interruptor propio.
   4. **Notificaciones:** se muestran en el centro de notificaciones de Malus con el icono de la app. Se pueden descartar y, si la app lo permite, responder desde el equipo. En el teléfono, la app de KDE Connect deja elegir qué apps las envían.
-  5. **Compartir archivos y enlaces:** desde «Compartir» y Branches. Lo recibido va a Descargas, como con Malus Link.
+  5. **Compartir archivos y enlaces:** desde «Compartir» y Branches. Lo recibido va a Descargas, como con PollenDrop.
   6. **Control de reproducción:** lo que suena en el teléfono aparece en los controles multimedia del Centro de Control (MPRIS).
-- **Convivencia:** si `kdeconnectd` o GSConnect están en marcha, el puerto 1716 está ocupado. Malus Link no arranca su parte de KDE Connect y Ajustes lo explica, en lugar de pelear por el puerto.
+- **Convivencia:** si `kdeconnectd` o GSConnect están en marcha, el puerto 1716 está ocupado. `malus-de-link` no arranca su parte de KDE Connect y Ajustes lo explica, en lugar de pelear por el puerto.
 
 ### 5. Estado del teléfono en el Centro de Control
 Sustituye a «Widgets del teléfono» con un widget de Malus «Teléfono»:
@@ -138,7 +138,7 @@ Sustituye a «Widgets del teléfono» con un widget de Malus «Teléfono»:
 - [ ] `adb` y `scrcpy` por USB y por Wi-Fi (emparejamiento con QR y con código) con un teléfono real: latencia, audio, teclado y ratón por HID.
 - [ ] Compilar scrcpy desde su código en un COPR de prueba para Fedora.
 - [ ] Cámara: comprobar `--video-source=camera` con un teléfono real (Android 12+), latencia por USB y por Wi-Fi.
-- [ ] App de KDE Connect actual contra el esbozo de Malus Link: capturar la identidad que envía y fijar la versión del protocolo y el emparejamiento que exige.
+- [ ] App de KDE Connect actual contra el esbozo de `malus-de-link`: capturar la identidad que envía y fijar la versión del protocolo y el emparejamiento que exige.
 
 ### Fase 1 — Duplicación en el demonio ✅ (2026-12-23)
 - [x] `crates/link/src/phone_mirror.rs`: seguimiento de teléfonos ADB (USB/Wi-Fi), lanzar y vigilar `scrcpy` (`--keyboard=uhid --mouse=uhid --stay-awake`, opcional `--turn-screen-off`), emparejamiento por QR (`WIFI:T:ADB;S:...;P:...;;` + mDNS `_adb-tls-pairing._tcp`) y por código de 6 dígitos.

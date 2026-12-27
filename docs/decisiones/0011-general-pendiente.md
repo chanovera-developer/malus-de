@@ -38,8 +38,8 @@
 
 ## 2. Elementos marcados con etiqueta «por implementar»
 1. **AppleCare y garantía (`general-warranty`)**: No existe equivalente en Linux; previsto integrar con metadatos OEM / `fwupd`.
-2. **Malus Link y continuidad (`General05.png`)**, antes «AirDrop y continuidad»:
-   - **Malus Link (antes AirDrop):** implementado. La visibilidad se lee y se cambia en el demonio por D-Bus. «Contactos de Malus Link conocidos» sigue `por implementar`.
+2. **PollenDrop y continuidad (`General05.png`)**, antes «AirDrop y continuidad»:
+   - **PollenDrop (antes AirDrop y Malus Link):** implementado. La visibilidad se lee y se cambia en el demonio por D-Bus. «Contactos de PollenDrop conocidos» sigue `por implementar`.
    - **Handoff → Graft:** `por implementar`; diseño en el [ADR 0018](0018-graft-continuidad-entre-equipos-sin-cuenta.md).
    - **Widgets y duplicación del teléfono:** `por implementar`; se rehace en torno a Android en el [ADR 0019](0019-telefono-android-duplicacion-y-continuidad.md).
    - **Receptor de AirPlay: descartado (2026-12-20).** Se quitó de Ajustes con sus preferencias. Enviar vídeo a una TV no irá por AirPlay: la Roku TV probada (Sharp, Roku OS 16) solo acepta vídeo por AirPlay duplicando la pantalla, y la duplicación queda fuera. Si se retoma, enviar vídeo a Roku irá por su protocolo propio (ECP).

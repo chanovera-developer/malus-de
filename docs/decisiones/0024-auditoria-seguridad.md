@@ -20,7 +20,7 @@ Revisión de seguridad de todo el repositorio en el commit `a5aac50d` (unas 316 
 
 - lo que corre como root (`pkexec`, reglas de polkit, instaladores);
 - los límites entre procesos: protocolos Wayland, socket IPC, D-Bus, portal;
-- la red local (Malus Link / LocalSend);
+- la red local (PollenDrop / LocalSend);
 - los archivos que llegan de fuera (descargas, ZIP, USB) y se abren, se descomprimen o se previsualizan;
 - la autenticación (bloqueo de pantalla, greeter, agente de polkit) y el manejo de secretos.
 
@@ -75,7 +75,7 @@ Un programa sin aislar que ya corre como el usuario puede leer sus archivos de t
 | M2 | Media | LocalSend en «Todos» recibe sin preguntar y sin límite de tamaño | [localsend.rs:1268](../../crates/link/src/localsend.rs#L1268), [localsend.rs:1408](../../crates/link/src/localsend.rs#L1408) |
 | M3 | Media | Miniaturas y vista rápida decodifican archivos ajenos sin aislamiento | [video_thumb.rs:286](../../crates/common/src/video_thumb.rs#L286), [quick_look.rs:2692](../../crates/branches/src/quick_look.rs#L2692), [quick_look.rs:2844](../../crates/branches/src/quick_look.rs#L2844) |
 | B1 | Baja | NetBIOS y grupo de trabajo se escriben en `smb.conf` sin validar los caracteres | [wifi_pane.rs:4203](../../crates/settings/src/wifi_pane.rs#L4203) |
-| B2 | Baja | Malus Link se anuncia y responde a `/info` con la recepción apagada; el puerto UDP 1716 está abierto sin uso | [localsend.rs:245](../../crates/link/src/localsend.rs#L245), [link/main.rs:372](../../crates/link/src/main.rs#L372) |
+| B2 | Baja | PollenDrop se anuncia y responde a `/info` con la recepción apagada; el puerto UDP 1716 está abierto sin uso | [localsend.rs:245](../../crates/link/src/localsend.rs#L245), [link/main.rs:372](../../crates/link/src/main.rs#L372) |
 | B3 | Baja | El greeter recurre a `/tmp` con nombres predecibles; el usuario `greeter` está en los grupos `video` e `input` | [malus-greeter:18](../../scripts/malus-greeter#L18), [install-greeter.sh:80](../../scripts/install-greeter.sh#L80) |
 | B4 | Baja | PAM usa servicios genéricos (`system-auth`, `login`, `passwd`) en lugar de uno propio | [pam_auth.rs:239](../../crates/common/src/pam_auth.rs#L239) |
 | B5 | Higiene | 31 lecturas `unsafe { obj.data::<T>("clave") }` de GObject sin tipo comprobado | `crates/branches`, `crates/wallpaper` |
@@ -117,7 +117,7 @@ Al abrir una carpeta, Branches genera miniaturas con `ffmpeg` y `ffprobe`. La vi
 
 ### Hallazgos de gravedad baja
 - **B1:** el campo NetBIOS admite 15 caracteres sin filtrar, y caben `x` + salto de línea + `include=/a/b`. Para explotarlo, el propio usuario tendría que pegar ese texto y autorizarlo con la contraseña de administrador.
-- **B2:** con la recepción apagada, Malus Link sigue enviando un anuncio al arrancar y responde a `/info` con el nombre del equipo. El socket UDP 1716 (KDE Connect) solo registra lo que recibe.
+- **B2:** con la recepción apagada, PollenDrop sigue enviando un anuncio al arrancar y responde a `/info` con el nombre del equipo. El socket UDP 1716 (KDE Connect) solo registra lo que recibe.
 - **B3:** si falta `XDG_RUNTIME_DIR`, el greeter usa `/tmp/malus-greeter-runtime-<uid>` y un log en `/tmp`. Otro usuario puede crearlos antes: hoy eso provoca que el greeter no arranque. Por otro lado, el grupo `input` da acceso directo a todos los teclados; con logind o seatd puede no hacer falta.
 - **B4:** con un servicio PAM propio, el administrador podría ajustar el bloqueo de pantalla (huella, `pam_faillock`) sin tocar `login`. Hoy, si `system-auth` no existe, el orden de búsqueda depende de la distribución.
 - **B5:** si una clave se reutiliza con otro tipo, `data::<T>` lee memoria con el tipo equivocado. No se puede provocar desde fuera.
@@ -239,7 +239,7 @@ Al abrir una carpeta, Branches genera miniaturas con `ffmpeg` y `ffprobe`. La vi
 ### Fase 7 — Dependencias y nueva revisión ✅ (2026-12-21)
 - [x] `cargo-audit` y `cargo-deny` instalados; `deny.toml` en la raíz. `cargo deny check` pasa: avisos, crates prohibidas, licencias y orígenes.
 - [x] Resuelto lo que salió:
-  - 4 vulnerabilidades: `serde_json` 1.0.151 → 1.0.157 (tres avisos, uno de ellos de desbordamiento de pila al leer JSON no fiable, que Malus Link lee de la red) y `libsqlite3-sys` 0.30 → 0.41, subiendo `rusqlite` 0.32 → 0.44 en Branches y el escritorio, sin cambios de código.
+  - 4 vulnerabilidades: `serde_json` 1.0.151 → 1.0.157 (tres avisos, uno de ellos de desbordamiento de pila al leer JSON no fiable, que PollenDrop lee de la red) y `libsqlite3-sys` 0.30 → 0.41, subiendo `rusqlite` 0.32 → 0.44 en Branches y el escritorio, sin cambios de código.
   - Código inseguro con versión compatible corregida: `rustix` 1.1.6 y `tokio` 1.55. Versiones retiradas: `serde` 1.0.230, `async-executor`, `pin-project-lite`.
   - Quedan 10 avisos ignorados con su motivo en `deny.toml`: crates sin mantenimiento o con código inseguro en funciones que Malus no llama, que llegan a través de smithay, winit, glyphon y zbus 4, sin versión corregida compatible. Revisar al subir esas dependencias.
   - Licencias: todas compatibles con GPL-3.0-or-later. Las crates del workspace pasan a `publish = false`.

@@ -11,7 +11,7 @@
 - 4 vistas operativas (`IconView`, `ListView`, `ColumnView`, `GalleryView`) con selección múltiple homogénea, selección elástica (*marquee*), búsqueda *type-ahead* y `GFileMonitor` en vivo.
 - Pestañas (`Ctrl+T`, cierre con clic central), Split View, historial en `<`/`>`, barra de ruta con `DropTarget`, `Ir a la carpeta…` y ventana de Configuración de 4 pestañas.
 - Operaciones asíncronas en segundo plano con progreso, cancelación, resolución de conflictos y pila de `Deshacer` (`Ctrl/Cmd+Z`).
-- Portapapeles Wayland interoperable (`x-special/gnome-copied-files` y `text/uri-list`), Papelera completa con `.trashinfo`, compresión/extracción segura, `Obtener Información` (`Cmd+I`), Quick Look HUD (`Espacio`), etiquetas con xattr `user.malus.tags`, red (`SMB`/`SFTP`/`NFS`), expulsión de volúmenes y compartir con Malus Link.
+- Portapapeles Wayland interoperable (`x-special/gnome-copied-files` y `text/uri-list`), Papelera completa con `.trashinfo`, compresión/extracción segura, `Obtener Información` (`Cmd+I`), Quick Look HUD (`Espacio`), etiquetas con xattr `user.malus.tags`, red (`SMB`/`SFTP`/`NFS`), expulsión de volúmenes y compartir con PollenDrop.
 
 ---
 
