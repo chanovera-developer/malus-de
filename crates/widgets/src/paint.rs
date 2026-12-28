@@ -4,6 +4,7 @@
 mod calendar;
 mod clocks;
 mod media;
+mod scenery;
 mod status;
 mod weather;
 
@@ -17,6 +18,9 @@ use malus_de_common::widgets::{Region, WidgetItem, WidgetKind, WidgetSize};
 use malus_de_ui::shape;
 use malus_de_ui::tokens::Rgba;
 
+pub(crate) use scenery::lightning;
+
+use crate::data::weather::Sky;
 use crate::data::{Data, Job};
 use crate::draw::{Pen, Type, WHITE};
 
@@ -62,6 +66,13 @@ pub fn is_glass(kind: WidgetKind) -> bool {
     matches!(kind, K::AppFolder | K::Battery | K::ClockOne | K::NowPlaying | K::Performance)
 }
 
+/// Los que se quedan en gris ellos mismos al atenuarse. Pasarlos por un filtro en cada fotograma de su
+/// animación costaría más que dibujarlos.
+pub fn fades_itself(kind: WidgetKind) -> bool {
+    use WidgetKind as K;
+    matches!(kind, K::Forecast | K::WeatherDetails | K::DailyForecast | K::Sun)
+}
+
 /// Cada cuánto cambia por sí solo lo que enseña (segundos); los datos nuevos avisan aparte.
 pub fn ticks_every(kind: WidgetKind) -> u32 {
     use WidgetKind as K;
@@ -79,6 +90,18 @@ const ARRIVAL: f64 = 0.28;
 pub fn arrival(data: &Data, job: &Job) -> Option<f64> {
     let Job::Weather(key) = job else { return None };
     Some((data.arrived.get(key)?.elapsed().as_secs_f64() / ARRIVAL).min(1.0))
+}
+
+/// Cuántas veces por segundo se redibuja para animar su cielo. `None` = no tiene, o aún no ha llegado.
+pub fn sky_frames(item: &WidgetItem, data: &Data, sample: bool) -> Option<f64> {
+    if !fades_itself(item.kind) {
+        return None;
+    }
+    if sample {
+        return Some(scenery::frames(Sky::Clear));
+    }
+    let key = crate::data::city_key(&crate::cities::of(item)?);
+    data.weather.get(&key).map(|w| scenery::frames(w.sky))
 }
 
 /// Traza el contorno de un widget.
@@ -218,6 +241,7 @@ impl Scene<'_> {
 
     fn gradient(&self, x: f64, y: f64, w: f64, h: f64, top: Rgba, bottom: Rgba) {
         let g = cairo::LinearGradient::new(0.0, y, 0.0, y + h);
+        let (top, bottom) = (self.p.tone(top), self.p.tone(bottom));
         g.add_color_stop_rgba(0.0, top.r, top.g, top.b, top.a);
         g.add_color_stop_rgba(1.0, bottom.r, bottom.g, bottom.b, bottom.a);
         if self.p.cr.set_source(&g).is_ok() {
@@ -396,6 +420,85 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Un pronóstico con este cielo, en el segundo `motion` de su animación.
+    fn sky_frame(sky: Sky, day: bool, size: WidgetSize, motion: f64, front: Option<&crate::draw::Front>) -> cairo::ImageSurface {
+        washed_sky_frame(sky, day, size, motion, front, 1.0)
+    }
+
+    fn washed_sky_frame(
+        sky: Sky,
+        day: bool,
+        size: WidgetSize,
+        motion: f64,
+        front: Option<&crate::draw::Front>,
+        wash: f64,
+    ) -> cairo::ImageSurface {
+        let city = City { name: "Lugo".into(), zone: "Europe/Madrid".into(), lat: 1.0, lon: 2.0 };
+        let at = moment(11);
+        let mut data = Data::default();
+        let weather = Weather { sky, day, wind: 16.0, ..Weather::sample(at.now.to_unix()) };
+        data.weather.insert(crate::data::city_key(&city), weather);
+        let mut item = WidgetItem::new(WidgetKind::Forecast, size);
+        item.cities = vec![city];
+        let (w, h) = size.pixels();
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 2 * w as i32, 2 * h as i32).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        cr.scale(2.0, 2.0);
+        let mut pen = Pen::for_test(&cr, true);
+        (pen.motion, pen.front, pen.density) = (motion, front, 2.0);
+        (pen.wash, pen.gray) = (wash, 1.0 - wash);
+        paint(&pen, &item, &data, &at, false);
+        assert!(cr.status().is_ok(), "{sky:?}");
+        drop(pen);
+        drop(cr);
+        surface
+    }
+
+    #[test]
+    fn every_sky_moves_and_the_same_instant_looks_the_same() {
+        const SKIES: [Sky; 8] =
+            [Sky::Clear, Sky::Partly, Sky::Cloudy, Sky::Fog, Sky::Drizzle, Sky::Rain, Sky::Snow, Sky::Storm];
+        // Para mirarlos: `MALUS_WIDGETS_PNG=/ruta`.
+        let folder = std::env::var_os("MALUS_WIDGETS_PNG").map(PathBuf::from);
+        for sky in SKIES {
+            for day in [true, false] {
+                let pixels = |motion| sky_frame(sky, day, WidgetSize::Medium, motion, None).data().unwrap().to_vec();
+                assert!(pixels(3.0) == pixels(3.0), "{sky:?}");
+                assert!(pixels(3.0) != pixels(3.2), "{sky:?}");
+                // Con los textos guardados se ve lo mismo.
+                let front = crate::draw::Front::default();
+                let kept = |motion| sky_frame(sky, day, WidgetSize::Medium, motion, Some(&front)).data().unwrap().to_vec();
+                kept(1.0);
+                // Solo cambian unos pocos píxeles, donde se tocan dos letras.
+                let far = kept(3.0).iter().zip(pixels(3.0)).filter(|(a, b)| a.abs_diff(*b) > 3).count();
+                assert!(far < 500, "{sky:?}: {far}");
+                let Some(folder) = &folder else { continue };
+                let started = std::time::Instant::now();
+                for i in 0..20 {
+                    let image = sky_frame(sky, day, WidgetSize::Medium, 2.0 + f64::from(i) / 30.0, Some(&front));
+                    if i == 4 {
+                        #[allow(deprecated)]
+                        let image = gtk4::gdk::pixbuf_get_from_surface(&image, 0, 0, image.width(), image.height()).unwrap();
+                        image.savev(folder.join(format!("cielo-{sky:?}-{day}.png")), "png", &[]).unwrap();
+                    }
+                }
+                println!("{sky:?} {day}: {:.2} ms", started.elapsed().as_secs_f64() * 50.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_dimmed_sky_is_gray_and_still_moves() {
+        let pixels = |motion| {
+            let front = crate::draw::Front::default();
+            washed_sky_frame(Sky::Rain, true, WidgetSize::Large, motion, Some(&front), 0.0).data().unwrap().to_vec()
+        };
+        let frame = pixels(3.0);
+        assert!(frame != pixels(3.2));
+        let tint = |p: &[u8]| p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap();
+        assert!(frame.chunks_exact(4).all(|p| tint(p) <= 4));
     }
 
     #[test]

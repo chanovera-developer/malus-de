@@ -4,6 +4,16 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Clima: el cielo del widget se mueve
+
+- **Detrás de los datos** ([`scenery.rs`](../crates/widgets/src/paint/scenery.rs)) hay un cielo distinto para cada tiempo: claridad del sol que respira, estrellas que titilan con alguna fugaz, nubes que cruzan, bancos de niebla, llovizna, lluvia, nieve y tormenta. El viento real inclina la lluvia y empuja las nubes y la nieve. Vale para los cuatro widgets de clima, en el escritorio, en el centro de notificaciones y en la galería.
+- **El icono del tiempo actual** también: giran los rayos, se mece la nube y caen las gotas. Los de las horas y los días siguen quietos, para que se lean.
+- **Relámpagos** cada 9 s, con dos golpes suaves y sin parpadeo.
+- **Atenuado sigue moviéndose**, en gris sobre el cristal y con un tercio menos de fotogramas. Estos widgets pierden el color al dibujarse, en lugar de pasar por el filtro de los demás: con él, cada fotograma costaba un 50 % más.
+- **Cuándo se para:** con las ventanas tapando todos los widgets de la pantalla ([`all_covered`](../crates/compositor/src/desktop_widgets.rs): el compositor deja de pedir fotogramas), con la sesión bloqueada o si el sistema tiene las animaciones desactivadas. Se queda como estaba y sigue desde ahí. Una ventana translúcida no cuenta como que tapa.
+- **Gasto:** los textos se escriben una vez y cada fotograma los copia, con lo que dibujarlo cuesta la mitad. Va a 30 fotogramas por segundo si cae algo y a 15 si no; atenuado, a 20 y 10. Con un pronóstico mediano en el escritorio y lluvia, el shell usa un 18 % de un núcleo, un 13 % atenuado y nada tapado; despejado, un 8 % sin atenuar. El compositor suma alrededor de un 9 % con lluvia.
+- Pruebas de `widgets`, `notifications` y `compositor`. En una sesión aislada: lluvia, nieve y despejado en el escritorio, atenuado con una app delante, tapado y destapado, en el centro de notificaciones y en la galería. **Sin probar:** la sesión real, ni lo que gasta la gráfica.
+
 ## [2026-12-27] — Fallo grave: el escritorio dejaba de responder al ratón y al teclado
 
 - **Qué pasaba:** con Control Universal activado, al empujar el puntero contra el borde el compositor retenía el teclado y el ratón para enviarlos al otro equipo, y esperaba a que PollenDrop conectara. Desde que PollenDrop arranca a demanda podía no estar en marcha: nadie contestaba y no se soltaban nunca. Todo parecía congelado, aunque el compositor seguía funcionando. Solo se salía con `Ctrl + Alt + Esc`.

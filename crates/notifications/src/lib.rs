@@ -1331,6 +1331,7 @@ pub fn attach(app: &Application) {
                     }
                 }
                 NotificationEvent::SessionLockChanged(locked) => {
+                    malus_de_widgets::view::set_locked(locked);
                     SESSION_LOCKED.with(|c| c.set(locked));
                     if locked {
                         hide_notification_center_immediately();

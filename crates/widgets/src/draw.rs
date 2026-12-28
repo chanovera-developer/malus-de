@@ -13,9 +13,15 @@ use malus_de_ui::shape;
 use malus_de_ui::tokens::Rgba;
 
 use crate::data::weather::Sky;
+use crate::paint::lightning;
 
 pub const WHITE: Rgba = Rgba::hex(0xffffff);
 pub const YELLOW: Rgba = Rgba::hex(0xffd60a);
+
+/// Lo que aporta cada color a la luz.
+pub const LUMA: (f64, f64, f64) = (0.213, 0.715, 0.072);
+/// Lo que ganan de luz al atenuarse, ya en gris.
+pub const DIM_GAIN: f64 = 0.25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
@@ -85,10 +91,19 @@ pub struct Pen<'a> {
     pub wash: f64,
     /// El tema es claro, aunque al atenuarse el contenido vaya en claro sobre oscuro.
     pub light: bool,
+    /// Cuánto color ha perdido (`1` = gris). Solo en los que lo hacen ellos: ver [`crate::paint::fades_itself`].
+    pub gray: f64,
+    /// Segundos de animación del cielo. Parado, no avanza.
+    pub motion: f64,
+    /// Dónde se guardan los textos, para no escribirlos otra vez con cada fotograma del cielo.
+    pub front: Option<&'a Front>,
     family: String,
     icons: Option<gtk4::IconTheme>,
     context: pango::Context,
 }
+
+/// Los textos ya dibujados, y con qué densidad, tema y atenuado.
+pub type Front = RefCell<Option<((f64, bool, f64), cairo::ImageSurface)>>;
 
 type IconKey = (String, i32);
 
@@ -126,12 +141,43 @@ impl<'a> Pen<'a> {
             pangocairo::functions::context_set_font_options(&context, Some(&options));
         }
         context.set_round_glyph_positions(false);
-        Self { cr, dark, accent, density, wash: 1.0, light: !dark, family, icons, context }
+        Self { cr, dark, accent, density, wash: 1.0, light: !dark, gray: 0.0, motion: 0.0, front: None, family, icons, context }
     }
 
     #[cfg(test)]
     pub fn for_test(cr: &'a cairo::Context, dark: bool) -> Self {
         Self::build(cr, "Sans".into(), None, dark, Rgba::hex(0x0a84ff), 1.0)
+    }
+
+    /// El mismo, sobre otro lienzo.
+    fn on<'b>(&self, cr: &'b cairo::Context) -> Pen<'b> {
+        let mut pen = Pen::build(cr, self.family.clone(), self.icons.clone(), self.dark, self.accent, self.density);
+        (pen.wash, pen.light, pen.gray, pen.motion) = (self.wash, self.light, self.gray, self.motion);
+        pen
+    }
+
+    /// Dibuja `paint` en una capa de `w` × `h`. Si hay dónde guardarla, la próxima vez solo la copia.
+    pub fn layer(&self, w: f64, h: f64, paint: impl Fn(&Pen)) {
+        let Some(front) = self.front else { return paint(self) };
+        let look = (self.density, self.dark, self.wash);
+        let mut front = front.borrow_mut();
+        if front.as_ref().is_none_or(|(l, _)| *l != look) {
+            *front = None;
+            let size = ((w * self.density).ceil() as i32, (h * self.density).ceil() as i32);
+            let Ok(surface) = cairo::ImageSurface::create(cairo::Format::ARgb32, size.0, size.1) else { return paint(self) };
+            let Ok(cr) = cairo::Context::new(&surface) else { return paint(self) };
+            cr.scale(self.density, self.density);
+            paint(&self.on(&cr));
+            drop(cr);
+            *front = Some((look, surface));
+        }
+        let Some((_, surface)) = front.as_ref() else { return };
+        let _ = self.cr.save();
+        self.cr.scale(1.0 / self.density, 1.0 / self.density);
+        if self.cr.set_source_surface(surface, 0.0, 0.0).is_ok() {
+            let _ = self.cr.paint();
+        }
+        let _ = self.cr.restore();
     }
 
     /// Texto principal del widget.
@@ -167,7 +213,18 @@ impl<'a> Pen<'a> {
         if self.wash < 0.6 { self.ink() } else { self.red() }
     }
 
+    /// El color, con lo que haya perdido al atenuarse.
+    pub fn tone(&self, c: Rgba) -> Rgba {
+        if self.gray <= 0.0 {
+            return c;
+        }
+        let (gray, gain) = (LUMA.0 * c.r + LUMA.1 * c.g + LUMA.2 * c.b, 1.0 + DIM_GAIN * self.gray);
+        let mix = |v: f64| (gain * (v + (gray - v) * self.gray)).min(1.0);
+        Rgba::new(mix(c.r), mix(c.g), mix(c.b), c.a)
+    }
+
     pub fn set(&self, c: Rgba) {
+        let c = self.tone(c);
         self.cr.set_source_rgba(c.r, c.g, c.b, c.a);
     }
 
@@ -351,24 +408,45 @@ impl<'a> Pen<'a> {
 
     /// El cielo, en un cuadro de lado `size` centrado en (`cx`, `cy`).
     pub fn sky(&self, sky: Sky, day: bool, cx: f64, cy: f64, size: f64) {
+        self.sky_at(sky, day, cx, cy, size, None);
+    }
+
+    /// Como [`Self::sky`], pero vivo: los rayos giran, la nube se mece y las gotas caen.
+    pub fn sky_moving(&self, sky: Sky, day: bool, cx: f64, cy: f64, size: f64) {
+        self.sky_at(sky, day, cx, cy, size, Some(self.motion));
+    }
+
+    fn sky_at(&self, sky: Sky, day: bool, cx: f64, cy: f64, size: f64, motion: Option<f64>) {
         let u = size / 20.0;
+        let t = motion.unwrap_or(0.0);
+        let turn = t * 0.22;
+        let sway = 0.7 * u * (t * 0.8).sin();
+        // Lo que cae: cuánto lleva bajado y cuánto se ve. Quieto, a la mitad de la caída.
+        let fall = |i: f64, pace: f64| match motion {
+            Some(t) => {
+                let k = (t * pace + i * 0.37).rem_euclid(1.0);
+                ((k - 0.4) * 5.0 * u, (k / 0.25).min((1.0 - k) / 0.3).clamp(0.0, 1.0))
+            }
+            None => (0.0, 1.0),
+        };
         let cloud = WHITE.with_alpha(0.95);
         match sky {
-            Sky::Clear if day => self.sun(cx, cy, u * 4.6),
+            Sky::Clear if day => self.sun(cx, cy, u * 4.6, turn),
             Sky::Clear => self.moon(cx, cy, u * 7.0),
             Sky::Partly => {
                 if day {
-                    self.sun(cx + 3.5 * u, cy - 3.2 * u, u * 3.6);
+                    self.sun(cx + 3.5 * u, cy - 3.2 * u, u * 3.6, turn);
                 } else {
                     self.moon(cx + 4.5 * u, cy - 4.0 * u, u * 5.0);
                 }
-                self.cloud(cx - u, cy + 2.4 * u, u * 0.88, cloud);
+                self.cloud(cx - u + sway, cy + 2.4 * u, u * 0.88, cloud);
             }
-            Sky::Cloudy => self.cloud(cx, cy, u, cloud),
+            Sky::Cloudy => self.cloud(cx + sway, cy, u, cloud),
             Sky::Fog => {
                 self.cloud(cx, cy - 3.0 * u, u * 0.85, cloud);
                 for (i, half) in [6.0, 4.5].iter().enumerate() {
                     let y = cy + (4.0 + 3.0 * i as f64) * u;
+                    let cx = if i == 0 { cx + sway } else { cx - sway };
                     self.segment((cx - half * u, y), (cx + half * u, y), 1.5 * u, cloud.with_alpha(0.7));
                 }
             }
@@ -378,13 +456,17 @@ impl<'a> Pen<'a> {
                 let long = if sky == Sky::Rain { 4.2 } else { 1.6 };
                 for i in [-1.0, 0.0, 1.0] {
                     let (x, y) = (cx + i * 4.0 * u, cy + 4.4 * u);
-                    self.segment((x + 0.6 * u, y), (x - 0.6 * u, y + long * u), 1.5 * u, drop);
+                    let (down, seen) = fall(i, 1.1);
+                    let (x, y) = (x - 0.28 * down, y + down);
+                    self.segment((x + 0.6 * u, y), (x - 0.6 * u, y + long * u), 1.5 * u, drop.with_alpha(seen));
                 }
             }
             Sky::Snow => {
                 self.cloud(cx, cy - 2.6 * u, u * 0.9, cloud);
                 for (dx, dy) in [(-4.0, 5.0), (0.0, 7.2), (4.0, 5.0)] {
-                    self.disc(cx + dx * u, cy + dy * u, 1.15 * u, WHITE);
+                    let (down, seen) = fall(dx, 0.45);
+                    let y = if motion.is_some() { cy + 5.6 * u + down } else { cy + dy * u };
+                    self.disc(cx + dx * u, y, 1.15 * u, WHITE.with_alpha(seen));
                 }
             }
             Sky::Storm => {
@@ -394,16 +476,17 @@ impl<'a> Pen<'a> {
                     self.cr.line_to(cx + dx * u, cy + dy * u);
                 }
                 self.cr.close_path();
-                self.set(YELLOW);
+                // Entre relámpagos, más apagado.
+                self.set(YELLOW.with_alpha(motion.map_or(1.0, |t| 0.6 + 0.4 * lightning(t))));
                 let _ = self.cr.fill();
             }
         }
     }
 
-    fn sun(&self, cx: f64, cy: f64, r: f64) {
+    fn sun(&self, cx: f64, cy: f64, r: f64, turn: f64) {
         self.disc(cx, cy, r, YELLOW);
         for i in 0..8 {
-            let (s, c) = (f64::from(i) * PI / 4.0).sin_cos();
+            let (s, c) = (turn + f64::from(i) * PI / 4.0).sin_cos();
             let (a, b) = (r * 1.5, r * 1.95);
             self.segment((cx + a * c, cy + a * s), (cx + b * c, cy + b * s), r * 0.32, YELLOW);
         }

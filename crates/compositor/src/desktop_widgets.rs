@@ -9,6 +9,7 @@ use smithay::backend::renderer::element::Id;
 use smithay::desktop::{layer_map_for_output, LayerMap, LayerSurface};
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
+use smithay::wayland::compositor::{with_states, RectangleKind, SurfaceAttributes};
 use smithay::wayland::shell::wlr_layer::Layer;
 
 use crate::cc_glass::Scene;
@@ -83,6 +84,21 @@ pub fn layers_under(map: &LayerMap, layer: Layer, point: Point<f64, Logical>, wi
     }
     found.extend(map.layers_on(layer).rev().filter(|l| l.namespace() != NAMESPACE).find(holds).cloned());
     found
+}
+
+/// Si las ventanas opacas tapan todos los widgets de una pantalla. `layers` es su mapa de capas, y `covers` dice
+/// si algo tapa un rectángulo.
+pub fn all_covered(layers: &LayerMap, scale: f64, covers: impl Fn(Rectangle<i32, Physical>) -> bool) -> bool {
+    let Some(layer) = layers.layers().find(|l| l.namespace() == NAMESPACE) else { return false };
+    let at = layers.layer_geometry(layer).map(|g| g.loc).unwrap_or_default();
+    // Solo admite el ratón donde hay widgets.
+    let spots = with_states(layer.wl_surface(), |states| {
+        states.cached_state.get::<SurfaceAttributes>().current().input_region.as_ref().map(|r| r.rects.clone())
+    });
+    let Some(spots) = spots else { return false };
+    let mut spots = spots.iter().filter(|(kind, _)| matches!(kind, RectangleKind::Add)).peekable();
+    spots.peek().is_some()
+        && spots.all(|(_, r)| covers(Rectangle::new(r.loc + at, r.size).to_f64().to_physical(scale).to_i32_round()))
 }
 
 impl MalusState {

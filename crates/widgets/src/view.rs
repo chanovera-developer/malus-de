@@ -10,7 +10,7 @@ use malus_de_common::widgets::WidgetItem;
 use malus_de_ui::{glass, tokens};
 
 use crate::data::{self, Job};
-use crate::draw::Pen;
+use crate::draw::{Front, Pen};
 use crate::paint::{self, Action, Hit, Moment};
 
 struct Inner {
@@ -19,6 +19,12 @@ struct Inner {
     sample: bool,
     scale: Cell<f64>,
     wash: Cell<f64>,
+    /// Segundos que lleva moviéndose su cielo. No avanza parado, y así al seguir no da un salto.
+    motion: Cell<f64>,
+    front: Front,
+    moved: Cell<Option<Instant>>,
+    /// Ya se ha visto el último fotograma. Con el widget tapado, el compositor no los pide.
+    drawn: Cell<bool>,
     hits: RefCell<Vec<Hit>>,
 }
 
@@ -27,6 +33,8 @@ pub struct WidgetView(Rc<Inner>);
 
 thread_local! {
     static VIEWS: RefCell<Vec<Weak<Inner>>> = RefCell::default();
+    static LOCKED: Cell<bool> = const { Cell::new(false) };
+    static SKIES: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
     static CLOCK: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
     static MOMENT: RefCell<Option<(Instant, Moment)>> = const { RefCell::new(None) };
 }
@@ -42,6 +50,10 @@ impl WidgetView {
             sample,
             scale: Cell::new(scale),
             wash: Cell::new(1.0),
+            motion: Cell::new(0.0),
+            front: Front::default(),
+            moved: Cell::new(None),
+            drawn: Cell::new(true),
             hits: RefCell::default(),
         });
         let view = Self(inner);
@@ -49,8 +61,10 @@ impl WidgetView {
         let weak = Rc::downgrade(&view.0);
         area.set_draw_func(move |area, cr, _, _| {
             if let Some(inner) = weak.upgrade() {
-                let hits = draw_washed(area, cr, &inner.item.borrow(), inner.sample, inner.scale.get(), inner.wash.get());
+                let look = (inner.scale.get(), inner.wash.get(), inner.motion.get());
+                let hits = draw_with(area, cr, &inner.item.borrow(), inner.sample, look, Some(&inner.front));
                 *inner.hits.borrow_mut() = hits;
+                inner.drawn.set(true);
             }
         });
         VIEWS.with(|v| v.borrow_mut().push(Rc::downgrade(&view.0)));
@@ -72,7 +86,7 @@ impl WidgetView {
         }
         *self.0.item.borrow_mut() = item;
         self.resize();
-        self.0.area.queue_draw();
+        self.0.redraw();
         if self.0.area.is_mapped() {
             start();
         }
@@ -81,14 +95,14 @@ impl WidgetView {
     pub fn set_scale(&self, scale: f64) {
         if (self.0.scale.replace(scale) - scale).abs() > 1e-4 {
             self.resize();
-            self.0.area.queue_draw();
+            self.0.redraw();
         }
     }
 
     /// Cuánto se ve su fondo de color (`1` = todo). Con poco queda el cristal, y el contenido va en claro.
     pub fn set_wash(&self, wash: f64) {
         if (self.0.wash.replace(wash) - wash).abs() > 1e-4 {
-            self.0.area.queue_draw();
+            self.0.redraw();
         }
     }
 
@@ -108,17 +122,29 @@ impl WidgetView {
 
 /// Dibuja un widget en `cr` a escala `scale`, con los datos que haya ahora.
 pub fn draw(host: &impl IsA<gtk4::Widget>, cr: &gtk4::cairo::Context, item: &WidgetItem, sample: bool, scale: f64) -> Vec<Hit> {
-    draw_washed(host, cr, item, sample, scale, 1.0)
+    draw_with(host, cr, item, sample, (scale, 1.0, 0.0), None)
 }
 
-fn draw_washed(host: &impl IsA<gtk4::Widget>, cr: &gtk4::cairo::Context, item: &WidgetItem, sample: bool, scale: f64, wash: f64) -> Vec<Hit> {
+/// `look` = escala, cuánto se ve el fondo y segundos de animación.
+fn draw_with(
+    host: &impl IsA<gtk4::Widget>,
+    cr: &gtk4::cairo::Context,
+    item: &WidgetItem,
+    sample: bool,
+    look: (f64, f64, f64),
+    front: Option<&Front>,
+) -> Vec<Hit> {
+    let (scale, wash, motion) = look;
     let light = !glass::widget_is_dark(host);
     let dark = wash < 0.6 || !light;
     let density = scale * f64::from(host.scale_factor());
     let _ = cr.save();
     cr.scale(scale, scale);
     let mut pen = Pen::new(cr, host, dark, tokens::accent(), density);
-    (pen.wash, pen.light) = (wash, light);
+    (pen.wash, pen.light, pen.motion) = (wash, light, motion);
+    pen.gray = if paint::fades_itself(item.kind) { 1.0 - wash } else { 0.0 };
+    // Si no se mueve, no compensa guardarlos.
+    pen.front = front.filter(|_| motion > 0.0);
     let hits = with_moment(|at| data::with(|d| paint::paint(&pen, item, d, at, sample))).unwrap_or_default();
     let _ = cr.restore();
     hits
@@ -149,6 +175,7 @@ fn mapped() -> Vec<Rc<Inner>> {
 /// Pide los datos que falten y pone en marcha el reloj, si no lo estaba.
 fn start() {
     refresh();
+    move_skies();
     CLOCK.with(|clock| {
         if clock.borrow().is_some() {
             return;
@@ -170,12 +197,79 @@ fn start() {
                 let new_minute = last_minute.replace(minute()) != minute();
                 for view in &views {
                     if new_minute || paint::ticks_every(view.item.borrow().kind) == 1 {
-                        view.area.queue_draw();
+                        view.redraw();
                     }
                 }
                 refresh();
+                move_skies();
                 glib::ControlFlow::Continue
             }
+        }));
+    });
+}
+
+/// Cada cuánto se mira si toca mover un cielo.
+const SKY_TICK: Duration = Duration::from_millis(16);
+/// Atenuado, de fondo mientras se hace otra cosa, basta con menos fotogramas.
+const DIMMED_PACE: f64 = 2.0 / 3.0;
+
+impl Inner {
+    /// Ha cambiado algo más que el cielo.
+    fn redraw(&self) {
+        self.front.take();
+        self.area.queue_draw();
+    }
+
+    /// Los fotogramas por segundo de su cielo, si ahora se mueve.
+    fn sky_frames(&self) -> Option<f64> {
+        let lively = !LOCKED.get() && self.area.settings().is_gtk_enable_animations();
+        let pace = if self.wash.get() < 0.6 { DIMMED_PACE } else { 1.0 };
+        let frames = || data::with(|d| paint::sky_frames(&self.item.borrow(), d, self.sample));
+        lively.then(frames).flatten().map(|frames| frames * pace)
+    }
+}
+
+/// Con la sesión bloqueada no se ven: se quedan quietos.
+pub fn set_locked(locked: bool) {
+    if LOCKED.replace(locked) != locked && !locked {
+        move_skies();
+    }
+}
+
+/// Mueve los cielos que estén a la vista. Se para solo cuando no queda ninguno; el reloj de cada
+/// segundo vuelve a llamarlo.
+fn move_skies() {
+    SKIES.with(|skies| {
+        if skies.borrow().is_some() || !mapped().iter().any(|v| v.sky_frames().is_some()) {
+            return;
+        }
+        *skies.borrow_mut() = Some(glib::timeout_add_local(SKY_TICK, || {
+            let mut any = false;
+            for view in mapped() {
+                let Some(frames) = view.sky_frames() else {
+                    view.moved.set(None);
+                    continue;
+                };
+                any = true;
+                if !view.drawn.get() {
+                    view.moved.set(None);
+                    continue;
+                }
+                let step = view.moved.get().map_or(0.0, |at| at.elapsed().as_secs_f64());
+                // Un poco de margen: el reloj no es exacto.
+                if view.moved.get().is_some() && step < 1.0 / frames - 0.008 {
+                    continue;
+                }
+                view.moved.set(Some(Instant::now()));
+                view.motion.set(view.motion.get() + step.min(0.12));
+                view.drawn.set(false);
+                view.area.queue_draw();
+            }
+            if any {
+                return glib::ControlFlow::Continue;
+            }
+            SKIES.with(|s| s.borrow_mut().take());
+            glib::ControlFlow::Break
         }));
     });
 }
@@ -200,7 +294,7 @@ fn refresh() {
 fn redraw(job: &Job) {
     for view in mapped() {
         if data::jobs(&view.item.borrow(), view.sample).iter().any(|(j, _)| j == job) {
-            view.area.queue_draw();
+            view.redraw();
             if data::with(|d| paint::arrival(d, job)).is_some_and(|k| k < 1.0) {
                 let key = job.clone();
                 view.area.add_tick_callback(move |area, _| {
@@ -215,7 +309,7 @@ fn redraw(job: &Job) {
 
 /// Vuelve a pintar todos los que se ven: ha cambiado el tema, el acento o el consejo del día.
 pub fn redraw_all() {
-    mapped().iter().for_each(|v| v.area.queue_draw());
+    mapped().iter().for_each(|v| v.redraw());
 }
 
 /// Lo que se puede hacer sin salir de aquí: pasar al consejo siguiente y mandar al reproductor.

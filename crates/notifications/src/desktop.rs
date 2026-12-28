@@ -17,7 +17,8 @@ use malus_de_common::widgets::{
     arrange_desktop, set_taken, settle, DesktopWidget, Place, WidgetItem, WidgetKind, WidgetSize,
 };
 use malus_de_ui::monitors;
-use malus_de_widgets::paint::{is_glass, Action};
+use malus_de_widgets::draw::{DIM_GAIN, LUMA};
+use malus_de_widgets::paint::{fades_itself, is_glass, Action};
 use malus_de_widgets::WidgetView;
 
 use crate::center::{
@@ -36,7 +37,6 @@ const MOVE_OMEGA: f64 = 20.0;
 const DIM_OMEGA: f64 = 11.0;
 /// Atenuados, como en macOS, son solo su contenido, en gris, sobre el cristal: lo que ganan de luz para
 /// que los colores no queden oscuros y lo que pierden de opacidad.
-const DIM_GAIN: f64 = 0.25;
 const DIM_INK: f64 = 0.10;
 /// Margen alrededor de cada uno en el que también se recibe el puntero al editar, por el «−».
 const REACH: f64 = 8.0;
@@ -785,11 +785,12 @@ impl Desk {
                 snap.scale(k as f32, k as f32);
                 snap.translate(&graphene::Point::new(-cx, -cy));
             }
-            if dim > 0.004 {
+            let filter = dim > 0.004 && !fades_itself(s.item.kind);
+            if filter {
                 snap.push_color_matrix(&saturation(1.0 - dim, 1.0 + DIM_GAIN * dim), &graphene::Vec4::zero());
             }
             self.view.draw(snap, s.view.widget(), s.a.pos * (1.0 - DIM_INK * dim));
-            if dim > 0.004 {
+            if filter {
                 snap.pop();
             }
             snap.restore();
@@ -808,7 +809,7 @@ fn slot_glass(s: &Slot, dim: f64) -> Option<GlassRegion> {
 fn saturation(k: f64, gain: f64) -> graphene::Matrix {
     let (k, gain) = (k as f32, gain as f32);
     let part = |own: f32| (gain * (own + (1.0 - own) * k), gain * own * (1.0 - k));
-    let ((r, r0), (g, g0), (b, b0)) = (part(0.213), part(0.715), part(0.072));
+    let ((r, r0), (g, g0), (b, b0)) = (part(LUMA.0 as f32), part(LUMA.1 as f32), part(LUMA.2 as f32));
     graphene::Matrix::from_float([r, r0, r0, 0.0, g0, g, g0, 0.0, b0, b0, b, 0.0, 0.0, 0.0, 0.0, 1.0])
 }
 

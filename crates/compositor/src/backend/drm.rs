@@ -4546,6 +4546,8 @@ pub fn run_drm() -> Result<()> {
 
         // 🎨 RENDERIZADO GPU REAL A CADA MONITOR FÍSICO
         let mut visible_surface_ids = std::collections::HashSet::new();
+        // Pantallas con todos los widgets del escritorio tapados: no hace falta que se animen.
+        let mut covered_widgets: Vec<String> = Vec::new();
         let mut rendered_outputs = std::collections::HashSet::new();
         if let Ok(mut surfs) = shared_surfaces.lock() {
             if matches!(&state.cursor_status, CursorImageStatus::Surface(s) if !s.alive()) {
@@ -6522,6 +6524,17 @@ pub fn run_drm() -> Result<()> {
                     && app_switcher_deck_frame.is_none()
                     && !state.gallery_windows.is_active()
                     && occluders.iter().any(|occ| occ.contains_rect(screen_bounds));
+                if !state.expose.active
+                    && app_switcher_deck_frame.is_none()
+                    && !state.gallery_windows.is_active()
+                    && crate::desktop_widgets::all_covered(
+                        &layer_map,
+                        scale,
+                        |r| occluders.iter().any(|occ| occ.contains_rect(r)),
+                    )
+                {
+                    covered_widgets.push(out_name.clone());
+                }
 
                 let age_to_use = if out_surface.full_damage_buffers > 0 {
                     0
@@ -10419,6 +10432,11 @@ pub fn run_drm() -> Result<()> {
                         layer.layer(),
                         smithay::wayland::shell::wlr_layer::Layer::Overlay
                     )
+                {
+                    continue;
+                }
+                if layer.namespace() == crate::desktop_widgets::NAMESPACE
+                    && covered_widgets.contains(&output.name())
                 {
                     continue;
                 }

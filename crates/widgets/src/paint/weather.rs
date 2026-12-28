@@ -41,8 +41,8 @@ impl Scene<'_> {
     pub(super) fn weather(&self) {
         let now = self.at.now.to_unix();
         if self.sample {
-            self.sky_back(Sky::Clear, true);
-            return self.weather_of(&crate::cities::default_city(0), &Weather::sample(now), now, true);
+            let w = Weather::sample(now);
+            return self.weather_moving(&crate::cities::default_city(0), &w, now, true);
         }
         let Some(city) = crate::cities::of(self.item) else {
             self.sky_back(Sky::Clear, true);
@@ -64,11 +64,27 @@ impl Scene<'_> {
             self.weather_loading();
             self.p.cr.push_group();
         }
-        self.sky_back(w.sky, w.day);
-        self.weather_of(&city, w, now, false);
+        self.weather_moving(&city, w, now, false);
         if shown < 1.0 && self.p.cr.pop_group_to_source().is_ok() {
             let _ = self.p.cr.paint_with_alpha(shown);
         }
+    }
+
+    /// El cielo en movimiento, con los datos encima.
+    fn weather_moving(&self, city: &City, w: &Weather, now: i64, sample: bool) {
+        self.sky_back(w.sky, w.day);
+        self.scenery(w.sky, w.day, w.wind);
+        self.p.layer(self.w, self.h, |p| {
+            Scene { p, hits: Default::default(), ..*self }.weather_of(city, w, now, sample);
+        });
+        let right = self.w - PAD;
+        let (x, y, size) = match self.item.kind {
+            WidgetKind::Sun => return,
+            WidgetKind::Forecast if self.small() => (PAD + 8.0, 104.0, 20.0),
+            WidgetKind::Forecast => (right - 9.0, 27.0, 20.0),
+            _ => (right - 7.0, 23.0, 18.0),
+        };
+        self.p.sky_moving(w.sky, w.day, x, y, size);
     }
 
     /// Barras donde irán los datos, mientras llegan.
@@ -157,12 +173,10 @@ impl Scene<'_> {
         self.p.text(name, PAD, 14.0, bold(13.0).within(room));
         self.p.text(&self.degrees(w.temp), PAD - 1.0, 29.0, Type::new(38.0, Weight::Light, WHITE));
         if self.small() {
-            self.p.sky(w.sky, w.day, PAD + 8.0, 104.0, 20.0);
             self.p.text(sky, PAD, 117.0, bold(12.0).within(room));
             self.p.text(&self.high_low(today), PAD, 133.0, bold(12.0).within(room));
             return;
         }
-        self.p.sky(w.sky, w.day, right - 9.0, 27.0, 20.0);
         // La parte derecha se alinea al borde: su texto se mide sin ancho fijo.
         self.p.text(sky, right, 39.0, bold(11.5).right());
         self.p.text(&self.high_low(today), right, 54.0, bold(11.5).right());
@@ -207,7 +221,7 @@ impl Scene<'_> {
             let (x0, x1) = (at(day.min), at(day.max).max(at(day.min) + 4.0));
             let g = cairo::LinearGradient::new(x0, 0.0, x1, 0.0);
             for k in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                let c = heat(day.min + (day.max - day.min) * k);
+                let c = self.p.tone(heat(day.min + (day.max - day.min) * k));
                 g.add_color_stop_rgb(k, c.r, c.g, c.b);
             }
             shape::squircle(self.p.cr, x0, y - 2.0, x1 - x0, 4.0, 2.0);
@@ -230,7 +244,6 @@ impl Scene<'_> {
     fn weather_small(&self, name: &str, city: &City, w: &Weather, days: &[Day], today: &Day) {
         let right = self.w - PAD;
         self.p.text(name, PAD, 14.0, bold(13.0).within(100.0));
-        self.p.sky(w.sky, w.day, right - 7.0, 23.0, 18.0);
         self.p.text(&self.degrees(w.temp), PAD - 1.0, 28.0, Type::new(34.0, Weight::Light, WHITE));
         self.p.text(&format!("↑{}", self.degrees(today.max)), right, 34.0, bold(12.0).right());
         self.p.text(&format!("↓{}", self.degrees(today.min)), right, 50.0, dim(12.0).right());
