@@ -395,6 +395,10 @@ impl MalusState {
             return;
         }
         let Some(surface) = window.wl_surface().map(|s| s.into_owned()) else { return };
+        // Mientras se restaura manda la transición, que ya va con el puntero.
+        if self.snap_transitions.get(&surface).is_some_and(|t| t.carried) {
+            return;
+        }
         let (Some(loc), size) = (self.space.element_location(window), window.geometry().size.to_f64()) else {
             return;
         };
@@ -420,7 +424,10 @@ impl MalusState {
             self.jelly.windows.len() - 1
         });
         let jelly = &mut self.jelly.windows[i];
-        jelly.flight = None;
+        if let Some(flight) = jelly.flight.take().filter(|_| jelly.held) {
+            // Acaba de restaurarse: lo que le faltaba por moverse.
+            jelly.mesh.reshape(flight.rect, Rectangle::new((loc - step).to_f64(), size));
+        }
         if !jelly.held {
             jelly.held = true;
             jelly.mesh.hold(grab, size);
@@ -450,6 +457,13 @@ impl MalusState {
             let known = self.jelly.windows.iter().position(|j| j.surface == *surface);
             let flying = known.and_then(|i| self.jelly.windows[i].flight);
             if transition.centered_reveal || flying.is_some_and(|f| f.target == target) {
+                continue;
+            }
+            if let Some(i) = known.filter(|_| transition.carried && flying.is_some_and(|f| f.target.size == target.size)) {
+                // El puntero se lleva el destino: el viaje es el mismo.
+                if let Some(flight) = &mut self.jelly.windows[i].flight {
+                    flight.target = target;
+                }
                 continue;
             }
             let from = flying.map_or_else(
@@ -503,8 +517,17 @@ impl MalusState {
                     jelly.mesh.grip = leaving.map(|wall| f64::from(u8::from(wall)));
                 }
             }
-            jelly.mesh.take_off(leaving, reaching);
-            jelly.mesh.pull(lead(from, target.to_f64()), target.size.to_f64());
+            if let Some(cursor) = self.last_pointer_location.filter(|_| transition.carried) {
+                jelly.held = true;
+                jelly.mesh.pin = 1.0;
+                jelly.mesh.hold(
+                    ((cursor.x - from.loc.x) / from.size.w.max(1.0), (cursor.y - from.loc.y) / from.size.h.max(1.0)),
+                    from.size,
+                );
+            } else {
+                jelly.mesh.take_off(leaving, reaching);
+                jelly.mesh.pull(lead(from, target.to_f64()), target.size.to_f64());
+            }
             jelly.flight = Some(Flight { target, rect: from });
         }
     }

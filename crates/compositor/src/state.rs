@@ -122,8 +122,9 @@ const SNAP_BUFFER_WAIT: Duration = Duration::from_millis(120);
 /// Al encoger, margen tras la animación para que la aplicación entregue el búfer pequeño.
 const SNAP_BUFFER_GRACE: Duration = Duration::from_millis(300);
 /// Al encoger, avance de la animación en el que se pide el tamaño nuevo a la aplicación: con la
-/// curva ease-out el rectángulo ya ha hecho el 94 % del recorrido.
-const SNAP_RESTORE_CONFIGURE_AT: f64 = 0.6;
+/// curva ease-out el rectángulo ya ha hecho el 99,7 % del recorrido. Antes, una aplicación rápida
+/// encoge por delante del marco y deja ver el respaldo a su derecha y debajo.
+const SNAP_RESTORE_CONFIGURE_AT: f64 = 0.85;
 
 /// Forma de un popover con flecha superior (estilo Finder), en px lógicos.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -259,6 +260,8 @@ pub struct SnapTransition {
     /// La ventana encoge desde maximizada o anclada. El cliente sigue «maximizado» hasta casi el
     /// final, pero ya se dibuja como ventana flotante.
     pub restoring: bool,
+    /// Se restaura mientras la arrastran: el recorrido entero va con el puntero (ver [`Self::carry_to`]).
+    pub carried: bool,
 }
 
 impl SnapTransition {
@@ -279,7 +282,29 @@ impl SnapTransition {
             centered_reveal: false,
             buffer_sync: SnapBufferSync::Ready,
             restoring: false,
+            carried: false,
         }
+    }
+
+    /// Restaura una ventana que se empieza a arrastrar por `cursor`. Encoge alrededor de ese punto: cae en
+    /// la misma parte de la barra de título durante todo el recorrido.
+    pub fn carried_by(
+        cursor: Point<f64, Logical>,
+        from: Rectangle<i32, Logical>,
+        size: Size<i32, Logical>,
+    ) -> Self {
+        let across = (cursor.x - f64::from(from.loc.x)) / f64::from(from.size.w.max(1));
+        let x = cursor.x - across.clamp(0.0, 1.0) * f64::from(size.w);
+        // La distancia al borde de arriba no cambia, salvo que la ventana ya no llegue hasta el puntero.
+        let down = (cursor.y - f64::from(from.loc.y)).min(f64::from(size.h) - 10.0);
+        let target = Point::from((x, cursor.y - down)).to_i32_round();
+        Self { carried: true, ..Self::new(from.loc, from.size, target, size, SNAP_TRANSITION_DURATION) }
+    }
+
+    /// El puntero ha llevado la ventana hasta `loc`: el recorrido se desplaza con ella.
+    pub fn carry_to(&mut self, loc: Point<i32, Logical>) {
+        self.start_loc += loc - self.target_loc;
+        self.target_loc = loc;
     }
 
     /// Acompasa la transición con el búfer del cliente, que ahora mide `client_size`.
@@ -5609,7 +5634,7 @@ impl MalusState {
 
     /// Envía al cliente el tamaño nuevo de un maximizado, restaurado o anclado. Si la ventana
     /// encoge lo deja pendiente, y [`Self::update_snap_transitions`] lo envía cerca del final.
-    fn send_snap_configure(&mut self, toplevel: &ToplevelSurface) {
+    pub(crate) fn send_snap_configure(&mut self, toplevel: &ToplevelSurface) {
         self.deferred_snap_configures.retain(|t| t != toplevel);
         let due = self
             .snap_transitions
@@ -9578,6 +9603,7 @@ impl smithay::xwayland::XwmHandler for MalusState {
             initial_window_location,
             is_snapped,
             has_dragged: false,
+            left_from: None,
         };
         self.space.raise_element(&win, true);
         crate::backend::xwayland::keep_x11_transients_above(self, &win);
@@ -10706,6 +10732,7 @@ impl MalusState {
                         initial_window_location: loc,
                         is_snapped,
                         has_dragged: false,
+                        left_from: None,
                     };
                     self.ssd.grab_active = true;
                     self.moving_window_surface = window.wl_surface().map(|s| s.into_owned());
@@ -12375,6 +12402,7 @@ impl XdgShellHandler for MalusState {
             initial_window_location,
             is_snapped,
             has_dragged: false,
+            left_from: None,
         };
 
         self.space.raise_element(&window, true);
@@ -12553,6 +12581,16 @@ impl XdgShellHandler for MalusState {
         let Some(toplevel) = window.toplevel() else {
             return;
         };
+        let is_fullscreen = toplevel.current_state().states.contains(XdgState::Fullscreen)
+            || toplevel.with_pending_state(|state| state.states.contains(XdgState::Fullscreen));
+        if !is_fullscreen {
+            // GTK lo pide también al empezar a arrastrar una ventana maximizada: no hay nada que
+            // restaurar, solo contestar. Un tamaño aplazado saldrá a su hora.
+            if !self.deferred_snap_configures.contains(toplevel) {
+                toplevel.send_configure();
+            }
+            return;
+        }
         let output = self
             .origin_output_for_window(&window)
             .or_else(|| self.primary_output());
@@ -13853,6 +13891,35 @@ mod tests {
     }
 
     #[test]
+    fn a_window_dragged_out_of_maximized_shrinks_around_the_pointer() {
+        use smithay::utils::{Logical, Point, Rectangle};
+        use std::time::Duration;
+
+        let full = Rectangle::new((0, 32).into(), (1536, 740).into());
+        for x in [120.0, 700.0, 1400.0] {
+            let cursor = Point::from((x, 50.0));
+            let mut trip = super::SnapTransition::carried_by(cursor, full, (1010, 660).into())
+                .synced_with_client(full.size);
+            let across = |trip: &super::SnapTransition, cursor: Point<f64, Logical>, ms: u64| {
+                let rect = trip.exact_geometry(trip.start_time + Duration::from_millis(ms));
+                ((cursor.x - rect.loc.x) / rect.size.w, cursor.y - rect.loc.y)
+            };
+            let grabbed = across(&trip, cursor, 0);
+            assert_eq!(trip.exact_geometry(trip.start_time), full.to_f64(), "empieza donde estaba");
+            // A mitad de camino el puntero se mueve, y la ventana va con él.
+            let moved = cursor + Point::from((-90.0, 200.0));
+            for (ms, at) in [(60, cursor), (110, moved), (220, moved)] {
+                if at == moved && trip.target_loc.y == 32 {
+                    trip.carry_to(trip.target_loc + Point::from((-90, 200)));
+                }
+                let now = across(&trip, at, ms);
+                assert!((now.0 - grabbed.0).abs() < 0.002 && (now.1 - grabbed.1).abs() < 1.0, "{x} {ms}: {now:?}");
+            }
+            assert!(trip.restoring && trip.carried);
+        }
+    }
+
+    #[test]
     fn snap_transition_interpolates_smoothly_with_cubic_ease_out() {
         use smithay::utils::{Point, Size};
         use std::time::Duration;
@@ -13868,6 +13935,7 @@ mod tests {
             centered_reveal: false,
             buffer_sync: super::SnapBufferSync::Ready,
             restoring: false,
+            carried: false,
         };
 
         // Inicio exacto (t = 0)
@@ -14589,7 +14657,11 @@ mod tests {
             assert_eq!(clip, Some(win_rect));
         }
 
-        assert!(trans.configure_due(t0 + Duration::from_millis(140)));
+        // Se le pide el tamaño nuevo cuando al marco ya no le queda casi nada por encoger.
+        let asked = t0 + Duration::from_millis(190);
+        assert!(!trans.configure_due(t0 + Duration::from_millis(140)));
+        assert!(trans.configure_due(asked));
+        assert!(trans.current_geometry(asked).1.w - small.w < 8);
         // No termina hasta que llega el búfer pequeño.
         let end = t0 + super::SNAP_TRANSITION_DURATION;
         assert!(!trans.is_finished(end));
@@ -14655,6 +14727,7 @@ mod tests {
             centered_reveal: false,
             buffer_sync: super::SnapBufferSync::Ready,
             restoring: false,
+            carried: false,
         };
 
         let mid = start_time + Duration::from_millis(110);

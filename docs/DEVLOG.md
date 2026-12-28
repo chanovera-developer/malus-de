@@ -4,6 +4,16 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Restaurar una ventana arrastrándola, sin saltos
+
+- **Qué pasaba:** al tirar de una ventana maximizada, saltaba hacia un lado con su tamaño grande, a veces medio fuera de la pantalla, y luego encogía de golpe. GTK pide salir de pantalla completa al empezar a arrastrar, y el compositor restauraba la ventana aunque no lo estuviera. Después el arrastre la recolocaba con el tamaño nuevo mientras la aplicación seguía con el viejo.
+- **Salir de pantalla completa** solo restaura las ventanas que están en pantalla completa ([`unfullscreen_request`](../crates/compositor/src/state.rs)).
+- **Encoge alrededor del puntero** ([`restore_under_pointer`](../crates/compositor/src/grabs.rs)): sale de donde estaba, conserva la parte de la barra de título por la que se agarró y sigue al ratón mientras encoge. Con el efecto gelatina, la malla cuelga del puntero.
+- **Al soltar deprisa** se guardaba el tamaño maximizado como el normal, y la ventana ya no volvía al suyo.
+- **La zona de la que sale no cuenta** hasta que el puntero la abandona: antes asomaba el aviso de volver a encajarla donde estaba.
+- **Sin franja pálida a la derecha y debajo:** a la aplicación se le pide el tamaño nuevo al 85 % del recorrido, no al 60 %. Las rápidas encogían antes que el marco. Vale también al restaurar con doble clic o con el botón.
+- Pruebas de `compositor` (una nueva). En una sesión aislada: Branches con gelatina y sin ella, soltar deprisa, salir de media pantalla, una ventana con la barra del compositor y entrar y salir de pantalla completa. Al salir de media pantalla queda una franja tenue abajo durante unos fotogramas, si la ventana normal es más ancha y más baja. **Sin probar:** la sesión real, dos monitores y las ventanas X11.
+
 ## [2026-12-27] — Clima: el cielo del widget se mueve
 
 - **Detrás de los datos** ([`scenery.rs`](../crates/widgets/src/paint/scenery.rs)) hay un cielo distinto para cada tiempo: claridad del sol que respira, estrellas que titilan con alguna fugaz, nubes que cruzan, bancos de niebla, llovizna, lluvia, nieve y tormenta. El viento real inclina la lluvia y empuja las nubes y la nieve. Vale para los cuatro widgets de clima, en el escritorio, en el centro de notificaciones y en la galería.

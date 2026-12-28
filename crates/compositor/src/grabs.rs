@@ -378,6 +378,27 @@ pub struct MoveSurfaceGrab {
     pub initial_window_location: Point<i32, Logical>,
     pub is_snapped: bool,
     pub has_dragged: bool,
+    /// Zona de encaje en la que estaba el puntero al desencajar la ventana. No cuenta hasta que salga de
+    /// ella: si no, asomaría el aviso de volver a encajarla donde estaba.
+    pub left_from: Option<crate::state::SnapMode>,
+}
+
+impl MoveSurfaceGrab {
+    /// Dónde encajaría la ventana si se soltara ahora.
+    fn snap_mode(
+        &mut self,
+        data: &MalusState,
+        at: Point<f64, Logical>,
+        output: smithay::utils::Rectangle<i32, Logical>,
+        usable: smithay::utils::Rectangle<i32, Logical>,
+    ) -> Option<crate::state::SnapMode> {
+        let mode = drag_snap_mode(data, at, output, usable);
+        if mode.is_some() && mode == self.left_from {
+            return None;
+        }
+        self.left_from = None;
+        mode
+    }
 }
 
 impl PointerGrab<MalusState> for MoveSurfaceGrab {
@@ -415,7 +436,9 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
         handle.motion(data, None, event);
 
         if let Some(surf) = self.window.wl_surface() {
-            data.snap_transitions.remove(surf.as_ref());
+            if data.snap_transitions.get(surf.as_ref()).is_some_and(|t| !t.carried) {
+                data.snap_transitions.remove(surf.as_ref());
+            }
         }
 
         let delta = event.location - self.start_data.location;
@@ -428,48 +451,15 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
             }
             self.has_dragged = true;
 
-            if let Some(surf) = self.window.wl_surface() {
-                data.snap_transitions.remove(surf.as_ref());
-            }
-
             if self.is_snapped {
-                let surface_ref = self.window.wl_surface();
-                let saved = surface_ref
-                    .as_ref()
-                    .and_then(|surf| data.window_restore_geometries.get(surf.as_ref()).copied());
-                let restore_size = saved.map(|(_, s)| s).filter(|s| s.w > 100 && s.h > 100);
-
-                if let Some(toplevel) = self.window.toplevel() {
-                    toplevel.with_pending_state(|top_state| {
-                        top_state.size = restore_size;
-                        crate::state::unset_snap_states(top_state);
-                    });
-                    toplevel.send_configure();
-                } else if let Some(x11) = self.window.x11_surface() {
-                    let _ = x11.set_maximized(false);
-                    if let Some(size) = restore_size {
-                        let _ = x11.configure(Some(smithay::utils::Rectangle::new(
-                            x11.geometry().loc,
-                            size,
-                        )));
-                    }
-                }
-
-                let float_w = restore_size.map(|s| s.w).unwrap_or(400);
-                let cursor_x = event.location.x as i32;
-                let cursor_y = event.location.y as i32;
-                let new_x = (cursor_x - float_w / 2).max(0);
-                let new_y = if crate::state::window_uses_ssd(&self.window) {
-                    (cursor_y + crate::ssd::SSD_TITLEBAR_HEIGHT / 2)
-                        .max(32 + crate::ssd::SSD_TITLEBAR_HEIGHT)
-                } else {
-                    (cursor_y - 15).max(32)
-                };
-                let new_loc = Point::from((new_x, new_y));
-                self.initial_window_location = new_loc;
+                self.initial_window_location = data.restore_under_pointer(&self.window, event.location);
                 self.start_data.location = event.location;
-                data.space.map_element(self.window.clone(), new_loc, true);
                 self.is_snapped = false;
+                let under = data.space.outputs().find_map(|o| {
+                    let geo = data.space.output_geometry(o)?;
+                    geo.to_f64().contains(event.location).then(|| (geo, data.usable_zone_for_output(o)))
+                });
+                self.left_from = under.and_then(|(geo, usable)| drag_snap_mode(data, event.location, geo, usable));
             }
         }
 
@@ -517,6 +507,11 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
         let new_loc_i32 = new_location.to_i32_round();
         data.space
             .map_element(self.window.clone(), new_loc_i32, true);
+        if let Some(surf) = self.window.wl_surface() {
+            if let Some(transition) = data.snap_transitions.get_mut(surf.as_ref()) {
+                transition.carry_to(new_loc_i32);
+            }
+        }
         if prev_loc != Some(new_loc_i32) {
             if let Some(x11) = self.window.x11_surface() {
                 let _ = x11.configure(Some(smithay::utils::Rectangle::new(
@@ -616,7 +611,7 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
             let output_geo = data.space.output_geometry(&output).unwrap_or_default();
             let usable_zone = data.usable_zone_for_output(&output);
 
-            drag_snap_mode(data, cur_loc, output_geo, usable_zone)
+            self.snap_mode(data, cur_loc, output_geo, usable_zone)
                 .and_then(|mode| preview_for_snap(mode, usable_zone))
         });
 
@@ -684,7 +679,13 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
                 .space
                 .element_location(&self.window)
                 .unwrap_or_default();
-            let win_geo = self.window.geometry();
+            let mut win_geo = self.window.geometry();
+            // Si aún se está restaurando, la aplicación sigue con el tamaño de antes: el suyo es el nuevo.
+            if let Some(surf) = self.window.wl_surface() {
+                if let Some(transition) = data.snap_transitions.get(surf.as_ref()) {
+                    win_geo.size = transition.target_size;
+                }
+            }
             let outputs_count = data.space.outputs().count();
 
             tracing::info!(
@@ -711,8 +712,9 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
                 let output_geo = data.space.output_geometry(&output).unwrap_or_default();
                 let usable_zone = data.usable_zone_for_output(&output);
 
-                let mode = drag_snap_mode(data, cur_loc, output_geo, usable_zone);
+                let mode = self.snap_mode(data, cur_loc, output_geo, usable_zone);
                 if mode.is_none()
+                    && self.left_from.is_none()
                     && !dd_cfg.drag_to_top_maximize
                     && dd_cfg.mc_drag_to_top_for_expose
                     && cur_loc.y <= usable_zone.loc.y as f64 + 35.0
@@ -868,6 +870,50 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
 
     fn unset(&mut self, data: &mut MalusState) {
         data.ssd.grab_active = false;
+    }
+}
+
+impl MalusState {
+    /// Una ventana maximizada o encajada vuelve a su tamaño al tirar de ella desde `cursor`. Devuelve dónde
+    /// queda.
+    fn restore_under_pointer(&mut self, window: &Window, cursor: Point<f64, Logical>) -> Point<i32, Logical> {
+        let loc = self.space.element_location(window).unwrap_or_default();
+        let Some(surface) = window.wl_surface().map(|s| s.into_owned()) else { return loc };
+        let client_size = window.geometry().size;
+        let (from, from_size) = self
+            .snap_transitions
+            .remove(&surface)
+            .map_or((loc, client_size), |t| t.current_geometry(std::time::Instant::now()));
+        let saved = self.window_restore_geometries.get(&surface).map(|(_, size)| *size);
+        let size = saved.filter(|s| s.w > 100 && s.h > 100);
+        // Sin un tamaño anterior lo elige la aplicación, y no hay recorrido que animar.
+        let mut transition = crate::state::SnapTransition::carried_by(
+            cursor,
+            smithay::utils::Rectangle::new(from, from_size),
+            size.unwrap_or_else(|| (400, 300).into()),
+        );
+        let target = transition.target_loc;
+        self.snap_placements.remove(&surface);
+
+        if let Some(toplevel) = window.toplevel() {
+            toplevel.with_pending_state(|state| {
+                state.size = size;
+                crate::state::unset_snap_states(state);
+            });
+            if size.is_some() {
+                transition = transition.synced_with_client(client_size);
+                self.snap_transitions.insert(surface, transition);
+            }
+            self.send_snap_configure(toplevel);
+        } else if let Some(x11) = window.x11_surface() {
+            let _ = x11.set_maximized(false);
+            if let Some(size) = size {
+                let _ = x11.configure(Some(smithay::utils::Rectangle::new(target, size)));
+                self.snap_transitions.insert(surface, transition);
+            }
+        }
+        self.space.map_element(window.clone(), target, true);
+        target
     }
 }
 

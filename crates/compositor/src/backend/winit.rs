@@ -848,6 +848,7 @@ pub fn run_winit() -> Result<()> {
                                     initial_window_location,
                                     is_snapped,
                                     has_dragged: false,
+                                    left_from: None,
                                 };
                                 state.ssd.grab_active = true;
                                 state.moving_window_surface = window.wl_surface().map(|s| s.into_owned());

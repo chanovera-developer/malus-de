@@ -1970,6 +1970,7 @@ mod tests {
             initial_window_location: (600, 300).into(),
             is_snapped: false,
             has_dragged: false,
+            left_from: None,
         };
         pointer.set_grab(
             &mut rig.state,
