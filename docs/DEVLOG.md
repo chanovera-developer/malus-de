@@ -4,6 +4,12 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Botones de las barras de herramientas, menos transparentes
+
+- **Botones** ([`BODY_VEIL`](../crates/ui/src/toolbar_glass.rs)): dejaban ver lo mismo que la barra, el 50 % de lo que pasa por debajo. Ahora dejan ver el 35 %. La lente, el esmerilado, la línea y la sombra no cambian, y sin nada debajo se ven igual que antes.
+- Se nota en las apps cuya barra flota sobre el contenido: Branches, Ajustes y el Portapapeles.
+- Pruebas de `ui`, y Branches en una sesión aislada antes y después, en claro y oscuro. **Sin probar:** la sesión real.
+
 ## [2026-12-27] — Branches: ventana de progreso, y «Salir» sale de la app
 
 - **Las copias tienen su ventana** ([`progress_window.rs`](../crates/branches/src/progress_window.rs)), en lugar del contador de la barra de herramientas: icono, título, barra, lo copiado, lo que queda y un botón para detener. Hay una para todas las operaciones, con una fila por cada una. Sale si la operación dura más de medio segundo. Mientras no se sabe cuánto falta, una franja va y viene.

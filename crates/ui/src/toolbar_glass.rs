@@ -1,7 +1,7 @@
 //! Cristal de las cápsulas de las barras de herramientas. La óptica es la de las tarjetas del Centro de
 //! Control (`TILE_FRAG_SRC` del compositor), con esmerilado y lente en el borde; los colores, la línea y
-//! la sombra están medidos en el Finder de macOS Tahoe, con la ventana activa y en segundo plano. La
-//! transparencia no es propia: el cristal lleva el mismo velo que la barra ([`Shape::veil`]).
+//! la sombra están medidos en el Finder de macOS Tahoe, con la ventana activa y en segundo plano. Lleva
+//! el mismo velo que la barra ([`Shape::veil`]) y algo más ([`BODY_VEIL`]), para que destaque de ella.
 //!
 //! Las apps dibujan sin GPU, así que aquí se calcula por píxel. Todo lo que depende solo de la forma se
 //! guarda en un [`Mold`]; en cada fotograma solo se difumina y se deforma lo que hay detrás.
@@ -22,6 +22,8 @@ const FROST_SIGMA: f32 = 2.3;
 /// cosa detrás.
 const LIGHT_FLOOR: f32 = 0.55;
 const DARK_CEIL: f32 = 0.48;
+/// Parte de lo que deja ver el velo de la barra que la cápsula tapa además, con el mismo color.
+const BODY_VEIL: f32 = 0.30;
 /// Lo que se distingue el cuerpo de la barra: en claro la oscurece y en oscuro la aclara.
 const BODY_LIGHT: f32 = 0.95;
 const BODY_DARK: f32 = 0.10;
@@ -189,7 +191,8 @@ impl Mold {
 
     /// Color del cristal sobre `c`, sin la luz del borde.
     fn tint(&self, c: [f32; 3], t: &Texel) -> [f32; 3] {
-        let [veil @ .., alpha] = self.shape.veil;
+        let [veil @ .., bar] = self.shape.veil;
+        let alpha = bar + (1.0 - bar) * BODY_VEIL;
         let mut out: [f32; 3] = std::array::from_fn(|i| {
             ((c[i] + (veil[i] - c[i]) * alpha) * t.body + t.lift).clamp(0.0, 1.0)
         });
@@ -512,15 +515,16 @@ mod tests {
     }
 
     #[test]
-    fn it_is_as_transparent_as_the_bar() {
+    fn it_lets_through_a_bit_less_than_the_bar() {
         for active in [true, false] {
             for dark in [false, true] {
                 let m = mold_in(dark, active);
                 let seen = |v: u8| at(&m, &m.cast(Some(&flat(&m, v))), m.shape.width / 2, m.shape.height / 2)[1];
-                // Sin llegar a los topes de contraste, deja pasar la misma parte del fondo que el velo.
+                // Sin llegar a los topes de contraste, deja pasar algo menos del fondo que el velo de la barra.
                 let (a, b) = if dark { (20, 120) } else { (120, 220) };
                 let through = f32::from(seen(b) - seen(a)) / 100.0;
-                assert!((through - (1.0 - m.shape.veil[3])).abs() < 0.05, "oscuro={dark}: {through}");
+                let expected = (1.0 - m.shape.veil[3]) * (1.0 - BODY_VEIL);
+                assert!((through - expected).abs() < 0.05, "oscuro={dark}: {through}");
             }
         }
     }
