@@ -35,6 +35,7 @@ pub struct BranchesLiveState {
     pub tab_count: usize,
     pub is_fullscreen: bool,
     pub view_options_visible: bool,
+    pub jobs_active: bool,
 }
 
 impl Default for BranchesLiveState {
@@ -57,6 +58,7 @@ impl Default for BranchesLiveState {
             tab_count: 1,
             is_fullscreen: false,
             view_options_visible: false,
+            jobs_active: false,
         }
     }
 }
@@ -2623,13 +2625,28 @@ fn build_window_menu(title: &str) -> MenuButton {
 
     menu_box.append(&create_divider());
 
-    menu_box.append(&create_menu_item(
+    let progress_btn = create_menu_item(
         None,
         t("branches_menu.win_show_progress"),
         None,
         false,
         false,
-    ));
+    );
+    close_submenus_on_hover(&progress_btn, &submenus);
+    {
+        let pop = popover.clone();
+        progress_btn.connect_clicked(move |_| {
+            pop.popdown();
+            send_branches_action("show_progress", None);
+        });
+        let w = progress_btn.downgrade();
+        register_branches_state_refresher(move |st| {
+            if let Some(b) = w.upgrade() {
+                b.set_sensitive(st.jobs_active);
+            }
+        });
+    }
+    menu_box.append(&progress_btn);
 
     crate::ui::theme::apply_theme_to_popover(&popover, crate::ui::theme::is_dark_mode_enabled());
     menu_btn

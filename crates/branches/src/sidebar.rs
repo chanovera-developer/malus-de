@@ -2562,7 +2562,7 @@ fn attach_folder_drop_target(row: &ListBoxRow, dest_dir: PathBuf, on_files_dropp
     drop_target.connect_drop(move |_, value, _, _| {
         r_drop.remove_css_class("folder-drop-hover");
         if let Ok(file_list) = value.get::<gdk::FileList>() {
-            if crate::operations::drop_files_into_folder(&file_list.files(), &dest_dir) {
+            if crate::operations::drop_files_into_folder(&r_drop, &file_list.files(), &dest_dir) {
                 refresh_all_sidebars();
                 reload_cb();
                 return true;
@@ -2735,7 +2735,7 @@ fn attach_favorite_row_drop_target(
                 }
                 FavoriteRowDropZone::DropIntoFolder => {
                     if let Some(ref dest) = dest_dir {
-                        if crate::operations::drop_files_into_folder(&files, dest) {
+                        if crate::operations::drop_files_into_folder(&r, &files, dest) {
                             refresh_all_sidebars();
                             reload_cb();
                             return true;

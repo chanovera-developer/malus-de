@@ -128,7 +128,7 @@ pub const QUICKLOOK_APP_ID: &str = "dev.malus.Branches.QuickLook";
 /// Asigna un `app_id` propio a una ventana concreta en Wayland. GTK4 usa el id de la aplicación
 /// para todas sus ventanas; GDK (≥ 4.10) permite cambiarlo por ventana con
 /// `gdk_wayland_toplevel_set_application_id`, que llamamos directamente desde `libgtk-4`.
-fn set_wayland_app_id_on_realize(win: &Window, app_id: &'static str) {
+pub(crate) fn set_wayland_app_id_on_realize(win: &Window, app_id: &'static str) {
     use gtk4::glib::translate::ToGlibPtr;
     extern "C" {
         fn gdk_wayland_toplevel_set_application_id(

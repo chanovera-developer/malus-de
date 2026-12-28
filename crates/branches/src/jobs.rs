@@ -101,50 +101,74 @@ pub enum JobRequest {
 }
 
 impl JobRequest {
+    /// Lo que se está haciendo, para la ventana de progreso: «Copiando 3 elementos en «Escritorio»».
     pub fn title(&self, es: bool) -> String {
+        let key = match self {
+            JobRequest::Copy { .. } => "copying",
+            JobRequest::Move { .. } => "moving",
+            JobRequest::Duplicate { .. } => "duplicating",
+            JobRequest::Trash { .. } => "trashing",
+            JobRequest::Compress { .. } => "compressing",
+            JobRequest::Extract { .. } => "extracting",
+        };
+        self.describe(key, es)
+    }
+
+    /// Lo que se ha hecho, para el aviso del final.
+    pub fn done_text(&self, es: bool) -> String {
+        let key = match self {
+            JobRequest::Copy { .. } => "copied",
+            JobRequest::Move { .. } => "moved",
+            JobRequest::Duplicate { .. } => "duplicated",
+            JobRequest::Trash { .. } => "trashed",
+            JobRequest::Compress { .. } => "compressed",
+            JobRequest::Extract { .. } => "extracted",
+        };
+        self.describe(key, es)
+    }
+
+    /// Con un solo elemento se da su nombre; con varios, cuántos son.
+    fn describe(&self, key: &str, es: bool) -> String {
         let lang = if es { Language::Es } else { Language::En };
+        let sources = self.sources();
+        let count = sources.len().to_string();
+        let name = sources.first().map(|p| display_name(p)).unwrap_or_default();
+        let dest = self.dest_dir().map(display_name).unwrap_or_default();
+        let form = if sources.len() == 1 { "one" } else { "many" };
+        tf_for(lang, &format!("branches.jobs.{key}_{form}"), &[("count", &count), ("name", &name), ("dest", &dest)])
+    }
+
+    pub fn sources(&self) -> &[PathBuf] {
         match self {
-            JobRequest::Copy { sources, .. } => {
-                let count = sources.len().to_string();
-                tf_for(lang, "branches.jobs.copying", &[("count", &count)])
-            }
-            JobRequest::Move { sources, .. } => {
-                let count = sources.len().to_string();
-                tf_for(lang, "branches.jobs.moving", &[("count", &count)])
-            }
-            JobRequest::Duplicate { sources } => {
-                let count = sources.len().to_string();
-                tf_for(lang, "branches.jobs.duplicating", &[("count", &count)])
-            }
-            JobRequest::Trash { sources } => {
-                let count = sources.len().to_string();
-                tf_for(lang, "branches.jobs.trashing", &[("count", &count)])
-            }
-            JobRequest::Compress {
-                sources, format, ..
-            } => {
-                let count = sources.len().to_string();
-                tf_for(
-                    lang,
-                    "branches.jobs.compressing",
-                    &[("count", &count), ("ext", format.extension())],
-                )
-            }
-            JobRequest::Extract { archive, .. } => {
-                let name = archive
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| t_for(lang, "branches.jobs.default_file_name").to_string());
-                tf_for(lang, "branches.jobs.extracting", &[("name", &name)])
-            }
+            JobRequest::Copy { sources, .. }
+            | JobRequest::Move { sources, .. }
+            | JobRequest::Duplicate { sources }
+            | JobRequest::Trash { sources }
+            | JobRequest::Compress { sources, .. } => sources,
+            JobRequest::Extract { archive, .. } => std::slice::from_ref(archive),
+        }
+    }
+
+    fn dest_dir(&self) -> Option<&Path> {
+        match self {
+            JobRequest::Copy { dest_dir, .. } | JobRequest::Move { dest_dir, .. } => Some(dest_dir),
+            _ => None,
         }
     }
 }
 
+/// Nombre de un elemento para los textos; la raíz no tiene.
+pub fn display_name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+/// Si dos rutas son la misma carpeta, aunque una pase por un enlace.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 #[derive(Debug, Clone)]
 pub struct JobProgress {
-    pub id: u64,
-    pub title: String,
     pub current_item: String,
     pub done_items: usize,
     pub total_items: usize,
@@ -165,7 +189,6 @@ pub struct JobCompletion {
 pub enum WorkerEvent {
     Progress(JobProgress),
     Conflict {
-        job_id: u64,
         prompt: ConflictPrompt,
         reply: mpsc::SyncSender<ConflictDecision>,
     },
@@ -180,18 +203,14 @@ pub struct JobHandle {
 pub fn spawn_job(
     request: JobRequest,
     clear_cut_clipboard: bool,
-    es: bool,
 ) -> (JobHandle, mpsc::Receiver<WorkerEvent>) {
     let id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
     let cancel_flag = Arc::new(AtomicBool::new(false));
     let cancel_worker = cancel_flag.clone();
     let (tx, rx) = mpsc::channel::<WorkerEvent>();
-    let title = request.title(es);
 
     std::thread::spawn(move || {
         let mut ctx = JobContext {
-            id,
-            title,
             cancel_flag: cancel_worker,
             tx: &tx,
             policy_all: None,
@@ -199,6 +218,7 @@ pub fn spawn_job(
             total_items: 0,
             done_bytes: 0,
             total_bytes: 0,
+            last_chunk_at: std::time::Instant::now(),
         };
 
         let result = execute_job(&mut ctx, request);
@@ -236,8 +256,6 @@ struct JobOutcome {
 }
 
 struct JobContext<'a> {
-    id: u64,
-    title: String,
     cancel_flag: Arc<AtomicBool>,
     tx: &'a mpsc::Sender<WorkerEvent>,
     policy_all: Option<ConflictChoice>,
@@ -245,6 +263,8 @@ struct JobContext<'a> {
     total_items: usize,
     done_bytes: u64,
     total_bytes: u64,
+    /// Último avance enviado desde dentro de un archivo.
+    last_chunk_at: std::time::Instant,
 }
 
 impl<'a> JobContext<'a> {
@@ -254,8 +274,6 @@ impl<'a> JobContext<'a> {
 
     fn emit_progress(&self, current_item: &str) {
         let _ = self.tx.send(WorkerEvent::Progress(JobProgress {
-            id: self.id,
-            title: self.title.clone(),
             current_item: current_item.to_string(),
             done_items: self.done_items,
             total_items: self.total_items.max(1),
@@ -272,7 +290,6 @@ impl<'a> JobContext<'a> {
         if self
             .tx
             .send(WorkerEvent::Conflict {
-                job_id: self.id,
                 prompt: ConflictPrompt {
                     source: source.to_path_buf(),
                     target: target.to_path_buf(),
@@ -422,7 +439,11 @@ fn copy_file_chunked(
             )
         })?;
         ctx.done_bytes = ctx.done_bytes.saturating_add(n as u64);
-        ctx.emit_progress(label);
+        // Cada 64 KB sería miles de avances por segundo, y la ventana los pinta cada 45 ms.
+        if ctx.last_chunk_at.elapsed() >= std::time::Duration::from_millis(40) {
+            ctx.last_chunk_at = std::time::Instant::now();
+            ctx.emit_progress(label);
+        }
     }
     if let Ok(meta) = fs::metadata(src) {
         let _ = fs::set_permissions(dest, meta.permissions());
@@ -543,13 +564,23 @@ fn execute_copy_job(
         if src == dest_dir || (src.is_dir() && dest_dir.starts_with(src)) {
             continue;
         }
-        let Some(target) = resolve_target_with_conflict(ctx, src, dest_dir)? else {
+        // Pegado en su propia carpeta: es una copia más. Preguntar si se reemplaza a sí mismo lo
+        // dejaría vacío.
+        let target = if src.parent().is_some_and(|parent| same_dir(parent, dest_dir)) {
+            Some(crate::operations::unique_destination_for_copy(src, dest_dir)?)
+        } else {
+            resolve_target_with_conflict(ctx, src, dest_dir)?
+        };
+        let Some(target) = target else {
             let (skipped_items, skipped_bytes) = count_tree(src);
             ctx.done_items += skipped_items;
             ctx.done_bytes += skipped_bytes;
             continue;
         };
-        copy_tree_chunked(ctx, src, &target)?;
+        let result = copy_tree_chunked(ctx, src, &target);
+        if !finished_or_stopped(ctx.is_cancelled(), result, &target)? {
+            break;
+        }
         last_name = target.file_name().map(|n| n.to_string_lossy().to_string());
         created.push(target);
     }
@@ -560,6 +591,19 @@ fn execute_copy_job(
         undo_entry: changed.then_some(UndoEntry::CreatedPaths { paths: created }),
         select_name: last_name,
     })
+}
+
+/// Tras copiar un elemento: `false` si se ha detenido a medias. Entonces se borra lo que hubiera de
+/// él, y los que ya estaban enteros se quedan y se pueden deshacer.
+fn finished_or_stopped(cancelled: bool, result: Result<(), String>, target: &Path) -> Result<bool, String> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(_) if cancelled => {
+            remove_existing_path(target)?;
+            Ok(false)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn execute_move_job(
@@ -578,7 +622,7 @@ fn execute_move_job(
             break;
         }
         if src == dest_dir
-            || src.parent() == Some(dest_dir)
+            || src.parent().is_some_and(|parent| same_dir(parent, dest_dir))
             || (src.is_dir() && dest_dir.starts_with(src))
         {
             ctx.done_items += 1;
@@ -602,9 +646,14 @@ fn execute_move_job(
 
         if fs::rename(src, &target).is_err() {
             let (t_items, t_bytes) = count_tree(src);
-            ctx.total_items += t_items;
+            // Este elemento ya se contaba como uno.
+            ctx.total_items += t_items.saturating_sub(1);
             ctx.total_bytes += t_bytes;
-            copy_tree_chunked(ctx, src, &target)?;
+            let result = copy_tree_chunked(ctx, src, &target);
+            // El original sigue en su sitio: solo se quita la copia a medias.
+            if !finished_or_stopped(ctx.is_cancelled(), result, &target)? {
+                break;
+            }
             remove_existing_path(src)?;
         } else {
             ctx.done_items += 1;
@@ -645,7 +694,10 @@ fn execute_duplicate_job(
             break;
         }
         let dest = crate::operations::next_duplicate_path(src)?;
-        copy_tree_chunked(ctx, src, &dest)?;
+        let result = copy_tree_chunked(ctx, src, &dest);
+        if !finished_or_stopped(ctx.is_cancelled(), result, &dest)? {
+            break;
+        }
         last_name = dest.file_name().map(|n| n.to_string_lossy().to_string());
         created.push(dest);
     }
@@ -1163,7 +1215,6 @@ mod tests {
                 dest_dir: dst_dir.clone(),
             },
             false,
-            true,
         );
 
         let mut finished = None;
@@ -1240,6 +1291,74 @@ mod tests {
     }
 
     #[test]
+    fn copying_into_its_own_folder_makes_another_copy_and_keeps_the_original() {
+        let root = std::env::temp_dir().join(format!("malus_branches_jobs_test_same_dir_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("real")).unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("alias")).unwrap();
+        let file = root.join("real/a.txt");
+        fs::write(&file, "contenido").unwrap();
+        // También si la carpeta de destino es la misma por otro camino.
+        for dest_dir in [root.join("real"), root.join("alias")] {
+            for request in [
+                JobRequest::Copy { sources: vec![file.clone()], dest_dir: dest_dir.clone() },
+                JobRequest::Move { sources: vec![file.clone()], dest_dir: dest_dir.clone() },
+            ] {
+                let (_handle, rx) = spawn_job(request, false);
+                let events = drain_events(&rx);
+                assert!(!events.iter().any(|e| matches!(e, WorkerEvent::Conflict { .. })));
+                assert_eq!(fs::read_to_string(&file).unwrap(), "contenido");
+            }
+        }
+        // Las dos copias; mover a la misma carpeta no hace nada.
+        assert_eq!(fs::read_dir(root.join("real")).unwrap().count(), 3);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stopping_keeps_what_was_finished_and_removes_the_half_copied() {
+        let root = std::env::temp_dir().join(format!("malus_branches_jobs_test_stop_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let target = root.join("a_medias");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("trozo"), "x").unwrap();
+        assert_eq!(finished_or_stopped(false, Ok(()), &target), Ok(true));
+        assert!(target.exists());
+        assert!(finished_or_stopped(false, Err("disco lleno".into()), &target).is_err());
+        assert!(target.exists());
+        assert_eq!(finished_or_stopped(true, Err("detenido".into()), &target), Ok(false));
+        assert!(!target.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn titles_name_a_single_item_and_count_several() {
+        let one = JobRequest::Copy { sources: vec!["/a/foto.png".into()], dest_dir: "/b/Escritorio".into() };
+        assert_eq!(one.title(true), "Copiando «foto.png» en «Escritorio»");
+        let two = JobRequest::Move { sources: vec!["/a/1".into(), "/a/2".into()], dest_dir: "/b/Escritorio".into() };
+        assert_eq!(two.title(true), "Trasladando 2 elementos a «Escritorio»");
+        assert_eq!(two.done_text(false), "2 items were moved to “Escritorio”.");
+        assert_eq!(display_name(Path::new("/")), "/");
+        // Que no falte ningún texto: una clave que no existe se devuelve tal cual.
+        let archive = JobRequest::Extract { archive: "/a/x.zip".into(), dest_dir: "/b".into() };
+        let sources = || vec![PathBuf::from("/a/1"), PathBuf::from("/a/2")];
+        for es in [true, false] {
+            for job in [
+                one.clone(),
+                two.clone(),
+                archive.clone(),
+                JobRequest::Duplicate { sources: sources() },
+                JobRequest::Trash { sources: sources() },
+                JobRequest::Compress { sources: sources(), dest_dir: "/b".into(), format: ArchiveFormat::Zip },
+            ] {
+                for text in [job.title(es), job.done_text(es)] {
+                    assert!(!text.contains("branches.") && !text.contains('{'), "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn async_compress_and_extract_zip_and_tar_gz() {
         let root = std::env::temp_dir().join("malus_branches_jobs_test_archive");
         let _ = fs::remove_dir_all(&root);
@@ -1257,7 +1376,6 @@ mod tests {
                 format: ArchiveFormat::Zip,
             },
             false,
-            true,
         );
         let events1 = drain_events(&rx1);
         let Some(WorkerEvent::Finished(comp1)) = events1.last() else {
@@ -1275,7 +1393,6 @@ mod tests {
                 dest_dir: out_dir.clone(),
             },
             false,
-            true,
         );
         let events2 = drain_events(&rx2);
         let Some(WorkerEvent::Finished(comp2)) = events2.last() else {
@@ -1308,7 +1425,6 @@ mod tests {
                 dest_dir: dst_dir.clone(),
             },
             false,
-            true,
         );
         handle.cancel_flag.store(true, Ordering::Relaxed);
         let events = drain_events(&rx);

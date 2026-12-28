@@ -15,6 +15,7 @@ mod malus_link_view;
 mod network;
 mod operations;
 mod path_bar;
+mod progress_window;
 mod quick_look;
 mod settings_window;
 mod sidebar;
@@ -602,7 +603,9 @@ fn start_branches_ipc_listener() {
                         }) = serde_json::from_str::<malus_de_common::ipc::IpcMessage>(&line)
                         {
                             glib::idle_add_once(move || {
-                                if let Some(win) = app_window::active_open_window() {
+                                if action == "show_progress" {
+                                    progress_window::show();
+                                } else if let Some(win) = app_window::active_open_window() {
                                     win.execute_menu_action(&action, arg.as_deref());
                                 }
                             });

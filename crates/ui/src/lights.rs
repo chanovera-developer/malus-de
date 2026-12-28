@@ -18,6 +18,10 @@ pub enum Lights {
     CloseOnly,
     /// Cerrar y dos puntos apagados en lugar de minimizar y ampliar.
     CloseWithDimmed,
+    /// Cerrar, minimizar y un punto apagado: la ventana de progreso, de tamaño fijo.
+    NoZoom,
+    /// Solo minimizar, entre dos puntos apagados: esa misma ventana mientras pregunta algo.
+    MinimizeOnly,
 }
 
 /// Por encima de la hoja del semáforo del sistema (prioridad de usuario), que fija márgenes.
@@ -25,6 +29,8 @@ const PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_USER + 4;
 
 pub(crate) const CSS: &str = "
 box.mui-lights-dimmed windowcontrols.start { margin-right: 9px; }
+box.mui-lights-before box.mui-light-off:first-child { margin-left: 10px; }
+box.mui-lights-before windowcontrols.start { margin-left: 0; }
 box.mui-light-off {
     min-width: 14px; min-height: 14px;
     margin: 10px 9px 10px 0;
@@ -57,15 +63,27 @@ pub fn traffic_lights(lights: Lights) -> GtkBox {
     let layout = match lights {
         Lights::Full => "close,minimize,maximize:",
         Lights::CloseOnly | Lights::CloseWithDimmed => "close:",
+        Lights::NoZoom => "close,minimize:",
+        Lights::MinimizeOnly => "minimize:",
     };
+    // Puntos apagados delante y detrás de los botones.
+    let (before, after) = match lights {
+        Lights::Full | Lights::CloseOnly => (0, 0),
+        Lights::CloseWithDimmed => (0, 2),
+        Lights::NoZoom => (0, 1),
+        Lights::MinimizeOnly => (1, 1),
+    };
+    let dimmed = || GtkBox::builder().css_classes(["mui-light-off"]).valign(Align::Center).sensitive(false).build();
     let controls = WindowControls::builder().side(PackType::Start).decoration_layout(layout).valign(Align::Center).build();
     let bar = GtkBox::builder().valign(Align::Center).build();
-    bar.append(&controls);
-    if lights == Lights::CloseWithDimmed {
+    if before + after > 0 {
         bar.add_css_class("mui-lights-dimmed");
-        for _ in 0..2 {
-            bar.append(&GtkBox::builder().css_classes(["mui-light-off"]).valign(Align::Center).sensitive(false).build());
-        }
     }
+    if before > 0 {
+        bar.add_css_class("mui-lights-before");
+    }
+    (0..before).for_each(|_| bar.append(&dimmed()));
+    bar.append(&controls);
+    (0..after).for_each(|_| bar.append(&dimmed()));
     bar
 }

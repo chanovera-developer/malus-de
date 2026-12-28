@@ -115,6 +115,11 @@ impl WorkspaceManager {
         })
     }
 
+    /// Las ventanas de los escritorios que no se ven.
+    pub fn hidden_windows(&self) -> impl Iterator<Item = &Window> {
+        self.workspaces.iter().flat_map(|ws| ws.hidden_windows.iter().map(|entry| &entry.window))
+    }
+
     pub fn retain_alive(&mut self) {
         for ws in &mut self.workspaces {
             ws.hidden_windows.retain(|entry| entry.window.alive());

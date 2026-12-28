@@ -210,7 +210,7 @@ Explorador de archivos, inspirado en Finder. Es el predeterminado del sistema y 
 
 - **Vistas:** iconos (con posición libre o cuadrícula), lista, columnas y galería, con agrupación por secciones.
 - **Navegación:** pestañas, vista dividida, barra de ruta y barra lateral con favoritos, ubicaciones y etiquetas.
-- **Operaciones:** en segundo plano, con progreso, conflictos, deshacer y rehacer. Renombrado por lotes, compresión, carpetas inteligentes y papelera.
+- **Operaciones:** en segundo plano, con ventana de progreso, conflictos, deshacer y rehacer. Siguen aunque se cierre Branches. Renombrado por lotes, compresión, carpetas inteligentes y papelera.
 - **Más:** Quick Look, texto en vivo, terminal incrustada, red (SMB, SFTP, NFS) y PollenDrop.
 - Detalle en el [ADR 0006](docs/decisiones/0006-branches-pendiente.md) y el [ADR 0015](docs/decisiones/0015-branches-beta-pendiente.md).
 - **Pendiente:** panel Abrir/Guardar (M31) y sección Nube (M34).
@@ -252,7 +252,7 @@ Hay dos modos, que se eligen en Ajustes. En el modo **Super** (predeterminado), 
 | :--- | :--- | :--- |
 | Canopy | `Super + Espacio` | `Ctrl + Espacio` |
 | Cambiar de aplicación | `Super + Tab` | `Alt + Tab` |
-| Cerrar | `Super + Q` | `Alt + F4` |
+| Salir de la aplicación (en modo Ctrl, cerrar la ventana) | `Super + Q` | `Alt + F4` |
 | Minimizar | `Super + M` o `H` | `Ctrl + Alt + M` o `H` |
 | Mission Control / App Exposé | `Ctrl + ↑` / `Ctrl + ↓` | `Ctrl + Alt + ↑` / `↓` |
 | Espacio anterior / siguiente | `Ctrl + ←` / `→` | `Ctrl + Alt + ←` / `→` |

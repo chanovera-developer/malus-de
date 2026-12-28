@@ -4,6 +4,23 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Branches: ventana de progreso, y «Salir» sale de la app
+
+- **Las copias tienen su ventana** ([`progress_window.rs`](../crates/branches/src/progress_window.rs)), en lugar del contador de la barra de herramientas: icono, título, barra, lo copiado, lo que queda y un botón para detener. Hay una para todas las operaciones, con una fila por cada una. Sale si la operación dura más de medio segundo. Mientras no se sabe cuánto falta, una franja va y viene.
+- **Los elementos repetidos se preguntan ahí mismo:** Omitir, Conservar ambos, Detener o Reemplazar, y «Aplicar a todo» si hay varios. Con Intro no se elige nada, para no reemplazar por descuido.
+- **Cerrarla no detiene la copia.** Vuelve con «Ventana › Mostrar ventana de progreso», que estaba apagado.
+- **Fallo: cerrar Branches cortaba la copia.** El proceso terminaba con su última ventana, y el archivo quedaba a medias. Ahora sigue hasta acabar, avisa con una notificación si no hay ninguna ventana a la vista y entonces termina.
+- **Detener** borra el elemento a medias y conserva los ya copiados, que se pueden deshacer.
+- **Fallo: pegar un archivo en su propia carpeta podía vaciarlo.** Preguntaba si reemplazarlo, y al aceptar se copiaba sobre sí mismo. Ahora hace otra copia sin preguntar, como en macOS.
+- **Arrastrar desde otro disco** copiaba con la ventana congelada. Ahora va en segundo plano y con progreso. En el mismo disco sigue siendo instantáneo. Falta en el Dock: soltar archivos en una de sus carpetas todavía los copia sin progreso.
+- **«Salir» y `Super + Q` cierran toda la app:** todas sus ventanas, también las minimizadas y las de otros escritorios. Antes, solo la activa. `Super + W` y `Alt + F4` siguen siendo de la pestaña o la ventana. «Salir» del Dock también alcanza ahora a los otros escritorios.
+- **Cerrar la última ventana sigue terminando la app**, a diferencia de macOS: tenerla abierta sin ventanas solo gastaría memoria. La excepción es Branches con algo a medias.
+
+### Verificación
+- Pruebas de `branches` (siguen fallando las dos de siempre), `compositor`, `common`, `ui` y `top-bar`.
+- En una sesión aislada, con las escrituras ralentizadas: copiar con repetidos, dos operaciones a la vez, cerrar y volver a mostrar la ventana, detener, trasladar desde otro disco arrastrando, `Super + Q` a media copia (los archivos quedan enteros, llega el aviso y el proceso termina) y `Super + Q` con dos ventanas de Terminal.
+- **Sin probar:** la sesión real.
+
 ## [2026-12-27] — Widgets: buscador de ciudades propio, sin internet
 
 - **Fallo:** al buscar una ciudad, el widget del clima podía ofrecer un barrio del mismo nombre en otro estado, a cientos de kilómetros. GeoNames, la base del buscador de Open-Meteo, incluye los barrios, y el buscador no los distinguía. Al elegirlo, también el pronóstico era el del otro sitio. El pronóstico es correcto para las coordenadas que se le piden.

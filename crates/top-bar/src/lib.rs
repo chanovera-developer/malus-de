@@ -462,6 +462,7 @@ fn build_ui(app: &Application) {
                     tab_count,
                     is_fullscreen,
                     view_options_visible,
+                    jobs_active,
                 } => {
                     ui::branches_menu::update_live_branches_state(
                         ui::branches_menu::BranchesLiveState {
@@ -481,6 +482,7 @@ fn build_ui(app: &Application) {
                             tab_count,
                             is_fullscreen,
                             view_options_visible,
+                            jobs_active,
                         },
                     );
                 }

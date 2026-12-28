@@ -763,7 +763,7 @@ fn populate_generic_app_menu(handles: &GlobalMenuHandles, display_name: &str) {
     quit_btn.connect_clicked(move |_| {
         popover_quit.popdown();
         let _ = malus_de_common::ipc::send_ipc_message(
-            &malus_de_common::ipc::IpcMessage::CloseActiveWindow,
+            &malus_de_common::ipc::IpcMessage::QuitActiveApp,
         );
     });
 

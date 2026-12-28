@@ -441,7 +441,9 @@ pub fn active_open_window() -> Option<Rc<BranchesWindow>> {
     OPEN_BRANCHES_WINDOWS.with(|cell| {
         let mut list = cell.borrow_mut();
         list.retain(|w| w.strong_count() > 0);
-        let upgraded: Vec<Rc<BranchesWindow>> = list.iter().filter_map(Weak::upgrade).collect();
+        // Una ventana cerrada puede seguir en memoria (con una copia en marcha), pero ya no es de la app.
+        let upgraded: Vec<Rc<BranchesWindow>> =
+            list.iter().filter_map(Weak::upgrade).filter(|w| w.window.application().is_some()).collect();
         upgraded
             .iter()
             .find(|w| w.window.is_active())
@@ -863,14 +865,14 @@ impl BranchesWindow {
 
         let win_weak_holder: Rc<RefCell<Weak<BranchesWindow>>> = Rc::new(RefCell::new(Weak::new()));
         let job_ui = JobUiController::new(
-            window.clone(),
             {
                 let w_ref = win_weak_holder.clone();
                 Rc::new(move |select_name, clear_cut| {
+                    // Aunque la ventana que lo pidió ya esté cerrada.
+                    if clear_cut {
+                        crate::operations::clear_clipboard();
+                    }
                     if let Some(w) = w_ref.borrow().upgrade() {
-                        if clear_cut {
-                            crate::operations::clear_clipboard();
-                        }
                         if let Some(name) = select_name {
                             w.active_pane().queue_select_name_active(&name);
                         }
@@ -889,12 +891,14 @@ impl BranchesWindow {
                     } else {
                         malus_de_common::i18n::t("branches.errors.operation_failed_title")
                     };
-                    show_branches_alert_modal(
-                        Some(w_for_err.upcast_ref::<gtk4::Window>()),
-                        title,
-                        &err,
-                        is_perm,
-                    );
+                    // Si se cerró, en otra de Branches; y si no queda ninguna, con un aviso.
+                    let open = Some(w_for_err.clone())
+                        .filter(|w| w.is_visible())
+                        .or_else(|| active_open_window().map(|w| w.window.clone()));
+                    match open {
+                        Some(w) => show_branches_alert_modal(Some(w.upcast_ref()), title, &err, is_perm),
+                        None => crate::job_ui::notify(title, &err),
+                    }
                 })
             },
         );
@@ -1970,7 +1974,6 @@ impl BranchesWindow {
 
         header_toolbar.append(&toolbar_traffic_revealer);
         header_toolbar.append(&toolbar_items_overlay);
-        header_toolbar.append(job_ui.pill_widget());
         header_toolbar.append(&window_controls_end);
 
         let header_handle = WindowHandle::builder()
@@ -7428,6 +7431,7 @@ impl BranchesWindow {
             tab_count: self.tabs.borrow().len(),
             is_fullscreen: self.window.is_fullscreen(),
             view_options_visible: self.is_view_options_open(),
+            jobs_active: crate::progress_window::has_jobs(),
         };
         let serialized = serde_json::to_string(&snapshot).ok();
         let should_send = LAST_BRANCHES_MENU_STATE_JSON.with(|cell| {

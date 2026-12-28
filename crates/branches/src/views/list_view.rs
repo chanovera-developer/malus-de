@@ -2809,6 +2809,10 @@ fn create_list_row(
             row_drop.remove_css_class("folder-drop-hover");
             spring_drop.cancel(&row_drop);
             if let Ok(file_list) = value.get::<gdk::FileList>() {
+                let paths: Vec<PathBuf> = file_list.files().iter().filter_map(|f| f.path()).collect();
+                if crate::operations::move_between_disks(&row_drop, &paths, &target_dir) {
+                    return true;
+                }
                 let mut moved = false;
                 for file in file_list.files() {
                     if let Some(src) = file.path() {

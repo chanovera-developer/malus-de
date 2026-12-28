@@ -2705,7 +2705,7 @@ impl IconView {
                 vbox_drop.remove_css_class("folder-drop-hover");
                 spring_drop.cancel(&vbox_drop);
                 if let Ok(file_list) = value.get::<gdk::FileList>() {
-                    if crate::operations::drop_files_into_folder(&file_list.files(), &dest_dir) {
+                    if crate::operations::drop_files_into_folder(&vbox_drop, &file_list.files(), &dest_dir) {
                         let missing_names: Vec<(String, GtkBox)> = {
                             let widgets = widgets_folder_drop.borrow();
                             widgets
@@ -2915,6 +2915,7 @@ impl IconView {
                 let cell_h = metrics.cell_height();
                 let mut moved_external = false;
                 let mut moved_internal = false;
+                let mut from_other_disk: Vec<PathBuf> = Vec::new();
                 let mut dropped_positions: HashMap<String, (i32, i32)> = HashMap::new();
                 let mut external_selected_names: Vec<String> = Vec::new();
 
@@ -2993,8 +2994,15 @@ impl IconView {
                                     cell_w,
                                     cell_h,
                                 );
+                                let is_app = malus_de_common::apps::is_application_desktop_file(&src);
+                                if !is_app && crate::operations::is_on_other_disk(&src, &cur_folder) {
+                                    // Aparecerá donde se ha soltado, al terminar la copia.
+                                    dropped_positions.insert(fname_str, (final_x, final_y));
+                                    from_other_disk.push(src);
+                                    continue;
+                                }
                                 let transferred =
-                                    if malus_de_common::apps::is_application_desktop_file(&src) {
+                                    if is_app {
                                         dest.symlink_metadata().is_err()
                                             && std::os::unix::fs::symlink(&src, &dest).is_ok()
                                     } else {
@@ -3036,6 +3044,8 @@ impl IconView {
                         let _ = db::save_all_positions(&mut conn, &cur_folder, &dropped_positions);
                     }
                 }
+                let copying = !from_other_disk.is_empty()
+                    && crate::operations::move_between_disks(&fixed_drop_canvas, &from_other_disk, &cur_folder);
                 if moved_external {
                     for d_rc in view_drop.item_widgets.borrow().values() {
                         d_rc.borrow().widget.remove_css_class("selected");
@@ -3088,7 +3098,7 @@ impl IconView {
                     (view_drop.on_selection_changed)(sel_count);
                     return true;
                 }
-                if moved_internal {
+                if moved_internal || copying {
                     return true;
                 }
             }

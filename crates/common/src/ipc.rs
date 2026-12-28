@@ -264,9 +264,11 @@ pub enum IpcMessage {
     HideApp { app_id: String },
     /// Solicitar cierre limpio (`send_close` / X11 close) de todas las ventanas de una aplicación
     QuitApp { app_id: String },
+    /// Salir de la aplicación activa: cierre limpio de todas sus ventanas (⌘Q)
+    QuitActiveApp,
     /// Minimizar u ocultar todas las demás ventanas excepto la aplicación activa (⌥⌘H)
     HideOtherWindows,
-    /// Cerrar la ventana activa actualmente (⌘Q)
+    /// Cerrar la ventana activa actualmente (⌘W)
     CloseActiveWindow,
     /// Colocar la ventana activa (y, si `to` es de varias, también las que tiene detrás)
     PlaceActiveWindow { to: WindowPlace },
@@ -703,6 +705,9 @@ pub enum IpcMessage {
         is_fullscreen: bool,
         #[serde(default)]
         view_options_visible: bool,
+        /// Hay copias u otras operaciones en curso («Mostrar ventana de progreso»)
+        #[serde(default)]
+        jobs_active: bool,
     },
     /// Actualiza la configuración de Control Universal en el compositor (ADR 0025).
     ConfigureUniversalControl {
@@ -1408,6 +1413,7 @@ mod tests {
             tab_count: 2,
             is_fullscreen: false,
             view_options_visible: true,
+            jobs_active: false,
         };
         let serialized = serde_json::to_string(&state).expect("Debe serializar");
         assert!(matches!(

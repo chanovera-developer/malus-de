@@ -1009,10 +1009,30 @@ pub fn move_paths_into_folder(paths: &[PathBuf], dest_dir: &Path) -> bool {
     moved_any
 }
 
+/// Si llevar `src` a `dest_dir` obliga a copiarlo, por estar en otro disco (u otro subvolumen).
+pub fn is_on_other_disk(src: &Path, dest_dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::symlink_metadata(src), fs::metadata(dest_dir)) {
+        (Ok(src), Ok(dest)) => src.dev() != dest.dev(),
+        _ => false,
+    }
+}
+
+/// Archivos soltados que vienen de otro disco: los traslada la ventana de Branches de `widget`, en
+/// segundo plano y con la ventana de progreso. `false` si no hace falta, y entonces se mueven al momento.
+pub fn move_between_disks(widget: &impl IsA<gtk4::Widget>, paths: &[PathBuf], dest_dir: &Path) -> bool {
+    if dest_dir.ends_with("Trash/files") || !paths.iter().any(|src| is_on_other_disk(src, dest_dir)) {
+        return false;
+    }
+    let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let target = (dest_dir.to_string_lossy().into_owned(), paths).to_variant();
+    gtk4::prelude::WidgetExt::activate_action(widget, "win.move_paths_to", Some(&target)).is_ok()
+}
+
 /// Mueve archivos soltados vía GTK `DropTarget` hacia `dest_dir`.
-pub fn drop_files_into_folder(files: &[gio::File], dest_dir: &Path) -> bool {
+pub fn drop_files_into_folder(widget: &impl IsA<gtk4::Widget>, files: &[gio::File], dest_dir: &Path) -> bool {
     let paths: Vec<PathBuf> = files.iter().filter_map(|f| f.path()).collect();
-    move_paths_into_folder(&paths, dest_dir)
+    move_between_disks(widget, &paths, dest_dir) || move_paths_into_folder(&paths, dest_dir)
 }
 
 /// Copia recursiva de directorios
@@ -1715,6 +1735,14 @@ mod tests {
         assert!(d1.is_file() && d2.is_file());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn another_disk_is_told_from_the_same_one() {
+        let here = std::env::temp_dir();
+        assert!(!super::is_on_other_disk(&here, &here));
+        assert!(super::is_on_other_disk(std::path::Path::new("/proc/self/stat"), &here));
+        assert!(!super::is_on_other_disk(std::path::Path::new("/no-existe"), &here));
     }
 
     #[test]

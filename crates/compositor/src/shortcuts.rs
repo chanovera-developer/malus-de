@@ -633,14 +633,19 @@ pub fn dispatch_keyboard_input<FVt, FExit>(
                     return KeyDecision::Intercept;
                 }
 
-                // 16. Cerrar aplicación / ventana activa (Super+Q en modo macOS / Alt+F4 en modo Linux)
+                // 16. Salir de la aplicación (Super+Q en modo macOS) o cerrar su ventana activa (Alt+F4 en
+                //     modo Linux, donde ese atajo es de la ventana)
                 let trigger_quit = if use_super {
                     has_super && !has_ctrl && !has_alt && !has_shift && is_q
                 } else {
                     has_alt && !has_ctrl && !has_super && is_f4
                 };
                 if trigger_quit {
-                    state.close_active_window();
+                    if use_super {
+                        state.quit_active_app();
+                    } else {
+                        state.close_active_window();
+                    }
                     return KeyDecision::Intercept;
                 }
 

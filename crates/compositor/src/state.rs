@@ -1377,6 +1377,24 @@ pub fn is_file_chooser_identifier(lower: &str) -> bool {
     is_sheet_identifier(lower) || lower.contains("branches.panel")
 }
 
+/// Si la ventana `app_id` es de la app `app` (ambos en minúsculas): la misma, o una de sus ventanas
+/// auxiliares (`dev.malus.Branches.Info`). Los paneles Abrir/Guardar son de Branches, pero los usa
+/// otra app.
+fn belongs_to_app(app_id: &str, app: &str) -> bool {
+    app_id == app
+        || (app_id.strip_prefix(app).is_some_and(|rest| rest.starts_with('.'))
+            && !is_file_chooser_identifier(app_id))
+}
+
+/// La app de una ventana auxiliar de Malus: `dev.malus.branches.progress` es de
+/// `dev.malus.branches`. El `app_id` va en minúsculas; los demás se devuelven tal cual.
+fn main_app_id(app_id: &str) -> &str {
+    if !app_id.starts_with("dev.malus.") || is_file_chooser_identifier(app_id) {
+        return app_id;
+    }
+    app_id.match_indices('.').nth(2).map_or(app_id, |(end, _)| &app_id[..end])
+}
+
 /// `app_id` de los diálogos propios o del sistema que no declaran padre (portal, polkit,
 /// `malus-de-dialogs`, compartir de Branches). Los mismos que `is_dialog_or_modal_window`.
 fn is_modal_app_id(app_id: &str) -> bool {
@@ -1514,6 +1532,21 @@ pub fn is_terminal_window(window: &smithay::desktop::Window) -> bool {
         .is_some_and(|app_id| is_malus_terminal_identifier(&app_id.to_lowercase()))
 }
 
+/// La ventana de progreso de Branches (`app_id` en minúsculas): opaca, sin barra lateral, y se cierra
+/// sola al terminar.
+fn is_branches_progress_identifier(lower: &str) -> bool {
+    lower == "dev.malus.branches.progress"
+}
+
+/// Ventanas de Branches con cristal en la barra lateral (`app_id` en minúsculas).
+fn is_branches_glass_identifier(lower: &str) -> bool {
+    (lower == "branches"
+        || lower.contains("malus.branches")
+        || lower.contains("malus-de-branches")
+        || lower.contains("malus_de_branches"))
+        && !is_branches_progress_identifier(lower)
+}
+
 /// Identifica si una ventana corresponde al explorador nativo Branches (`malus-de-branches`).
 pub fn is_branches_window(window: &smithay::desktop::Window) -> bool {
     let check = |app_id: &Option<String>, title: &Option<String>| -> bool {
@@ -1522,11 +1555,7 @@ pub fn is_branches_window(window: &smithay::desktop::Window) -> bool {
             if is_quicklook_identifier(&lower) {
                 return false;
             }
-            if lower == "branches"
-                || lower.contains("malus.branches")
-                || lower.contains("malus-de-branches")
-                || lower.contains("malus_de_branches")
-            {
+            if is_branches_glass_identifier(&lower) {
                 return true;
             }
         }
@@ -1595,10 +1624,7 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
                 || lower.contains("malus.passwords")
                 || is_preview_app_identifier(&lower)
                 || lower.contains("malus.store")
-                || lower == "branches"
-                || lower.contains("malus.branches")
-                || lower.contains("malus-de-branches")
-                || lower.contains("malus_de_branches")
+                || is_branches_glass_identifier(&lower)
             {
                 return true;
             }
@@ -1665,12 +1691,7 @@ impl WindowRenderFlags {
         let is_full_translucent = is_full_glass(app_id.as_deref(), title.as_deref());
 
         let is_branches = !is_full_translucent
-            && (id_lower.as_deref().is_some_and(|lower| {
-                lower == "branches"
-                    || lower.contains("malus.branches")
-                    || lower.contains("malus-de-branches")
-                    || lower.contains("malus_de_branches")
-            }) || title_lower.as_deref().is_some_and(|lower| lower == "branches"));
+            && (id_lower.as_deref().is_some_and(is_branches_glass_identifier) || title_lower.as_deref().is_some_and(|lower| lower == "branches"));
 
         let is_translucent = (is_branches
             || is_full_translucent
@@ -4062,6 +4083,10 @@ impl MalusState {
                     tracing::info!("📥 IPC QuitApp recibido para app_id='{}'", app_id);
                     self.quit_app_windows(&app_id);
                 }
+                IpcMessage::QuitActiveApp => {
+                    tracing::info!("📥 IPC QuitActiveApp recibido");
+                    self.quit_active_app();
+                }
                 IpcMessage::HideOtherWindows => {
                     tracing::info!("📥 IPC HideOtherWindows recibido");
                     self.minimize_other_windows();
@@ -5153,34 +5178,46 @@ impl MalusState {
         if needle.is_empty() {
             return;
         }
-        let matches_surface = |surf: &WlSurface| -> bool {
-            let (win_app_id, win_title) = toplevel_info(surf);
-            win_app_id
-                .as_deref()
-                .map(|id| id.trim().to_ascii_lowercase())
-                .is_some_and(|id| id == needle || id.contains(&needle))
-                || win_title
-                    .as_deref()
-                    .map(|t| t.trim().to_ascii_lowercase())
-                    .is_some_and(|t| t == needle)
-        };
+        self.close_all_windows_where(|win_app_id, win_title| {
+            win_app_id.is_some_and(|id| id == needle || id.contains(&needle))
+                || win_title.is_some_and(|t| t == needle)
+        });
+    }
 
-        let mut windows_to_close: Vec<smithay::desktop::Window> = self
+    /// «Salir» de la app activa (`Super + Q` y el menú de la app): cierra todas sus ventanas, no
+    /// solo la activa. Una ventana sin `app_id` se cierra sola.
+    pub fn quit_active_app(&mut self) {
+        let app = self
+            .get_active_window()
+            .and_then(|win| toplevel_info(win.wl_surface()?.as_ref()).0)
+            .map(|id| main_app_id(&id.trim().to_ascii_lowercase()).to_string())
+            .filter(|id| !id.is_empty());
+        match app {
+            Some(app) => {
+                self.close_all_windows_where(|id, _| id.is_some_and(|id| belongs_to_app(id, &app)))
+            }
+            None => self.close_active_window(),
+        }
+    }
+
+    /// Pide cerrar las ventanas cuyo `app_id` y título (en minúsculas) cumplan `wanted`: las del
+    /// escritorio actual, las de los demás y las minimizadas.
+    fn close_all_windows_where(&mut self, wanted: impl Fn(Option<&str>, Option<&str>) -> bool) {
+        let matches_window = |win: &smithay::desktop::Window| {
+            win.wl_surface().is_some_and(|surf| {
+                let (id, title) = toplevel_info(surf.as_ref());
+                let lower = |s: Option<String>| s.map(|s| s.trim().to_ascii_lowercase());
+                wanted(lower(id).as_deref(), lower(title).as_deref())
+            })
+        };
+        let windows_to_close: Vec<smithay::desktop::Window> = self
             .space
             .elements()
-            .filter(|win| {
-                win.wl_surface()
-                    .as_deref()
-                    .is_some_and(matches_surface)
-            })
+            .chain(self.minimized_windows.values().map(|(win, _)| win))
+            .chain(self.workspaces.hidden_windows())
+            .filter(|win| matches_window(win))
             .cloned()
             .collect();
-
-        for (surf, (win, _)) in &self.minimized_windows {
-            if matches_surface(surf) {
-                windows_to_close.push(win.clone());
-            }
-        }
 
         for win in windows_to_close {
             self.record_close_button_hint(&win);
@@ -13490,6 +13527,10 @@ fn should_play_black_hole_for_close(
     if should_skip_black_hole_for_app_id(app_id) {
         return false;
     }
+    // La ventana de progreso de Branches se cierra sola al terminar: solo con su botón.
+    if fresh_reason.is_none() && app_id.is_some_and(|id| is_branches_progress_identifier(&id.to_ascii_lowercase())) {
+        return false;
+    }
     if matches!(
         fresh_reason,
         Some(BlackHoleCloseReason::ActionConfirmSuppress)
@@ -14132,6 +14173,31 @@ mod tests {
         // Sin ventanas en fullscreen, ambos monitores deben reportar false
         assert!(!state.has_fullscreen_window_on_output(&output1));
         assert!(!state.has_fullscreen_window_on_output(&output2));
+    }
+
+    #[test]
+    fn quitting_an_app_takes_its_windows_and_no_other() {
+        assert!(super::belongs_to_app("firefox", "firefox"));
+        assert!(!super::belongs_to_app("firefox-nightly", "firefox"));
+        assert!(!super::belongs_to_app("vscode", "code"));
+        assert!(super::belongs_to_app("dev.malus.branches.info", "dev.malus.branches"));
+        assert!(super::belongs_to_app("dev.malus.branches.progress", "dev.malus.branches"));
+        // Desde una ventana auxiliar se sale de su app.
+        assert_eq!(super::main_app_id("dev.malus.branches.progress"), "dev.malus.branches");
+        assert_eq!(super::main_app_id("dev.malus.branches"), "dev.malus.branches");
+        assert_eq!(super::main_app_id("org.gnome.texteditor.devel"), "org.gnome.texteditor.devel");
+        // El panel de abrir es de la app que lo pidió.
+        assert_eq!(super::main_app_id("dev.malus.branches.filechooser"), "dev.malus.branches.filechooser");
+        assert!(!super::belongs_to_app("dev.malus.branches.filechooser", "dev.malus.branches"));
+        assert!(!super::belongs_to_app("dev.malus.branches.panel", "dev.malus.branches"));
+    }
+
+    #[test]
+    fn progress_window_leaves_without_black_hole_unless_closed_by_hand() {
+        let id = Some("dev.malus.Branches.Progress");
+        assert!(!super::should_play_black_hole_for_close(id, None, None));
+        assert!(super::should_play_black_hole_for_close(id, None, Some(super::BlackHoleCloseReason::CsdCloseClick)));
+        assert!(super::should_play_black_hole_for_close(Some("dev.malus.Branches"), None, None));
     }
 
     #[test]
