@@ -1,9 +1,13 @@
-use malus_de_ui::{button, popover, segmented, surface};
+//! Ajustes > Trackpad: tres pestañas de opciones y, encima, la vista previa animada del gesto de la fila
+//! por la que pasa el puntero ([`crate::trackpad_preview`]).
+
+use malus_de_ui::select::Select;
+use malus_de_ui::{button, list, popover, range, segmented, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
-    Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, DropDown, Label,
-    Orientation, Popover, Scale, Stack, StackTransitionType, StringList, Window,
+    Align, ApplicationWindow, Box as GtkBox, Button, CenterBox, EventControllerMotion, Label, Orientation, Popover,
+    Stack, StackTransitionType, Window,
 };
 use malus_de_common::config::{InputConfig, TrackpadPrefsConfig};
 use malus_de_common::ipc::{IpcClient, IpcMessage};
@@ -13,7 +17,8 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::trackpad_preview::{Corner, Demo, Preview};
+use crate::wifi_pane::WIFI_CARD_SQUIRCLE_RADIUS;
 
 pub const TRACKPAD_PANEL_ID: &str = "trackpad";
 
@@ -57,10 +62,6 @@ const APP_EXPOSE_OPTIONS: &[&str] = &[
     "settings_trackpad.expose_down_3",
     "settings_trackpad.expose_down_4",
 ];
-
-fn translate_opts(keys: &[&str]) -> Vec<&'static str> {
-    keys.iter().map(|k| t(k)).collect()
-}
 
 fn speed_to_slider_idx(speed: f64) -> f64 {
     CURSOR_SPEEDS
@@ -161,370 +162,6 @@ fn probe_bluetooth_devices() -> Vec<String> {
             }
         })
         .collect()
-}
-
-fn rounded_rect_path(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
-    let r = r.min(w * 0.5).min(h * 0.5);
-    let pi = std::f64::consts::PI;
-    cr.new_sub_path();
-    cr.arc(x + w - r, y + r, r, -pi / 2.0, 0.0);
-    cr.arc(x + w - r, y + h - r, r, 0.0, pi / 2.0);
-    cr.arc(x + r, y + h - r, r, pi / 2.0, pi);
-    cr.arc(x + r, y + r, r, pi, 1.5 * pi);
-    cr.close_path();
-}
-
-/// Dibuja la vista previa dual superior estilo macOS Tahoe (superficie del trackpad + escritorio miniatura).
-fn build_trackpad_preview_hero(active_tab: Rc<Cell<u8>>) -> DrawingArea {
-    let area = DrawingArea::builder()
-        .content_height(126)
-        .hexpand(true)
-        .vexpand(false)
-        .build();
-
-    let tab_draw = active_tab.clone();
-    area.set_draw_func(move |widget, cr, width, height| {
-        let w = width as f64;
-        let h = height as f64;
-        let tab = tab_draw.get();
-        let (ar, ag, ab) = crate::accent_color();
-        let fg = widget.color();
-        let is_dark = (0.299 * fg.red() + 0.587 * fg.green() + 0.114 * fg.blue()) > 0.5;
-
-        let card_gap = 12.0;
-        let card_w = ((w - card_gap).min(410.0) / 2.0).max(140.0);
-        let card_h = (h - 8.0).min(118.0).max(96.0);
-        let total_w = card_w * 2.0 + card_gap;
-        let start_x = ((w - total_w) * 0.5).max(0.0);
-        let top_y = ((h - card_h) * 0.5).max(0.0);
-
-        // --- Tarjeta izquierda: superficie de Trackpad minimalista ---
-        rounded_rect_path(cr, start_x, top_y, card_w, card_h, 12.0);
-        if is_dark {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.06);
-        } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.038);
-        }
-        let _ = cr.fill_preserve();
-        if is_dark {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.09);
-        } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.06);
-        }
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
-
-        // Silueta interior del trackpad físico
-        let pad_w = card_w * 0.48;
-        let pad_h = card_h * 0.54;
-        let pad_x = start_x + (card_w - pad_w) * 0.5;
-        let pad_y = top_y + (card_h - pad_h) * 0.5;
-        rounded_rect_path(cr, pad_x, pad_y, pad_w, pad_h, 9.0);
-        if is_dark {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.04);
-        } else {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.72);
-        }
-        let _ = cr.fill_preserve();
-        if is_dark {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.30);
-        } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.28);
-        }
-        cr.set_line_width(1.4);
-        let _ = cr.stroke();
-
-        // Puntos de dedos según la pestaña activa
-        let draw_finger = |cx: f64, cy: f64, radius: f64, alpha: f64| {
-            cr.set_source_rgba(ar, ag, ab, alpha * 0.22);
-            cr.arc(cx, cy, radius * 1.65, 0.0, std::f64::consts::TAU);
-            let _ = cr.fill();
-            cr.set_source_rgba(ar, ag, ab, alpha);
-            cr.arc(cx, cy, radius, 0.0, std::f64::consts::TAU);
-            let _ = cr.fill();
-        };
-
-        match tab {
-            0 => {
-                // Señalamiento y clic: 1 dedo en zona superior central
-                draw_finger(pad_x + pad_w * 0.50, pad_y + pad_h * 0.34, 4.4, 0.92);
-            }
-            1 => {
-                // Desplazamiento y zoom: 2 dedos en gesto de desplazamiento / pellizco
-                draw_finger(pad_x + pad_w * 0.38, pad_y + pad_h * 0.56, 4.1, 0.90);
-                draw_finger(pad_x + pad_w * 0.62, pad_y + pad_h * 0.36, 4.1, 0.90);
-            }
-            _ => {
-                // Más gestos: 2-3 dedos desplazando hacia la derecha
-                draw_finger(pad_x + pad_w * 0.58, pad_y + pad_h * 0.34, 4.0, 0.88);
-                draw_finger(pad_x + pad_w * 0.74, pad_y + pad_h * 0.34, 4.0, 0.88);
-            }
-        }
-
-        // --- Tarjeta derecha: escritorio miniatura estilo macOS Tahoe ---
-        let rx = start_x + card_w + card_gap;
-        cr.save().ok();
-        rounded_rect_path(cr, rx, top_y, card_w, card_h, 12.0);
-        cr.clip();
-
-        let grad = gtk4::cairo::LinearGradient::new(rx, top_y, rx, top_y + card_h);
-        grad.add_color_stop_rgb(0.0, 0.44, 0.72, 0.94);
-        grad.add_color_stop_rgb(1.0, 0.26, 0.58, 0.89);
-        let _ = cr.set_source(&grad);
-        cr.rectangle(rx, top_y, card_w, card_h);
-        let _ = cr.fill();
-
-        // Barra de menús superior
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.28);
-        cr.rectangle(rx, top_y, card_w, 9.0);
-        let _ = cr.fill();
-
-        // Ventana miniatura en el centro
-        let win_w = card_w * 0.72;
-        let win_h = card_h * 0.68;
-        let win_x = rx + (card_w - win_w) * 0.5;
-        let win_y = top_y + 13.0;
-        rounded_rect_path(cr, win_x, win_y, win_w, win_h, 6.0);
-        cr.set_source_rgba(0.95, 0.97, 1.0, 0.92);
-        let _ = cr.fill();
-
-        // Barra de título y botones de ventana
-        cr.set_source_rgba(0.75, 0.85, 0.96, 0.90);
-        rounded_rect_path(cr, win_x, win_y, win_w, 12.0, 5.0);
-        let _ = cr.fill();
-        for i in 0..3 {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.82);
-            cr.arc(
-                win_x + 7.0 + (i as f64) * 6.0,
-                win_y + 6.0,
-                1.9,
-                0.0,
-                std::f64::consts::TAU,
-            );
-            let _ = cr.fill();
-        }
-
-        // Líneas de contenido simulado
-        let content_y = win_y + 17.0;
-        cr.set_source_rgba(0.32, 0.56, 0.80, 0.70);
-        cr.rectangle(win_x + 18.0, content_y, win_w * 0.34, 4.0);
-        cr.rectangle(win_x + 18.0, content_y + 7.0, win_w * 0.30, 3.0);
-        cr.rectangle(win_x + 18.0, content_y + 12.5, win_w * 0.28, 3.0);
-        cr.set_source_rgba(0.45, 0.68, 0.88, 0.52);
-        cr.rectangle(win_x + 18.0 + win_w * 0.38, content_y, win_w * 0.28, 4.0);
-        cr.rectangle(win_x + 18.0 + win_w * 0.38, content_y + 7.0, win_w * 0.26, 3.0);
-        cr.rectangle(win_x + 18.0 + win_w * 0.38, content_y + 12.5, win_w * 0.24, 3.0);
-        let _ = cr.fill();
-
-        // Tres tarjetas con figuras geométricas (círculo morado, cuadrado azul, triángulo naranja)
-        let box_y = win_y + win_h * 0.54;
-        let box_sz = (win_w * 0.22).min(24.0);
-        let box_gap = 7.0;
-        let boxes_w = box_sz * 3.0 + box_gap * 2.0;
-        let bx0 = win_x + (win_w - boxes_w) * 0.5;
-        for i in 0..3 {
-            let bx = bx0 + (i as f64) * (box_sz + box_gap);
-            rounded_rect_path(cr, bx, box_y, box_sz, box_sz, 4.0);
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.96);
-            let _ = cr.fill();
-
-            match i {
-                0 => {
-                    cr.set_source_rgb(0.48, 0.42, 0.92);
-                    cr.arc(
-                        bx + box_sz * 0.5,
-                        box_y + box_sz * 0.5,
-                        box_sz * 0.30,
-                        0.0,
-                        std::f64::consts::TAU,
-                    );
-                    let _ = cr.fill();
-                }
-                1 => {
-                    cr.set_source_rgb(0.32, 0.74, 0.97);
-                    let sq = box_sz * 0.52;
-                    rounded_rect_path(
-                        cr,
-                        bx + (box_sz - sq) * 0.5,
-                        box_y + (box_sz - sq) * 0.5,
-                        sq,
-                        sq,
-                        2.0,
-                    );
-                    let _ = cr.fill();
-                }
-                _ => {
-                    cr.set_source_rgb(0.95, 0.40, 0.26);
-                    cr.move_to(bx + box_sz * 0.5, box_y + box_sz * 0.22);
-                    cr.line_to(bx + box_sz * 0.78, box_y + box_sz * 0.76);
-                    cr.line_to(bx + box_sz * 0.22, box_y + box_sz * 0.76);
-                    cr.close_path();
-                    let _ = cr.fill();
-                }
-            }
-        }
-
-        // Indicador sutil por pestaña en la ventana miniatura
-        if tab == 0 {
-            // Cursor pequeño apuntando al texto
-            let cx = win_x + win_w * 0.62;
-            let cy = content_y + 6.0;
-            cr.move_to(cx, cy);
-            cr.line_to(cx, cy + 9.0);
-            cr.line_to(cx + 2.8, cy + 6.6);
-            cr.line_to(cx + 5.8, cy + 6.8);
-            cr.close_path();
-            cr.set_source_rgb(0.10, 0.10, 0.12);
-            let _ = cr.fill_preserve();
-            cr.set_source_rgb(1.0, 1.0, 1.0);
-            cr.set_line_width(0.8);
-            let _ = cr.stroke();
-        } else if tab == 1 {
-            // Marco suave de zoom sobre las figuras
-            rounded_rect_path(
-                cr,
-                bx0 - 3.0,
-                box_y - 3.0,
-                boxes_w + 6.0,
-                box_sz + 6.0,
-                5.0,
-            );
-            cr.set_source_rgba(ar, ag, ab, 0.55);
-            cr.set_line_width(1.2);
-            let _ = cr.stroke();
-        }
-
-        // Dock inferior miniatura
-        let dock_w = card_w * 0.62;
-        let dock_h = 11.0;
-        let dock_x = rx + (card_w - dock_w) * 0.5;
-        let dock_y = top_y + card_h - dock_h - 4.0;
-        rounded_rect_path(cr, dock_x, dock_y, dock_w, dock_h, 4.0);
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.42);
-        let _ = cr.fill();
-
-        let dock_colors = [
-            (0.20, 0.62, 0.96),
-            (0.95, 0.36, 0.32),
-            (0.98, 0.72, 0.20),
-            (0.32, 0.80, 0.42),
-            (0.58, 0.42, 0.95),
-            (0.24, 0.78, 0.88),
-            (0.96, 0.46, 0.64),
-            (0.42, 0.48, 0.58),
-        ];
-        let icon_sz = 6.5;
-        let icon_gap = 4.0;
-        let row_w = (dock_colors.len() as f64) * icon_sz + ((dock_colors.len() - 1) as f64) * icon_gap;
-        let ix0 = dock_x + (dock_w - row_w) * 0.5;
-        let iy = dock_y + (dock_h - icon_sz) * 0.5;
-        for (i, (r, g, b)) in dock_colors.iter().enumerate() {
-            let ix = ix0 + (i as f64) * (icon_sz + icon_gap);
-            rounded_rect_path(cr, ix, iy, icon_sz, icon_sz, 1.8);
-            cr.set_source_rgb(*r, *g, *b);
-            let _ = cr.fill();
-        }
-
-        cr.restore().ok();
-
-        // Borde sutil de la tarjeta derecha
-        rounded_rect_path(cr, rx, top_y, card_w, card_h, 12.0);
-        cr.set_source_rgba(0.0, 0.0, 0.0, if is_dark { 0.25 } else { 0.10 });
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
-    });
-
-    crate::register_accent_draw_area(&area);
-    area
-}
-
-fn make_row_divider() -> GtkBox {
-    GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .css_classes(["wifi-row-separator"])
-        .hexpand(true)
-        .build()
-}
-
-fn make_card_row() -> GtkBox {
-    GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .valign(Align::Center)
-        .build()
-}
-
-fn make_title_col(title: &str, subtitle: Option<&str>, pending: bool) -> GtkBox {
-    let col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-
-    let title_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .valign(Align::Center)
-        .build();
-    let lbl = Label::builder()
-        .label(title)
-        .halign(Align::Start)
-        .css_classes(["wifi-row-title"])
-        .build();
-    title_row.append(&lbl);
-    if pending {
-        title_row.append(&make_pending_badge());
-    }
-    col.append(&title_row);
-
-    if let Some(sub) = subtitle {
-        let sub_lbl = Label::builder()
-            .label(sub)
-            .halign(Align::Start)
-            .wrap(true)
-            .xalign(0.0)
-            .css_classes(["card-section-sub"])
-            .build();
-        col.append(&sub_lbl);
-    }
-    col
-}
-
-fn make_switch_row(
-    title: &str,
-    subtitle: Option<&str>,
-    initial: bool,
-    pending: bool,
-) -> (GtkBox, Switch) {
-    let row = make_card_row();
-    row.append(&make_title_col(title, subtitle, pending));
-    let sw = Switch::builder()
-        .active(initial)
-        .valign(Align::Center)
-        .build();
-    row.append(&*sw);
-    (row, sw)
-}
-
-fn make_dropdown_row(
-    title: &str,
-    options: &[&str],
-    initial_idx: u32,
-    pending: bool,
-) -> (GtkBox, DropDown) {
-    let row = make_card_row();
-    row.append(&make_title_col(title, None, pending));
-    let dd = DropDown::builder()
-        .model(&StringList::new(options))
-        .selected(initial_idx.min(options.len().saturating_sub(1) as u32))
-        .css_classes(["wifi-compact-dropdown"])
-        .valign(Align::Center)
-        .build();
-    malus_de_ui::dropdown::style(&dd);
-    row.append(&dd);
-    (row, dd)
 }
 
 fn open_bluetooth_trackpad_modal(parent: &ApplicationWindow) {
@@ -641,379 +278,378 @@ fn open_bluetooth_trackpad_modal(parent: &ApplicationWindow) {
     crate::present_attached_modal(&dialog, parent);
 }
 
+/// Lo que se elige en la sección: `input.toml` y `trackpad.toml`.
+struct Config {
+    input: InputConfig,
+    prefs: TrackpadPrefsConfig,
+}
+
+impl Config {
+    fn load() -> Self {
+        Self { input: InputConfig::load(), prefs: TrackpadPrefsConfig::load() }
+    }
+}
+
+/// El gesto que enseña una fila según lo elegido.
+type DemoOf = fn(&Config) -> Demo;
+
+struct Pane {
+    preview: Rc<Preview>,
+    /// La fila resaltada: la última por la que pasó el puntero.
+    current: RefCell<Option<(GtkBox, DemoOf)>>,
+    /// Ponen cada control como está guardado.
+    controls: RefCell<Vec<Box<dyn Fn(&Config)>>>,
+    syncing: Cell<bool>,
+}
+
+impl Pane {
+    /// Guarda lo que cambie `edit`, lo aplica y pone al día el resto de la sección. Parte siempre de lo que
+    /// hay en el disco: `input.toml` también lo cambian Teclado, Ratón y Escritorio y Dock.
+    fn change(&self, edit: impl FnOnce(&mut Config)) {
+        if self.syncing.get() {
+            return;
+        }
+        let mut config = Config::load();
+        edit(&mut config);
+        let _ = config.prefs.save();
+        let _ = config.input.save();
+        sync_gsettings_touchpad(&config.input);
+        notify_compositor_input_reload();
+        self.sync(&config);
+    }
+
+    fn sync(&self, config: &Config) {
+        self.syncing.set(true);
+        for control in self.controls.borrow().iter() {
+            control(config);
+        }
+        self.syncing.set(false);
+        if let Some((_, demo)) = self.current.borrow().as_ref() {
+            self.preview.show(demo(config));
+        }
+    }
+
+    fn focus(&self, row: &GtkBox, demo: DemoOf) {
+        if let Some((old, _)) = self.current.replace(Some((row.clone(), demo))) {
+            old.remove_css_class("trackpad-row-current");
+        }
+        row.add_css_class("trackpad-row-current");
+        self.preview.show(demo(&Config::load()));
+    }
+
+    /// `row` enseña `demo` al pasar por encima, y se queda resaltada hasta pasar por otra.
+    fn demo(self: &Rc<Self>, row: GtkBox, demo: DemoOf) -> GtkBox {
+        let motion = EventControllerMotion::new();
+        let (pane, weak) = (Rc::downgrade(self), row.downgrade());
+        motion.connect_enter(move |_, _, _| {
+            if let (Some(pane), Some(row)) = (pane.upgrade(), weak.upgrade()) {
+                pane.focus(&row, demo);
+            }
+        });
+        row.add_controller(motion);
+        row
+    }
+
+    fn switch_row(self: &Rc<Self>, title: &str, subtitle: Option<&str>, get: fn(&Config) -> bool, set: fn(&mut Config, bool)) -> (GtkBox, Switch) {
+        let switch = Switch::new(false);
+        let pane = Rc::downgrade(self);
+        switch.connect_state_set(move |_, active| {
+            if let Some(pane) = pane.upgrade() {
+                pane.change(|config| set(config, active));
+            }
+            glib::Propagation::Proceed
+        });
+        let shown = switch.clone();
+        self.controls.borrow_mut().push(Box::new(move |config| shown.set_active(get(config))));
+        (list::row(title, subtitle, switch.widget()), switch)
+    }
+
+    fn select_row(self: &Rc<Self>, title: &str, options: &[&str], get: fn(&Config) -> u32, set: fn(&mut Config, u32)) -> (GtkBox, Rc<Select>) {
+        let options: Vec<&str> = options.iter().map(|key| t(key)).collect();
+        let select = Select::new(&options, 0);
+        let pane = Rc::downgrade(self);
+        select.connect_changed(move |index| {
+            if let Some(pane) = pane.upgrade() {
+                pane.change(|config| set(config, index));
+            }
+        });
+        let shown = select.clone();
+        self.controls.borrow_mut().push(Box::new(move |config| shown.set_selected_silent(get(config))));
+        (list::row(title, None, select.widget()), select)
+    }
+
+    /// Rango con marcas y `labels` repartidas debajo.
+    fn range_row(self: &Rc<Self>, title: &str, last: usize, labels: &[&str], get: fn(&Config) -> f64, set: fn(&mut Config, usize)) -> GtkBox {
+        let scale = range::new(0.0, last as f64, 1.0);
+        scale.set_round_digits(0);
+        range::add_marks(&scale, &(0..=last).map(|i| (i as f64, None)).collect::<Vec<_>>());
+        let pane = Rc::downgrade(self);
+        scale.connect_value_changed(move |scale| {
+            if let Some(pane) = pane.upgrade() {
+                pane.change(|config| set(config, scale.value().round() as usize));
+            }
+        });
+        let shown = scale.clone();
+        self.controls.borrow_mut().push(Box::new(move |config| {
+            // Mientras se arrastra ya tiene el valor: tocarlo lo sacaría de debajo del puntero.
+            if shown.value().round() != get(config) {
+                shown.set_value(get(config));
+            }
+        }));
+        let names = CenterBox::new();
+        let label = |text: &&str| Label::builder().label(t(text)).css_classes(["trackpad-range-label"]).build();
+        names.set_start_widget(labels.first().map(label).as_ref());
+        if labels.len() > 2 {
+            names.set_center_widget(Some(&label(&labels[1])));
+        }
+        names.set_end_widget(labels.last().map(label).as_ref());
+        let control = GtkBox::builder().orientation(Orientation::Vertical).width_request(236).build();
+        control.append(&scale);
+        control.append(&names);
+        list::row(title, None, &control)
+    }
+}
+
+/// Señala en `row` que todavía no hace nada.
+fn pending(row: GtkBox) -> GtkBox {
+    if let Some(title) = row.first_child() {
+        title.set_hexpand(false);
+        let badge = make_pending_badge();
+        badge.set_hexpand(true);
+        badge.set_halign(Align::Start);
+        row.insert_child_after(&badge, Some(&title));
+    }
+    row
+}
+
+fn secondary_corner(config: &Config) -> Corner {
+    match config.input.trackpad_secondary_click.as_str() {
+        "bottom_right" => Corner::BottomRight,
+        "bottom_left" => Corner::BottomLeft,
+        _ => Corner::TwoFingers,
+    }
+}
+
+/// Dedos que enseña la vista previa: con la opción desactivada, los de costumbre.
+fn shown_fingers(fingers: u8) -> u8 {
+    if fingers == 0 { 3 } else { fingers }
+}
+
+/// Pasar página y cambiar de espacio son el mismo movimiento: no pueden compartir los tres dedos. Cede el
+/// que no se acaba de elegir, como en macOS.
+fn choose_pages(config: &mut Config, index: u32) {
+    config.prefs.swipe_pages_idx = index.min(3) as u8;
+    if index >= 2 && config.input.trackpad_swipe_spaces_fingers == 3 {
+        config.input.trackpad_swipe_spaces_fingers = 4;
+    }
+}
+
+fn choose_spaces(config: &mut Config, index: u32) {
+    config.input.trackpad_swipe_spaces_fingers = dropdown_idx_to_fingers(index);
+    if index == 1 && config.prefs.swipe_pages_idx >= 2 {
+        config.prefs.swipe_pages_idx = 1;
+    }
+}
+
+fn look_up_demo(config: &Config) -> Demo {
+    if config.prefs.lookup_data_detectors_idx == 2 { Demo::LookUpTap } else { Demo::ForceClick }
+}
+
+fn scroll_demo(config: &Config) -> Demo {
+    Demo::Scroll(config.input.natural_scrolling)
+}
+
+fn pages_demo(config: &Config) -> Demo {
+    Demo::Pages(if config.prefs.swipe_pages_idx == 2 { 3 } else { 2 })
+}
+
 pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
-    let input_cfg = Rc::new(RefCell::new(InputConfig::load()));
-    let tp_prefs = Rc::new(RefCell::new(TrackpadPrefsConfig::load()));
-    let syncing = Rc::new(Cell::new(false));
-    let active_tab = Rc::new(Cell::new(0u8));
+    let pane = Rc::new(Pane {
+        preview: Preview::new(Demo::ForceClick),
+        current: RefCell::default(),
+        controls: RefCell::default(),
+        syncing: Cell::new(false),
+    });
+    let container = GtkBox::builder().orientation(Orientation::Vertical).spacing(12).css_classes(["wifi-content-pane"]).valign(Align::Start).build();
+    container.append(&pane.preview.area);
 
-    let container = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .css_classes(["wifi-content-pane"])
-        .valign(Align::Start)
-        .vexpand(false)
-        .build();
-
-    // 1. Vista previa interactiva superior (trackpad + miniatura del escritorio)
-    let preview_hero = build_trackpad_preview_hero(active_tab.clone());
-    container.append(&preview_hero);
-
-    // 2. Stack de las 3 pestañas
-    let tab_stack = Stack::builder()
-        .transition_type(StackTransitionType::Crossfade)
-        .transition_duration(120)
-        .vhomogeneous(false)
-        .hexpand(true)
-        .build();
-
-    // =========================================================================
-    // Pestaña 1: Señalamiento y clic
-    // =========================================================================
-    let point_card_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
-        .css_classes(["wifi-card-compact"])
-        .build();
-
-    // Velocidad del cursor (EN VIVO -> libinput accel speed + GSettings)
-    let speed_row = make_card_row();
-    speed_row.append(&make_title_col(t("settings_trackpad.tracking_speed"), None, false));
-    let speed_ctrl = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .valign(Align::Center)
-        .width_request(210)
-        .build();
-    let speed_adj = Adjustment::new(
-        speed_to_slider_idx(input_cfg.borrow().trackpad_speed),
-        0.0,
-        9.0,
-        1.0,
-        1.0,
-        0.0,
+    // ---- Señalamiento y clic ----
+    let speed = pane.range_row(
+        t("settings_trackpad.tracking_speed"),
+        CURSOR_SPEEDS.len() - 1,
+        &["settings_trackpad.slow", "settings_trackpad.fast"],
+        |c| speed_to_slider_idx(c.input.trackpad_speed),
+        |c, index| c.input.trackpad_speed = slider_idx_to_speed(index),
     );
-    let speed_scale = Scale::builder()
-        .orientation(Orientation::Horizontal)
-        .adjustment(&speed_adj)
-        .draw_value(false)
-        .round_digits(0)
-        .css_classes(["bat-limit-slider"])
-        .hexpand(true)
-        .build();
-    malus_de_ui::range::style(&speed_scale);
-    for i in 0..=9 {
-        speed_scale.add_mark(i as f64, gtk4::PositionType::Bottom, None);
-    }
-    let speed_marks = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .hexpand(true)
-        .build();
-    speed_marks.append(
-        &Label::builder()
-            .label(t("settings_trackpad.slow"))
-            .halign(Align::Start)
-            .hexpand(true)
-            .css_classes(["card-section-sub"])
-            .build(),
-    );
-    speed_marks.append(
-        &Label::builder()
-            .label(t("settings_trackpad.fast"))
-            .halign(Align::End)
-            .css_classes(["card-section-sub"])
-            .build(),
-    );
-    speed_ctrl.append(&speed_scale);
-    speed_ctrl.append(&speed_marks);
-    speed_row.append(&speed_ctrl);
-    point_card_box.append(&speed_row);
-    point_card_box.append(&make_row_divider());
-
-    // Clic (Ligero / Medio / Firme) — Force Touch hardware -> por implementar
-    let click_row = make_card_row();
-    click_row.append(&make_title_col(t("settings_trackpad.click_title"), None, true));
-    let click_ctrl = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .valign(Align::Center)
-        .width_request(210)
-        .build();
-    let click_adj = Adjustment::new(
-        tp_prefs.borrow().click_firmness_idx.min(2) as f64,
-        0.0,
-        2.0,
-        1.0,
-        1.0,
-        0.0,
-    );
-    let click_scale = Scale::builder()
-        .orientation(Orientation::Horizontal)
-        .adjustment(&click_adj)
-        .draw_value(false)
-        .round_digits(0)
-        .css_classes(["bat-limit-slider"])
-        .hexpand(true)
-        .build();
-    malus_de_ui::range::style(&click_scale);
-    for i in 0..=2 {
-        click_scale.add_mark(i as f64, gtk4::PositionType::Bottom, None);
-    }
-    let click_marks = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .hexpand(true)
-        .build();
-    click_marks.append(
-        &Label::builder()
-            .label(t("settings_trackpad.click_light"))
-            .halign(Align::Start)
-            .hexpand(true)
-            .css_classes(["card-section-sub"])
-            .build(),
-    );
-    click_marks.append(
-        &Label::builder()
-            .label(t("settings_trackpad.click_medium"))
-            .halign(Align::Center)
-            .hexpand(true)
-            .css_classes(["card-section-sub"])
-            .build(),
-    );
-    click_marks.append(
-        &Label::builder()
-            .label(t("settings_trackpad.click_firm"))
-            .halign(Align::End)
-            .hexpand(true)
-            .css_classes(["card-section-sub"])
-            .build(),
-    );
-    click_ctrl.append(&click_scale);
-    click_ctrl.append(&click_marks);
-    click_row.append(&click_ctrl);
-    point_card_box.append(&click_row);
-    point_card_box.append(&make_row_divider());
-
-    // Clic silencioso — por implementar
-    let (silent_row, silent_sw) = make_switch_row(
-        t("settings_trackpad.silent_click"),
-        None,
-        tp_prefs.borrow().silent_click,
-        true,
-    );
-    point_card_box.append(&silent_row);
-    point_card_box.append(&make_row_divider());
-
-    // Clic fuerte y vibración — por implementar
-    let (force_row, force_sw) = make_switch_row(
+    let firmness = pending(pane.range_row(
+        t("settings_trackpad.click_title"),
+        2,
+        &["settings_trackpad.click_light", "settings_trackpad.click_medium", "settings_trackpad.click_firm"],
+        |c| c.prefs.click_firmness_idx.min(2) as f64,
+        |c, index| c.prefs.click_firmness_idx = index.min(2) as u8,
+    ));
+    let (silent, _) = pane.switch_row(t("settings_trackpad.silent_click"), None, |c| c.prefs.silent_click, |c, on| c.prefs.silent_click = on);
+    let (force, _) = pane.switch_row(
         t("settings_trackpad.force_click_title"),
-        Some(
-            t("settings_trackpad.force_click_sub"),
-        ),
-        tp_prefs.borrow().force_click_haptic,
-        true,
+        Some(t("settings_trackpad.force_click_sub")),
+        |c| c.prefs.force_click_haptic,
+        |c, on| c.prefs.force_click_haptic = on,
     );
-    point_card_box.append(&force_row);
-    point_card_box.append(&make_row_divider());
-
-    // Consultar y detectores de datos — por implementar
-    let lookup_opts = translate_opts(LOOKUP_OPTIONS);
-    let (lookup_row, lookup_dd) = make_dropdown_row(
+    let (look_up, _) = pane.select_row(
         t("settings_trackpad.lookup_title"),
-        &lookup_opts,
-        tp_prefs.borrow().lookup_data_detectors_idx as u32,
-        true,
+        LOOKUP_OPTIONS,
+        |c| c.prefs.lookup_data_detectors_idx.min(2) as u32,
+        |c, index| c.prefs.lookup_data_detectors_idx = index.min(2) as u8,
     );
-    point_card_box.append(&lookup_row);
-    point_card_box.append(&make_row_divider());
-
-    // Clic secundario (EN VIVO -> libinput ClickMethod + GSettings)
-    let sec_click_opts = translate_opts(SECONDARY_CLICK_OPTIONS);
-    let (sec_click_row, sec_click_dd) = make_dropdown_row(
+    let look_up = pane.demo(pending(look_up), look_up_demo);
+    let (secondary, secondary_select) = pane.select_row(
         t("settings_trackpad.secondary_click_title"),
-        &sec_click_opts,
-        secondary_click_to_idx(&input_cfg.borrow().trackpad_secondary_click),
-        false,
+        SECONDARY_CLICK_OPTIONS,
+        |c| secondary_click_to_idx(&c.input.trackpad_secondary_click),
+        |c, index| c.input.trackpad_secondary_click = idx_to_secondary_click(index).to_string(),
     );
-    point_card_box.append(&sec_click_row);
-    point_card_box.append(&make_row_divider());
-
-    // Presionar para hacer clic (EN VIVO -> libinput tap-to-click + GSettings)
-    let (tap_row, tap_sw) = make_switch_row(
+    // Con «Presionar para hacer clic», los dos dedos también valen sin apretar.
+    pane.controls.borrow_mut().push(Box::new(move |config| {
+        let mut names: Vec<String> = SECONDARY_CLICK_OPTIONS.iter().map(|key| t(key).to_string()).collect();
+        if config.input.trackpad_tap_to_click {
+            names[1] = t("settings_trackpad.sec_click_or_tap_2_fingers").to_string();
+        }
+        secondary_select.set_items(names, secondary_click_to_idx(&config.input.trackpad_secondary_click));
+    }));
+    let secondary = pane.demo(secondary, |c| Demo::Secondary(secondary_corner(c)));
+    let (tap, _) = pane.switch_row(
         t("settings_trackpad.tap_to_click_title"),
         Some(t("settings_trackpad.tap_to_click_sub")),
-        input_cfg.borrow().trackpad_tap_to_click,
-        false,
+        |c| c.input.trackpad_tap_to_click,
+        |c, on| c.input.trackpad_tap_to_click = on,
     );
-    point_card_box.append(&tap_row);
-    point_card_box.append(&make_row_divider());
-
-    // Desactivar al escribir (EN VIVO -> libinput DWT + GSettings)
-    let (dwt_row, dwt_sw) = make_switch_row(
+    let tap = pane.demo(tap, |_| Demo::Tap);
+    let (typing, _) = pane.switch_row(
         t("settings_trackpad.dwt_title"),
         Some(t("settings_trackpad.dwt_sub")),
-        input_cfg.borrow().trackpad_disable_while_typing,
-        false,
+        |c| c.input.trackpad_disable_while_typing,
+        |c, on| c.input.trackpad_disable_while_typing = on,
     );
-    point_card_box.append(&dwt_row);
+    let point = [speed, firmness, pending(silent), pending(force), look_up.clone(), secondary, tap, typing];
 
-    let point_card = surface::section_card(&point_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
-    tab_stack.add_named(&point_card, Some("point"));
-
-    // =========================================================================
-    // Pestaña 2: Desplazamiento y zoom
-    // =========================================================================
-    let scroll_card_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
-        .css_classes(["wifi-card-compact"])
-        .build();
-
-    // Desplazamiento natural (EN VIVO -> libinput natural scroll + GSettings)
-    let (nat_scroll_row, nat_scroll_sw) = make_switch_row(
+    // ---- Desplazamiento y zoom ----
+    let (natural, _) = pane.switch_row(
         t("settings_trackpad.natural_scroll_title"),
         Some(t("settings_trackpad.natural_scroll_sub")),
-        input_cfg.borrow().natural_scrolling,
-        false,
+        |c| c.input.natural_scrolling,
+        |c, on| c.input.natural_scrolling = on,
     );
-    scroll_card_box.append(&nat_scroll_row);
-    scroll_card_box.append(&make_row_divider());
-
-    // Aumentar o reducir el zoom (EN VIVO -> compositor GesturePinch 2 dedos)
-    let (pinch_zoom_row, pinch_zoom_sw) = make_switch_row(
+    let natural = pane.demo(natural, scroll_demo);
+    let (zoom, _) = pane.switch_row(
         t("settings_trackpad.pinch_zoom_title"),
         Some(t("settings_trackpad.pinch_zoom_sub")),
-        input_cfg.borrow().trackpad_pinch_zoom,
-        false,
+        |c| c.input.trackpad_pinch_zoom,
+        |c, on| c.input.trackpad_pinch_zoom = on,
     );
-    scroll_card_box.append(&pinch_zoom_row);
-    scroll_card_box.append(&make_row_divider());
-
-    // Zoom inteligente — por implementar
-    let (smart_zoom_row, smart_zoom_sw) = make_switch_row(
+    let (smart, smart_switch) = pane.switch_row(
         t("settings_trackpad.smart_zoom_title"),
         Some(t("settings_trackpad.smart_zoom_sub")),
-        tp_prefs.borrow().smart_zoom,
-        true,
+        |c| c.prefs.smart_zoom,
+        |c, on| c.prefs.smart_zoom = on,
     );
-    scroll_card_box.append(&smart_zoom_row);
-    scroll_card_box.append(&make_row_divider());
-
-    // Girar (EN VIVO -> compositor GesturePinch rotación con 2 dedos)
-    let (rotate_row, rotate_sw) = make_switch_row(
+    // Los toques solo llegan con «Presionar para hacer clic».
+    let smart_row = smart.downgrade();
+    pane.controls.borrow_mut().push(Box::new(move |config| {
+        let taps = config.input.trackpad_tap_to_click;
+        smart_switch.set_sensitive(taps);
+        if let Some(row) = smart_row.upgrade() {
+            row.set_tooltip_text((!taps).then(|| t("settings_trackpad.smart_zoom_needs_tap")));
+        }
+    }));
+    let (rotate, _) = pane.switch_row(
         t("settings_trackpad.rotate_title"),
         Some(t("settings_trackpad.rotate_sub")),
-        input_cfg.borrow().trackpad_rotate_gesture,
-        false,
+        |c| c.input.trackpad_rotate_gesture,
+        |c, on| c.input.trackpad_rotate_gesture = on,
     );
-    scroll_card_box.append(&rotate_row);
+    let scroll = [natural.clone(), pane.demo(zoom, |_| Demo::Zoom), pane.demo(smart, |_| Demo::SmartZoom), pane.demo(rotate, |_| Demo::Rotate)];
 
-    let scroll_card = surface::section_card(&scroll_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
-    tab_stack.add_named(&scroll_card, Some("scroll"));
-
-    // =========================================================================
-    // Pestaña 3: Más gestos
-    // =========================================================================
-    let gestures_card_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
-        .css_classes(["wifi-card-compact"])
-        .build();
-
-    // Cambiar de página — por implementar
-    let swipe_pages_opts = translate_opts(SWIPE_PAGES_OPTIONS);
-    let (pages_row, pages_dd) = make_dropdown_row(
-        t("settings_trackpad.swipe_pages_title"),
-        &swipe_pages_opts,
-        tp_prefs.borrow().swipe_pages_idx as u32,
-        true,
-    );
-    gestures_card_box.append(&pages_row);
-    gestures_card_box.append(&make_row_divider());
-
-    // Cambiar de espacio (EN VIVO -> compositor swipe horizontal 3/4 dedos)
-    let swipe_spaces_opts = translate_opts(SWIPE_SPACES_OPTIONS);
-    let (spaces_row, spaces_dd) = make_dropdown_row(
+    // ---- Más gestos ----
+    let (pages, _) = pane.select_row(t("settings_trackpad.swipe_pages_title"), SWIPE_PAGES_OPTIONS, |c| c.prefs.swipe_pages_idx.min(3) as u32, choose_pages);
+    let pages = pane.demo(pages, pages_demo);
+    let (spaces, _) = pane.select_row(
         t("settings_trackpad.swipe_spaces_title"),
-        &swipe_spaces_opts,
-        fingers_to_dropdown_idx(input_cfg.borrow().trackpad_swipe_spaces_fingers),
-        false,
+        SWIPE_SPACES_OPTIONS,
+        |c| fingers_to_dropdown_idx(c.input.trackpad_swipe_spaces_fingers),
+        choose_spaces,
     );
-    gestures_card_box.append(&spaces_row);
-    gestures_card_box.append(&make_row_divider());
-
-    // Mission Control (EN VIVO -> compositor swipe arriba 3/4 dedos)
-    let mission_control_opts = translate_opts(MISSION_CONTROL_OPTIONS);
-    let (mc_row, mc_dd) = make_dropdown_row(
+    let (mission, _) = pane.select_row(
         t("settings_trackpad.mission_control_title"),
-        &mission_control_opts,
-        fingers_to_dropdown_idx(input_cfg.borrow().trackpad_mission_control_fingers),
-        false,
+        MISSION_CONTROL_OPTIONS,
+        |c| fingers_to_dropdown_idx(c.input.trackpad_mission_control_fingers),
+        |c, index| c.input.trackpad_mission_control_fingers = dropdown_idx_to_fingers(index),
     );
-    gestures_card_box.append(&mc_row);
-    gestures_card_box.append(&make_row_divider());
-
-    // Exposé (EN VIVO -> compositor swipe abajo 3/4 dedos)
-    let app_expose_opts = translate_opts(APP_EXPOSE_OPTIONS);
-    let (expose_row, expose_dd) = make_dropdown_row(
+    let (expose, _) = pane.select_row(
         t("settings_trackpad.expose_title"),
-        &app_expose_opts,
-        fingers_to_dropdown_idx(input_cfg.borrow().trackpad_app_expose_fingers),
-        false,
+        APP_EXPOSE_OPTIONS,
+        |c| fingers_to_dropdown_idx(c.input.trackpad_app_expose_fingers),
+        |c, index| c.input.trackpad_app_expose_fingers = dropdown_idx_to_fingers(index),
     );
-    gestures_card_box.append(&expose_row);
-    gestures_card_box.append(&make_row_divider());
-
-    // Centro de notificaciones — por implementar
-    let (notif_row, notif_sw) = make_switch_row(
+    let (notifications, _) = pane.switch_row(
         t("settings_trackpad.notif_center_title"),
         Some(t("settings_trackpad.notif_center_sub")),
-        tp_prefs.borrow().notification_center_gesture,
-        true,
+        |c| c.prefs.notification_center_gesture,
+        |c, on| c.prefs.notification_center_gesture = on,
     );
-    gestures_card_box.append(&notif_row);
-    gestures_card_box.append(&make_row_divider());
-
-    // Apps (EN VIVO -> compositor 4 dedos pellizco hacia adentro -> Canopy/Apps)
-    let (apps_row, apps_sw) = make_switch_row(
+    let (apps, _) = pane.switch_row(
         t("settings_trackpad.apps_title"),
         Some(t("settings_trackpad.apps_sub")),
-        input_cfg.borrow().trackpad_apps_gesture,
-        false,
+        |c| c.input.trackpad_apps_gesture,
+        |c, on| c.input.trackpad_apps_gesture = on,
     );
-    gestures_card_box.append(&apps_row);
-    gestures_card_box.append(&make_row_divider());
-
-    // Mostrar escritorio (EN VIVO -> compositor 4 dedos pellizco hacia afuera -> toggle_show_desktop)
-    let (desktop_row, desktop_sw) = make_switch_row(
+    let (desktop, _) = pane.switch_row(
         t("settings_trackpad.show_desktop_title"),
         Some(t("settings_trackpad.show_desktop_sub")),
-        input_cfg.borrow().show_desktop_gesture,
-        false,
+        |c| c.input.show_desktop_gesture,
+        |c, on| c.input.show_desktop_gesture = on,
     );
-    gestures_card_box.append(&desktop_row);
+    let gestures = [
+        pages.clone(),
+        pane.demo(spaces, |c| Demo::Spaces(shown_fingers(c.input.trackpad_swipe_spaces_fingers))),
+        pane.demo(mission, |c| Demo::MissionControl(shown_fingers(c.input.trackpad_mission_control_fingers))),
+        pane.demo(expose, |c| Demo::AppExpose(shown_fingers(c.input.trackpad_app_expose_fingers))),
+        pane.demo(notifications, |_| Demo::Notifications),
+        pane.demo(apps, |_| Demo::Apps),
+        pane.demo(desktop, |_| Demo::ShowDesktop),
+    ];
 
-    let gestures_card = surface::section_card(&gestures_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
-    tab_stack.add_named(&gestures_card, Some("gestures"));
-
-    tab_stack.set_visible_child_name("point");
-    container.append(&tab_stack);
-
-    // 4. Pie de página: «Configurar trackpad Bluetooth...» + botón «?»
-    let footer = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .halign(Align::End)
-        .margin_top(2)
-        .build();
-
-    let (bt_wrap, bt_btn) =
-        button::pill(t("settings_trackpad.setup_bt_btn"), surface::Pill::Soft);
-    let (help_wrap, help_btn) = button::help(t("settings_trackpad.help_tooltip"));
-    let help_pop = Popover::new();
-    let help_lbl = Label::builder()
-        .label(
-            t("settings_trackpad.help_body"),
+    // ---- Pestañas ----
+    let stack = Stack::builder().transition_type(StackTransitionType::Crossfade).transition_duration(120).vhomogeneous(false).hexpand(true).build();
+    for (name, rows) in [("point", &point[..]), ("scroll", &scroll[..]), ("gestures", &gestures[..])] {
+        stack.add_named(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, rows), Some(name));
+    }
+    let tabs = {
+        let (stack, pane) = (stack.clone(), pane.clone());
+        let first: [(GtkBox, DemoOf); 3] = [
+            (look_up.clone(), look_up_demo),
+            (natural, scroll_demo),
+            (pages, pages_demo),
+        ];
+        segmented::new(
+            &[t("settings_trackpad.tab_point_click"), t("settings_trackpad.tab_scroll_zoom"), t("settings_trackpad.tab_more_gestures")],
+            0,
+            move |index| {
+                stack.set_visible_child_name(["point", "scroll", "gestures"][index]);
+                pane.focus(&first[index].0, first[index].1);
+            },
         )
+    };
+    container.append(&tabs);
+    container.append(&stack);
+
+    // ---- Pie ----
+    let footer = GtkBox::builder().spacing(8).halign(Align::End).margin_top(2).build();
+    let (setup_wrap, setup) = button::pill(t("settings_trackpad.setup_bt_btn"), surface::Pill::Soft);
+    let window = parent.clone();
+    setup.connect_clicked(move |_| open_bluetooth_trackpad_modal(&window));
+    let (help_wrap, help) = button::help(t("settings_trackpad.help_tooltip"));
+    let help_text = Label::builder()
+        .label(t("settings_trackpad.help_body"))
         .wrap(true)
         .max_width_chars(38)
         .xalign(0.0)
@@ -1022,354 +658,17 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .margin_start(10)
         .margin_end(10)
         .build();
-    popover::set_content(&help_pop, &help_lbl);
-    help_btn.set_popover(Some(&help_pop));
-
-    footer.append(&bt_wrap);
+    let help_pop = Popover::new();
+    popover::set_content(&help_pop, &help_text);
+    help.set_popover(Some(&help_pop));
+    footer.append(&setup_wrap);
     footer.append(&help_wrap);
     container.append(&footer);
 
-    // =========================================================================
-    // Navegación entre las 3 pestañas
-    // =========================================================================
-    let tabs = {
-        let stack = tab_stack.clone();
-        let tab = active_tab.clone();
-        let hero = preview_hero.clone();
-        segmented::new(
-            &[
-                t("settings_trackpad.tab_point_click"),
-                t("settings_trackpad.tab_scroll_zoom"),
-                t("settings_trackpad.tab_more_gestures"),
-            ],
-            0,
-            move |index| {
-                tab.set(index as u8);
-                stack.set_visible_child_name(["point", "scroll", "gestures"][index]);
-                hero.queue_draw();
-            },
-        )
-    };
-    container.insert_child_after(&tabs, Some(&preview_hero));
-
-    // =========================================================================
-    // Señales en vivo (InputConfig + GSettings + IPC ReloadInputConfig)
-    // =========================================================================
-    let save_input_and_apply = {
-        let icfg_c = input_cfg.clone();
-        Rc::new(move || {
-            let cfg = icfg_c.borrow().clone();
-            let _ = cfg.save();
-            sync_gsettings_touchpad(&cfg);
-            notify_compositor_input_reload();
-        })
-    };
-
-    {
-        let icfg_c = input_cfg.clone();
-        let sync_c = syncing.clone();
-        let apply_c = save_input_and_apply.clone();
-        speed_scale.connect_value_changed(move |sc| {
-            if sync_c.get() {
-                return;
-            }
-            let idx = sc.value().round().clamp(0.0, 9.0) as usize;
-            icfg_c.borrow_mut().trackpad_speed = slider_idx_to_speed(idx);
-            apply_c();
-        });
-    }
-
-    {
-        let icfg_c = input_cfg.clone();
-        let sync_c = syncing.clone();
-        let apply_c = save_input_and_apply.clone();
-        sec_click_dd.connect_selected_notify(move |dd| {
-            if sync_c.get() {
-                return;
-            }
-            icfg_c.borrow_mut().trackpad_secondary_click =
-                idx_to_secondary_click(dd.selected()).to_string();
-            apply_c();
-        });
-    }
-
-    {
-        let icfg_c = input_cfg.clone();
-        let sync_c = syncing.clone();
-        let apply_c = save_input_and_apply.clone();
-        tap_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                icfg_c.borrow_mut().trackpad_tap_to_click = active;
-                apply_c();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-
-    {
-        let icfg_c = input_cfg.clone();
-        let sync_c = syncing.clone();
-        let apply_c = save_input_and_apply.clone();
-        dwt_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                icfg_c.borrow_mut().trackpad_disable_while_typing = active;
-                apply_c();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-
-    {
-        let icfg_c = input_cfg.clone();
-        let sync_c = syncing.clone();
-        let apply_c = save_input_and_apply.clone();
-        nat_scroll_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                icfg_c.borrow_mut().natural_scrolling = active;
-                apply_c();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-
-    {
-        let icfg_c = input_cfg.clone();
-        let sync_c = syncing.clone();
-        let apply_c = save_input_and_apply.clone();
-        pinch_zoom_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                icfg_c.borrow_mut().trackpad_pinch_zoom = active;
-                apply_c();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-
-    {
-        let icfg_c = input_cfg.clone();
-        let sync_c = syncing.clone();
-        let apply_c = save_input_and_apply.clone();
-        rotate_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                icfg_c.borrow_mut().trackpad_rotate_gesture = active;
-                apply_c();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-
-    {
-        let icfg_c = input_cfg.clone();
-        let sync_c = syncing.clone();
-        let apply_c = save_input_and_apply.clone();
-        spaces_dd.connect_selected_notify(move |dd| {
-            if sync_c.get() {
-                return;
-            }
-            icfg_c.borrow_mut().trackpad_swipe_spaces_fingers =
-                dropdown_idx_to_fingers(dd.selected());
-            apply_c();
-        });
-    }
-
-    {
-        let icfg_c = input_cfg.clone();
-        let sync_c = syncing.clone();
-        let apply_c = save_input_and_apply.clone();
-        mc_dd.connect_selected_notify(move |dd| {
-            if sync_c.get() {
-                return;
-            }
-            icfg_c.borrow_mut().trackpad_mission_control_fingers =
-                dropdown_idx_to_fingers(dd.selected());
-            apply_c();
-        });
-    }
-
-    {
-        let icfg_c = input_cfg.clone();
-        let sync_c = syncing.clone();
-        let apply_c = save_input_and_apply.clone();
-        expose_dd.connect_selected_notify(move |dd| {
-            if sync_c.get() {
-                return;
-            }
-            icfg_c.borrow_mut().trackpad_app_expose_fingers =
-                dropdown_idx_to_fingers(dd.selected());
-            apply_c();
-        });
-    }
-
-    {
-        let icfg_c = input_cfg.clone();
-        let sync_c = syncing.clone();
-        let apply_c = save_input_and_apply.clone();
-        apps_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                icfg_c.borrow_mut().trackpad_apps_gesture = active;
-                apply_c();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-
-    {
-        let icfg_c = input_cfg.clone();
-        let sync_c = syncing.clone();
-        let apply_c = save_input_and_apply.clone();
-        desktop_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                icfg_c.borrow_mut().show_desktop_gesture = active;
-                apply_c();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-
-    // =========================================================================
-    // Señales persistentes (TrackpadPrefsConfig — controles «por implementar»)
-    // =========================================================================
-    {
-        let tp_c = tp_prefs.clone();
-        let sync_c = syncing.clone();
-        click_scale.connect_value_changed(move |sc| {
-            if sync_c.get() {
-                return;
-            }
-            tp_c.borrow_mut().click_firmness_idx = sc.value().round().clamp(0.0, 2.0) as u8;
-            let _ = tp_c.borrow().save();
-        });
-    }
-    {
-        let tp_c = tp_prefs.clone();
-        let sync_c = syncing.clone();
-        silent_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                tp_c.borrow_mut().silent_click = active;
-                let _ = tp_c.borrow().save();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-    {
-        let tp_c = tp_prefs.clone();
-        let sync_c = syncing.clone();
-        force_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                tp_c.borrow_mut().force_click_haptic = active;
-                let _ = tp_c.borrow().save();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-    {
-        let tp_c = tp_prefs.clone();
-        let sync_c = syncing.clone();
-        lookup_dd.connect_selected_notify(move |dd| {
-            if sync_c.get() {
-                return;
-            }
-            tp_c.borrow_mut().lookup_data_detectors_idx = dd.selected().min(2) as u8;
-            let _ = tp_c.borrow().save();
-        });
-    }
-    {
-        let tp_c = tp_prefs.clone();
-        let sync_c = syncing.clone();
-        smart_zoom_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                tp_c.borrow_mut().smart_zoom = active;
-                let _ = tp_c.borrow().save();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-    {
-        let tp_c = tp_prefs.clone();
-        let sync_c = syncing.clone();
-        pages_dd.connect_selected_notify(move |dd| {
-            if sync_c.get() {
-                return;
-            }
-            tp_c.borrow_mut().swipe_pages_idx = dd.selected().min(3) as u8;
-            let _ = tp_c.borrow().save();
-        });
-    }
-    {
-        let tp_c = tp_prefs.clone();
-        let sync_c = syncing.clone();
-        notif_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                tp_c.borrow_mut().notification_center_gesture = active;
-                let _ = tp_c.borrow().save();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-
-    // Botón «Configurar trackpad Bluetooth...»
-    {
-        let parent_c = parent.clone();
-        bt_btn.connect_clicked(move |_| {
-            open_bluetooth_trackpad_modal(&parent_c);
-        });
-    }
-
-    // Refresher para recargar el estado desde disco al volver al panel
-    let refresh: Rc<dyn Fn()> = {
-        let icfg_c = input_cfg.clone();
-        let tp_c = tp_prefs.clone();
-        let sync_c = syncing.clone();
-        let speed_sc = speed_scale.clone();
-        let click_sc = click_scale.clone();
-        let silent_s = silent_sw.clone();
-        let force_s = force_sw.clone();
-        let lookup_d = lookup_dd.clone();
-        let sec_d = sec_click_dd.clone();
-        let tap_s = tap_sw.clone();
-        let dwt_s = dwt_sw.clone();
-        let nat_s = nat_scroll_sw.clone();
-        let zoom_s = pinch_zoom_sw.clone();
-        let smart_s = smart_zoom_sw.clone();
-        let rot_s = rotate_sw.clone();
-        let pages_d = pages_dd.clone();
-        let spaces_d = spaces_dd.clone();
-        let mc_d = mc_dd.clone();
-        let exp_d = expose_dd.clone();
-        let notif_s = notif_sw.clone();
-        let apps_s = apps_sw.clone();
-        let desk_s = desktop_sw.clone();
-        let hero_c = preview_hero.clone();
-        Rc::new(move || {
-            let ic = InputConfig::load();
-            let tp = TrackpadPrefsConfig::load();
-            sync_c.set(true);
-            speed_sc.set_value(speed_to_slider_idx(ic.trackpad_speed));
-            click_sc.set_value(tp.click_firmness_idx.min(2) as f64);
-            silent_s.set_active(tp.silent_click);
-            force_s.set_active(tp.force_click_haptic);
-            lookup_d.set_selected((tp.lookup_data_detectors_idx as u32).min(2));
-            sec_d.set_selected(secondary_click_to_idx(&ic.trackpad_secondary_click));
-            tap_s.set_active(ic.trackpad_tap_to_click);
-            dwt_s.set_active(ic.trackpad_disable_while_typing);
-            nat_s.set_active(ic.natural_scrolling);
-            zoom_s.set_active(ic.trackpad_pinch_zoom);
-            smart_s.set_active(tp.smart_zoom);
-            rot_s.set_active(ic.trackpad_rotate_gesture);
-            pages_d.set_selected((tp.swipe_pages_idx as u32).min(3));
-            spaces_d.set_selected(fingers_to_dropdown_idx(ic.trackpad_swipe_spaces_fingers));
-            mc_d.set_selected(fingers_to_dropdown_idx(ic.trackpad_mission_control_fingers));
-            exp_d.set_selected(fingers_to_dropdown_idx(ic.trackpad_app_expose_fingers));
-            notif_s.set_active(tp.notification_center_gesture);
-            apps_s.set_active(ic.trackpad_apps_gesture);
-            desk_s.set_active(ic.show_desktop_gesture);
-            *icfg_c.borrow_mut() = ic;
-            *tp_c.borrow_mut() = tp;
-            sync_c.set(false);
-            hero_c.queue_draw();
-        })
-    };
-
+    pane.focus(&look_up, look_up_demo);
+    pane.sync(&Config::load());
+    // Al volver a la sección, lo que haya en el disco.
+    let refresh = Rc::new(move || pane.sync(&Config::load()));
     (container, refresh)
 }
 
@@ -1386,6 +685,19 @@ mod tests {
                 assert!(speed > slider_idx_to_speed(idx - 1));
             }
         }
+    }
+
+    #[test]
+    fn pages_and_spaces_never_share_the_three_fingers() {
+        let mut config = Config { input: InputConfig::default(), prefs: TrackpadPrefsConfig::default() };
+        assert_eq!((config.prefs.swipe_pages_idx, config.input.trackpad_swipe_spaces_fingers), (1, 3));
+        choose_pages(&mut config, 3);
+        assert_eq!((config.prefs.swipe_pages_idx, config.input.trackpad_swipe_spaces_fingers), (3, 4));
+        choose_spaces(&mut config, 1);
+        assert_eq!((config.prefs.swipe_pages_idx, config.input.trackpad_swipe_spaces_fingers), (1, 3));
+        choose_spaces(&mut config, 2);
+        choose_pages(&mut config, 2);
+        assert_eq!((config.prefs.swipe_pages_idx, config.input.trackpad_swipe_spaces_fingers), (2, 4));
     }
 
     #[test]

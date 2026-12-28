@@ -1334,6 +1334,12 @@ scale.bat-limit-slider marks {
     color: alpha(@window_fg_color, 0.62);
 }
 
+/* Trackpad: la fila cuyo gesto se ve arriba. */
+box.mui-row.trackpad-row-current { background-color: alpha(currentColor, 0.045); }
+box.mui-row.trackpad-row-current:first-child { border-radius: 11px 11px 0 0; }
+box.mui-row.trackpad-row-current:last-child { border-radius: 0 0 11px 11px; }
+label.trackpad-range-label { font-size: 10px; color: alpha(currentColor, 0.62); }
+
 .dock-sliders-row {
     padding: 12px 14px 14px 14px;
 }

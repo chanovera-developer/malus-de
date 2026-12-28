@@ -14,6 +14,7 @@ mod jobs;
 mod malus_link_view;
 mod network;
 mod operations;
+mod page_swipe;
 mod path_bar;
 mod progress_window;
 mod quick_look;

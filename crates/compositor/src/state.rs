@@ -923,6 +923,9 @@ pub struct MalusState {
     /// Cristal de los globos de notificación que no pintan su relleno.
     pub notification_banner_glass: Vec<malus_de_common::ipc::NotificationBannerGlass>,
     pub input_cfg: malus_de_common::config::InputConfig,
+    pub trackpad: crate::trackpad::Trackpad,
+    /// Superficie que el zoom inteligente ha ampliado: el siguiente la devuelve a su tamaño.
+    smart_zoomed: Option<WlSurface>,
     pub input_config_dirty: bool,
     pub show_desktop: crate::show_desktop::ShowDesktop,
     pub stage: crate::stage_manager::StageManager,
@@ -2416,6 +2419,7 @@ impl MalusState {
         let viewporter_state = ViewporterState::new::<Self>(&dh);
         let xdg_foreign_state =
             smithay::wayland::xdg_foreign::XdgForeignState::new::<Self>(&dh);
+        smithay::wayland::pointer_gestures::PointerGesturesState::new::<Self>(&dh);
         let presentation_state =
             smithay::wayland::presentation::PresentationState::new::<Self>(&dh, 1);
         let shm_state = ShmState::new::<Self>(&dh, vec![]);
@@ -2601,6 +2605,8 @@ impl MalusState {
             desktop_widgets: Default::default(),
             notification_banner_glass: Vec::new(),
             input_cfg,
+            trackpad: crate::trackpad::Trackpad::new(malus_de_common::config::TrackpadPrefsConfig::load()),
+            smart_zoomed: None,
             input_config_dirty: false,
             show_desktop: Default::default(),
             stage: Default::default(),
@@ -4326,6 +4332,7 @@ impl MalusState {
                 IpcMessage::ReloadInputConfig => {
                     tracing::info!("📥 IPC ReloadInputConfig recibido");
                     self.input_cfg = malus_de_common::config::InputConfig::load();
+                    self.trackpad.prefs = malus_de_common::config::TrackpadPrefsConfig::load();
                     self.input_config_dirty = true;
                     if let Some(kb) = self.seat.get_keyboard() {
                         kb.change_repeat_info(
@@ -7016,6 +7023,7 @@ impl MalusState {
             && (fingers == self.input_cfg.trackpad_swipe_spaces_fingers as u32
                 || fingers == self.input_cfg.trackpad_mission_control_fingers as u32
                 || fingers == self.input_cfg.trackpad_app_expose_fingers as u32
+                || (fingers == 3 && self.trackpad.pages_with_three())
                 || (self.expose.active && self.expose.target_open));
         if !matches_configured {
             self.swipe_gesture.active = false;
@@ -7132,7 +7140,11 @@ impl MalusState {
                 }
             }
             SwipeGestureKind::WorkspaceHorizontal => {
-                if g.fingers == self.input_cfg.trackpad_swipe_spaces_fingers as u32 {
+                if g.fingers == 3 && self.trackpad.pages_with_three() {
+                    if g.accum_x.abs() >= 60.0 {
+                        self.turn_page(g.accum_x > 0.0);
+                    }
+                } else if g.fingers == self.input_cfg.trackpad_swipe_spaces_fingers as u32 {
                     if g.accum_x <= -60.0 {
                         self.switch_workspace_delta(1);
                     } else if g.accum_x >= 60.0 {
@@ -7143,6 +7155,127 @@ impl MalusState {
             SwipeGestureKind::Undecided => {}
         }
         true
+    }
+
+    /// Pide a la aplicación bajo el puntero la página anterior (`back`) o la siguiente, con el botón que
+    /// llevan los ratones para eso.
+    fn turn_page(&mut self, back: bool) {
+        let Some(pointer) = self.seat.get_pointer().filter(|p| !p.is_grabbed()) else {
+            return;
+        };
+        let button = if back { crate::trackpad::BTN_BACK } else { crate::trackpad::BTN_FORWARD };
+        let time = crate::desktop_on_demand::monotonic_msec();
+        for state in [smithay::backend::input::ButtonState::Pressed, smithay::backend::input::ButtonState::Released] {
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            pointer.button(self, &smithay::input::pointer::ButtonEvent { button, state, serial, time });
+        }
+        pointer.frame(self);
+    }
+
+    /// Botón del dispositivo `device`: con cuál hay que quedarse, o `None` si es parte de un gesto.
+    pub(crate) fn trackpad_button(&mut self, device: &str, button: u32, pressed: bool) -> Option<u32> {
+        use crate::trackpad::{Click, DOUBLE_TAP};
+        if !pressed {
+            return self.trackpad.release(button);
+        }
+        let Some(contacts) = self.trackpad.pads.contacts(device) else {
+            return Some(button);
+        };
+        match self.trackpad.press(button, &contacts, &self.input_cfg, Instant::now()) {
+            Click::Deliver(button) => Some(button),
+            Click::Swallow => None,
+            Click::SmartZoom => {
+                self.smart_zoom();
+                None
+            }
+            Click::Wait(tap) => {
+                let timer = smithay::reexports::calloop::timer::Timer::from_duration(DOUBLE_TAP);
+                let waits = self.loop_handle.as_ref().is_some_and(|handle| {
+                    handle
+                        .insert_source(timer, move |_, _, state: &mut MalusState| {
+                            state.finish_tap(tap);
+                            smithay::reexports::calloop::timer::TimeoutAction::Drop
+                        })
+                        .is_ok()
+                });
+                if !waits {
+                    self.finish_tap(tap);
+                }
+                None
+            }
+        }
+    }
+
+    /// El segundo toque no llegó: el primero era un clic secundario.
+    fn finish_tap(&mut self, tap: u64) {
+        if self.trackpad.take_waiting(tap, &self.input_cfg) {
+            for state in [smithay::backend::input::ButtonState::Pressed, smithay::backend::input::ButtonState::Released] {
+                let input = crate::backend::drm::ButtonInput { button: crate::trackpad::BTN_RIGHT, state, time: crate::desktop_on_demand::monotonic_msec() };
+                crate::backend::drm::pointer_button(self, input);
+            }
+        }
+    }
+
+    /// Zoom inteligente: un pellizco completo, hecho solo, sobre lo que haya bajo el puntero. Lo entiende
+    /// cualquier aplicación con zoom. Sobre lo que ya amplió, vuelve al tamaño de antes.
+    fn smart_zoom(&mut self) {
+        use smithay::input::pointer::{GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent};
+        const SCALE: f64 = 1.8;
+        const STEPS: u32 = 14;
+        let (Some(pointer), Some(handle)) = (self.seat.get_pointer(), self.loop_handle.clone()) else {
+            return;
+        };
+        let Some(focus) = pointer.current_focus() else {
+            return;
+        };
+        let closer = self.smart_zoomed.take().is_none_or(|zoomed| zoomed != focus);
+        if closer {
+            self.smart_zoomed = Some(focus);
+        }
+        let target = if closer { SCALE } else { 1.0 / SCALE };
+        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+        pointer.gesture_pinch_begin(self, &GesturePinchBeginEvent { serial, time: crate::desktop_on_demand::monotonic_msec(), fingers: 2 });
+        let mut step = 0;
+        let ended = pointer.clone();
+        let started = handle.insert_source(smithay::reexports::calloop::timer::Timer::immediate(), move |_, _, state: &mut MalusState| {
+            use smithay::reexports::calloop::timer::TimeoutAction;
+            step += 1;
+            let x = f64::from(step) / f64::from(STEPS);
+            let scale = target.powf(x * x * (3.0 - 2.0 * x));
+            let time = crate::desktop_on_demand::monotonic_msec();
+            pointer.gesture_pinch_update(state, &GesturePinchUpdateEvent { time, delta: (0.0, 0.0).into(), scale, rotation: 0.0 });
+            if step < STEPS {
+                return TimeoutAction::ToDuration(Duration::from_millis(16));
+            }
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            pointer.gesture_pinch_end(state, &GesturePinchEndEvent { serial, time, cancelled: false });
+            TimeoutAction::Drop
+        });
+        if started.is_err() {
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            ended.gesture_pinch_end(self, &GesturePinchEndEvent { serial, time: crate::desktop_on_demand::monotonic_msec(), cancelled: true });
+        }
+    }
+
+    /// Desplazamiento con dos dedos en `device`. Devuelve si es el gesto del centro de notificaciones, que no
+    /// llega a las ventanas.
+    pub(crate) fn trackpad_scroll(&mut self, device: &str, dx: f64, dy: f64) -> bool {
+        use crate::trackpad::Scroll;
+        if self.is_session_locked() {
+            return false;
+        }
+        // Con el desplazamiento natural libinput da la vuelta al movimiento de los dedos.
+        let way = if self.input_cfg.natural_scrolling { -1.0 } else { 1.0 };
+        let open = !self.notification_center_glass_regions.is_empty();
+        let pads = self.trackpad.pads.clone();
+        match self.trackpad.scroll(dx * way, dy * way, open, || pads.contacts(device)) {
+            Scroll::Pass => false,
+            Scroll::Swallow => true,
+            Scroll::OpenNotifications => {
+                self.ipc_broadcaster.broadcast(&IpcMessage::ToggleNotificationCenter);
+                true
+            }
+        }
     }
 
     /// Inicia un gesto multitáctil de pellizco de 4 dedos (Apps / Mostrar escritorio).
@@ -9331,6 +9464,7 @@ impl smithay::wayland::xdg_foreign::XdgForeignHandler for MalusState {
 }
 smithay::delegate_xdg_foreign!(MalusState);
 delegate_presentation!(MalusState);
+smithay::delegate_pointer_gestures!(MalusState);
 delegate_xdg_decoration!(MalusState);
 
 /// La marca `modal` la guarda Smithay en los atributos del toplevel; `is_modal_window` la lee

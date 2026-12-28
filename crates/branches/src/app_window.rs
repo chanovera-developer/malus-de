@@ -2417,6 +2417,14 @@ impl BranchesWindow {
         });
         Self::attach_history_menu(&branches_window, &branches_window.forward_btn, false);
 
+        let bw_swipe = Rc::downgrade(&branches_window);
+        crate::page_swipe::attach(&branches_window.window, move |back| {
+            if let Some(bw) = bw_swipe.upgrade() {
+                let pane = bw.pane_under_pointer();
+                if back { pane.go_back() } else { pane.go_forward() };
+            }
+        });
+
         // Conectar deslizador de zoom de iconos de la barra de estado (estilo macOS Tahoe)
         {
             let bw_zoom = Rc::downgrade(&branches_window);
@@ -4804,6 +4812,21 @@ impl BranchesWindow {
         } else {
             tab.primary_pane.clone()
         }
+    }
+
+    /// El panel sobre el que está el puntero, que pasa a ser el activo; si no está sobre ninguno, el activo.
+    fn pane_under_pointer(&self) -> Rc<FolderPane> {
+        let active = self.active_pane();
+        let hovered = self.tabs.borrow().iter().find(|t| t.id == *self.active_tab_id.borrow()).and_then(|tab| {
+            [&tab.primary_pane, &tab.secondary_pane]
+                .into_iter()
+                .find(|pane| pane.id != active.id && pane.has_pointer())
+                .map(|pane| pane.id)
+        });
+        if let Some(id) = hovered {
+            self.set_active_pane(id);
+        }
+        self.active_pane()
     }
 
     pub fn open_target_in_new_tab(&self, spec: &str) {

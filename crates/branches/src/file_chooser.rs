@@ -1135,6 +1135,14 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
             }
         });
     }
+    {
+        let w = Rc::downgrade(&fc);
+        crate::page_swipe::attach(&fc.window, move |back| {
+            if let Some(fc) = w.upgrade() {
+                if back { fc.pane.go_back() } else { fc.pane.go_forward() };
+            }
+        });
+    }
     for (mode, btn) in view_buttons {
         let w = Rc::downgrade(&fc);
         btn.connect_clicked(move |_| {

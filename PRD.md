@@ -136,7 +136,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Espacios:** hasta ocho escritorios virtuales, comunes a todas las pantallas. Al ir a una aplicación se puede saltar al espacio donde está, y ordenarlos por uso.
 - **Mission Control y App Exposé:** todas las ventanas sin solaparse, barra de espacios, filtro al teclear, Quick Look con `Espacio` y ventanas agrupadas por aplicación. Mission Control, App Exposé y mostrar el escritorio tienen tecla propia, a elegir en Ajustes.
 - **Conmutador de aplicaciones**, **mostrar el escritorio** y **esquinas activas**.
-- **Gestos:** cambio de espacio, Mission Control y App Exposé siguiendo los dedos; pellizco para la lista de aplicaciones y para mostrar el escritorio; zoom y rotación hacia las aplicaciones. Agitar el ratón agranda el cursor.
+- **Gestos:** cambio de espacio, Mission Control y App Exposé siguiendo los dedos; pellizco para la lista de aplicaciones y para mostrar el escritorio; zoom y rotación hacia las aplicaciones; zoom inteligente con dos toques de dos dedos; pasar página con dos o tres; Centro de Notificaciones desde el borde derecho. Agitar el ratón agranda el cursor.
 - **Pendiente:** ver [5.6](#56-ventanas-y-espacios).
 
 ### 3.3. Barra superior y Centro de Control (`crates/top-bar`)
@@ -381,7 +381,8 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 - **Escritorio y Dock:** preguntar al cerrar documentos y cerrar las ventanas al salir de una app.
 - **Mission Control:** espacios separados por pantalla.
 - **Teclado:** sustituciones de texto, dictado, tecla Globo, navegación con el teclado y retroiluminación automática.
-- **Ratón y trackpad:** zoom inteligente, pasar páginas, firmeza del clic y abrir el Centro de Notificaciones desde el borde.
+- **Trackpad:** firmeza del clic, clic silencioso, clic fuerte y «Consultar», que piden un trackpad con sensor de presión y un diccionario. Probar los gestos en un equipo que tenga trackpad.
+- **Ratón táctil:** zoom inteligente y pasar páginas.
 - **Fondo y sonido:** mostrar el fondo en todos los espacios y los sonidos de la interfaz.
 
 En la línea de comandos, `malus-ctl pip` y `malus-ctl ocr` solo escriben un mensaje. El compositor ya atiende la orden de reconocer texto (`TriggerOcrCapture`), así que a `ocr` solo le falta enviarla.
@@ -398,7 +399,6 @@ La lista sale de buscar qué preferencias no lee ningún componente. Puede falta
 - **Imagen dentro de imagen** para cualquier ventana: siempre visible, en todos los espacios e imantada a las esquinas.
 - **Mosaico:** dejar flotando una sola ventana sin salir del modo.
 - **Atajos:** abrir Snap Layouts e ir a un espacio por su número.
-- **Gesto** de dos dedos desde el borde derecho para el Centro de Notificaciones.
 
 ### 5.7. Canopy, Dock y escritorio
 

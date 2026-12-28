@@ -8,7 +8,7 @@ use smithay::{
         drm::{DrmDevice, DrmDeviceFd, DrmEvent, GbmBufferedSurface},
         egl::{context::ContextPriority, EGLContext, EGLDisplay},
         input::{
-            AbsolutePositionEvent, Axis, ButtonState, Event, GestureBeginEvent, GestureEndEvent,
+            AbsolutePositionEvent, Axis, AxisSource, ButtonState, Device as _, Event, GestureBeginEvent, GestureEndEvent,
             GesturePinchUpdateEvent, GestureSwipeUpdateEvent, InputEvent, KeyboardKeyEvent,
             PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, TouchEvent,
         },
@@ -108,7 +108,9 @@ fn apply_libinput_device_config(
         }
         let click_methods = device.config_click_methods();
         let desired_click = match cfg.trackpad_secondary_click.as_str() {
+            // libinput solo sabe ponerlo a la derecha; `Trackpad::press` lo cambia de lado.
             "bottom_right" | "bottom_left" => Some(ClickMethod::ButtonAreas),
+            // Apagado no hay forma de pedirlo: el compositor convierte el secundario en un clic normal.
             "off" => None,
             _ => Some(ClickMethod::Clickfinger),
         };
@@ -2627,6 +2629,427 @@ fn clamp_pointer_location(
     point
 }
 
+/// Un botón del puntero, venga de un dispositivo o de un gesto.
+#[derive(Clone, Copy)]
+pub(crate) struct ButtonInput {
+    pub button: u32,
+    pub state: ButtonState,
+    /// Milisegundos del reloj monótono, como los eventos de libinput.
+    pub time: u32,
+}
+
+impl ButtonInput {
+    fn button_code(self) -> u32 {
+        self.button
+    }
+
+    fn state(self) -> ButtonState {
+        self.state
+    }
+
+    fn time_msec(self) -> u32 {
+        self.time
+    }
+}
+
+/// Entrega un botón a lo que haya bajo el puntero.
+pub(crate) fn pointer_button(state: &mut MalusState, event: ButtonInput) {
+    let is_pressed_uc = event.state() == ButtonState::Pressed;
+    if state
+        .spatial
+        .handle_local_pointer_button(event.button_code(), is_pressed_uc)
+    {
+        return;
+    }
+    if let Some(pointer) = state.seat.get_pointer() {
+        let point = pointer.current_location();
+        state.last_pointer_location = Some(point);
+        let is_pressed = event.state() == ButtonState::Pressed;
+        if state.hold_desktop_button(
+            point,
+            event.button_code(),
+            is_pressed,
+            event.time_msec(),
+        ) {
+            return;
+        }
+
+        let (under_target, layer_info, regular_win, is_popup) = resolve_target_under(state, point);
+
+        let btn_serial = SERIAL_COUNTER.next_serial();
+        if state.handle_screenshot_pointer_button(point, event.button_code(), event.state()) {
+            return;
+        }
+        if state.handle_expose_pointer_button(point, event.button_code(), is_pressed) {
+            return;
+        }
+        if !is_pressed && state.handle_stage_button(point, event.button_code(), false) {
+            return;
+        }
+        if is_pressed {
+            if state.canopy.is_open() {
+                if let Some(spot_output_geo) = state.canopy_output_geometry() {
+                    if state.canopy.handle_pointer_button(
+                        spot_output_geo,
+                        point,
+                        event.button_code(),
+                    ) {
+                        return;
+                    }
+                }
+            }
+
+            if state.handle_snap_layouts_pointer_button(point, event.button_code(), true) {
+                return;
+            }
+
+            if state.handle_app_switcher_pointer_button(point, event.button_code(), true) {
+                return;
+            }
+            if state.handle_show_desktop_press(point) {
+                return;
+            }
+
+            if !state.is_session_locked() {
+                let popup_parent_ns = if is_popup {
+                    find_layer_popup_under(state, point).map(|(_, _, ns)| ns)
+                } else {
+                    None
+                };
+                state.dismiss_top_right_panels_for_pointer_press(
+                    layer_info.as_ref().map(|(_, ns, _)| ns.as_str()),
+                    popup_parent_ns.as_deref(),
+                );
+            }
+
+            if state.handle_stage_button(point, event.button_code(), true) {
+                return;
+            }
+
+            let clicked_on_popup = is_popup
+                || under_target
+                    .as_ref()
+                    .map(|(s, _)| {
+                        state.active_popups.iter().any(|p| p.wl_surface() == s)
+                            || state.popups.find_popup(s).is_some()
+                    })
+                    .unwrap_or(false);
+
+            if is_popup {
+                if let Some((win, _, _, _)) = state.popup_under(point) {
+                    let was_already_top = state.space.elements().last().map(|w| w == &win).unwrap_or(false);
+                    if !was_already_top {
+                        state.space.raise_element(&win, true);
+                    }
+                }
+            }
+
+            // Liberar grabs residuales / popups ANTES de sincronizar el foco de puntero
+            // para que `pointer.motion` no entregue el evento a un grab antiguo.
+            let pre_grab_serial = SERIAL_COUNTER.next_serial();
+            state.prepare_pointer_press_grabs(
+                clicked_on_popup,
+                pre_grab_serial,
+                event.time_msec(),
+            );
+
+            let focus_changed =
+                pointer.current_focus().as_ref() != under_target.as_ref().map(|(s, _)| s);
+            let motion_serial = SERIAL_COUNTER.next_serial();
+            pointer.motion(
+                state,
+                under_target.clone(),
+                &MotionEvent {
+                    location: point,
+                    serial: motion_serial,
+                    time: event.time_msec(),
+                },
+            );
+            if focus_changed {
+                pointer.frame(state);
+            }
+
+            let (has_super, has_alt) = state
+                .seat
+                .get_keyboard()
+                .map(|kb| {
+                    let mods = kb.modifier_state();
+                    (mods.logo, mods.alt)
+                })
+                .unwrap_or((false, false));
+
+            if event.button_code() == 0x110
+                && !has_super
+                && !has_alt
+                && layer_info.is_none()
+                && !clicked_on_popup
+                && !state.popup_grab_active()
+            {
+                if let Some((resize_win, edge, win_loc)) =
+                    state.window_resize_edge_under(point)
+                {
+                    let was_already_top = state
+                        .space
+                        .elements()
+                        .last()
+                        .map(|w| w == &resize_win)
+                        .unwrap_or(false);
+                    if !was_already_top {
+                        state.space.raise_element(&resize_win, true);
+                    }
+                    if let Some(surface) = resize_win.wl_surface() {
+                        if let Some(keyboard) = state.seat.get_keyboard() {
+                            if keyboard.current_focus().as_ref() != Some(surface.as_ref()) {
+                                let kb_serial = SERIAL_COUNTER.next_serial();
+                                keyboard.set_focus(
+                                    state,
+                                    Some(surface.clone().into_owned()),
+                                    kb_serial,
+                                );
+                                state.notify_active_app(Some(&surface));
+                            } else {
+                                state.sync_window_activation(Some(surface.as_ref()));
+                            }
+                        }
+                    }
+                    let start_data = smithay::input::pointer::GrabStartData {
+                        focus: None,
+                        button: event.button_code(),
+                        location: point,
+                    };
+                    let initial_window_size = resize_win.geometry().size;
+                    let grab = crate::grabs::ResizeSurfaceGrab {
+                        start_data,
+                        window: resize_win.clone(),
+                        edges: edge,
+                        initial_window_location: win_loc,
+                        initial_window_size,
+                        last_window_size: initial_window_size,
+                    };
+                    state.ssd.grab_active = true;
+                    state.ssd.cursor_override = true;
+                    state.cursor_status =
+                        smithay::input::pointer::CursorImageStatus::Named(
+                            crate::grabs::cursor_icon_for_resize_edge(edge),
+                        );
+                    pointer.set_grab(
+                        state,
+                        grab,
+                        btn_serial,
+                        smithay::input::pointer::Focus::Clear,
+                    );
+                    pointer.button(
+                        state,
+                        &ButtonEvent {
+                            button: event.button_code(),
+                            state: event.state(),
+                            serial: btn_serial,
+                            time: event.time_msec(),
+                        },
+                    );
+                    pointer.frame(state);
+                    info!(
+                        "📐 [ServerResize] Redimensión perimetral activada: edge={:?}, win={:?}",
+                        edge,
+                        resize_win.geometry()
+                    );
+                    return;
+                }
+            }
+
+            if !has_super
+                && !has_alt
+                && layer_info.is_none()
+                && !clicked_on_popup
+                && state.handle_ssd_pointer_button(
+                    point,
+                    event.button_code(),
+                    btn_serial,
+                )
+            {
+                pointer.button(
+                    state,
+                    &ButtonEvent {
+                        button: event.button_code(),
+                        state: event.state(),
+                        serial: btn_serial,
+                        time: event.time_msec(),
+                    },
+                );
+                pointer.frame(state);
+                return;
+            }
+
+            // Escritorio vacío sin su ventana: se pide y recibirá esta pulsación.
+            if under_target.is_none()
+                && layer_info.is_none()
+                && regular_win.is_none()
+                && !clicked_on_popup
+                && state.hold_desktop_press(
+                    point,
+                    event.button_code(),
+                    event.time_msec(),
+                )
+            {
+                return;
+            }
+
+            if let Some((surf, ns, can_kb)) = layer_info {
+                if can_kb {
+                    let kb_serial = SERIAL_COUNTER.next_serial();
+                    state.set_keyboard_focus_with_sync(Some(surf), kb_serial);
+                    if matches!(ns.as_str(), "malus-desktop-icons" | "malus-wallpaper")
+                    {
+                        state.notify_active_app(None);
+                    }
+                }
+            } else if let Some(keyboard) = state.seat.get_keyboard() {
+                if let Some((window, loc)) = regular_win {
+                    let was_already_top = state.space.elements().last().map(|w| w == &window).unwrap_or(false);
+                    if !was_already_top {
+                        state.space.raise_element(&window, true);
+                    }
+                    if let Some(surface) = window.wl_surface() {
+                        let was_focused =
+                            keyboard.current_focus().as_ref() == Some(surface.as_ref());
+                        let kb_serial = SERIAL_COUNTER.next_serial();
+                        state.set_keyboard_focus_with_sync(
+                            Some(surface.clone().into_owned()),
+                            kb_serial,
+                        );
+                        if !was_focused {
+                            state.notify_active_app(Some(&surface));
+                        }
+                    }
+
+                    if !has_super && !has_alt && event.button_code() == 0x110 {
+                        state.record_csd_close_click_hint(&window, point);
+                    }
+
+                    if (has_super || has_alt) && event.button_code() == 0x110 {
+                        let start_data = smithay::input::pointer::GrabStartData {
+                            focus: None,
+                            button: event.button_code(),
+                            location: point,
+                        };
+                        let is_snapped = window.toplevel().map(|t| {
+                            let states = &t.current_state().states;
+                            states.contains(smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::Maximized)
+                                || states.contains(smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::TiledLeft)
+                                || states.contains(smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::TiledRight)
+                        }).unwrap_or(false);
+                        let grab = crate::grabs::MoveSurfaceGrab {
+                            start_data,
+                            window: window.clone(),
+                            initial_window_location: loc,
+                            is_snapped,
+                            has_dragged: false,
+                            left_from: None,
+                        };
+                        state.ssd.grab_active = true;
+                        state.moving_window_surface = window.wl_surface().map(|s| s.into_owned());
+                        pointer.set_grab(state, grab, btn_serial, smithay::input::pointer::Focus::Clear);
+                    }
+
+                    if (has_super || has_alt) && event.button_code() == 0x111 {
+                        let initial_window_location = loc;
+                        let initial_window_size = window.geometry().size;
+                        let rel_x = point.x - loc.x as f64;
+                        let rel_y = point.y - loc.y as f64;
+                        let w = initial_window_size.w as f64;
+                        let h = initial_window_size.h as f64;
+                        let is_right = rel_x >= w / 2.0;
+                        let is_bottom = rel_y >= h / 2.0;
+                        let edges = match (is_right, is_bottom) {
+                            (true, true) => ResizeEdge::BottomRight,
+                            (false, true) => ResizeEdge::BottomLeft,
+                            (true, false) => ResizeEdge::TopRight,
+                            (false, false) => ResizeEdge::TopLeft,
+                        };
+                        let start_data = smithay::input::pointer::GrabStartData {
+                            focus: None,
+                            button: event.button_code(),
+                            location: point,
+                        };
+                        let grab = crate::grabs::ResizeSurfaceGrab {
+                            start_data,
+                            window: window.clone(),
+                            edges,
+                            initial_window_location,
+                            initial_window_size,
+                            last_window_size: initial_window_size,
+                        };
+                        state.ssd.grab_active = true;
+                        state.ssd.cursor_override = true;
+                        state.cursor_status =
+                            smithay::input::pointer::CursorImageStatus::Named(
+                                crate::grabs::cursor_icon_for_resize_edge(edges),
+                            );
+                        pointer.set_grab(state, grab, btn_serial, smithay::input::pointer::Focus::Clear);
+                    }
+                }
+            }
+        } else {
+            let motion_serial = SERIAL_COUNTER.next_serial();
+            pointer.motion(
+                state,
+                under_target.clone(),
+                &MotionEvent {
+                    location: point,
+                    serial: motion_serial,
+                    time: event.time_msec(),
+                },
+            );
+            if state.canopy.is_open() {
+                if let Some(spot_output_geo) = state.canopy_output_geometry() {
+                    let dock_geo = state.dock_surface_geometry().map(|(geo, _)| geo);
+                    if let Some(outcome) =
+                        state.canopy.handle_pointer_button_release(
+                            spot_output_geo,
+                            point,
+                            event.button_code(),
+                            dock_geo,
+                        )
+                    {
+                        state.update_canopy_drag_dock_hover(point);
+                        state.handle_canopy_pointer_release(spot_output_geo, outcome);
+                        return;
+                    }
+                }
+            }
+            if state.handle_snap_layouts_pointer_button(point, event.button_code(), false) {
+                return;
+            }
+            if state.handle_app_switcher_pointer_button(point, event.button_code(), false) {
+                return;
+            }
+            if event.button_code() == 0x110 && !pointer.is_grabbed() {
+                if let Some((ref window, _)) = regular_win {
+                    state.record_csd_close_click_hint(window, point);
+                }
+            }
+            state.snap_preview = None;
+        }
+
+        pointer.button(
+            state,
+            &ButtonEvent {
+                button: event.button_code(),
+                state: event.state(),
+                serial: btn_serial,
+                time: event.time_msec(),
+            },
+        );
+        if !pointer.is_grabbed() {
+            state.snap_preview = None;
+        }
+        if is_pressed {
+            state.rearm_popup_pointer_grab(btn_serial);
+        }
+        pointer.frame(state);
+    }
+}
+
 pub(crate) fn resolve_target_under(
     state: &MalusState,
     point: Point<f64, Logical>,
@@ -2964,8 +3387,10 @@ pub fn run_drm() -> Result<()> {
     let surfaces_for_vt = shared_surfaces.clone();
 
     // 7. Inicializar Libinput para teclado y ratón
-    let mut libinput_context =
-        Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.clone().into());
+    let mut libinput_context = Libinput::new_with_udev(crate::trackpad::PadInterface::new(
+        LibinputSessionInterface::<LibSeatSession>::from(session.clone()),
+        state.trackpad.pads.clone(),
+    ));
     if let Err(e) = libinput_context.udev_assign_seat(&seat_name) {
         warn!("Aviso al asignar asiento en libinput: {:?}", e);
     }
@@ -3179,6 +3604,7 @@ pub fn run_drm() -> Result<()> {
                 libinput_devices_ev.borrow_mut().push(device);
             }
             InputEvent::DeviceRemoved { device } => {
+                state.trackpad.pads.forget(device.sysname());
                 libinput_devices_ev.borrow_mut().retain(|d| d != &device);
             }
             InputEvent::Keyboard { event } => {
@@ -3359,399 +3785,9 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             InputEvent::PointerButton { event } => {
-                let is_pressed_uc = event.state() == ButtonState::Pressed;
-                if state
-                    .spatial
-                    .handle_local_pointer_button(event.button_code(), is_pressed_uc)
-                {
-                    return;
-                }
-                if let Some(pointer) = state.seat.get_pointer() {
-                    let point = pointer.current_location();
-                    state.last_pointer_location = Some(point);
-                    let is_pressed = event.state() == ButtonState::Pressed;
-                    if state.hold_desktop_button(
-                        point,
-                        event.button_code(),
-                        is_pressed,
-                        event.time_msec(),
-                    ) {
-                        return;
-                    }
-
-                    let (under_target, layer_info, regular_win, is_popup) = resolve_target_under(state, point);
-
-                    let btn_serial = SERIAL_COUNTER.next_serial();
-                    if state.handle_screenshot_pointer_button(point, event.button_code(), event.state()) {
-                        return;
-                    }
-                    if state.handle_expose_pointer_button(point, event.button_code(), is_pressed) {
-                        return;
-                    }
-                    if !is_pressed && state.handle_stage_button(point, event.button_code(), false) {
-                        return;
-                    }
-                    if is_pressed {
-                        if state.canopy.is_open() {
-                            if let Some(spot_output_geo) = state.canopy_output_geometry() {
-                                if state.canopy.handle_pointer_button(
-                                    spot_output_geo,
-                                    point,
-                                    event.button_code(),
-                                ) {
-                                    return;
-                                }
-                            }
-                        }
-
-                        if state.handle_snap_layouts_pointer_button(point, event.button_code(), true) {
-                            return;
-                        }
-
-                        if state.handle_app_switcher_pointer_button(point, event.button_code(), true) {
-                            return;
-                        }
-                        if state.handle_show_desktop_press(point) {
-                            return;
-                        }
-
-                        if !state.is_session_locked() {
-                            let popup_parent_ns = if is_popup {
-                                find_layer_popup_under(state, point).map(|(_, _, ns)| ns)
-                            } else {
-                                None
-                            };
-                            state.dismiss_top_right_panels_for_pointer_press(
-                                layer_info.as_ref().map(|(_, ns, _)| ns.as_str()),
-                                popup_parent_ns.as_deref(),
-                            );
-                        }
-
-                        if state.handle_stage_button(point, event.button_code(), true) {
-                            return;
-                        }
-
-                        let clicked_on_popup = is_popup
-                            || under_target
-                                .as_ref()
-                                .map(|(s, _)| {
-                                    state.active_popups.iter().any(|p| p.wl_surface() == s)
-                                        || state.popups.find_popup(s).is_some()
-                                })
-                                .unwrap_or(false);
-
-                        if is_popup {
-                            if let Some((win, _, _, _)) = state.popup_under(point) {
-                                let was_already_top = state.space.elements().last().map(|w| w == &win).unwrap_or(false);
-                                if !was_already_top {
-                                    state.space.raise_element(&win, true);
-                                }
-                            }
-                        }
-
-                        // Liberar grabs residuales / popups ANTES de sincronizar el foco de puntero
-                        // para que `pointer.motion` no entregue el evento a un grab antiguo.
-                        let pre_grab_serial = SERIAL_COUNTER.next_serial();
-                        state.prepare_pointer_press_grabs(
-                            clicked_on_popup,
-                            pre_grab_serial,
-                            event.time_msec(),
-                        );
-
-                        let focus_changed =
-                            pointer.current_focus().as_ref() != under_target.as_ref().map(|(s, _)| s);
-                        let motion_serial = SERIAL_COUNTER.next_serial();
-                        pointer.motion(
-                            state,
-                            under_target.clone(),
-                            &MotionEvent {
-                                location: point,
-                                serial: motion_serial,
-                                time: event.time_msec(),
-                            },
-                        );
-                        if focus_changed {
-                            pointer.frame(state);
-                        }
-
-                        let (has_super, has_alt) = state
-                            .seat
-                            .get_keyboard()
-                            .map(|kb| {
-                                let mods = kb.modifier_state();
-                                (mods.logo, mods.alt)
-                            })
-                            .unwrap_or((false, false));
-
-                        if event.button_code() == 0x110
-                            && !has_super
-                            && !has_alt
-                            && layer_info.is_none()
-                            && !clicked_on_popup
-                            && !state.popup_grab_active()
-                        {
-                            if let Some((resize_win, edge, win_loc)) =
-                                state.window_resize_edge_under(point)
-                            {
-                                let was_already_top = state
-                                    .space
-                                    .elements()
-                                    .last()
-                                    .map(|w| w == &resize_win)
-                                    .unwrap_or(false);
-                                if !was_already_top {
-                                    state.space.raise_element(&resize_win, true);
-                                }
-                                if let Some(surface) = resize_win.wl_surface() {
-                                    if let Some(keyboard) = state.seat.get_keyboard() {
-                                        if keyboard.current_focus().as_ref() != Some(surface.as_ref()) {
-                                            let kb_serial = SERIAL_COUNTER.next_serial();
-                                            keyboard.set_focus(
-                                                state,
-                                                Some(surface.clone().into_owned()),
-                                                kb_serial,
-                                            );
-                                            state.notify_active_app(Some(&surface));
-                                        } else {
-                                            state.sync_window_activation(Some(surface.as_ref()));
-                                        }
-                                    }
-                                }
-                                let start_data = smithay::input::pointer::GrabStartData {
-                                    focus: None,
-                                    button: event.button_code(),
-                                    location: point,
-                                };
-                                let initial_window_size = resize_win.geometry().size;
-                                let grab = crate::grabs::ResizeSurfaceGrab {
-                                    start_data,
-                                    window: resize_win.clone(),
-                                    edges: edge,
-                                    initial_window_location: win_loc,
-                                    initial_window_size,
-                                    last_window_size: initial_window_size,
-                                };
-                                state.ssd.grab_active = true;
-                                state.ssd.cursor_override = true;
-                                state.cursor_status =
-                                    smithay::input::pointer::CursorImageStatus::Named(
-                                        crate::grabs::cursor_icon_for_resize_edge(edge),
-                                    );
-                                pointer.set_grab(
-                                    state,
-                                    grab,
-                                    btn_serial,
-                                    smithay::input::pointer::Focus::Clear,
-                                );
-                                pointer.button(
-                                    state,
-                                    &ButtonEvent {
-                                        button: event.button_code(),
-                                        state: event.state(),
-                                        serial: btn_serial,
-                                        time: event.time_msec(),
-                                    },
-                                );
-                                pointer.frame(state);
-                                info!(
-                                    "📐 [ServerResize] Redimensión perimetral activada: edge={:?}, win={:?}",
-                                    edge,
-                                    resize_win.geometry()
-                                );
-                                return;
-                            }
-                        }
-
-                        if !has_super
-                            && !has_alt
-                            && layer_info.is_none()
-                            && !clicked_on_popup
-                            && state.handle_ssd_pointer_button(
-                                point,
-                                event.button_code(),
-                                btn_serial,
-                            )
-                        {
-                            pointer.button(
-                                state,
-                                &ButtonEvent {
-                                    button: event.button_code(),
-                                    state: event.state(),
-                                    serial: btn_serial,
-                                    time: event.time_msec(),
-                                },
-                            );
-                            pointer.frame(state);
-                            return;
-                        }
-
-                        // Escritorio vacío sin su ventana: se pide y recibirá esta pulsación.
-                        if under_target.is_none()
-                            && layer_info.is_none()
-                            && regular_win.is_none()
-                            && !clicked_on_popup
-                            && state.hold_desktop_press(
-                                point,
-                                event.button_code(),
-                                event.time_msec(),
-                            )
-                        {
-                            return;
-                        }
-
-                        if let Some((surf, ns, can_kb)) = layer_info {
-                            if can_kb {
-                                let kb_serial = SERIAL_COUNTER.next_serial();
-                                state.set_keyboard_focus_with_sync(Some(surf), kb_serial);
-                                if matches!(ns.as_str(), "malus-desktop-icons" | "malus-wallpaper")
-                                {
-                                    state.notify_active_app(None);
-                                }
-                            }
-                        } else if let Some(keyboard) = state.seat.get_keyboard() {
-                            if let Some((window, loc)) = regular_win {
-                                let was_already_top = state.space.elements().last().map(|w| w == &window).unwrap_or(false);
-                                if !was_already_top {
-                                    state.space.raise_element(&window, true);
-                                }
-                                if let Some(surface) = window.wl_surface() {
-                                    let was_focused =
-                                        keyboard.current_focus().as_ref() == Some(surface.as_ref());
-                                    let kb_serial = SERIAL_COUNTER.next_serial();
-                                    state.set_keyboard_focus_with_sync(
-                                        Some(surface.clone().into_owned()),
-                                        kb_serial,
-                                    );
-                                    if !was_focused {
-                                        state.notify_active_app(Some(&surface));
-                                    }
-                                }
-
-                                if !has_super && !has_alt && event.button_code() == 0x110 {
-                                    state.record_csd_close_click_hint(&window, point);
-                                }
-
-                                if (has_super || has_alt) && event.button_code() == 0x110 {
-                                    let start_data = smithay::input::pointer::GrabStartData {
-                                        focus: None,
-                                        button: event.button_code(),
-                                        location: point,
-                                    };
-                                    let is_snapped = window.toplevel().map(|t| {
-                                        let states = &t.current_state().states;
-                                        states.contains(smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::Maximized)
-                                            || states.contains(smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::TiledLeft)
-                                            || states.contains(smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::TiledRight)
-                                    }).unwrap_or(false);
-                                    let grab = crate::grabs::MoveSurfaceGrab {
-                                        start_data,
-                                        window: window.clone(),
-                                        initial_window_location: loc,
-                                        is_snapped,
-                                        has_dragged: false,
-                                        left_from: None,
-                                    };
-                                    state.ssd.grab_active = true;
-                                    state.moving_window_surface = window.wl_surface().map(|s| s.into_owned());
-                                    pointer.set_grab(state, grab, btn_serial, smithay::input::pointer::Focus::Clear);
-                                }
-
-                                if (has_super || has_alt) && event.button_code() == 0x111 {
-                                    let initial_window_location = loc;
-                                    let initial_window_size = window.geometry().size;
-                                    let rel_x = point.x - loc.x as f64;
-                                    let rel_y = point.y - loc.y as f64;
-                                    let w = initial_window_size.w as f64;
-                                    let h = initial_window_size.h as f64;
-                                    let is_right = rel_x >= w / 2.0;
-                                    let is_bottom = rel_y >= h / 2.0;
-                                    let edges = match (is_right, is_bottom) {
-                                        (true, true) => ResizeEdge::BottomRight,
-                                        (false, true) => ResizeEdge::BottomLeft,
-                                        (true, false) => ResizeEdge::TopRight,
-                                        (false, false) => ResizeEdge::TopLeft,
-                                    };
-                                    let start_data = smithay::input::pointer::GrabStartData {
-                                        focus: None,
-                                        button: event.button_code(),
-                                        location: point,
-                                    };
-                                    let grab = crate::grabs::ResizeSurfaceGrab {
-                                        start_data,
-                                        window: window.clone(),
-                                        edges,
-                                        initial_window_location,
-                                        initial_window_size,
-                                        last_window_size: initial_window_size,
-                                    };
-                                    state.ssd.grab_active = true;
-                                    state.ssd.cursor_override = true;
-                                    state.cursor_status =
-                                        smithay::input::pointer::CursorImageStatus::Named(
-                                            crate::grabs::cursor_icon_for_resize_edge(edges),
-                                        );
-                                    pointer.set_grab(state, grab, btn_serial, smithay::input::pointer::Focus::Clear);
-                                }
-                            }
-                        }
-                    } else {
-                        let motion_serial = SERIAL_COUNTER.next_serial();
-                        pointer.motion(
-                            state,
-                            under_target.clone(),
-                            &MotionEvent {
-                                location: point,
-                                serial: motion_serial,
-                                time: event.time_msec(),
-                            },
-                        );
-                        if state.canopy.is_open() {
-                            if let Some(spot_output_geo) = state.canopy_output_geometry() {
-                                let dock_geo = state.dock_surface_geometry().map(|(geo, _)| geo);
-                                if let Some(outcome) =
-                                    state.canopy.handle_pointer_button_release(
-                                        spot_output_geo,
-                                        point,
-                                        event.button_code(),
-                                        dock_geo,
-                                    )
-                                {
-                                    state.update_canopy_drag_dock_hover(point);
-                                    state.handle_canopy_pointer_release(spot_output_geo, outcome);
-                                    return;
-                                }
-                            }
-                        }
-                        if state.handle_snap_layouts_pointer_button(point, event.button_code(), false) {
-                            return;
-                        }
-                        if state.handle_app_switcher_pointer_button(point, event.button_code(), false) {
-                            return;
-                        }
-                        if event.button_code() == 0x110 && !pointer.is_grabbed() {
-                            if let Some((ref window, _)) = regular_win {
-                                state.record_csd_close_click_hint(window, point);
-                            }
-                        }
-                        state.snap_preview = None;
-                    }
-
-                    pointer.button(
-                        state,
-                        &ButtonEvent {
-                            button: event.button_code(),
-                            state: event.state(),
-                            serial: btn_serial,
-                            time: event.time_msec(),
-                        },
-                    );
-                    if !pointer.is_grabbed() {
-                        state.snap_preview = None;
-                    }
-                    if is_pressed {
-                        state.rearm_popup_pointer_grab(btn_serial);
-                    }
-                    pointer.frame(state);
+                let pressed = event.state() == ButtonState::Pressed;
+                if let Some(button) = state.trackpad_button(&event.device().id(), event.button_code(), pressed) {
+                    pointer_button(state, ButtonInput { button, state: event.state(), time: event.time_msec() });
                 }
             }
             InputEvent::PointerAxis { event } => {
@@ -3761,6 +3797,12 @@ pub fn run_drm() -> Result<()> {
                     let disc_x = event.amount_v120(Axis::Horizontal).unwrap_or(0.0) as i32 / 120;
                     let disc_y = event.amount_v120(Axis::Vertical).unwrap_or(0.0) as i32 / 120;
                     if state.spatial.handle_local_pointer_axis(dx, dy, disc_x, disc_y) {
+                        return;
+                    }
+                }
+                if event.source() == AxisSource::Finger {
+                    let (dx, dy) = (event.amount(Axis::Horizontal).unwrap_or(0.0), event.amount(Axis::Vertical).unwrap_or(0.0));
+                    if state.trackpad_scroll(&event.device().id(), dx, dy) {
                         return;
                     }
                 }
@@ -3780,12 +3822,20 @@ pub fn run_drm() -> Result<()> {
                     let mut frame = AxisFrame::new(event.time_msec()).source(event.source());
                     if let Some(horizontal) = event.amount(Axis::Horizontal) {
                         frame = frame.value(Axis::Horizontal, horizontal);
+                        if horizontal == 0.0 && event.source() == AxisSource::Finger {
+                            // Dedos fuera: con esto las aplicaciones siguen por inercia.
+                            frame = frame.stop(Axis::Horizontal);
+                        }
                         if let Some(discrete) = event.amount_v120(Axis::Horizontal) {
                             frame = frame.v120(Axis::Horizontal, discrete as i32);
                         }
                     }
                     if let Some(vertical) = event.amount(Axis::Vertical) {
                         frame = frame.value(Axis::Vertical, vertical);
+                        if vertical == 0.0 && event.source() == AxisSource::Finger {
+                            // Dedos fuera: con esto las aplicaciones siguen por inercia.
+                            frame = frame.stop(Axis::Vertical);
+                        }
                         if let Some(discrete) = event.amount_v120(Axis::Vertical) {
                             frame = frame.v120(Axis::Vertical, discrete as i32);
                         }

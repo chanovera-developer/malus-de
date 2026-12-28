@@ -51,6 +51,7 @@ mod siri_pane;
 mod sound_pane;
 mod system_report;
 mod trackpad_pane;
+mod trackpad_preview;
 mod users_pane;
 mod link_contacts;
 mod link_my_devices;

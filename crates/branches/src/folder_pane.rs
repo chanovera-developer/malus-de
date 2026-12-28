@@ -875,6 +875,10 @@ impl FolderPane {
         true
     }
 
+    pub fn has_pointer(&self) -> bool {
+        self.container.is_mapped() && self.container.state_flags().contains(gtk4::StateFlags::PRELIGHT)
+    }
+
     pub fn go_back(&self) -> bool {
         if self.is_malus_link() {
             *self.virtual_folder.borrow_mut() = None;

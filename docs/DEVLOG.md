@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Trackpad, como en macOS
+
+- **El panel** ([`trackpad_pane.rs`](../crates/settings/src/trackpad_pane.rs)) enseña cada gesto con una animación ([`trackpad_preview.rs`](../crates/settings/src/trackpad_preview.rs)): a la izquierda los dedos sobre el trackpad y a la derecha lo que pasa en la pantalla. Al pasar por una fila queda resaltada y la animación cambia; los dedos son los de la opción elegida. Con las animaciones apagadas se ve una imagen fija.
+- **Pasar página y cambiar de espacio** nunca se quedan los dos con tres dedos: al elegir uno, el otro pasa a cuatro o a dos.
+- **Funcionan opciones que solo se guardaban** ([`trackpad.rs`](../crates/compositor/src/trackpad.rs)):
+  - Centro de notificaciones: dos dedos hacia la izquierda desde el borde derecho.
+  - Zoom inteligente: dos toques con dos dedos hacen un pellizco completo sobre lo que haya bajo el puntero, y otros dos lo deshacen. Por eso el clic secundario de un toque tarda 0,3 s, solo con esta opción activada.
+  - Pasar página: con tres dedos se manda el botón «Atrás» o «Adelante» de un ratón. Con dos lo hace cada aplicación; en Branches y en la ventana de abrir archivos ([`page_swipe.rs`](../crates/branches/src/page_swipe.rs)), cuando lo de debajo ya no puede desplazarse.
+  - Clic secundario: «Desactivado» no hacía nada y «esquina inferior izquierda» funcionaba en la derecha.
+- **Dónde están los dedos:** libinput no lo dice. Se le pregunta al kernel por el dispositivo que ya está abierto, sin gastar eventos.
+- **Dos fallos encontrados al probarlo:** el compositor no ofrecía el protocolo de gestos (`zwp_pointer_gestures_v1`), así que el pellizco y el giro no llegaban a ninguna aplicación; y no avisaba de que los dedos se habían levantado, así que el desplazamiento no tenía inercia.
+- **Siguen «por implementar»** Clic, Clic silencioso, Clic fuerte y Consultar: piden un trackpad con sensor de presión y, el último, un diccionario. El zoom inteligente pide «Presionar para hacer clic».
+- Pruebas de `compositor` (seis nuevas), `settings` (cuatro) y `branches` (dos). En una sesión aislada, con dedos simulados: todos los gestos de esta lista salvo las esquinas del clic secundario, y las tres pestañas en claro y en oscuro. **Sin probar:** un trackpad de verdad; el equipo de desarrollo no tiene.
+
 ## [2026-12-28] — Impresoras y escáneres, como en macOS
 
 - **El panel** ([`printers_pane.rs`](../crates/settings/src/printers_pane.rs)): impresora y papel predeterminados, la lista y una ficha por impresora con su cola, página de prueba, pausar, vaciar la cola y eliminar.
