@@ -2002,12 +2002,13 @@ pub(crate) fn details_page_box() -> GtkBox {
 }
 
 /// Elemento de la barra lateral del modal de Detalles: fondo squircle de acento cuando está
-/// seleccionado.
+/// seleccionado; con `quiet`, gris.
 pub(crate) fn details_sidebar_item(
     child: &impl IsA<gtk4::Widget>,
     radius: f64,
     index: usize,
     selected: &Rc<Cell<usize>>,
+    quiet: bool,
 ) -> (Overlay, Button, DrawingArea) {
     let btn = Button::builder()
         .child(child)
@@ -2027,7 +2028,11 @@ pub(crate) fn details_sidebar_item(
         let (r, g, b) = crate::accent_color();
         let _ = cr.save();
         crate::squircle_path(cr, w as f64, h as f64, radius);
-        cr.set_source_rgb(r, g, b);
+        match (quiet, libadwaita::StyleManager::default().is_dark()) {
+            (false, _) => cr.set_source_rgb(r, g, b),
+            (true, true) => cr.set_source_rgba(1.0, 1.0, 1.0, 0.16),
+            (true, false) => cr.set_source_rgba(0.0, 0.0, 0.0, 0.16),
+        }
         let _ = cr.fill();
         let _ = cr.restore();
     });
@@ -3581,6 +3586,11 @@ impl WifiTcpIpPage {
 
 /// Fondo de la barra lateral de un modal, recortado a la forma squircle de este.
 pub(crate) fn sidebar_background(width: i32) -> DrawingArea {
+    sidebar_background_with(width, true)
+}
+
+/// Sin `tinted`, del color de la hoja: solo se ve la línea que la separa.
+pub(crate) fn sidebar_background_with(width: i32, tinted: bool) -> DrawingArea {
     let sidebar_bg = DrawingArea::new();
     sidebar_bg.set_can_target(false);
     sidebar_bg.set_draw_func(move |_, cr, w, h| {
@@ -3594,13 +3604,15 @@ pub(crate) fn sidebar_background(width: i32) -> DrawingArea {
         cr.translate(0.5, 0.5);
         crate::squircle_path(cr, w as f64 - 1.0, h as f64 - 1.0, radius);
         cr.clip();
-        cr.rectangle(-1.0, -1.0, sw + 1.0, h as f64 + 2.0);
-        if dark {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.045);
-        } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.055);
+        if tinted {
+            cr.rectangle(-1.0, -1.0, sw + 1.0, h as f64 + 2.0);
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.045);
+            } else {
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.055);
+            }
+            let _ = cr.fill();
         }
-        let _ = cr.fill();
         let _ = cr.restore();
         cr.rectangle(sw - 1.0, 0.0, 1.0, h as f64);
         if dark {
@@ -3640,7 +3652,7 @@ pub(crate) fn details_modal_layout(
     let nav_areas: Rc<RefCell<Vec<(DrawingArea, Button)>>> = Rc::new(RefCell::new(Vec::new()));
     for (i, (child, name)) in nav_items.iter().enumerate() {
         let radius = if i == 0 { WIFI_CARD_SQUIRCLE_RADIUS } else { 15.0 };
-        let (wrap, btn, bg) = details_sidebar_item(child, radius, i, &selected);
+        let (wrap, btn, bg) = details_sidebar_item(child, radius, i, &selected, false);
         if i == 0 {
             btn.add_css_class("selected");
         }

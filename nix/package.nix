@@ -182,6 +182,7 @@ let
         ../scripts/malus-de-auto-updates.sh
         ../scripts/malus-de-link-firewall.sh
         ../scripts/malus-de-sharing.sh
+        ../scripts/malus-de-users.sh
         ../shaders
       ];
     };
@@ -270,7 +271,7 @@ stdenvNoCC.mkDerivation {
     # Datos propios: $out/share/malus-de, que es donde los busca `malus_de_common::paths`.
     data=$out/share/malus-de
     mkdir -p $data $out/share/icons
-    cp -r assets/icons assets/cursors assets/themes assets/wallpapers assets/dock $data/
+    cp -r assets/icons assets/cursors assets/themes assets/wallpapers assets/account-pictures assets/dock $data/
     # Colloid trae algún enlace roto, y Nix no los admite.
     find $data/icons -xtype l -delete
     for theme in Colloid-Light Colloid-Dark Malus Malus-Dark; do

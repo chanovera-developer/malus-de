@@ -349,7 +349,7 @@ mod tests {
 root:x:0:0:root:/root:/bin/bash
 greeter:x:978:978:greetd greeter:/var/lib/greetd:/sbin/nologin
 nobody:x:65534:65534:Kernel Overflow User:/:/sbin/nologin
-cristian:x:1000:1000:Cristian Graciano,,,:/home/cristian:/bin/bash
+zoe:x:1000:1000:Zoe Prado,,,:/home/zoe:/bin/bash
 ana:x:1001:1001:Ana Lopez:/home/ana:/usr/bin/zsh
 svc:x:1002:1002:Service:/var/empty:/usr/sbin/nologin
 ";
@@ -357,8 +357,8 @@ svc:x:1002:1002:Service:/var/empty:/usr/sbin/nologin
         assert_eq!(users.len(), 2);
         assert_eq!(users[0].username, "ana");
         assert_eq!(users[0].display_name, "Ana Lopez");
-        assert_eq!(users[1].username, "cristian");
-        assert_eq!(users[1].display_name, "Cristian Graciano");
+        assert_eq!(users[1].username, "zoe");
+        assert_eq!(users[1].display_name, "Zoe Prado");
     }
 
     #[test]

@@ -21,9 +21,12 @@ mod accounts_check;
 mod accounts_pane;
 mod appearance_art;
 mod appearance_pane;
+mod avatar_editor;
+mod avatar_picture;
 mod battery_pane;
 mod biometrics_pane;
 mod bluetooth_pane;
+mod camera;
 mod canopy_pane;
 mod cups;
 mod displays_pane;
@@ -62,7 +65,9 @@ mod siri_pane;
 mod sound_pane;
 mod system_report;
 mod trackpad_pane;
+mod users;
 mod users_pane;
+mod users_sheets;
 mod link_contacts;
 mod link_my_devices;
 mod link_phone;
@@ -404,6 +409,33 @@ fn resolve_panel_id(raw: &str) -> &str {
         | "focus" | "screentime" | "lockscreen" | "biometrics" | "users" | "accounts" | "wallet" | "wallet-cards"
         | "about" | "dock" | "siri" | "canopy" | "notifications" | "displays" => raw,
         _ => "canopy",
+    }
+}
+
+thread_local! {
+    static PROFILE_CARD: glib::WeakRef<GtkBox> = glib::WeakRef::new();
+}
+
+/// La imagen y el nombre de quien usa el equipo, arriba de la barra lateral.
+fn fill_profile_card(card: &GtkBox) {
+    while let Some(child) = card.first_child() {
+        card.remove(&child);
+    }
+    let user = users::me();
+    let name = users::people().into_iter().find(|(name, _)| *name == user).map_or_else(|| user.clone(), |(_, full)| full);
+    let home = glib::home_dir();
+    card.append(&malus_de_ui::avatar::new(&user, &name, &home.to_string_lossy(), 30));
+    let texts = GtkBox::builder().orientation(Orientation::Vertical).valign(Align::Center).spacing(2).hexpand(true).build();
+    for (text, class) in [(name.as_str(), "card-section-title"), (t("settings_main.profile_subtitle"), "card-section-sub")] {
+        texts.append(&Label::builder().label(text).css_classes([class]).xalign(0.0).ellipsize(gtk4::pango::EllipsizeMode::End).build());
+    }
+    card.append(&texts);
+}
+
+/// Vuelve a leerlos, después de cambiarlos en Usuarios y grupos.
+pub(crate) fn refresh_profile_card() {
+    if let Some(card) = PROFILE_CARD.with(glib::WeakRef::upgrade) {
+        fill_profile_card(&card);
     }
 }
 
@@ -756,48 +788,8 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         .css_classes(["profile-card"])
         .build();
 
-    let user_name = std::env::var("USER").unwrap_or_else(|_| "cristian".to_string());
-    let initial_char = user_name
-        .chars()
-        .next()
-        .unwrap_or('C')
-        .to_uppercase()
-        .to_string();
-
-    let avatar = Label::builder()
-        .label(&initial_char)
-        .css_classes(["avatar-circle"])
-        .valign(Align::Center)
-        .halign(Align::Center)
-        .build();
-
-    let profile_text_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .valign(Align::Center)
-        .spacing(2)
-        .hexpand(true)
-        .build();
-    let profile_name = Label::builder()
-        .label(&format!(
-            "{}{}",
-            &initial_char,
-            &user_name.chars().skip(1).collect::<String>()
-        ))
-        .css_classes(["card-section-title"])
-        .xalign(0.0)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
-        .build();
-    let profile_sub = Label::builder()
-        .label(t("settings_main.profile_subtitle"))
-        .css_classes(["card-section-sub"])
-        .xalign(0.0)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
-        .build();
-    profile_text_box.append(&profile_name);
-    profile_text_box.append(&profile_sub);
-
-    profile_card.append(&avatar);
-    profile_card.append(&profile_text_box);
+    fill_profile_card(&profile_card);
+    PROFILE_CARD.with(|cell| cell.set(Some(&profile_card)));
     sidebar_body.append(&profile_card);
 
     // Items de navegación de la barra lateral con glifos del sistema (estilo Branches)

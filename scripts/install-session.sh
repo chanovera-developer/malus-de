@@ -126,6 +126,14 @@ if [ -d "$PROJECT_DIR/assets/wallpapers" ]; then
     find /usr/local/share/malus-de/wallpapers -type f -exec chmod 644 {} +
 fi
 
+# Imágenes sugeridas para la foto de la cuenta
+if [ -d "$PROJECT_DIR/assets/account-pictures" ]; then
+    mkdir -p /usr/local/share/malus-de/account-pictures
+    cp -rf "$PROJECT_DIR/assets/account-pictures/." /usr/local/share/malus-de/account-pictures/
+    chmod 755 /usr/local/share/malus-de/account-pictures
+    find /usr/local/share/malus-de/account-pictures -type f -exec chmod 644 {} +
+fi
+
 # Instalar los temas declarativos compartidos por los componentes de Malus DE
 mkdir -p /usr/local/share/malus-de/themes
 cp -R "$PROJECT_DIR/assets/themes/." /usr/local/share/malus-de/themes/

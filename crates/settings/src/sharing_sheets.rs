@@ -153,6 +153,8 @@ pub(crate) struct Sheet {
     right: GtkBox,
     line: bool,
     sidebar: Option<(gtk4::Widget, i32)>,
+    /// La barra lateral, más oscura que el resto de la hoja.
+    pub tinted: bool,
 }
 
 impl Sheet {
@@ -172,7 +174,7 @@ impl Sheet {
         let body = column(10).margin_top(20).margin_bottom(20).margin_start(20).margin_end(20).build();
         let left = GtkBox::builder().spacing(8).valign(Align::Center).hexpand(true).build();
         let right = GtkBox::builder().spacing(12).valign(Align::Center).build();
-        Self { dialog, body, left, window: window.clone(), right, line: true, sidebar: None }
+        Self { dialog, body, left, window: window.clone(), right, line: true, sidebar: None, tinted: true }
     }
 
     /// Hoja pequeña que sale de otra: el pie va sin línea.
@@ -238,7 +240,7 @@ impl Sheet {
             let columns = GtkBox::builder().build();
             columns.append(sidebar);
             columns.append(&column);
-            let root = Overlay::builder().child(&crate::wifi_pane::sidebar_background(*width)).build();
+            let root = Overlay::builder().child(&crate::wifi_pane::sidebar_background_with(*width, self.tinted)).build();
             root.add_overlay(&columns);
             root.set_measure_overlay(&columns, true);
             self.dialog.set_child(Some(&root));
@@ -508,7 +510,7 @@ pub(crate) fn who_icon(who: Who) -> Image {
 
 /// Los usuarios de este equipo por su nombre completo.
 pub(crate) fn users() -> Vec<String> {
-    crate::users_pane::login_accounts().into_iter().map(|(user, full)| if full.is_empty() { user } else { full }).collect()
+    crate::users::people().into_iter().map(|(user, full)| if full.is_empty() { user } else { full }).collect()
 }
 
 /// Tarjeta «Permitir acceso a» con la lista de quién puede entrar. Elegir usuarios todavía no hace

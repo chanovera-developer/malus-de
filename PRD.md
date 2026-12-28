@@ -199,7 +199,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 ### 3.10. Bloqueo, acceso y permisos (`crates/session-lock`, `crates/polkit-agent`)
 
 - Bloqueo con `ext-session-lock-v1` y PAM. Si el programa de bloqueo falla, la pantalla queda en negro y se relanza: nunca se ve el escritorio.
-- El mismo programa sirve de pantalla de acceso para greetd.
+- El mismo programa sirve de pantalla de acceso para greetd. La cuenta de invitado entra sin contraseña, y al fallar se enseña la pista de quien la tenga.
 - Diálogo de autorización propio para polkit, con contraseña o huella. Dice qué se va a hacer y quién lo pide, en el idioma de Malus.
 - Se bloquea solo tras un tiempo sin uso, según Ajustes → Pantalla bloqueada.
 - Se bloquea siempre antes de suspender: el equipo no se duerme hasta que ninguna pantalla muestra el escritorio.
@@ -381,10 +381,11 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 
 **Con la etiqueta «por implementar».** Ya avisan; falta hacerlas:
 
-- **Pantalla bloqueada:** pistas de contraseña, actividades en vivo y forma de la ventana de acceso.
+- **Pantalla bloqueada:** actividades en vivo y forma de la ventana de acceso.
 - **Tiempo de uso:** límites, horario, aplicaciones bloqueadas y restricciones de contenido.
 - **Escritorio y Dock:** preguntar al cerrar documentos y cerrar las ventanas al salir de una app.
 - **Mission Control:** espacios separados por pantalla.
+- **Usuarios y grupos:** limitar los sitios web para adultos de la cuenta de invitado.
 - **Teclado:** dictado, corrección ortográfica, texto predictivo y respuestas sugeridas. Las sustituciones, las mayúsculas iniciales, las comillas y los guiones no llegan a las aplicaciones que no usan `text-input-v3`: las de X11, y las de Chromium y Electron sin `--enable-wayland-ime`.
 - **Trackpad:** firmeza del clic, clic silencioso, clic fuerte y «Consultar», que piden un trackpad con sensor de presión y un diccionario. Probar los gestos en un equipo que tenga trackpad.
 - **Ratón táctil:** probar los gestos y la batería con un Magic Mouse.
@@ -444,12 +445,14 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Graft:** emparejar dos equipos, y compartir control, pantalla y ventanas.
 - [ ] **Teléfono Android:** pantalla, audio, teclado, cámara y KDE Connect, por USB y por Wi-Fi.
 - [ ] **Compartir:** activar cada servicio y entrar desde otro equipo.
+- [ ] **Servidor de cuentas de red:** conectar a un Active Directory o FreeIPA y entrar con una de sus cuentas.
 - [ ] **VPN:** conectar a servidores IKEv2, L2TP y Cisco IPSec.
 
 **Hace falta otra distribución u otro hardware**
 
 - [ ] **Tienda:** en sesiones reales de Debian, Ubuntu y Arch.
 - [ ] **NixOS:** en un equipo físico, con Wi-Fi, Bluetooth y sonido.
+- [ ] **Usuarios y grupos:** el inicio de sesión automático con GDM y la foto con una cámara.
 - [ ] **N5100:** cristal guardado, captura, Canopy y cursor por hardware. En general ya va fluido; falta medirlos.
 - [ ] **Varias pantallas:** apagar y encender una, y el cursor por hardware con dos.
 - [ ] **Web:** los destacados, en Safari.
@@ -468,6 +471,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Bloqueo al suspender:** suspender desde el menú, con las pantallas encendidas y con ellas apagadas por inactividad. Al despertar no se ve el escritorio ni un instante, y se puede desbloquear.
 - [ ] **Inactividad:** que un vídeo o una llamada eviten el apagado, y que las ventanas sigan en su sitio al despertar.
 - [ ] **Wallet:** desbloquear con la contraseña de la cuenta, ver las tarjetas de un navegador real y agregar una propia.
+- [ ] **Usuarios y grupos:** crear una cuenta y entrar en ella, entrar como invitado con SELinux activo y comprobar que al salir no queda nada, el inicio automático con greetd, y cambiar la contraseña y la imagen propias.
 - [ ] **Cuentas de Internet:** instalar GNOME Online Accounts desde el panel, agregar una cuenta real de Google, Microsoft 365 e iCloud, verla en Geary o Calendario de GNOME, y abrir OneDrive o Nextcloud en Branches.
 - [ ] **Portapapeles:** soltar una imagen y un archivo en ZapFast y en Branches.
 - [ ] **Modales:** en apps GTK 3, Qt, Electron y X11, y con «Reducir movimiento».

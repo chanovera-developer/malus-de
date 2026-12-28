@@ -432,7 +432,6 @@ pub fn create_lockscreen_pane(
             .xalign(0.0)
             .build(),
     );
-    hints_left.append(&make_pending_badge());
     let hints_sw = Switch::builder()
         .valign(Align::Center)
         .active(cfg.borrow().show_password_hints)

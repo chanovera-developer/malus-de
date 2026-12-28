@@ -182,6 +182,10 @@ pub enum Pill {
     OnColor,
 }
 
+/// Clase de una cápsula de acento que, desactivada, se queda en gris: el «Guardar» de macOS cuando aún no
+/// hay nada que guardar.
+pub const PILL_GRAY_OFF: &str = "mui-pill-gray-off";
+
 /// Radio mínimo de una cápsula: más bajas, se ven como squircle y no como cápsula.
 const PILL_MIN_RADIUS: f64 = 11.5;
 
@@ -265,6 +269,9 @@ pub fn pill(control: &impl IsA<gtk4::Widget>, look: Pill) -> Overlay {
         let pressed = flags.contains(StateFlags::ACTIVE);
         let dark = crate::glass::widget_is_dark(area);
         shape::squircle(cr, 0.5, 0.5, w - 1.0, h - 1.0, pill_radius(h - 1.0));
+        if flags.contains(StateFlags::INSENSITIVE) && weak.upgrade().is_some_and(|c| c.has_css_class(PILL_GRAY_OFF)) {
+            return shape::fill(cr, ink(dark, 0.045));
+        }
         let fill = pill_fill(look, dark, flags);
         let a = if flags.contains(StateFlags::INSENSITIVE) { 0.45 } else { 1.0 };
         match look {

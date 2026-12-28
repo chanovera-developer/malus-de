@@ -1042,6 +1042,14 @@ button.mui-pill-accent label {
     font-weight: 600;
 }
 
+button.mui-pill.mui-pill-gray-off:disabled,
+button.mui-pill.mui-pill-gray-off:disabled label {
+    color: alpha(@window_fg_color, 0.35);
+    font-weight: 400;
+    filter: none;
+    opacity: 1;
+}
+
 .wifi-more-btn,
 menubutton.wifi-more-btn > button {
     background: transparent;
@@ -2230,3 +2238,43 @@ label.accounts-attention { color: @error_color; }
 /* Opaca: la transparencia de la etiqueta también le llega al enlace. */
 label.mui-row-subtitle.accounts-link { color: inherit; }
 label.accounts-link link { color: @accent_color; text-decoration: none; }
+
+/* Usuarios y grupos (users_pane.rs, users_sheets.rs y avatar_editor.rs). */
+button.avatar-circle, button.avatar-circle:hover, button.avatar-circle:active {
+    min-width: 0; min-height: 0; padding: 0; border: none; border-radius: 999px; background: none; box-shadow: none;
+    color: @window_fg_color;
+}
+button.avatar-circle:hover { filter: brightness(1.06); }
+button.avatar-circle:active { filter: brightness(0.9); }
+button.avatar-circle:focus-visible { outline: 2px solid alpha(@accent_color, 0.7); outline-offset: 2px; }
+image.avatar-guest { color: alpha(@window_fg_color, 0.45); background: alpha(@window_fg_color, 0.12); border-radius: 999px; }
+.avatar-nav image { color: @accent_color; }
+.avatar-nav image.avatar-arrow { color: alpha(@window_fg_color, 0.45); }
+.avatar-nav.wifi-details-sidebar { padding: 18px 5px 10px 5px; }
+.avatar-nav.wifi-details-sidebar > overlay + overlay { margin-top: 1px; }
+.avatar-nav button.wifi-details-nav-btn { min-height: 31px; padding: 0 5px; }
+.avatar-nav button.wifi-details-nav-btn label { margin-left: 0; }
+button.avatar-tab, button.avatar-tab:hover, button.avatar-tab:active, button.avatar-tab:disabled {
+    min-height: 32px; min-width: 0; padding: 0 18px; border: none; background: none; box-shadow: none; outline: none;
+    font-size: 13px; font-weight: 400; color: @window_fg_color;
+}
+button.avatar-tab.selected, button.avatar-tab.selected:hover, button.avatar-tab.selected:active { color: @accent_fg_color; }
+button.avatar-tab:disabled { color: alpha(@window_fg_color, 0.35); filter: none; }
+button.avatar-tab:disabled image, button.avatar-tab:disabled label { opacity: 1; }
+button.avatar-tab label { font-weight: 400; }
+.avatar-message { font-size: 17px; color: alpha(@window_fg_color, 0.35); }
+button.avatar-shutter, button.avatar-shutter:hover {
+    min-width: 50px; min-height: 50px; padding: 0; border: none; border-radius: 999px; box-shadow: none;
+    background: rgba(230, 230, 230, 0.85); color: #ff3b30;
+}
+button.avatar-shutter:active { background: rgba(200, 200, 200, 0.9); }
+entry.users-field, entry.users-field:focus-within {
+    background: none; border: none; border-image: none; border-radius: 0; box-shadow: none; outline: none;
+    caret-color: @accent_color;
+}
+/* Sin este hueco, el cursor queda recortado en el borde derecho y no se ve con el campo vacío. */
+entry.wifi-details-entry.users-field > text { padding-right: 2px; margin-right: -2px; }
+entry.wifi-details-entry.users-field > text > placeholder { color: alpha(@window_fg_color, 0.55); opacity: 1; }
+entry.wifi-details-entry.users-field.error > text > placeholder { color: #ff3b30; }
+image.users-mark { color: alpha(@window_fg_color, 0.6); }
+label.users-ask { font-weight: 700; }

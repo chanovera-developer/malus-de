@@ -7671,10 +7671,16 @@ impl LockScreenConfig {
 
     pub fn load() -> Self {
         let path = Self::config_path();
-        std::fs::read_to_string(&path)
+        let mut config = std::fs::read_to_string(&path)
             .ok()
             .and_then(|content| toml::from_str::<LockScreenConfig>(&content).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // La pista que puso quien creó la cuenta o le cambió la contraseña es la que vale.
+        if let Some(hint) = crate::accounts::PasswordHint::load(&crate::pam_auth::current_username()) {
+            config.show_password_hints = hint.shown;
+            config.password_hint = hint.text;
+        }
+        config
     }
 
     pub fn save_in(&self, dir: &Path) -> std::io::Result<()> {
@@ -7691,6 +7697,8 @@ impl LockScreenConfig {
         if let Some(parent) = path.parent() {
             self.save_in(parent)?;
             self.sync_gsettings_keyfile(parent);
+            let hint = crate::accounts::PasswordHint { shown: self.show_password_hints, text: self.password_hint.clone() };
+            hint.save(&crate::pam_auth::current_username());
             return Ok(());
         }
         Ok(())

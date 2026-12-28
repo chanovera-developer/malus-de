@@ -8,6 +8,7 @@
 //!
 //! Todo aquí es bloqueante: la interfaz (`sharing_pane`) lo llama desde un hilo.
 
+use malus_de_common::accounts::SHARING_GROUP;
 use malus_de_common::i18n::{t, tf};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,8 @@ pub(crate) struct Share {
     pub path: PathBuf,
     pub owner: String,
     pub writable: bool,
+    /// También la ve, sin poder cambiarla, quien no tiene cuenta.
+    pub guests: bool,
 }
 
 pub(crate) fn load_shares() -> Vec<Share> {
@@ -38,13 +41,18 @@ fn render_shares(shares: &[Share]) -> String {
         "# Carpetas compartidas de Malus DE. Lo escribe Ajustes > General > Compartir;\n\
          # los cambios hechos a mano se pierden.\n",
     );
+    if shares.iter().any(|s| s.guests) {
+        // Un nombre que no existe entra como invitado; una contraseña mal escrita sigue sin entrar.
+        out.push_str("\n[global]\n   map to guest = Bad User\n");
+    }
     for s in shares {
+        let (name, path, owner) = (&s.name, s.path.display(), &s.owner);
+        // La carpeta de inicio está cerrada para los demás: quien puede entrar la lee como si fuera su dueño, y
+        // solo el dueño escribe.
+        let who = if s.guests { "guest ok = yes".to_string() } else { format!("valid users = {owner}, @{SHARING_GROUP}") };
+        let writers = if s.writable { owner.as_str() } else { "" };
         out.push_str(&format!(
-            "\n[{}]\n   path = {}\n   valid users = {}\n   read only = {}\n   browseable = yes\n",
-            s.name,
-            s.path.display(),
-            s.owner,
-            if s.writable { "no" } else { "yes" },
+            "\n[{name}]\n   path = {path}\n   {who}\n   force user = {owner}\n   read only = yes\n   write list = {writers}\n   browseable = yes\n"
         ));
     }
     out
@@ -54,13 +62,16 @@ fn parse_shares(raw: &str) -> Vec<Share> {
     let mut shares: Vec<Share> = Vec::new();
     for line in raw.lines().map(str::trim) {
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            shares.push(Share { name: name.into(), path: PathBuf::new(), owner: String::new(), writable: false });
+            shares.push(Share { name: name.into(), path: PathBuf::new(), owner: String::new(), writable: false, guests: false });
         } else if let (Some(share), Some((key, value))) = (shares.last_mut(), line.split_once('=')) {
             let value = value.trim();
             match key.trim() {
                 "path" => share.path = value.into(),
-                "valid users" => share.owner = value.into(),
+                "valid users" => share.owner = value.split(',').next().unwrap_or_default().trim().into(),
+                "force user" => share.owner = value.into(),
                 "read only" => share.writable = value == "no",
+                "write list" => share.writable = !value.is_empty(),
+                "guest ok" => share.guests = value == "yes",
                 _ => {}
             }
         }
@@ -107,7 +118,7 @@ pub(crate) fn new_share(folder: &Path, home: &Path, owner: &str, existing: &[Sha
         .chain((2..).map(|n| format!("{base} {n}")))
         .find(|n| !taken(n))
         .unwrap_or_default();
-    Ok(Share { name, path, owner: owner.to_string(), writable: true })
+    Ok(Share { name, path, owner: owner.to_string(), writable: true, guests: existing.iter().any(|s| s.guests) })
 }
 
 /// La Carpeta Pública, que es lo que macOS comparte de entrada. `None` si no existe.
@@ -145,7 +156,7 @@ pub(crate) fn load_status() -> Status {
     let address = local_name.clone().or_else(local_ip).unwrap_or_else(|| short.clone());
     let tcp = ["/proc/net/tcp", "/proc/net/tcp6"].map(|p| std::fs::read_to_string(p).unwrap_or_default()).concat();
     Status {
-        files: Service { active: unit_active(&["smb.service", "smbd.service"]), installed: installed("smbd") },
+        files: Service { active: files_active(), installed: installed("smbd") },
         login: Service {
             active: unit_active(&["sshd.service", "ssh.service", "sshd.socket", "ssh.socket"]),
             installed: installed("sshd"),
@@ -185,6 +196,11 @@ fn announced_name() -> Option<String> {
 fn parse_busctl_string(reply: &str) -> Option<String> {
     let name = reply.trim().strip_prefix("s \"")?.strip_suffix('"')?;
     (!name.is_empty()).then(|| name.to_string())
+}
+
+/// Se comparten carpetas ahora mismo.
+pub(crate) fn files_active() -> bool {
+    unit_active(&["smb.service", "smbd.service"])
 }
 
 /// Alguna de las unidades está en marcha (`is-active` acepta varias y basta con una).
@@ -310,6 +326,13 @@ pub(crate) fn install_accounts() -> Outcome {
 
 pub(crate) fn stop_files() -> Outcome {
     run_script(&["files", "off"], "")
+}
+
+/// Deja ver las carpetas compartidas, sin cambiarlas, a quien no tiene cuenta en este equipo.
+pub(crate) fn set_guest_access(on: bool) -> Outcome {
+    let shares: Vec<Share> = load_shares().into_iter().map(|share| Share { guests: on, ..share }).collect();
+    let Some(owner) = shares.first().map(|share| share.owner.clone()) else { return Ok(()) };
+    start_files(&shares, &owner, None)
 }
 
 /// Comparte `shares` por Samba. `password` solo hace falta la primera vez o para cambiarla.
@@ -579,7 +602,7 @@ mod tests {
     }
 
     fn share(name: &str, path: &str, writable: bool) -> Share {
-        Share { name: name.into(), path: path.into(), owner: "ana".into(), writable }
+        Share { name: name.into(), path: path.into(), owner: "ana".into(), writable, guests: false }
     }
 
     #[test]
@@ -591,6 +614,21 @@ mod tests {
         raw.push_str("\n[homes]\n   available = no\n");
         assert_eq!(parse_shares(&raw), shares);
         assert!(parse_shares("").is_empty());
+        // Lo que escribían las versiones anteriores.
+        let old = "[Público]\n   path = /home/ana/Público\n   valid users = ana\n   read only = no\n";
+        assert_eq!(parse_shares(old), [share("Público", "/home/ana/Público", true)]);
+    }
+
+    #[test]
+    fn guests_only_read() {
+        let shares = [Share { guests: true, ..share("Público", "/home/ana/Público", true) }];
+        let conf = render_shares(&shares);
+        assert_eq!(parse_shares(&conf), shares);
+        for line in ["map to guest = Bad User", "guest ok = yes", "read only = yes", "write list = ana"] {
+            assert!(conf.contains(line), "{line}");
+        }
+        assert!(!conf.contains("valid users"));
+        assert!(!render_shares(&[share("Público", "/home/ana/Público", true)]).contains("guest"));
     }
 
     #[test]

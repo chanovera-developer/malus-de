@@ -59,7 +59,7 @@ in
         pkgs.kdePackages.qtwayland
       ];
       environment.pathsToLink = [ "/share/wayland-sessions" ];
-      fonts.packages = [ pkgs.inter ];
+      fonts.packages = [ pkgs.inter pkgs.noto-fonts-color-emoji ];
 
       services.displayManager.sessionPackages = [ cfg.package ];
       services.dbus.packages = [ cfg.package ];

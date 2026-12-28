@@ -1,4 +1,4 @@
-//! Barra lateral de una hoja de Ajustes: filas de las que una está elegida, en el color de acento.
+//! Barra lateral de una hoja de Ajustes: filas de las que una está elegida, en el color de acento o en gris.
 
 use crate::wifi_pane::details_sidebar_item;
 use gtk4::prelude::*;
@@ -11,6 +11,7 @@ type OnSelect = Rc<dyn Fn(usize)>;
 pub(crate) struct Nav {
     /// Lo que se coloca; admite otras piezas entre las filas.
     pub column: GtkBox,
+    quiet: bool,
     selected: Rc<Cell<usize>>,
     items: RefCell<Vec<(Button, DrawingArea)>>,
     on_select: RefCell<Option<OnSelect>>,
@@ -18,8 +19,17 @@ pub(crate) struct Nav {
 
 impl Nav {
     pub fn new() -> Rc<Self> {
+        Self::with(false)
+    }
+
+    /// Con la fila elegida en gris y sus iconos siempre en el color de acento.
+    pub fn quiet() -> Rc<Self> {
+        Self::with(true)
+    }
+
+    fn with(quiet: bool) -> Rc<Self> {
         let column = GtkBox::builder().orientation(Orientation::Vertical).css_classes(["wifi-details-sidebar"]).build();
-        Rc::new(Self { column, selected: Rc::default(), items: RefCell::default(), on_select: RefCell::default() })
+        Rc::new(Self { column, quiet, selected: Rc::default(), items: RefCell::default(), on_select: RefCell::default() })
     }
 
     /// Llama a `f` con la fila elegida.
@@ -36,7 +46,7 @@ impl Nav {
         }
         row.append(&Label::builder().label(name).css_classes(["wifi-details-nav-label"]).xalign(0.0).ellipsize(gtk4::pango::EllipsizeMode::End).build());
         let index = self.items.borrow().len();
-        let (root, button, background) = details_sidebar_item(&row, 15.0, index, &self.selected);
+        let (root, button, background) = details_sidebar_item(&row, 15.0, index, &self.selected, self.quiet);
         let nav = Rc::downgrade(self);
         button.connect_clicked(move |_| {
             if let Some(nav) = nav.upgrade() {
@@ -61,7 +71,7 @@ impl Nav {
     pub fn select(&self, index: usize) {
         self.selected.set(index);
         for (i, (button, background)) in self.items.borrow().iter().enumerate() {
-            if i == index {
+            if i == index && !self.quiet {
                 button.add_css_class("selected");
             } else {
                 button.remove_css_class("selected");

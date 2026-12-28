@@ -2,14 +2,13 @@ use malus_de_ui::{button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Image, Label, Orientation,
-    PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner, StringList, Window,
+    Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Image, Label, Orientation,
+    PolicyType, Popover, ScrolledWindow, Spinner, StringList, Window,
 };
 use malus_de_common::config::{BiometricsConfig, LockScreenConfig};
 use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
@@ -121,205 +120,6 @@ fn probe_fingerprint_snapshot() -> FingerprintSnapshot {
             pam_fingerprint_enabled: pam_enabled,
         },
     }
-}
-
-fn show_change_password_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn()>) {
-    let dialog = Window::builder()
-        .transient_for(parent)
-        .modal(true)
-        .decorated(false)
-        .resizable(false)
-        .default_width(420)
-        .css_classes(["macos-settings-window"])
-        .build();
-    crate::attach_modal_scrim(&dialog, parent);
-
-    let root = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(10)
-        .margin_top(22)
-        .margin_bottom(20)
-        .margin_start(22)
-        .margin_end(22)
-        .build();
-
-    root.append(
-        &Label::builder()
-            .label(t("settings_biometrics.change_pwd_title"))
-            .css_classes(["card-section-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    root.append(
-        &Label::builder()
-            .label(tf(
-                "settings_biometrics.change_pwd_desc",
-                &[("user", &current_username())],
-            ))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-
-    let new_pwd = PasswordEntry::builder()
-        .placeholder_text(t("settings_biometrics.new_pwd_placeholder"))
-        .show_peek_icon(true)
-        .hexpand(true)
-        .build();
-    let confirm_pwd = PasswordEntry::builder()
-        .placeholder_text(t("settings_biometrics.confirm_pwd_placeholder"))
-        .show_peek_icon(true)
-        .hexpand(true)
-        .build();
-    let lock_cfg = LockScreenConfig::load();
-    let hint_entry = Entry::builder()
-        .placeholder_text(t("settings_biometrics.pwd_hint_placeholder"))
-        .text(&lock_cfg.password_hint)
-        .css_classes(["sidebar-search"])
-        .hexpand(true)
-        .build();
-
-    let feedback_lbl = Label::builder()
-        .css_classes(["card-section-sub"])
-        .wrap(true)
-        .xalign(0.0)
-        .visible(false)
-        .build();
-
-    let spinner = Spinner::builder()
-        .spinning(false)
-        .visible(false)
-        .valign(Align::Center)
-        .build();
-
-    let actions = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .halign(Align::End)
-        .margin_top(6)
-        .build();
-    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
-    let (save_wrap, save_btn) = button::pill(t("settings_biometrics.change_pwd_title"), surface::Pill::Accent);
-    actions.append(&spinner);
-    actions.append(&cancel_wrap);
-    actions.append(&save_wrap);
-
-    root.append(&new_pwd);
-    root.append(&confirm_pwd);
-    root.append(&hint_entry);
-    root.append(&feedback_lbl);
-    root.append(&actions);
-    dialog.set_child(Some(&root));
-
-    let dlg_cancel = dialog.clone();
-    cancel_btn.connect_clicked(move |_| {
-        crate::close_attached_modal(&dlg_cancel);
-    });
-
-    let submit_action = {
-        let new_c = new_pwd.clone();
-        let conf_c = confirm_pwd.clone();
-        let hint_c = hint_entry.clone();
-        let fb_c = feedback_lbl.clone();
-        let spin_c = spinner.clone();
-        let btn_c = save_btn.clone();
-        let dlg_c = dialog.clone();
-        let cb = on_updated;
-        Rc::new(move || {
-            let p1 = new_c.text().to_string();
-            let p2 = conf_c.text().to_string();
-            let hint_val = hint_c.text().trim().to_string();
-
-            if p1.len() < 4 {
-                fb_c.set_label(t("settings_biometrics.err_pwd_min_len"));
-                fb_c.set_visible(true);
-                return;
-            }
-            if p1 != p2 {
-                fb_c.set_label(t("settings_biometrics.err_pwd_mismatch"));
-                fb_c.set_visible(true);
-                return;
-            }
-            if p1.contains('\n') || p1.contains('\r') {
-                fb_c.set_label(t("settings_biometrics.err_pwd_newlines"));
-                fb_c.set_visible(true);
-                return;
-            }
-
-            fb_c.set_visible(false);
-            spin_c.set_visible(true);
-            spin_c.set_spinning(true);
-            btn_c.set_sensitive(false);
-
-            let user = current_username();
-            let fb_res = fb_c.clone();
-            let spin_res = spin_c.clone();
-            let btn_res = btn_c.clone();
-            let dlg_res = dlg_c.clone();
-            let cb_res = cb.clone();
-
-            glib::MainContext::default().spawn_local(async move {
-                let result = gtk4::gio::spawn_blocking(move || -> Result<(), String> {
-                    let mut child = Command::new("pkexec")
-                        .arg("chpasswd")
-                        .stdin(Stdio::piped())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::piped())
-                        .spawn()
-                        .map_err(|e| tf("settings_biometrics.err_spawn_chpasswd", &[("err", &e.to_string())]))?;
-                    if let Some(mut stdin) = child.stdin.take() {
-                        stdin
-                            .write_all(format!("{user}:{p1}\n").as_bytes())
-                            .map_err(|e| tf("settings_biometrics.err_send_data", &[("err", &e.to_string())]))?;
-                    }
-                    let output = child
-                        .wait_with_output()
-                        .map_err(|e| tf("settings_biometrics.err_wait_chpasswd", &[("err", &e.to_string())]))?;
-                    if output.status.success() {
-                        Ok(())
-                    } else {
-                        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                        Err(if err.is_empty() {
-                            t("settings_biometrics.err_cancelled_denied").to_string()
-                        } else {
-                            err
-                        })
-                    }
-                })
-                .await;
-
-                spin_res.set_spinning(false);
-                spin_res.set_visible(false);
-                btn_res.set_sensitive(true);
-
-                match result {
-                    Ok(Ok(())) => {
-                        let mut lcfg = LockScreenConfig::load();
-                        lcfg.password_hint = hint_val;
-                        let _ = lcfg.save();
-                        cb_res();
-                        crate::close_attached_modal(&dlg_res);
-                    }
-                    Ok(Err(msg)) => {
-                        fb_res.set_label(&msg);
-                        fb_res.set_visible(true);
-                    }
-                    Err(e) => {
-                        fb_res.set_label(&tf("settings_biometrics.err_internal", &[("err", &format!("{e:?}"))]));
-                        fb_res.set_visible(true);
-                    }
-                }
-            });
-        })
-    };
-
-    let s_btn = submit_action.clone();
-    save_btn.connect_clicked(move |_| s_btn());
-    confirm_pwd.connect_activate(move |_| submit_action());
-
-    crate::present_attached_modal(&dialog, parent);
-    new_pwd.grab_focus();
 }
 
 fn show_enroll_fingerprint_modal(parent: &ApplicationWindow, on_done: Rc<dyn Fn()>) {
@@ -906,7 +706,7 @@ pub fn create_biometrics_pane(
         let win_c = window.clone();
         let rf_c = refresh.clone();
         change_btn.connect_clicked(move |_| {
-            show_change_password_modal(&win_c, rf_c.clone());
+            crate::users_sheets::show_own_password(&win_c, rf_c.clone());
         });
     }
     {

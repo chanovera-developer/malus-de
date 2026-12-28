@@ -166,7 +166,7 @@ impl Pane {
                     t("settings_general.sharing_files_read_only"),
                     t("settings_general.sharing_no_access"),
                 ];
-                let owner_name = crate::users_pane::login_accounts().into_iter().find(|(user, _)| *user == share.owner);
+                let owner_name = crate::users::people().into_iter().find(|(user, _)| *user == share.owner);
                 let owner_name = owner_name.map(|(_, full)| full).filter(|full| !full.is_empty()).unwrap_or(share.owner);
                 let owner = list_row(Some(&who_icon(Who::User)), &owner_name, 32);
                 let weak = Rc::downgrade(&pane);

@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Usuarios y grupos, como en macOS
+
+- **El panel** ([`users_pane.rs`](../crates/settings/src/users_pane.rs), [`users_sheets.rs`](../crates/settings/src/users_sheets.rs)) sigue las hojas de macOS: la ficha de cada cuenta, agregar usuarios y grupos, el invitado, el inicio de sesión automático y los servidores de cuentas.
+- **Cuentas:** de administrador, estándar o solo para compartir, que entra a las carpetas compartidas y no puede iniciar sesión. Al eliminar una, su carpeta de inicio se guarda en un archivo, se queda o se borra. No deja quitar al último que administra ni eliminarse a uno mismo.
+- **Contraseñas:** la propia se cambia sin ser administrador, con la anterior. La pista sale en la pantalla de bloqueo y en la de inicio de sesión tras fallar; antes estaba «por implementar».
+- **Invitado:** una cuenta sin contraseña con la carpeta de inicio en memoria. systemd la monta al entrar y la quita al salir, con sus procesos y sus archivos temporales.
+- **Inicio de sesión automático,** con greetd o GDM. **Servidores de cuentas,** con realmd (Active Directory y FreeIPA); si falta, ofrece instalarlo.
+- **La imagen de la cuenta** ([`avatar_editor.rs`](../crates/settings/src/avatar_editor.rs)): emojis, iniciales, cámara, fotos y sugerencias, con ampliación. Si no hay ninguna fuente con emojis, ofrece instalarla; en NixOS viene con el módulo. Sale también en la barra lateral de Ajustes, con el nombre completo.
+- **Las sugerencias** son 46 fotos de flores, naturaleza, deportes, música y animales, de dominio público o CC0 1.0 ([`CREDITOS.md`](../assets/account-pictures/CREDITOS.md)).
+- **Las hojas, como en el vídeo de macOS:** el tipo de cuenta usa el selector de Malus; un campo no se resalta al elegirlo, solo aparece el cursor, y el botón principal siempre se puede pulsar: si falta algo, lleva a ese campo y lo marca en rojo.
+- **Un solo script** ([`malus-de-users.sh`](../scripts/malus-de-users.sh)) hace los cambios de administrador, con una autorización por cambio. Las contraseñas le llegan por la entrada estándar.
+- **Carpetas compartidas:** los permisos se escriben de otra forma para que las cuentas de solo compartir y los invitados puedan entrar, siempre solo para leer. Las que ya estaban activas hay que volver a guardarlas.
+- **Pantalla de inicio de sesión y de bloqueo:** «Contraseña incorrecta» se borraba en el mismo instante en que salía. Ahora se queda hasta que se vuelve a escribir.
+- **Límites:** «Limitar sitios web para adultos» sigue «por implementar». No hay Memoji, tarjeta de contacto ni Utilidad de Directorios. Si un administrador restablece la contraseña de otra persona, su llavero conserva la anterior. En la pantalla de inicio solo sale la pista que se puso al crear la cuenta o al restablecer su contraseña, o la que se cambió después.
+- Pruebas de `settings`, `common`, `polkit-dialog` y `session-lock`. El script, en un contenedor de Fedora con systemd y Samba: cuentas, grupos, contraseñas, inicio automático con greetd, una sesión de invitado por SSH y las carpetas compartidas. En una sesión aislada con cuentas de mentira: el panel, las hojas y el editor, varias en claro y en oscuro, y la pantalla de inicio de sesión. **Sin probar:** la sesión real, GDM, el invitado con SELinux, una cámara y un servidor de cuentas.
+
 ## [2026-12-28] — Los menús de las ventanas, por delante del Dock
 
 - **Qué pasaba:** el compositor dibujaba los menús de las ventanas antes que todas las capas de arriba, así que los iconos del Dock los tapaban, aunque su cristal quedaba detrás. Los clics en esa parte iban al Dock.

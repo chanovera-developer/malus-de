@@ -17,6 +17,7 @@ use gtk4::{
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
+use malus_de_common::accounts;
 use malus_de_common::{
     config::{DisplaysConfig, InputConfig, KeyboardPrefsConfig, LockScreenConfig},
     keyboard_layouts::InputSource,
@@ -122,6 +123,11 @@ impl LockSessionState {
         *self.primary_entry.borrow_mut() = None;
         *self.reveal_login_cb.borrow_mut() = None;
     }
+}
+
+/// El invitado entra sin contraseña: basta con Intro o con la flecha.
+fn password_placeholder(username: &str) -> &'static str {
+    t(if username == accounts::GUEST { "session_lock.guest_placeholder" } else { "session_lock.password_placeholder" })
 }
 
 fn parse_app_mode_from_args<I, S>(args: I) -> AppMode
@@ -1342,7 +1348,7 @@ fn build_lock_window(
 
         let is_error = Rc::new(Cell::new(false));
         let password_entry = PasswordEntry::builder()
-            .placeholder_text(t("session_lock.password_placeholder"))
+            .placeholder_text(password_placeholder(&initial_username))
             .css_classes(["lock-password-entry"])
             .show_peek_icon(true)
             .valign(Align::Center)
@@ -1408,6 +1414,7 @@ fn build_lock_window(
                 let pwd_c = password_entry.clone();
                 let err_c = error_label.clone();
                 let err_flag_c = is_error.clone();
+                let hint_c = hint_label.clone();
                 chip_btn.connect_clicked(move |_| {
                     if let Some(ref g) = st_c.greeter {
                         let is_other = idx >= user_count;
@@ -1424,6 +1431,9 @@ fn build_lock_window(
                         }
                         manual_shell_c.set_visible(is_other);
                         err_c.set_visible(false);
+                        hint_c.set_visible(false);
+                        let user = g.users.get(idx).map_or("", |u| u.username.as_str());
+                        pwd_c.set_placeholder_text(Some(password_placeholder(user)));
                         err_flag_c.set(false);
                         pwd_c.set_text("");
                         if is_other {
@@ -1696,8 +1706,9 @@ fn build_lock_window(
         let err_clear = is_error.clone();
         let lbl_clear = error_label.clone();
         let shell_clear = entry_shell.clone();
-        password_entry.connect_changed(move |_| {
-            if err_clear.get() {
+        password_entry.connect_changed(move |entry| {
+            // Al fallar se vacía el campo: el aviso se queda hasta que se vuelve a escribir.
+            if err_clear.get() && !entry.text().is_empty() {
                 err_clear.set(false);
                 lbl_clear.set_visible(false);
                 if let Some(bg) = shell_clear.child() {
@@ -1870,7 +1881,7 @@ fn build_lock_window(
             };
 
             let password = pwd_clone.text().to_string();
-            if password.is_empty() {
+            if password.is_empty() && target_username != accounts::GUEST {
                 err_flag_clone.set(true);
                 err_lbl_clone.set_text(t("session_lock.empty_password"));
                 err_lbl_clone.set_visible(true);
@@ -1975,6 +1986,11 @@ fn build_lock_window(
                             err_flag_res.set(true);
                             err_lbl_res.set_text(t("session_lock.incorrect_password"));
                             err_lbl_res.set_visible(true);
+                            let hint = accounts::PasswordHint::load(&user_for_state);
+                            if let Some(hint) = hint.as_ref().and_then(accounts::PasswordHint::visible) {
+                                hint_lbl_res.set_text(&tf("session_lock.password_hint", &[("hint", hint)]));
+                                hint_lbl_res.set_visible(true);
+                            }
                             pwd_res.set_text("");
                             pwd_res.set_sensitive(true);
                             btn_res.set_sensitive(true);

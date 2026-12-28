@@ -258,7 +258,7 @@ mod tests {
             assert_eq!(
                 read_req(&mut conn),
                 GreetdRequest::CreateSession {
-                    username: "cristian".into()
+                    username: "ana".into()
                 }
             );
             write_resp(
@@ -287,7 +287,7 @@ mod tests {
 
         let outcome = authenticate_and_start_session(
             &sock_path,
-            "cristian",
+            "ana",
             "s3cr3t",
             &["/usr/local/bin/malus-session".into()],
             &["XDG_SESSION_TYPE=wayland".into()],
@@ -331,7 +331,7 @@ mod tests {
 
         let outcome = authenticate_and_start_session(
             &sock_path,
-            "cristian",
+            "ana",
             "wrong",
             &["/usr/local/bin/malus-session".into()],
             &[],

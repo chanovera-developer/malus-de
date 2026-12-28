@@ -214,5 +214,6 @@ El proyecto está licenciado bajo GNU GPL v3.0 o posterior. Los recursos gráfic
 - Icons Phosphor: MIT.
 - Cursores macOS: GPL-3.0.
 - Fondo por defecto: Pexels License.
+- Imágenes de cuenta: dominio público y CC0 1.0, de Wikimedia Commons ([lista](./assets/account-pictures/CREDITOS.md)).
 - Datos del clima: [Open-Meteo.com](https://open-meteo.com/), CC BY 4.0. Su servicio gratuito es solo para uso no comercial.
 - Ciudades del buscador de los widgets: [GeoNames](https://www.geonames.org/), CC BY 4.0.

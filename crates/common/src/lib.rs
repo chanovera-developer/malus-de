@@ -4,6 +4,7 @@
 //! para sockets Unix, gestión de temas y configuración de logging estructurado.
 
 pub mod accessibility;
+pub mod accounts;
 pub mod alert_sound;
 pub mod apps;
 pub mod archive;
