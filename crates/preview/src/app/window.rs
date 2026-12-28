@@ -306,14 +306,18 @@ impl Win {
         let w = Rc::downgrade(self);
         self.window.connect_close_request(move |_| {
             let Some(w) = w.upgrade() else { return glib::Propagation::Proceed };
-            if w.closing.get() {
-                w.remember_place();
-                w.stop_speaking();
-                w.app.forget(&w);
-                return glib::Propagation::Proceed;
+            if !w.closing.get() {
+                w.close(|_| {});
             }
-            w.close(|_| {});
-            glib::Propagation::Stop
+            // Sin nada que guardar ya se puede cerrar, y hay que hacerlo en este mismo aviso: GTK no
+            // atiende otra petición de cierre mientras lo reparte.
+            if !w.closing.get() {
+                return glib::Propagation::Stop;
+            }
+            w.remember_place();
+            w.stop_speaking();
+            w.app.forget(&w);
+            glib::Propagation::Proceed
         });
         // Soltar archivos en la barra lateral aunque no haya miniaturas debajo.
         let drop = gtk4::DropTarget::new(gtk4::gdk::FileList::static_type(), gtk4::gdk::DragAction::COPY);

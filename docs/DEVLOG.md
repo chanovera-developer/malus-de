@@ -4,6 +4,12 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Vista Previa se cierra a la primera
+
+- **Qué pasaba:** el botón de cerrar y `Super + Q` no hacían nada la primera vez. La ventana detenía el cierre para mirar si había cambios sin guardar y volvía a pedirlo desde el mismo aviso, y GTK no atiende una petición de cierre mientras reparte otra.
+- **Ahora** ([`window.rs`](../crates/preview/src/app/window.rs)), si no hay nada que guardar, la ventana se cierra en ese mismo aviso. Con cambios sigue preguntando.
+- Pruebas de `preview`. En una sesión aislada: cerrar con teclado y con el botón rojo, y con una imagen girada, cancelar, no guardar y guardar. **Sin probar:** la sesión real y varios documentos con cambios en la misma ventana.
+
 ## [2026-12-28] — El hoyo negro se abre sobre el botón de cerrar, también con el ratón
 
 - **Qué pasaba:** al cerrar con el ratón, el hoyo negro salía en el punto exacto del clic, que casi nunca es el centro del botón. Con `Super + Q` salía en la posición apuntada para cada aplicación. Además, cada clic cambiaba esa posición, y el cierre con teclado siguiente heredaba el desvío.
