@@ -44,6 +44,8 @@ struct SpatialInner {
     active_virtual_display: Option<ActiveSessionHandle>,
     active_remote_window: Option<ActiveSessionHandle>,
     active_universal_control: Option<ActiveSessionHandle>,
+    /// Cambia con cada intento y al desistir: así un túnel que llega tarde sabe que ya no vale.
+    universal_control_attempt: u64,
 }
 
 /// Gestor central de Continuidad Espacial dentro de `malus-de-link`.
@@ -62,6 +64,7 @@ impl SpatialManager {
                 active_virtual_display: None,
                 active_remote_window: None,
                 active_universal_control: None,
+                universal_control_attempt: 0,
             }),
             localsend,
         })
@@ -192,23 +195,37 @@ impl SpatialManager {
         target_fp: String,
         normalized_y: f64,
     ) {
-        {
-            let st = self.inner.lock().unwrap();
+        let attempt = {
+            let mut st = self.inner.lock().unwrap();
             if !st.config.universal_control_enabled || st.session_locked {
-                return;
+                None
+            } else {
+                st.universal_control_attempt += 1;
+                Some(st.universal_control_attempt)
             }
-        }
+        };
         let mgr = Arc::clone(self);
         std::thread::spawn(move || {
-            if let Err(err) = mgr.start_universal_control_tunnel(edge, &target_fp, normalized_y) {
-                warn!("⚠️ [Spatial] Control Universal falló hacia '{}': {}", target_fp, err);
+            // El compositor espera siempre una respuesta, también si no se va a conectar.
+            let Some(attempt) = attempt else {
                 let _ = IpcClient::send_command(IpcMessage::UniversalControlReleased);
+                return;
+            };
+            if let Err(err) =
+                mgr.start_universal_control_tunnel(edge, &target_fp, normalized_y, attempt)
+            {
+                warn!("⚠️ [Spatial] Control Universal falló hacia '{}': {}", target_fp, err);
+                // Si ya hay otro intento, contesta ese.
+                if mgr.inner.lock().unwrap().universal_control_attempt == attempt {
+                    let _ = IpcClient::send_command(IpcMessage::UniversalControlReleased);
+                }
             }
         });
     }
 
     pub fn release_universal_control(&self) {
         let mut st = self.inner.lock().unwrap();
+        st.universal_control_attempt += 1;
         if let Some(uc) = st.active_universal_control.take() {
             uc.stop_flag.store(true, Ordering::SeqCst);
         }
@@ -219,7 +236,12 @@ impl SpatialManager {
         edge: SpatialEdge,
         target_fp: &str,
         normalized_y: f64,
+        attempt: u64,
     ) -> Result<(), String> {
+        let given_up = || {
+            let current = self.inner.lock().unwrap().universal_control_attempt;
+            (current != attempt).then(|| "se desistió antes de conectar".to_string())
+        };
         let (peer_fp, mut remote_stream) = self.localsend.open_spatial_tunnel(target_fp)?;
         let session_id = gen_session_id("uc");
         let hello = SpatialPacket::Hello {
@@ -244,6 +266,10 @@ impl SpatialManager {
                 return Err(format!("El equipo remoto rechazó Control Universal: {}", reason));
             }
             _ => return Err("Respuesta inesperada en handshake Control Universal".to_string()),
+        }
+
+        if let Some(reason) = given_up() {
+            return Err(reason);
         }
 
         // Enviar entrada inicial del puntero al equipo remoto.

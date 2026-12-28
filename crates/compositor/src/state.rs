@@ -3677,6 +3677,7 @@ impl MalusState {
                 | IpcMessage::HideControlCenter
                 | IpcMessage::ReloadDisplaysConfig
                 | IpcMessage::ReloadDisplayBrightness
+                | IpcMessage::ConfigureUniversalControl { .. }
                 | IpcMessage::ThemeTransitionPrepared { .. }
         )
     }

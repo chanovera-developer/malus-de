@@ -4,6 +4,16 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Fallo grave: el escritorio dejaba de responder al ratón y al teclado
+
+- **Qué pasaba:** con Control Universal activado, al empujar el puntero contra el borde el compositor retenía el teclado y el ratón para enviarlos al otro equipo, y esperaba a que PollenDrop conectara. Desde que PollenDrop arranca a demanda podía no estar en marcha: nadie contestaba y no se soltaban nunca. Todo parecía congelado, aunque el compositor seguía funcionando. Solo se salía con `Ctrl + Alt + Esc`.
+- **Nada se retiene sin un túnel abierto** ([`spatial.rs`](../crates/compositor/src/spatial.rs)): mientras se conecta, el teclado y el ratón siguen en este equipo. Si PollenDrop no está, falla o tarda, el escritorio no lo nota. Alejar el puntero del borde cancela el intento.
+- **Los bordes los activa PollenDrop** al arrancar. Antes el compositor los leía de la configuración aunque no hubiera quien los atendiera.
+- **PollenDrop contesta siempre** ([`spatial.rs`](../crates/link/src/spatial.rs)): con la sesión bloqueada o Control Universal desactivado se callaba, otra forma de llegar a lo mismo. Un túnel que llega después de desistir se descarta.
+- **Tras un intento fallido** hay una pausa de 3 s. Antes se repetía cada pocos milisegundos mientras se empujaba el borde.
+- **Arrastrar una ventana al borde** ya no cruza al otro equipo, y lo que se pulsó aquí se suelta aquí: antes podía quedarse una tecla o un botón pulsado al cruzar.
+- Pruebas de `compositor` (cinco nuevas, una con el caso del fallo) y `link`. **Sin probar:** la sesión real y el paso a otro equipo de verdad.
+
 ## [2026-12-27] — Botones de las barras de herramientas, menos transparentes
 
 - **Botones** ([`BODY_VEIL`](../crates/ui/src/toolbar_glass.rs)): dejaban ver lo mismo que la barra, el 50 % de lo que pasa por debajo. Ahora dejan ver el 35 %. La lente, el esmerilado, la línea y la sombra no cambian, y sin nada debajo se ven igual que antes.

@@ -29,6 +29,7 @@ Con **Graft** ([ADR 0018](0018-graft-continuidad-entre-equipos-sin-cuenta.md)) y
 ### 3. Seguridad e invariantes (ADR 0024)
 - **Bloqueo y suspensión:** cuando `state.is_session_locked()` es verdadero (o llega `PrepareForSleep`), se corta cualquier captura remota de teclado/puntero, se rechaza cualquier inyección de input remoto y se detienen los streams de vídeo salientes.
 - **Escape físico garantizado:** `Ctrl+Alt+Esc` libera localmente la captura de Control Universal aunque el equipo remoto deje de responder o se caiga la red.
+- **Nada se retiene sin túnel** (2026-12-27): el compositor solo aparta el teclado y el ratón locales cuando hay un túnel abierto que los reciba. Los bordes los activa `malus-de-link` al arrancar, no la configuración.
 - **Límites estrictos:** resoluciones acotadas (`320..=7680` × `240..=4320`), FPS acotados (`5..=60`), coordenadas `NaN`/infinitas descartadas y tiempo de espera de latido (`Ping`/`Pong`) para limpiar sesiones huérfanas.
 
 ### 4. Visor nativo (`crates/spatial-viewer` -> `malus-de-spatial-viewer`)

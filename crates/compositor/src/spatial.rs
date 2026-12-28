@@ -10,7 +10,7 @@ use crate::state::MalusState;
 use malus_de_common::ipc::IpcMessage;
 use malus_de_common::spatial::{
     bind_private_spatial_socket, read_spatial_packet, spatial_data_socket_path,
-    verify_peer_same_uid, write_spatial_packet, SpatialConfig, SpatialEdge, SpatialPacket,
+    verify_peer_same_uid, write_spatial_packet, SpatialEdge, SpatialPacket,
     SpatialRole, VideoCodec, MAX_SPATIAL_HEIGHT, MAX_SPATIAL_WIDTH, MIN_SPATIAL_HEIGHT,
     MIN_SPATIAL_WIDTH, VIRTUAL_DISPLAY_CONNECTOR,
 };
@@ -22,7 +22,7 @@ use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale as O
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform, SERIAL_COUNTER};
 use smithay::wayland::seat::WaylandFocus;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -33,6 +33,12 @@ use tracing::{info, warn};
 const EDGE_PUSH_THRESHOLD_PX: f64 = 18.0;
 /// Empuje de retorno para volver desde el equipo remoto al equipo origen.
 const EDGE_RETURN_THRESHOLD_PX: f64 = 14.0;
+/// Distancia al borde (px lógicos) a partir de la que se entiende que el usuario ha desistido.
+const EDGE_ABANDON_PX: f64 = 48.0;
+/// Lo que se espera a que `malus-de-link` abra el túnel; el teclado y el ratón siguen aquí.
+const UC_ANSWER_LIMIT: Duration = Duration::from_secs(15);
+/// Pausa tras un intento fallido, para no repetirlo con cada empujón al borde.
+const UC_RETRY_PAUSE: Duration = Duration::from_secs(3);
 /// Códigos evdev/XKB de Control, Alt y Escape para el atajo de escape local `Ctrl+Alt+Esc`.
 const XKB_KEY_ESC: u32 = 9;
 const XKB_KEY_LCTRL: u32 = 37;
@@ -71,10 +77,16 @@ enum IncomingChannelMsg {
     },
 }
 
+/// Se ha cruzado un borde y se espera a que `malus-de-link` conecte con el otro equipo.
+/// Mientras tanto no se retiene nada: si nadie contesta, el escritorio sigue respondiendo.
+struct UcPending {
+    edge: SpatialEdge,
+    since: Instant,
+}
+
+/// El teclado y el ratón van al otro equipo. Solo existe con un túnel abierto que los reciba.
 struct UcCaptureState {
-    _edge: SpatialEdge,
-    _target_fp: String,
-    session_id: Option<String>,
+    session_id: String,
     ctrl_held: bool,
     alt_held: bool,
 }
@@ -119,7 +131,13 @@ pub struct SpatialCompositorEngine {
     pub uc_right_fp: Option<String>,
     uc_edge_push_accum: f64,
     uc_edge_push_side: Option<SpatialEdge>,
+    uc_pending: Option<UcPending>,
+    uc_retry_after: Option<Instant>,
     uc_capturing: Option<UcCaptureState>,
+    /// Teclas y botones pulsados aquí: al soltarlos, el aviso es para este equipo aunque el
+    /// control ya haya pasado al otro.
+    local_keys: HashSet<u32>,
+    local_buttons: HashSet<u32>,
     uc_receiving: Option<UcReceiveState>,
     pub virtual_display: Option<VirtualDisplayRuntime>,
     pub remote_window: Option<RemoteWindowRuntime>,
@@ -131,7 +149,6 @@ pub struct SpatialCompositorEngine {
 
 impl SpatialCompositorEngine {
     pub fn new() -> Self {
-        let cfg = SpatialConfig::load();
         let (incoming_tx, incoming_rx) = mpsc::channel::<IncomingChannelMsg>();
         let encoder_tunnels: Arc<Mutex<HashMap<String, SyncSender<SpatialPacket>>>> =
             Arc::new(Mutex::new(HashMap::new()));
@@ -166,13 +183,18 @@ impl SpatialCompositorEngine {
         start_spatial_socket_server(incoming_tx);
 
         Self {
-            uc_enabled: cfg.universal_control_enabled,
-            uc_push_through_edge: cfg.push_through_edge,
-            uc_left_fp: cfg.left_edge_device,
-            uc_right_fp: cfg.right_edge_device,
+            // Los bordes los activa `malus-de-link` al arrancar, que es quien los atiende.
+            uc_enabled: false,
+            uc_push_through_edge: true,
+            uc_left_fp: None,
+            uc_right_fp: None,
             uc_edge_push_accum: 0.0,
             uc_edge_push_side: None,
+            uc_pending: None,
+            uc_retry_after: None,
             uc_capturing: None,
+            local_keys: HashSet::new(),
+            local_buttons: HashSet::new(),
             uc_receiving: None,
             virtual_display: None,
             remote_window: None,
@@ -194,7 +216,9 @@ impl SpatialCompositorEngine {
         self.uc_push_through_edge = push_through_edge;
         self.uc_left_fp = left_edge_device.filter(|s| !s.trim().is_empty());
         self.uc_right_fp = right_edge_device.filter(|s| !s.trim().is_empty());
+        self.uc_retry_after = None;
         if !enabled {
+            self.uc_pending = None;
             self.uc_capturing = None;
             self.uc_receiving = None;
             self.uc_edge_push_accum = 0.0;
@@ -233,17 +257,19 @@ impl SpatialCompositorEngine {
     }
 
     pub fn release_universal_control_capture(&mut self, notify_link: bool) {
+        self.uc_edge_push_accum = 0.0;
+        self.uc_edge_push_side = None;
+        if self.uc_pending.take().is_some() {
+            self.uc_retry_after = Some(Instant::now() + UC_RETRY_PAUSE);
+            info!("🖱️ [Spatial] Control Universal no llegó a conectar");
+        }
         if let Some(cap) = self.uc_capturing.take() {
-            if let Some(sid) = cap.session_id {
-                if let Some(tun) = self.tunnels.get(&sid) {
-                    let _ = tun.tx.try_send(SpatialPacket::CloseSession {
-                        session_id: sid,
-                        reason: "local_release".to_string(),
-                    });
-                }
+            if let Some(tun) = self.tunnels.get(&cap.session_id) {
+                let _ = tun.tx.try_send(SpatialPacket::CloseSession {
+                    session_id: cap.session_id,
+                    reason: "local_release".to_string(),
+                });
             }
-            self.uc_edge_push_accum = 0.0;
-            self.uc_edge_push_side = None;
             if notify_link {
                 let _ = malus_de_common::ipc::send_ipc_message(
                     &IpcMessage::UniversalControlReleased,
@@ -253,8 +279,31 @@ impl SpatialCompositorEngine {
         }
     }
 
+    /// Hay un túnel abierto: si se estaba esperando, el teclado y el ratón pasan al otro equipo.
+    fn universal_control_connected(&mut self, session_id: String) {
+        if self.uc_pending.take().is_some() {
+            let held = |keys: [u32; 2]| keys.iter().any(|key| self.local_keys.contains(key));
+            self.uc_capturing = Some(UcCaptureState {
+                session_id,
+                ctrl_held: held([XKB_KEY_LCTRL, XKB_KEY_RCTRL]),
+                alt_held: held([XKB_KEY_LALT, XKB_KEY_RALT]),
+            });
+        }
+    }
+
+    /// Deja de esperar un túnel que no llega.
+    fn expire_pending_universal_control(&mut self, now: Instant) {
+        if self
+            .uc_pending
+            .as_ref()
+            .is_some_and(|pending| now.duration_since(pending.since) >= UC_ANSWER_LIMIT)
+        {
+            self.release_universal_control_capture(false);
+        }
+    }
+
     /// Intercepta `PointerMotion` relativo del usuario local para Control Universal.
-    /// Devuelve `true` si el evento se reenvió al equipo remoto y no debe procesarse localmente.
+    /// Devuelve el aviso para `malus-de-link` si se cruza un borde, o si se desiste de cruzarlo.
     pub fn handle_local_pointer_motion(
         &mut self,
         dx: f64,
@@ -264,6 +313,7 @@ impl SpatialCompositorEngine {
         session_locked: bool,
     ) -> Option<IpcMessage> {
         if session_locked || !self.uc_enabled {
+            self.uc_pending = None;
             if self.uc_capturing.is_some() {
                 self.release_universal_control_capture(true);
             }
@@ -271,17 +321,15 @@ impl SpatialCompositorEngine {
         }
 
         if let Some(ref cap) = self.uc_capturing {
-            if let Some(ref sid) = cap.session_id {
-                if let Some(tun) = self.tunnels.get(sid) {
-                    let _ = tun.tx.try_send(SpatialPacket::PointerMotion {
-                        dx,
-                        dy,
-                        abs_x: 0.0,
-                        abs_y: 0.0,
-                        is_absolute: false,
-                        session_id: sid.clone(),
-                    });
-                }
+            if let Some(tun) = self.tunnels.get(&cap.session_id) {
+                let _ = tun.tx.try_send(SpatialPacket::PointerMotion {
+                    dx,
+                    dy,
+                    abs_x: 0.0,
+                    abs_y: 0.0,
+                    is_absolute: false,
+                    session_id: cap.session_id.clone(),
+                });
             }
             return None;
         }
@@ -290,6 +338,26 @@ impl SpatialCompositorEngine {
         let max_x = desktop_bounds.loc.x + desktop_bounds.size.w;
         let min_y = desktop_bounds.loc.y;
         let height = desktop_bounds.size.h.max(1.0);
+
+        let now = Instant::now();
+        self.expire_pending_universal_control(now);
+        if let Some(ref pending) = self.uc_pending {
+            let distance = match pending.edge {
+                SpatialEdge::Left => unclamped_pos.x - min_x,
+                SpatialEdge::Right => max_x - unclamped_pos.x,
+            };
+            if distance > EDGE_ABANDON_PX {
+                self.uc_pending = None;
+                return Some(IpcMessage::UniversalControlReleased);
+            }
+            return None;
+        }
+        // Con un botón pulsado se está arrastrando algo de aquí, por ejemplo una ventana al borde.
+        if !self.local_buttons.is_empty() || self.uc_retry_after.is_some_and(|at| now < at) {
+            self.uc_edge_push_accum = 0.0;
+            return None;
+        }
+
         let threshold = if self.uc_push_through_edge {
             EDGE_PUSH_THRESHOLD_PX
         } else {
@@ -314,13 +382,7 @@ impl SpatialCompositorEngine {
                 self.uc_edge_push_accum = 0.0;
                 self.uc_edge_push_side = None;
                 let norm_y = ((unclamped_pos.y - min_y) / height).clamp(0.0, 1.0);
-                self.uc_capturing = Some(UcCaptureState {
-                    _edge: edge,
-                    _target_fp: target_fp.clone(),
-                    session_id: None,
-                    ctrl_held: false,
-                    alt_held: false,
-                });
+                self.uc_pending = Some(UcPending { edge, since: now });
                 info!(
                     "🖱️ [Spatial] Borde {:?} cruzado hacia '{}' (y={:.2})",
                     edge, target_fp, norm_y
@@ -338,18 +400,23 @@ impl SpatialCompositorEngine {
         None
     }
 
+    /// Devuelve `true` si el evento es para el otro equipo y no debe procesarse aquí.
     pub fn handle_local_pointer_button(&mut self, button: u32, pressed: bool) -> bool {
+        if !pressed && self.local_buttons.remove(&button) {
+            return false;
+        }
         let Some(ref cap) = self.uc_capturing else {
+            if pressed {
+                self.local_buttons.insert(button);
+            }
             return false;
         };
-        if let Some(ref sid) = cap.session_id {
-            if let Some(tun) = self.tunnels.get(sid) {
-                let _ = tun.tx.try_send(SpatialPacket::PointerButton {
-                    button,
-                    pressed,
-                    session_id: sid.clone(),
-                });
-            }
+        if let Some(tun) = self.tunnels.get(&cap.session_id) {
+            let _ = tun.tx.try_send(SpatialPacket::PointerButton {
+                button,
+                pressed,
+                session_id: cap.session_id.clone(),
+            });
         }
         true
     }
@@ -364,23 +431,25 @@ impl SpatialCompositorEngine {
         let Some(ref cap) = self.uc_capturing else {
             return false;
         };
-        if let Some(ref sid) = cap.session_id {
-            if let Some(tun) = self.tunnels.get(sid) {
-                let _ = tun.tx.try_send(SpatialPacket::PointerAxis {
-                    dx,
-                    dy,
-                    discrete_x,
-                    discrete_y,
-                    session_id: sid.clone(),
-                });
-            }
+        if let Some(tun) = self.tunnels.get(&cap.session_id) {
+            let _ = tun.tx.try_send(SpatialPacket::PointerAxis {
+                dx,
+                dy,
+                discrete_x,
+                discrete_y,
+                session_id: cap.session_id.clone(),
+            });
         }
         true
     }
 
     /// Intercepta teclado local en Control Universal; `Ctrl+Alt+Esc` libera el control al instante.
     pub fn handle_local_key(&mut self, keycode: u32, pressed: bool) -> bool {
+        let was_local = !pressed && self.local_keys.remove(&keycode);
         let Some(ref mut cap) = self.uc_capturing else {
+            if pressed {
+                self.local_keys.insert(keycode);
+            }
             return false;
         };
         if keycode == XKB_KEY_LCTRL || keycode == XKB_KEY_RCTRL {
@@ -388,19 +457,20 @@ impl SpatialCompositorEngine {
         } else if keycode == XKB_KEY_LALT || keycode == XKB_KEY_RALT {
             cap.alt_held = pressed;
         }
+        if was_local {
+            return false;
+        }
         if pressed && keycode == XKB_KEY_ESC && cap.ctrl_held && cap.alt_held {
             self.release_universal_control_capture(true);
             return true;
         }
-        if let Some(ref sid) = cap.session_id {
-            if let Some(tun) = self.tunnels.get(sid) {
-                let _ = tun.tx.try_send(SpatialPacket::KeyEvent {
-                    keycode,
-                    pressed,
-                    is_evdev: false,
-                    session_id: sid.clone(),
-                });
-            }
+        if let Some(tun) = self.tunnels.get(&cap.session_id) {
+            let _ = tun.tx.try_send(SpatialPacket::KeyEvent {
+                keycode,
+                pressed,
+                is_evdev: false,
+                session_id: cap.session_id.clone(),
+            });
         }
         true
     }
@@ -663,7 +733,9 @@ impl MalusState {
 
     /// Drena paquetes entrantes de `malus-spatial.sock` (conexiones, input remoto, resize, cierres).
     pub fn process_spatial_events(&mut self) {
+        self.spatial.expire_pending_universal_control(Instant::now());
         if self.is_session_locked() {
+            self.spatial.uc_pending = None;
             if self.spatial.uc_capturing.is_some() {
                 self.spatial.release_universal_control_capture(true);
             }
@@ -695,11 +767,7 @@ impl MalusState {
                         .tunnels
                         .insert(session_id.clone(), ConnectedTunnel { _role: role, tx });
                     if role == SpatialRole::UniversalControl {
-                        if let Some(ref mut cap) = self.spatial.uc_capturing {
-                            if cap.session_id.is_none() {
-                                cap.session_id = Some(session_id);
-                            }
-                        }
+                        self.spatial.universal_control_connected(session_id);
                     }
                 }
                 IncomingChannelMsg::Disconnected { session_id, role } => {
@@ -712,8 +780,7 @@ impl MalusState {
                             .spatial
                             .uc_capturing
                             .as_ref()
-                            .and_then(|c| c.session_id.as_deref())
-                            == Some(session_id.as_str())
+                            .is_some_and(|c| c.session_id == session_id)
                         {
                             self.spatial.uc_capturing = None;
                         }
@@ -1280,6 +1347,9 @@ mod tests {
             }
             _ => panic!("mensaje inesperado"),
         }
+        // Hasta que hay un túnel, el teclado y el ratón siguen en este equipo.
+        assert!(!eng.is_capturing_universal_control());
+        eng.universal_control_connected("uc-1".into());
         assert!(eng.is_capturing_universal_control());
 
         // Mientras captura, las teclas normales se consumen y Ctrl+Alt+Esc libera localmente.
@@ -1288,6 +1358,85 @@ mod tests {
         assert!(eng.is_capturing_universal_control());
         assert!(eng.handle_local_key(XKB_KEY_ESC, true));
         assert!(!eng.is_capturing_universal_control());
+    }
+
+    const RIGHT_EDGE: (f64, f64) = (1920.0, 540.0);
+
+    fn engine() -> SpatialCompositorEngine {
+        let mut eng = SpatialCompositorEngine::new();
+        eng.configure_universal_control(true, true, None, Some("FP_RIGHT".into()));
+        eng
+    }
+
+    fn push(eng: &mut SpatialCompositorEngine, dx: f64, at: (f64, f64)) -> Option<IpcMessage> {
+        let bounds = Rectangle::new((0.0, 0.0).into(), (1920.0, 1080.0).into());
+        eng.handle_local_pointer_motion(dx, 0.0, at.into(), bounds, false)
+    }
+
+    #[test]
+    fn edges_do_nothing_until_link_turns_them_on() {
+        let mut eng = SpatialCompositorEngine::new();
+        assert!(push(&mut eng, 500.0, RIGHT_EDGE).is_none());
+        assert!(eng.uc_pending.is_none());
+    }
+
+    #[test]
+    fn nothing_is_withheld_while_nobody_answers() {
+        let mut eng = engine();
+        assert!(push(&mut eng, 40.0, RIGHT_EDGE).is_some());
+        assert!(push(&mut eng, 40.0, RIGHT_EDGE).is_none(), "un solo aviso por intento");
+        assert!(!eng.is_capturing_universal_control());
+        assert!(!eng.handle_local_pointer_button(0x110, true));
+        assert!(!eng.handle_local_pointer_button(0x110, false));
+        assert!(!eng.handle_local_pointer_axis(0.0, 10.0, 0, 1));
+        assert!(!eng.handle_local_key(38, true));
+
+        eng.expire_pending_universal_control(Instant::now() + UC_ANSWER_LIMIT);
+        assert!(eng.uc_pending.is_none());
+        // Un túnel que llega tarde ya no se lleva el teclado.
+        eng.universal_control_connected("uc-tarde".into());
+        assert!(!eng.is_capturing_universal_control());
+    }
+
+    #[test]
+    fn a_failed_attempt_is_not_repeated_at_once() {
+        let mut eng = engine();
+        assert!(push(&mut eng, 40.0, RIGHT_EDGE).is_some());
+        eng.release_universal_control_capture(false);
+        assert!(push(&mut eng, 40.0, RIGHT_EDGE).is_none());
+        eng.uc_retry_after = Some(Instant::now());
+        assert!(push(&mut eng, 40.0, RIGHT_EDGE).is_some());
+    }
+
+    #[test]
+    fn moving_away_from_the_edge_gives_up() {
+        let mut eng = engine();
+        assert!(push(&mut eng, 40.0, RIGHT_EDGE).is_some());
+        assert!(push(&mut eng, -10.0, (1910.0, 540.0)).is_none());
+        assert!(matches!(
+            push(&mut eng, -90.0, (1820.0, 540.0)),
+            Some(IpcMessage::UniversalControlReleased)
+        ));
+        eng.universal_control_connected("uc-1".into());
+        assert!(!eng.is_capturing_universal_control());
+    }
+
+    #[test]
+    fn what_was_pressed_here_is_released_here() {
+        let mut eng = engine();
+        // Arrastrar una ventana hasta el borde no cruza al otro equipo.
+        assert!(!eng.handle_local_pointer_button(0x110, true));
+        assert!(push(&mut eng, 40.0, RIGHT_EDGE).is_none());
+        assert!(!eng.handle_local_pointer_button(0x110, false));
+
+        assert!(push(&mut eng, 40.0, RIGHT_EDGE).is_some());
+        assert!(!eng.handle_local_key(XKB_KEY_LCTRL, true));
+        assert!(!eng.handle_local_pointer_button(0x110, true));
+        eng.universal_control_connected("uc-1".into());
+        assert!(!eng.handle_local_key(XKB_KEY_LCTRL, false));
+        assert!(!eng.handle_local_pointer_button(0x110, false));
+        assert!(eng.handle_local_key(38, true));
+        assert!(eng.handle_local_pointer_button(0x110, true));
     }
 
     #[test]
