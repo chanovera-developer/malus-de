@@ -175,7 +175,7 @@ La sesión fija `GSK_RENDERER=cairo`: ahorra memoria y a cambio dibuja con la CP
 ## Fase 6 — Memoria
 
 - [ ] **Memoria retenida en el compositor.** Durante la medición pasó de 116 a 202 MB, en cuatro zonas de unos 26 MB que glibc reserva por hilo. Podría venir de los hilos que compilan shaders en AMD, y entonces no afectaría al N5100. Reproducirlo antes de probar `mallopt(M_ARENA_MAX)` o `release_free_heap()`.
-- [ ] **PollenDrop solo si se usa (26 MB).** Arranca siempre y recibe archivos por la red local, así que no arrancarlo cambia una función. Hace falta decidir qué ajuste lo apaga y arrancarlo por D-Bus cuando se abra su panel.
+- [ ] **PollenDrop solo si se usa (26 MB).** Arranca siempre, aunque nadie lo use. **Decidido el 2026-12-27:** arranca a demanda, al abrir su panel o al enviar algo, y se cierra cuando no hace falta. Mientras el equipo sea visible, o haya equipos o un teléfono enlazados, sigue en marcha para poder recibir.
 - [ ] **Xwayland al abrir la primera app X11 (33 MB).** Smithay 0.7 lo lanza al crear los sockets, así que el compositor tendría que crearlos y vigilarlos él. Solo ahorra si no se usan apps X11. Si resulta frágil, se descarta.
 
 ---

@@ -4,6 +4,34 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — README al día y repaso de las decisiones
+
+- **README:** widgets, Centro de Control editable, gelatina, aplicaciones propias, Night Shift manual, crates y la lista de ADR con trabajo pendiente. Atribución de Open-Meteo en los créditos.
+- **Documentos corregidos.** Daban por pendiente lo que ya está en el código:
+  - [ADR 0005](decisiones/0005-escalado-pantallas-pendiente.md), punto 6: la grabación usa la escala de la pantalla elegida.
+  - [ADR 0006](decisiones/0006-branches-pendiente.md): agrupar por secciones.
+  - [ADR 0011](decisiones/0011-general-pendiente.md): Graft y la duplicación del teléfono.
+  - [ADR 0014](decisiones/0014-dock-beta-pendiente.md): animación de las pilas con el Dock a los lados, sin comprobar en pantalla.
+  - [ADR 0026](decisiones/0026-arquitectura-ligera-shell-unificado.md): compilar, documentar y crear los commits.
+  - [ADR 0020](decisiones/0020-app-contrasenas.md) y [0022](decisiones/0022-framework-ui-malus.md) pasan de «Propuesto» a «En curso».
+  - [PRD](../PRD.md): widgets, Night Shift manual, galería de controles y el crate `widgets`.
+- **Decisiones tomadas:**
+  - Los botones y el reloj de la barra se quedan en cápsula ([ADR 0022](decisiones/0022-framework-ui-malus.md)).
+  - PollenDrop arrancará a demanda ([ADR 0027](decisiones/0027-fluidez-equipos-modestos.md)).
+- **PollenDrop, probado:** recibe archivos de un Mac con la aplicación oficial de LocalSend, en uso real.
+- **PR #24 (polkit y bloqueo), cerrado sin fusionar:** las ventanas de bloqueo huérfanas ya estaban resueltas en `e35cd443`. Llamar al agente de polkit desde otro proceso no es posible con la política predeterminada del bus de sistema: una llamada de prueba entre dos conexiones propias se rechaza con `AccessDenied`.
+
+## [2026-12-27] — Widgets atenuados: sin tinte oscuro
+
+- **Causa:** quedaba un 13 % de su fondo, y el cristal de los controles baja la luz a partir de un tono medio: aclara una foto oscura, pero oscurece una clara.
+- **Ahora** son solo su contenido, en gris, sobre cristal, como en un fotograma de la grabación de macOS. Ese cristal conserva la luz del fondo de pantalla (`clear` en `GlassRegion`) y solo modera lo muy claro, para que se lea el texto blanco. En macOS el cristal es el mismo atenuado o no; aquí se aparta a propósito.
+- El contenido se apaga un 10 %, antes un 28 %, y los textos secundarios tienen más cuerpo. En tema claro, el fondo pasa a oscuro poco a poco en lugar de cambiar de golpe.
+
+### Verificación
+- Pruebas: compositor 328, notificaciones 36 y widgets 36, todas bien.
+- Fuera de pantalla, en claro y oscuro, con nueve widgets sobre el fondo de la playa, y el fundido fotograma a fotograma en claro.
+- **Sin probar:** la sesión real, dos monitores y sin el cristal del compositor.
+
 ## [2026-12-27] — Dock: zoom sin puntero, franja vacía y retardo
 
 - **El primer icono se quedaba ampliado sin tener el puntero encima.** Al cerrarse un menú contextual de otra ventana del mismo proceso, como el de un widget, GTK avisa al Dock de que el puntero entra en (−1, −1). El Dock lo tomaba por su esquina izquierda y, como el puntero nunca estuvo allí, no llegaba el aviso de salida. Ahora se descarta (`is_real_pointer`).
@@ -26,7 +54,7 @@ Los mismos widgets del centro de notificaciones, también sobre el fondo de pant
 - **Pantallas:** cada widget recuerda la suya. Si se desconecta, aparece en la principal hasta que vuelva; si la resolución baja, se recoloca dentro.
 - **Iconos ([`wallpaper`](../crates/wallpaper/src/lib.rs)):** se apartan de los widgets a la casilla libre más cercana y vuelven a su sitio cuando el widget se va, salvo que se hayan movido a mano o se haya reiniciado la sesión. Las pilas y «Ordenar» cuentan solo las casillas libres.
 - **Cristal ([`desktop_widgets.rs`](../crates/compositor/src/desktop_widgets.rs)):** el del Centro de Control, dibujado entre el fondo y los iconos. Se guarda ya pintado y solo se rehace si cambia lo que hay debajo.
-- **Ajustes > Escritorio y Dock > Widgets:** funcionan «Mostrar widgets» (en el escritorio y en el organizador visual) y «Atenuar widgets en el escritorio». Atenuados son solo su contenido, en gris, sobre cristal, como en macOS. Ese cristal conserva la luz del fondo de pantalla (`clear` en `GlassRegion`): el de los controles la baja a partir de un tono medio, y sobre una foto clara los dejaba oscuros; en automático, mientras hay una app activa.
+- **Ajustes > Escritorio y Dock > Widgets:** funcionan «Mostrar widgets» (en el escritorio y en el organizador visual) y «Atenuar widgets en el escritorio». En automático se atenúan mientras hay una app activa (ver la entrada de arriba).
 - **Sin widgets no gastan nada:** su ventana se oculta y libera los búferes.
 - **«Editar Pronóstico…» ([`widget_editor.rs`](../crates/notifications/src/widget_editor.rs)):** como en macOS, una ficha negra se funde junto al widget, con lo que hace y la ubicación elegida, y al pulsarla sale el panel «Ubicación»: buscador, «Tus ubicaciones» y «Otras ubicaciones». La ciudad se aplica con «Listo», con Esc o al pulsar fuera. Es una capa propia (`malus-widget-editor`), por encima de la galería, y pulsarla no cierra el centro de notificaciones. Los relojes con ciudad usan la misma ficha, con una fila por reloj.
 - **Clima:** nace en «Mi ubicación», que es la ciudad de la zona horaria del equipo y se averigua sin conexión. Mientras llegan los datos muestra barras que se funden con ellos, y la salida y la puesta de sol van entre sus horas. Las ciudades elegidas se recuerdan (hasta 12, `[[place]]` en `widgets.toml`).

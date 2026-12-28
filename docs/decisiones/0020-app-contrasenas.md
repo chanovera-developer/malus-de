@@ -1,7 +1,7 @@
 # ADR 0020 — App Contraseñas
 
 **Fecha:** 2026-12-20
-**Estado:** Propuesto. Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
+**Estado:** En curso. La aplicación funciona; faltan la huella, importar y exportar, la ventana de configuración y todo lo del navegador. Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
 **Módulos afectados:**
 - `crates/passwords` (nuevo): biblioteca `passwords-core`, app `malus-de-passwords` y host de mensajería nativa para navegadores.
 - `crates/settings`: Autorrelleno y contraseñas.

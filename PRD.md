@@ -1,6 +1,6 @@
 # Malus DE: requisitos del producto (PRD)
 
-**Versión:** 3.0.3 (2026-12-25)  
+**Versión:** 3.0.4 (2026-12-27)  
 **Estado del proyecto:** prototipo funcional en desarrollo activo, con sesión Wayland propia sobre DRM/KMS  
 **Tecnología:** Rust (edición 2021), Smithay 0.7, GTK4 / Libadwaita con Layer Shell, OpenGL ES, PipeWire, NetworkManager, BlueZ, XWayland  
 **Licencia:** GPL-3.0-or-later
@@ -8,7 +8,7 @@
 Este es el único PRD del proyecto. Dice qué debe ser Malus DE, qué existe hoy y qué falta. Sustituye también a `prd_entorno_escritorio.md`, que se eliminó al fusionarlo aquí.
 
 - El **cómo y el porqué** de cada pieza están en los [ADR](docs/decisiones/), y el **historial** en el [DEVLOG](docs/DEVLOG.md). Si un ADR y este documento no coinciden en un detalle técnico, manda el ADR.
-- Los estados se comprobaron contra el código el 2026-12-23, y las opciones sin efecto de Ajustes ([5.5](#55-ajustes-que-se-guardan-pero-no-hacen-nada)), el 2026-12-25. «Hecho» significa que está implementado, no que se haya probado en todo tipo de hardware.
+- Los estados se comprobaron contra el código el 2026-12-23, y las opciones sin efecto de Ajustes ([5.5](#55-ajustes-que-se-guardan-pero-no-hacen-nada)) y los puntos abiertos de los ADR, el 2026-12-27. «Hecho» significa que está implementado, no que se haya probado en todo tipo de hardware.
 - **Estados:** ✅ hecho · 🟡 en progreso · 📋 planificado · ⏸️ aplazado · ❌ descartado.
 
 **Contenido:** [1. Visión](#1-visión) · [2. Arquitectura](#2-arquitectura) · [3. Componentes](#3-componentes) · [4. Hitos](#4-hitos) · [5. Trabajo pendiente](#5-trabajo-pendiente) · [Anexo A. Navegador](#anexo-a-plan-del-navegador-m25)
@@ -84,13 +84,13 @@ El shell se unificó en un proceso para ahorrar memoria ([ADR 0026](docs/decisio
 
 ### 2.2. Crates
 
-Un workspace de Cargo con **27 crates**:
+Un workspace de Cargo con **28 crates**:
 
 | Grupo | Crates |
 | :--- | :--- |
 | Núcleo | `compositor`, `common` (configuración, IPC, traducciones, tema), `ctl` (línea de comandos) |
 | Shell | `shell` (binario), `top-bar`, `dock`, `notifications`, `wallpaper` (escritorio), `canopy` (lanza el Canopy del compositor) |
-| Interfaz | `ui` (componentes), `ui-gallery` (muestra), `dialogs` |
+| Interfaz | `ui` (componentes), `ui-gallery` (muestra), `widgets` (dibujo y datos de los widgets), `dialogs` |
 | Servicios | `clipboard`, `clipboard-ui`, `polkit-agent`, `polkit-dialog`, `portal`, `session-lock`, `link`, `spatial-viewer`, `screenshot` |
 | Aplicaciones | `branches`, `settings`, `terminal`, `passwords`, `preview`, `store` |
 
@@ -124,7 +124,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Decoraciones:** semáforo a la izquierda (cerrar, minimizar, maximizar) o a la derecha (minimizar, maximizar, cerrar) para las ventanas que no dibujan su propia barra.
 - **Pantallas:** escala fraccionaria por pantalla, conexión en caliente, disposición en vivo y enlace *TrueSize* 1:1 según la densidad física de cada panel.
 - **Fondo:** imagen, par claro/oscuro, degradado o color sólido. Lo dibuja el propio compositor.
-- **Pendiente:** compartir pantalla (M20), Night Shift, VRR y color (M19), métodos de entrada y protocolos para juegos (M21), y los puntos 2–7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
+- **Pendiente:** compartir pantalla (M20), Night Shift con horario, VRR y color (M19), métodos de entrada y protocolos para juegos (M21), y los puntos 2–5 y 7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
 
 ### 3.2. Ventanas y espacios (`crates/compositor`)
 
@@ -142,7 +142,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Izquierda:** menú del sistema, nombre de la aplicación activa y su menú global (`com.canonical.dbusmenu` u `org.gtk.Menus`, con un menú estándar para las que no lo exportan).
 - **Derecha:** bandeja de aplicaciones (StatusNotifierItem), indicadores de estado, Centro de Control y reloj, que abre el Centro de Notificaciones. Qué iconos se muestran se elige en Ajustes.
 - **Menús de estado:** Wi-Fi, Bluetooth, sonido con mezclador por aplicación, batería y perfil de energía, mosaico automático, PollenDrop y grabación en curso.
-- **Centro de Control:** cuadrícula editable de controles (Wi-Fi, Bluetooth, PollenDrop, reproducción, modo oscuro, Concentración, pantalla, sonido, portapapeles) con subvistas.
+- **Centro de Control:** cuadrícula editable con subvistas. Los controles se eligen en una galería, cambian de tamaño y pueden estar a la vez en la barra.
 - **Cámara y micrófono en uso:** aviso verde y naranja junto a los iconos de estado. Al pulsarlo dice qué aplicación los usa y lleva a Ajustes → Privacidad.
 - **Pendiente:** el aviso de pantalla compartida, que llegará con M20.
 
@@ -165,11 +165,13 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 
 - Archivos de `~/Escritorio` como iconos, con selección elástica, Quick Look, menús y arrastrar y soltar.
 - Pilas por categoría, como en macOS.
+- **Widgets**, los mismos que en el Centro de Notificaciones. Se colocan donde se quiera, en cualquier pantalla, y los iconos se apartan. Se atenúan mientras hay una aplicación activa.
 - La ventana del escritorio solo existe cuando hace falta, para ahorrar memoria.
 
 ### 3.7. Notificaciones y Concentración (`crates/notifications`)
 
 - Avisos agrupados por aplicación, con acciones, respuesta rápida, miniaturas y Centro de Notificaciones.
+- **Widgets** en el Centro de Notificaciones, con una galería para añadirlos, cambiarles el tamaño y ordenarlos. Los datos del clima son de Open-Meteo.
 - **Concentración:** perfiles con horarios, aplicaciones permitidas y excepción para lo urgente.
 - Privacidad: la vista previa puede ocultarse con la sesión bloqueada.
 
@@ -283,7 +285,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M3** | Menú global y del sistema | ✅ | |
 | **M4** | Centro de Control | ✅ | Cuadrícula editable y subvistas. |
 | **M5** | Animación Genie | ✅ | También escala, Hoyo Negro y gelatina. |
-| **M6** | PollenDrop | 🟡 | LocalSend implementado; falta probarlo con sus aplicaciones oficiales. |
+| **M6** | PollenDrop | 🟡 | LocalSend implementado y en uso para recibir de un Mac con la aplicación oficial; falta probarlo con Android, iOS y Windows, y enviando. |
 | **M7** | Sesión e instalador | ✅ | Cinco formas de entrar y cuatro familias de distribuciones. |
 | **M8** | Varias pantallas y teclado latam | ✅ | Quedan detalles de escalado ([ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md)). |
 | **M9** | Portapapeles | ✅ | |
@@ -296,7 +298,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M16** | Teclas multimedia y OSD | ✅ | |
 | **M17** | Gestos y esquinas activas | ✅ | |
 | **M18** | Energía e inactividad | 🟡 | Hay batería, perfiles, inactividad (atenuar, apagar la pantalla y bloquear) y bloqueo al suspender; faltan la tapa y suspender solo tras un tiempo. |
-| **M19** | Night Shift y pantalla | 🟡 | Hay brillo por pantalla; el botón de Night Shift no tiene efecto. |
+| **M19** | Night Shift y pantalla | 🟡 | Hay brillo por pantalla y Night Shift manual con temperatura; faltan el horario, VRR y el color. |
 | **M20** | Compartir pantalla | 📋 | Sin empezar. |
 | **M21** | Métodos de entrada, emojis y juegos | 📋 | Sin empezar. |
 | **M22** | Concentración y avisos | ✅ | |
@@ -307,7 +309,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M27** | Teléfono Android | 🟡 | Implementado; faltan pruebas con teléfonos y los paquetes ([ADR 0019](docs/decisiones/0019-telefono-android-duplicacion-y-continuidad.md)). |
 | **M28** | Contraseñas | 🟡 | Funciona la aplicación; falta todo lo del navegador ([ADR 0020](docs/decisiones/0020-app-contrasenas.md)). |
 | **M29** | Terminal | 🟡 | Implementada; falta terminar la prueba en pantalla ([ADR 0023](docs/decisiones/0023-app-terminal.md)). |
-| **M30** | Componentes de interfaz | 🟡 | Los usan el shell y todas las aplicaciones; falta terminar la barra superior ([ADR 0022](docs/decisiones/0022-framework-ui-malus.md)). |
+| **M30** | Componentes de interfaz | 🟡 | Los usan el shell y todas las aplicaciones; falta el control deslizante del Centro de Control ([ADR 0022](docs/decisiones/0022-framework-ui-malus.md)). |
 | **M31** | Panel Abrir/Guardar | 🟡 | Código hecho; falta probarlo con aplicaciones reales y pulirlo ([ADR 0016](docs/decisiones/0016-file-chooser-pendiente.md)). |
 | **M32** | Seguridad | ✅ | Dos auditorías aplicadas; quedan pruebas manuales ([ADR 0024](docs/decisiones/0024-auditoria-seguridad.md)). |
 | **M33** | Memoria y fluidez | ✅ | Shell unificado y fases 0–4. Las fases 5 y 6 están aplazadas (⏸️): el N5100 ya va fluido ([ADR 0026](docs/decisiones/0026-arquitectura-ligera-shell-unificado.md), [0027](docs/decisiones/0027-fluidez-equipos-modestos.md)). |
@@ -326,7 +328,7 @@ El orden es una propuesta: primero lo que impide usar el escritorio a diario, al
 1. **M20, compartir pantalla:** sin esto no se puede presentar en una videollamada.
 2. **M18:** suspender solo tras un tiempo sin uso. La tapa queda para cuando haya un portátil con el que probarla.
 3. **Probar lo ya hecho:** M26, M27, M29, M31 y M36 dependen de pruebas en equipos reales ([5.10](#510-hecho-pero-sin-probar)).
-4. **M19 y M21:** Night Shift, métodos de entrada, emojis y juegos.
+4. **M19 y M21:** horario de Night Shift, métodos de entrada, emojis y juegos.
 5. **M23, M24, M28 y M30:** terminar lo empezado ([5.9](#59-módulos-por-terminar)).
 6. **M34 y M25:** aplicaciones y servicios nuevos. El navegador es, con diferencia, el mayor.
 
@@ -352,7 +354,7 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 
 ### 5.3. Pantalla y color (M19)
 
-- Night Shift real con la LUT de gamma del CRTC, que hoy solo se usa para el brillo. Con horario o según la salida y la puesta del sol.
+- **Night Shift:** encenderlo con un horario o según la salida y la puesta del sol. A mano ya funciona, con su temperatura.
 - VRR (*Adaptive Sync*), perfiles ICC y HDR.
 
 ### 5.4. Entrada, privacidad y accesibilidad (M21, M23, M24)
@@ -367,16 +369,14 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 
 **Sin ningún aviso.** El usuario las cambia y no pasa nada. Hay que conectarlas o ponerles la etiqueta «por implementar»:
 
-- **Night Shift**, en el Centro de Control y en Pantallas: solo escribe claves de GSettings (M19). En Pantallas, la etiqueta solo está en la temperatura.
 - **Concentración:** atenuar la pantalla bloqueada.
-- **Barra de menús:** sugerencias en la galería de controles y mostrar la batería en el Centro de Control.
 - **Privacidad:** pedir un administrador para los ajustes del sistema.
 
 **Con la etiqueta «por implementar».** Ya avisan; falta hacerlas:
 
 - **Pantalla bloqueada:** pistas de contraseña, actividades en vivo y forma de la ventana de acceso.
 - **Tiempo de uso:** límites, horario, aplicaciones bloqueadas y restricciones de contenido.
-- **Escritorio y Dock:** widgets, preguntar al cerrar documentos y cerrar las ventanas al salir de una app.
+- **Escritorio y Dock:** preguntar al cerrar documentos y cerrar las ventanas al salir de una app.
 - **Mission Control:** espacios separados por pantalla.
 - **Teclado:** sustituciones de texto, dictado, tecla Globo, navegación con el teclado y retroiluminación automática.
 - **Ratón y trackpad:** zoom inteligente, pasar páginas, firmeza del clic y abrir el Centro de Notificaciones desde el borde.
@@ -402,7 +402,7 @@ La lista sale de buscar qué preferencias no lee ningún componente. Puede falta
 
 - **Canopy:** convertir unidades y divisas, buscar dentro de los documentos y ejecutar comandos con `>`.
 - **Dock:** ocultarse solo si una ventana lo tapa, y pasar a la pantalla en la que se insiste con el cursor.
-- **Widgets:** calendario, tiempo, batería de dispositivos, notas y reloj mundial, en el Centro de Notificaciones y en el escritorio. Hoy «Editar widgets» abre Ajustes.
+- **Widgets que faltan:** Bolsa y Casa, que necesitan un proveedor, y Recordatorios, Contactos y Atajos, que necesitan su aplicación. También, los calendarios de cuentas en línea.
 - **Temas:** hojas de estilo propias en `~/.config/malus-de/themes/` con recarga en vivo. Las rutas están definidas, pero nadie las lee.
 - **Fondo de vídeo** con transición según la hora del día.
 - **Complementos** de terceros para la barra, el Dock y los widgets.
@@ -418,12 +418,12 @@ La lista sale de buscar qué preferencias no lee ningún componente. Puede falta
 | Módulo | Qué falta | Detalle |
 | :--- | :--- | :--- |
 | **Contraseñas (M28)** | Extensión para Firefox y Chromium, importar y exportar CSV y `.kdbx`, huella, iconos de sitios, ventana de configuración, menú en la barra y llaves de acceso. | [ADR 0020](docs/decisiones/0020-app-contrasenas.md) |
-| **Componentes de interfaz (M30)** | Botones y reloj de la barra, y el control deslizante del Centro de Control. | [ADR 0022](docs/decisiones/0022-framework-ui-malus.md) |
+| **Componentes de interfaz (M30)** | El control deslizante del Centro de Control, como variante del común. Los botones y el reloj de la barra se quedan en cápsula (decidido el 2026-12-27). | [ADR 0022](docs/decisiones/0022-framework-ui-malus.md) |
 | **Panel Abrir/Guardar (M31)** | Aplicaciones X11 (`x11:<xid>`), casillas y desplegables del portal (`choices`), animación de cierre y un fallo: los cambios de la carpeta no siempre se ven al momento. | [ADR 0016](docs/decisiones/0016-file-chooser-pendiente.md) |
-| **Dock (M2)** | Porcentaje de descarga de Brave y Chromium, y la animación de las pilas con el Dock a los lados. | [ADR 0013](docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md), [0014](docs/decisiones/0014-dock-beta-pendiente.md) |
-| **Escalado (M8)** | Apps X11 y clientes sin escala fraccionaria, desvíos de ±1 px, y grabar con pantallas de escalas distintas. | [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) |
+| **Dock (M2)** | Porcentaje de descarga de Brave y Chromium. | [ADR 0013](docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md), [0014](docs/decisiones/0014-dock-beta-pendiente.md) |
+| **Escalado (M8)** | Apps X11 y clientes sin escala fraccionaria, desvíos de ±1 px, y las disposiciones de pantallas en vertical. | [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) |
 | **Batería (M18)** | Registrar el uso con Ajustes cerrado y aplicar las opciones de energía avanzadas. | [ADR 0010](docs/decisiones/0010-bateria-pendiente.md) |
-| **Branches (M11)** | Agrupar por secciones en iconos y lista, y resaltar el código en Quick Look. | [ADR 0006](docs/decisiones/0006-branches-pendiente.md) |
+| **Branches (M11)** | Resaltar el código en Quick Look y buscar en el índice de Canopy. | [ADR 0006](docs/decisiones/0006-branches-pendiente.md) |
 | **Seguridad (M32)** | Aislar `ffplay`, la extracción de archivos y el fondo, y quitar al greeter los grupos `video` e `input`. | [ADR 0024](docs/decisiones/0024-auditoria-seguridad.md) |
 | **Portal** | `Background`, para que las apps Flatpak puedan abrirse al iniciar sesión. | [DEVLOG](docs/DEVLOG.md) |
 
@@ -433,7 +433,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 
 **Hace falta otro equipo, un teléfono o un servidor**
 
-- [ ] **PollenDrop:** con las aplicaciones oficiales de LocalSend en Android, iOS y Windows, en los dos sentidos y en «Sólo contactos».
+- [ ] **PollenDrop:** con las aplicaciones oficiales de LocalSend en Android, iOS y Windows, en los dos sentidos; enviar a un Mac, y «Sólo contactos». Recibir de un Mac ya está probado.
 - [ ] **Graft:** emparejar dos equipos, y compartir control, pantalla y ventanas.
 - [ ] **Teléfono Android:** pantalla, audio, teclado, cámara y KDE Connect, por USB y por Wi-Fi.
 - [ ] **Compartir:** activar cada servicio y entrar desde otro equipo.
@@ -452,6 +452,8 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Vista Previa:** menú global, cristal, arrastrar miniaturas, imprimir y escanear.
 - [ ] **Tienda:** Flatpak, los orígenes del sistema, la actualización al reiniciar y los menús.
 - [ ] **Panel Abrir/Guardar:** abrir, guardar y cancelar en Brave, en una app Electron y en una Qt.
+- [ ] **Dock:** la animación de las pilas con el Dock a los lados.
+- [ ] **Widgets:** uso normal, con dos pantallas.
 - [ ] **Terminal:** cristal, pestañas, menú global y atajos.
 - [ ] **Organizador visual:** uso normal, con varias aplicaciones.
 - [ ] **Cámara y micrófono en uso:** una videollamada con una cámara real, en un navegador y en una app de Flatpak.

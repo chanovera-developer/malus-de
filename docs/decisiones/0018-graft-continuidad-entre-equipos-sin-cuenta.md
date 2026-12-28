@@ -132,7 +132,8 @@ En Ajustes > General > PollenDrop y continuidad:
 - [x] Un equipo solo pasa a ser contacto después de un envío cuya conexión comprobó su identidad (antes se añadía antes de conectar).
 - [x] (2026-12-22) Además, tiene que haber aceptado el envío y por HTTPS. `trusted_peers.json` guarda nombre, modelo y fecha, y Ajustes permite ver y quitar contactos.
 - [x] Pruebas: huella del certificado igual a la de openssl; no se envía a un certificado ajeno; en «Sólo contactos», contacto con certificado aceptado, otro certificado con la huella del contacto rechazado, emisor sin certificado y sin vuelta posible rechazado, desconocido rechazado, y emisor sin certificado comprobado por la vuelta aceptado.
-- [ ] Probar con las apps oficiales de LocalSend (Android, iOS, Windows), en los dos sentidos y en «Sólo contactos».
+- [x] Recibir de un Mac con la app oficial de LocalSend (2026-12-27, en uso real).
+- [ ] Probar con las apps oficiales de LocalSend en Android, iOS y Windows, en los dos sentidos; enviar a un Mac, y «Sólo contactos».
 
 ### Fase 1 — «Mis equipos» y emparejamiento ✅ (2026-12-23)
 - [x] Almacén `my_devices.json` (`0600` atómico, huella, nombre, modelo, fecha, `group_id` opcional) separado de `trusted_peers.json` en `crates/link/src/graft_pairing.rs`.

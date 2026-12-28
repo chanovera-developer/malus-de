@@ -219,7 +219,7 @@ Al abrir una carpeta, Branches genera miniaturas con `ffmpeg` y `ffprobe`. La vi
   - una subida sin `Content-Length` ni `chunked` recibe 411, y una `Content-Length` distinta de lo declarado, 413;
   - `LimitedWriter` corta un cuerpo `chunked` mayor que lo declarado, y un archivo incompleto se borra.
 - [x] La pregunta es un campo del estado (`ask_user`), así que las pruebas no muestran notificaciones. Prueba de extremo a extremo del rechazo: el envío falla y no llega nada a Descargas.
-- [ ] Prueba con la app LocalSend en otro equipo: aceptar, rechazar, dejar caducar y enviar a un Malus con poco espacio.
+- [ ] Prueba con la app LocalSend en otro equipo: rechazar, dejar caducar y enviar a un Malus con poco espacio. Recibir desde un Mac ya funciona (2026-12-27).
 
 ### Fase 5 — Decodificadores aislados (M3) ✅ (2026-12-21, falta la prueba en pantalla y la del PDF)
 - [x] `crates/common/src/sandbox.rs`: `decoder_command` lanza el programa con `bwrap` (todos los espacios de nombres separados, sin red, sin capacidades, entorno vacío, `/usr` y las bibliotecas en solo lectura, `/tmp` vacío) y le da solo el archivo de entrada en solo lectura y, si hace falta, un único archivo de salida creado antes (`create_output_file`, 0600, nunca reutiliza uno que exista). `setrlimit`: 4 GiB de memoria, 30 s de CPU en las tareas cortas, sin volcados de memoria. Si `bwrap` no está, avisa una vez en el registro y lo lanza sin aislar.

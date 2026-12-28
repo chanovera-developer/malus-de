@@ -30,13 +30,13 @@
 - **Implementado:**
   - Acciones **«Comprimir (.zip)»**, **«Comprimir (.tar.gz)»** y **«Extraer aquí»** (`.zip`, `.tar.*`, `.7z`) desde menú contextual y menú de acciones (`...`), ejecutadas en segundo plano con barra de progreso.
 
-## 5. Ventana Separada «Obtener Información» (`Cmd+I`) y Ordenación en Toolbar — ✅ Implementado (`aa06006`) *(salvo agrupación visual)*
+## 5. Ventana Separada «Obtener Información» (`Cmd+I`) y Ordenación en Toolbar — ✅ Implementado (`aa06006`)
 - **Dónde ocurre:** [`crates/branches/src/info_window.rs`](../../crates/branches/src/info_window.rs), [`crates/branches/src/app_window.rs`](../../crates/branches/src/app_window.rs), [`crates/branches/src/state.rs`](../../crates/branches/src/state.rs) y [`crates/branches/src/path_bar.rs`](../../crates/branches/src/path_bar.rs).
 - **Implementado:**
   - Inspector independiente **Obtener Información** (`Ctrl/Cmd+I` y botón `"i"`) con cálculo recursivo cancelable de tamaño, permisos POSIX editables (`chmod`), selector **«Abrir con…»** / app predeterminada (`gio::AppInfo`) y editor de etiquetas.
   - Cápsula/menú desplegable **Ordenar por** (`Nombre`, `Fecha`, `Tamaño`, `Clase`, `Ascendente / Descendente`) conectado a `win.sort_by` y `win.sort_order`.
   - Popovers de historial al mantener clic o usar clic derecho en `<` / `>` (`go_back_steps`, `go_forward_steps`) y `DropTarget` en segmentos de [`path_bar.rs`](../../crates/branches/src/path_bar.rs).
-- **Faltante menor:** agrupación visual por secciones/cabeceras (`GroupBy`) dentro de `IconView` / `ListView` (actualmente solo ordena).
+- **Agrupación por secciones** (`GroupBy`, en [`state.rs`](../../crates/branches/src/state.rs)): por nombre, clase, aplicación, fechas, tamaño o etiquetas. Se recuerda por carpeta.
 
 ## 6. Sistema Completo de Etiquetas (*Tags*) — ✅ Implementado (`b49a5ee`)
 - **Dónde ocurre:** [`crates/branches/src/db.rs`](../../crates/branches/src/db.rs), [`crates/branches/src/operations.rs`](../../crates/branches/src/operations.rs), [`crates/branches/src/sidebar.rs`](../../crates/branches/src/sidebar.rs), [`crates/branches/src/app_window.rs`](../../crates/branches/src/app_window.rs) y [`crates/branches/src/views/`](../../crates/branches/src/views/mod.rs).
@@ -67,7 +67,7 @@
 ---
 
 ## Pendiente menor / Seguimiento posterior
-1. **Agrupación visual por secciones (`GroupBy`)** en `IconView` y `ListView` (separadores de grupo por clase/fecha/tamaño/etiqueta complementando `sort_by`).
+1. ~~**Agrupación visual por secciones (`GroupBy`)**~~: hecha.
 2. **Resaltado sintáctico en Quick Look** para código fuente y Markdown (`gtksourceview5` o tokenizador ligero).
 3. **Búsqueda indexada vía `malus-de-canopy`** junto al recorrido BFS en disco (`search_paths_recursive`).
 4. **Aplicación dedicada `Preview` (`crates/preview`):** hecha como app independiente ([ADR 0007](0007-preview-app-pendiente.md)).

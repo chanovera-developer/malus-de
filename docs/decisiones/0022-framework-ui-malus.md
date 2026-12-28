@@ -1,7 +1,7 @@
 # ADR 0022 — `malus-de-ui`: framework de componentes de interfaz
 
 **Fecha:** 2026-12-20
-**Estado:** Propuesto. Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
+**Estado:** En curso. Lo usan el shell y todas las aplicaciones; falta el rango del Centro de Control. Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
 **Módulos afectados:**
 - Nuevo: `crates/ui` (biblioteca `malus-de-ui`) y `crates/ui-gallery` (app de muestra).
 - `crates/common`: se mudan `mac_switch.rs`, `glass_pill.rs`, `sidebar_window.rs` y la parte de dibujo de `icon_selection.rs`. La hoja del semáforo se queda: es del tema del sistema.
@@ -196,7 +196,7 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
   - Los botones de acción (también «Desactivar» de Concentración), con fondo `button::style` suave en lugar de `border-radius: 8px`; la insignia de la app sobre el avatar, sobre `surface::backdrop` en lugar de `5px`.
   - La miniatura y «Editar» quitan su radio CSS (ya se dibujaban squircle) y la barra de Concentración pasa a cápsula declarada.
 - [x] `link`: no tiene interfaz GTK (es el servicio de AirDrop y LocalSend).
-- [ ] `top-bar`:
+- [x] `top-bar`:
   - [x] Su trazado squircle (`system_menu::squircle_path`) pasa a `shape::squircle`. «Más información…» de «Acerca de este equipo» pasa a `button::pill` (antes, `border-radius: 6px`). Se borra la regla muerta `link-btn`.
   - [x] Menús de la barra (Malus, aplicación, bandeja de apps, Branches y el clic derecho de la barra, con sus submenús): menú de cristal del crate con `popover::set_content`, y filas con `button::style_menu_row` (nuevo en el crate: fila de menú con el contenido a todo el ancho, que usan también `menu_row` y `check_row`). La barra borra `attach_squircle_menu_hover` y el fondo CSS de `malus-popover-menu`.
     - El compositor atiende ahora el aviso `PopupArrow` también en los popups de las capas: los menús de la barra se desenfocan, sombrean y recortan con el radio que anuncia el menú (`topbar_popup_radius`), y sin aviso, con el fijo de antes. Con aviso no pinta su reflejo, que ya dibuja el crate.
@@ -211,7 +211,7 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
     - El texto de los menús contextuales de Branches y Contraseñas salía centrado. `button::style` centraba el contenido también en `Look::MenuRow`, y solo `style_menu_row` lo estiraba. Ahora `style` estira a todo el ancho las filas de menú, con el texto a la izquierda, y `style_menu_row` queda como atajo de lo mismo.
     - Las filas de menú del crate salían en negrita (la de los botones de libadwaita) y las de la barra no. Ahora `button.mui-menu-row` lleva grosor 500, el de los menús de la barra.
     - Las ayudas emergentes de lo que va en un globo salían con texto oscuro sobre su fondo negro: cuelgan del globo en el árbol de CSS, y les llegaban las reglas de color del texto del menú de cada app (`popover.light-popover label`). La hoja del crate las deja en blanco y con grosor normal.
-  - [ ] Botones de la barra y reloj: `border-radius: 12px` con 24 px de alto, que es una cápsula; falta decidir si pasan a fondo squircle dibujado y verlo en pantalla.
+  - [x] Botones de la barra y reloj: se quedan en cápsula (`border-radius: 12px` con 24 px de alto). Decidido el 2026-12-27.
   - Quedan fuera las 35 reglas `cc-*` y los dibujos de `cc_dnd` y del editor: son del Centro de Control.
   - Las reglas `modelbutton` solo alcanzan los menús internos de GTK (el clic derecho de un campo): la barra no tiene menús `gio`.
 - [ ] El rango del Centro de Control como variante del rango del crate. Después, su globo de cristal al activarlo.

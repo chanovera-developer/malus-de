@@ -75,9 +75,13 @@ En NixOS no se usa el instalador: Malus se declara en la configuración del sist
 - Compositor Wayland nativo con Smithay, auto-tiling inteligente multi-monitor y menú flotante **Snap Layouts** estilo globo Liquid Glass al pasar el cursor sobre el botón de maximizar.
 - Decoraciones de ventanas estilo macOS, barra superior de `24 px`, dock flotante con carpetas/pilas (*Stacks*) y switcher de apps.
 - Espacios virtuales, exposé/mission control y soporte multi-monitor.
-- Efectos visuales GPU: esquinas squircle, sombra procedural, desenfoque Dual-Kawase y animaciones sincronizadas en un solo pase.
+- Efectos visuales GPU: esquinas squircle, sombra procedural, desenfoque Dual-Kawase, ventanas de gelatina opcionales y animaciones sincronizadas en un solo pase.
+- **Widgets** en el Centro de Notificaciones y sobre el escritorio: 27 (clima, calendario, relojes, batería, rendimiento, notas, fotos, «Ahora suena»…), con galería, varios tamaños y atenuado mientras se usa una app.
+- **Centro de Control y barra de menús editables**, con una galería de controles que se añaden con un clic o arrastrando.
 - Canopy (buscador rápido), portapapeles, captura/grabación arrastrable con OCR (`Super + Shift + O`), fondo de escritorio y configuración nativa bilingüe (`es`/`en`).
 - Explorador de archivos nativo (**Branches**) con 4 vistas (Iconos, Lista, Columnas y Galería), pestañas, Split View, Quick Look Liquid Glass con **Texto en vivo (Live Text)** y servicios de sesión propios.
+- Aplicaciones propias: **Vista Previa** (PDF, imágenes, documentos y modelos 3D), **Terminal**, **Contraseñas** y **Tienda** (Flathub y los paquetes de la distribución).
+- Continuidad: **PollenDrop** para enviar archivos a cualquier dispositivo con LocalSend, **Graft** entre equipos con Malus DE y duplicación de teléfonos Android.
 - Los nombres de las carpetas personales XDG estándar siguen el idioma de la interfaz y se actualizan en el siguiente inicio de sesión tras cambiarlo desde **Ajustes → General → Idioma y región**; se conservan las ubicaciones personalizadas y las carpetas existentes si hay conflictos de nombre.
 
 ## Estado actual
@@ -100,9 +104,9 @@ El proyecto sigue una hoja de ruta incremental por hitos. La base del escritorio
 | M1 | Compositor base | ✅ | Smithay, DRM/KMS, XWayland, auto-tiling multi-monitor, **Snap Layouts** en globo Liquid Glass con cola curva sobre el botón de maximizar, animación GPU en un solo pase para pilas del Dock, posicionamiento adyacente de ventanas secundarias, popups/modales squircle y efecto Black Hole restringido a cierres reales. |
 | M2 | Dock flotante | ✅ | Estilo Tahoe: lupa estable, **carpetas/pilas (*Stacks*)** con vistas Automático/Abanico/Cuadrícula/Lista, árbol de directorios interactivo, submenú `Opciones ›` difuminado y animación simétrica GPU, tooltips con cola curva, menús contextuales squircle, apps recientes, globos push y progreso de descargas (pendientes para Beta en [ADR 0013](./docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md) y [ADR 0014](./docs/decisiones/0014-dock-beta-pendiente.md)). |
 | M3 | Menú global y Apple | ✅ | Barra de `24 px`, icono principal rediseñado adaptativo al fondo de barra, menús contextuales y submenús confinados al escritorio y diálogos de energía/cierre de sesión estilo Tahoe. |
-| M4 | Centro de control | ✅ | D-Bus, menús de bandeja Tahoe (Wi-Fi, Bluetooth, Sonido con mezclador por app) y controles del sistema. |
-| M5 | Animación Genie | ✅ | Animaciones Genie/escala, minimizado al ícono de app y efecto Black Hole al cerrar ventanas. |
-| M6 | Integración móvil / Link | 🟡 | **PollenDrop** con protocolo nativo **LocalSend v2.1** (UDP Multicast + HTTPS/HTTP dual en Rust sobre Wi-Fi/LAN sin cortar el Wi-Fi) y compatibilidad opcional Apple AirDrop (AWDL/`owly`), integrado en Branches y Centro de Control. |
+| M4 | Centro de control | ✅ | D-Bus, menús de bandeja Tahoe (Wi-Fi, Bluetooth, Sonido con mezclador por app) y cuadrícula editable con galería de controles, que pueden estar a la vez en la barra. |
+| M5 | Animación Genie | ✅ | Animaciones Genie/escala, minimizado al ícono de app, efecto Black Hole al cerrar ventanas y quitar widgets, y ventanas de gelatina opcionales. |
+| M6 | Integración móvil / Link | 🟡 | **PollenDrop** con protocolo nativo **LocalSend v2.1** (UDP Multicast + HTTPS/HTTP dual en Rust sobre Wi-Fi/LAN sin cortar el Wi-Fi) y compatibilidad opcional Apple AirDrop (AWDL/`owly`), integrado en Branches y Centro de Control. Recibe de un Mac con la app oficial de LocalSend; falta probar Android, iOS y Windows. |
 | M7 | Sesión GDM nativa | ✅ | Launcher, aislamiento, instalación en release y arranque optimizado sin bloqueos. |
 | M8 | Multi-monitor 4K y teclado | ✅ | Soporte dual 4K, hotplug sin desconexión, brillo por pantalla vía LUT gamma CRTC y XKB latam. |
 | M9 | Portapapeles | ✅ | Historial persistente con búsqueda y fijados. |
@@ -115,15 +119,15 @@ El proyecto sigue una hoja de ruta incremental por hitos. La base del escritorio
 | M16 | Hotkeys (`XF86*`) y OSD | ✅ | Teclas de volumen, micrófono, brillo, luz de teclado, controles MPRIS2 y OSD flotante Liquid Glass squircle de 16 segmentos. |
 | M17 | Gestos, Trackpad y Hot Corners | ✅ | Gestos `GestureSwipe*`, `GesturePinch*` y `GestureHold*`, ajustes `libinput` en vivo (scroll natural, velocidad/aceleración, clic secundario y *Disable While Typing*), *shake cursor* animado, eventos táctiles `wl_touch` y Hot Corners completos (Mission Control, escritorio, bloqueo y Centro de Control). |
 | M18 | Energía, Batería e Inactividad | 🟡 | Panel de Batería, apagado de pantalla y bloqueo por inactividad y al suspender; pendientes el cierre de tapa y la suspensión automática. |
-| M19 | Night Shift real y Display | 🟡 | Brillo real vía LUT gamma CRTC y panel Pantallas estilo Apple; pendientes Night Shift por horario, VRR y gestión de color. |
+| M19 | Night Shift y pantalla | 🟡 | Brillo real y Night Shift manual con temperatura vía LUT gamma CRTC, y panel Pantallas estilo Apple; pendientes Night Shift por horario, VRR y gestión de color. |
 | M20 | ScreenCast PipeWire | 📋 | Compartición de pantalla/ventana vía `xdg-desktop-portal` para navegadores y OBS. |
 | M21 | IME, Emojis y Juegos | 📋 | `text-input-v3`/Fcitx5, selector de emojis y `pointer-constraints`/`relative-pointer`. |
-| M22 | Concentración (DND) y Avisos | ✅ | Modo Enfoque real multiperfil con horarios, apps permitidas y selector desde Centro de Control y barra superior; `malus-de-notifications` con agrupación por app (pilas `+N más`), botones de acción, miniaturas `image-data`/`image-path`, `expire_timeout`, privacidad `WhenUnlocked` y Centro de Notificaciones desplegable al pulsar el reloj o esquina activa. |
+| M22 | Concentración (DND) y Avisos | ✅ | Modo Enfoque real multiperfil con horarios, apps permitidas y selector desde Centro de Control y barra superior; `malus-de-notifications` con agrupación por app (pilas `+N más`), botones de acción, miniaturas `image-data`/`image-path`, `expire_timeout`, privacidad `WhenUnlocked` y Centro de Notificaciones desplegable al pulsar el reloj o esquina activa, con **widgets** también en el escritorio. |
 | M23 | Ajustes completos y Polkit | 🟡 | Paneles de Red, Wi-Fi, Bluetooth, VPN, Batería, Sonido, Notificaciones, Trackpad/Mouse y Usuarios/Biometría operativos, agente Polkit nativo y avisos de cámara y micrófono en uso; pendiente el de pantalla compartida. |
 | M24 | Accesibilidad y Mezclador | 🟡 | Mezclador PipeWire por app (enrutamiento, balance L/R y sonidos), panel de Accesibilidad, reducir transparencia real en el compositor y soporte Orca/`spd-say`; faltan zoom GPU de pantalla y aplicar reducir movimiento en compositor/shell. |
 | M25 | Navegador web nativo | 📋 | Navegador estilo Safari Tahoe en Rust + GTK4 + CEF (OSR) con `corner-shape: squircle` nativo, `adblock-rust`, H.264/AAC, Widevine L3 bajo demanda e integración completa con Malus DE. |
 
-Los hitos M26–M35 (continuidad entre equipos, teléfono, Contraseñas, Terminal, Vista Previa y otros) están en el [PRD](./PRD.md#4-hitos).
+Los hitos M26–M36 (continuidad entre equipos, teléfono, Contraseñas, Terminal, Vista Previa, Tienda y otros) están en el [PRD](./PRD.md#4-hitos).
 
 En conjunto, el proyecto está en una fase de maduración técnica: la infraestructura principal ya está construida y la mayor parte del trabajo actual está centrado en estabilización, validación y completitud funcional de módulos específicos.
 
@@ -132,12 +136,18 @@ En conjunto, el proyecto está en una fase de maduración técnica: la infraestr
 El proyecto sigue un monorepo Rust con varios crates especializados:
 
 - `crates/compositor`: compositor Wayland y backend DRM/Winit.
+- `crates/shell`: el proceso que reúne la barra superior, el Dock, el escritorio y las notificaciones.
 - `crates/top-bar`: barra superior, menú global y centro de control.
 - `crates/dock`: dock flotante, ventanas minimizadas y stacks.
-- `crates/canopy`: lanzador universal.
-- `crates/wallpaper`: escritorio, iconos y fondo.
-- `crates/clipboard`, `screenshot`, `settings`, `branches`, `session-lock`, `notifications`, `link`, `ctl`.
+- `crates/canopy`: abre el buscador universal, que dibuja el compositor.
+- `crates/wallpaper`: iconos y menús del escritorio.
+- `crates/notifications`: avisos, Centro de Notificaciones y dónde se colocan los widgets.
+- `crates/widgets`: datos y dibujo de cada widget.
+- Aplicaciones: `branches`, `settings`, `terminal`, `passwords`, `preview`, `store`.
+- Servicios: `clipboard`, `screenshot`, `session-lock`, `polkit-agent`, `portal`, `link`, y la línea de comandos `ctl`.
 - `crates/common` y `crates/ui`: librerías compartidas y componentes de interfaz.
+
+La lista completa está en el [PRD](./PRD.md#22-crates).
 
 ## Requisitos
 
@@ -181,11 +191,17 @@ La documentación de instalación y soporte para Fedora está en:
 - [docs/NIXOS.md](./docs/NIXOS.md): instalación en NixOS (experimental).
 - [docs/DEVLOG.md](./docs/DEVLOG.md): registro de avances y soluciones técnicas.
 - [docs/THEME_DEVELOPMENT_GUIDE.md](./docs/THEME_DEVELOPMENT_GUIDE.md): guía para temas visuales y estilos.
-- Decisiones y checklists de pendientes en [docs/decisiones/](./docs/decisiones/):
-  - [ADR 0013 — Progreso de descargas Chromium/Brave en el Dock](./docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md)
-  - [ADR 0014 — Pendientes del Dock para Beta](./docs/decisiones/0014-dock-beta-pendiente.md)
-  - [ADR 0015 — Pendientes de Branches para Beta](./docs/decisiones/0015-branches-beta-pendiente.md)
-  - [ADR 0017 — Nube: servicios externos con archivos a demanda](./docs/decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md)
+- [docs/decisiones/](./docs/decisiones/): decisiones de diseño (ADR). Con trabajo pendiente:
+  - [0005](./docs/decisiones/0005-escalado-pantallas-pendiente.md) — Escalado de pantallas
+  - [0010](./docs/decisiones/0010-bateria-pendiente.md), [0011](./docs/decisiones/0011-general-pendiente.md) y [0012](./docs/decisiones/0012-accesibilidad-pendiente.md) — Ajustes: batería, General y accesibilidad
+  - [0013](./docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md) y [0014](./docs/decisiones/0014-dock-beta-pendiente.md) — Dock: descargas de Chromium y Brave
+  - [0016](./docs/decisiones/0016-file-chooser-pendiente.md) — Panel Abrir/Guardar
+  - [0017](./docs/decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md) — Nube (propuesta, sin empezar)
+  - [0018](./docs/decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md) y [0019](./docs/decisiones/0019-telefono-android-duplicacion-y-continuidad.md) — Graft y teléfono Android
+  - [0020](./docs/decisiones/0020-app-contrasenas.md) — Contraseñas: navegador, huella e importación
+  - [0022](./docs/decisiones/0022-framework-ui-malus.md) — Componentes de interfaz
+  - [0024](./docs/decisiones/0024-auditoria-seguridad.md) — Seguridad
+  - [0027](./docs/decisiones/0027-fluidez-equipos-modestos.md) — Fluidez en equipos modestos
 
 ## Licencia
 
@@ -198,3 +214,4 @@ El proyecto está licenciado bajo GNU GPL v3.0 o posterior. Los recursos gráfic
 - Icons Phosphor: MIT.
 - Cursores macOS: GPL-3.0.
 - Fondo por defecto: Pexels License.
+- Datos del clima: [Open-Meteo.com](https://open-meteo.com/), CC BY 4.0. Su servicio gratuito es solo para uso no comercial.

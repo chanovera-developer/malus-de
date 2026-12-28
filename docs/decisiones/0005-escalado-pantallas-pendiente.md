@@ -1,7 +1,7 @@
 # ADR 0005: Pendiente — Consecuencias y problemas por resolver del escalado de pantallas
 
 ## Estado
-Parcialmente resuelto el `2026-11-11`: **Problema 4 (heurística de diagonal/PPI y tamaño físico `mm`) corregido**; los puntos 2–7 siguen pendientes.
+Parcialmente resuelto el `2026-11-11`: **Problema 4 (heurística de diagonal/PPI y tamaño físico `mm`) corregido**. El punto 6 (grabar con escalas distintas) también está hecho; los puntos 2–5 y 7 siguen pendientes.
 
 ## Resuelto
 
@@ -38,7 +38,8 @@ Parcialmente resuelto el `2026-11-11`: **Problema 4 (heurística de diagonal/PPI
 - **Problema:** `recalculate_layout()` se invoca incluso al cargar `monitors.toml`, forzando los monitores de izquierda a derecha desde `x = 0` sin huecos y normalizando `y >= 0`. Esto impide disposiciones verticales puras o coordenadas negativas respecto al primario.
 - **Acciones sugeridas:** Preservar arreglos verticales/personalizados y recalcular solo colisiones o deltas de ancho/alto al cambiar la escala de un monitor ya posicionado.
 
-### 6. Grabación de pantalla en multimonitor con escalas distintas *(Problema 6)*
+### 6. Grabación de pantalla en multimonitor con escalas distintas *(Problema 6 — Resuelto; anotado el `2026-12-27`)*
+- **Solución aplicada:** `start_screen_recording_on_output` graba la pantalla elegida y convierte la región con la escala de esa pantalla. Lo que sigue es el problema original.
 - **Dónde ocurre:** [`crates/compositor/src/state.rs`](../../crates/compositor/src/state.rs) (`start_screen_recording` / cálculo de `phys_rect`).
 - **Problema:** Al grabar una región (`rect: Some((x, y, w, h))`), la escala se toma siempre del primer monitor (`self.space.outputs().next()`) en lugar del monitor que contiene la región seleccionada, produciendo regiones físicas erróneas al grabar en pantallas secundarias con distinta escala.
 - **Acciones sugeridas:** Detectar el `Output` que contiene el centro o la intersección principal de `rect` (similar a `preferred_scale_for_surface_with_window`) y convertir a coordenadas físicas relativas a ese monitor (o manejar regiones que crucen monitores).

@@ -60,4 +60,4 @@ Se decide dejar **únicamente `malus-de-shell`** como binario del shell (sin man
 - [x] Centralizar en `malus-de-shell` (`org.malus_de.Shell` + `app.hold()`): único `adw::init()`, carga coordinada de los 4 módulos y único `exec_restart_self()` coordinado ante `LanguageChanged`.
 - [x] Soportar docks en monitores secundarios sin duplicar barra ni notificaciones (`malus-de-shell --secondary-output <connector>`).
 - [x] Actualizar `scripts/malus-session`, `scripts/malus-session.sh`, `scripts/install-session.sh`, `scripts/restart-top-bar.sh`, `crates/ctl/src/main.rs` (`reload`), exclusiones en `session_restore.rs`, `dock` y `compositor` (`org.malus_de.shell` / `malus-de-shell`).
-- [ ] Compilar e instalar binarios `--release`, actualizar `docs/DEVLOG.md` y crear commits (a petición del usuario).
+- [x] Compilar e instalar binarios `--release`, actualizar `docs/DEVLOG.md` y crear commits (a petición del usuario).
