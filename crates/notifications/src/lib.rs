@@ -1,7 +1,12 @@
 mod center;
+mod desktop;
+mod gallery;
 mod habits;
 mod history;
 mod stage;
+mod widget_editor;
+mod widget_menu;
+mod widget_store;
 
 use anyhow::Result;
 use glib::ControlFlow;
@@ -11,6 +16,7 @@ use gtk4::{
     EventControllerMotion, GestureClick, Image, Label, Orientation, Overlay,
 };
 use center::{Center, CenterEvent};
+use malus_de_widgets::paint::Action as WidgetAction;
 use habits::Habits;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use history::{
@@ -100,6 +106,8 @@ thread_local! {
     static ACTIVE_BANNERS: RefCell<Vec<BannerEntry>> = const { RefCell::new(Vec::new()) };
     static NOTIFICATION_HISTORY: RefCell<NotificationHistory> =
         RefCell::new(NotificationHistory::default());
+    /// La app con la ventana activa, para el widget de Tiempo en pantalla.
+    static ACTIVE_APP: RefCell<Option<String>> = const { RefCell::new(None) };
     static RUNNING_APPS_CACHE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static DBUS_SIGNAL_TX: RefCell<Option<async_channel::Sender<DbusSignalCmd>>> =
         const { RefCell::new(None) };
@@ -216,6 +224,10 @@ fn apply_notification_theme_now(dark_override: Option<bool>) {
     if let Some(center) = notification_center() {
         center.set_dark(dark);
     }
+    gallery::sync_theme(dark);
+    desktop::redraw();
+    malus_de_widgets::draw::forget_icons();
+    malus_de_widgets::view::redraw_all();
 }
 
 fn redraw_banners() {
@@ -621,6 +633,14 @@ pub enum NotificationEvent {
     Close(u32),
     ThemeChanged(bool),
     RunningAppsChanged(Vec<String>),
+    ActiveApp(Option<String>),
+    EditWidgets,
+    /// Lo mismo, desde el escritorio.
+    EditDesktopWidgets,
+    /// Han cambiado los ajustes de Escritorio y Dock.
+    DesktopConfigChanged,
+    /// Se ha abierto una ventana con «Editar widgets» a la vista.
+    EndWidgetEditing,
     ToggleCenter,
     HideCenter,
     SessionLockChanged(bool),
@@ -1143,6 +1163,8 @@ pub fn attach(app: &Application) {
         }
     });
 
+    count_app_use();
+
     // Escuchar eventos IPC del compositor (tema, opacidad, apps abiertas, bloqueo y Centro de Notificaciones)
     let ipc_tx = sender.clone();
     std::thread::spawn(move || loop {
@@ -1165,6 +1187,21 @@ pub fn attach(app: &Application) {
                         }
                         IpcMessage::ToggleNotificationCenter => {
                             let _ = ipc_tx.send_blocking(NotificationEvent::ToggleCenter);
+                        }
+                        IpcMessage::ActiveAppChanged { app_id, .. } => {
+                            let _ = ipc_tx.send_blocking(NotificationEvent::ActiveApp(app_id));
+                        }
+                        IpcMessage::EditWidgets => {
+                            let _ = ipc_tx.send_blocking(NotificationEvent::EditWidgets);
+                        }
+                        IpcMessage::EditDesktopWidgets => {
+                            let _ = ipc_tx.send_blocking(NotificationEvent::EditDesktopWidgets);
+                        }
+                        IpcMessage::ReloadDesktopDockConfig => {
+                            let _ = ipc_tx.send_blocking(NotificationEvent::DesktopConfigChanged);
+                        }
+                        IpcMessage::EndControlCenterEditing => {
+                            let _ = ipc_tx.send_blocking(NotificationEvent::EndWidgetEditing);
                         }
                         IpcMessage::HideNotificationCenter => {
                             let _ = ipc_tx.send_blocking(NotificationEvent::HideCenter);
@@ -1234,6 +1271,8 @@ pub fn attach(app: &Application) {
         });
     }
 
+    desktop::attach(app);
+
     let app_handle = app.clone();
     glib::MainContext::default().spawn_local(async move {
         while let Ok(ev) = receiver.recv().await {
@@ -1265,6 +1304,17 @@ pub fn attach(app: &Application) {
                         *cell.borrow_mut() = running_apps;
                     });
                 }
+                NotificationEvent::ActiveApp(app_id) => {
+                    desktop::set_busy(app_id.is_some());
+                    ACTIVE_APP.with(|cell| *cell.borrow_mut() = app_id);
+                }
+                NotificationEvent::EditWidgets => {
+                    show_notification_center(&app_handle);
+                    edit_widgets(&app_handle);
+                }
+                NotificationEvent::EditDesktopWidgets => edit_desktop_widgets(),
+                NotificationEvent::DesktopConfigChanged => desktop::reload_look(),
+                NotificationEvent::EndWidgetEditing => end_widget_editing(),
                 NotificationEvent::ToggleCenter => {
                     toggle_notification_center(&app_handle, None);
                 }
@@ -1276,6 +1326,7 @@ pub fn attach(app: &Application) {
                         if let Some(center) = notification_center() {
                             center.redraw();
                         }
+                        desktop::redraw();
                         redraw_banners();
                     }
                 }
@@ -1287,6 +1338,8 @@ pub fn attach(app: &Application) {
                 }
                 NotificationEvent::LanguageChanged => {
                     malus_de_common::i18n::reload_from_disk();
+                    gallery::forget();
+                    malus_de_widgets::view::redraw_all();
                     let mut visible_windows: Vec<(ApplicationWindow, f64)> = Vec::new();
                     if let Some(center) = notification_center() {
                         if center.window.is_visible() && center.window.opacity() > 0.05 {
@@ -2267,7 +2320,9 @@ fn handle_center_event(app: &Application, event: CenterEvent) {
         }
         CenterEvent::Dismiss(ids) => ids.into_iter().for_each(forget),
         CenterEvent::ClearAll => NOTIFICATION_HISTORY.with(|h| h.borrow_mut().clear()),
-        CenterEvent::EditWidgets => open_settings_panel("dock"),
+        CenterEvent::EditWidgets => return edit_widgets(app),
+        CenterEvent::EditDone => return end_widget_editing(),
+        CenterEvent::Widget(action) => return run_widget_action(action),
         CenterEvent::NotificationSettings => open_settings_panel("notifications"),
         CenterEvent::FocusOff => turn_focus_off(),
         CenterEvent::MuteApp(id) => {
@@ -2281,6 +2336,73 @@ fn handle_center_event(app: &Application, event: CenterEvent) {
         }
     }
     refresh_notification_center_if_open(app);
+}
+
+fn edit_widgets(app: &Application) {
+    if let Some(center) = notification_center() {
+        center.set_editing(true);
+        desktop::set_editing(true);
+        gallery::show(app, &center, end_widget_editing);
+    }
+}
+
+/// «Editar widgets» desde el escritorio: un clic en la galería lo pone en él.
+fn edit_desktop_widgets() {
+    let Some(app) = gio::Application::default().and_downcast::<Application>() else { return };
+    gallery::set_to_desktop(true);
+    show_notification_center(&app);
+    edit_widgets(&app);
+}
+
+fn end_widget_editing() {
+    if let Some(center) = notification_center() {
+        center.set_editing(false);
+    }
+    desktop::set_editing(false);
+    gallery::hide();
+    gallery::set_to_desktop(false);
+}
+
+/// Lo que abre un clic en un widget.
+fn run_widget_action(action: WidgetAction) {
+    match action {
+        WidgetAction::Settings(panel) => return open_settings_panel(panel),
+        WidgetAction::Open(path) => {
+            let uri = gio::File::for_path(&path).uri();
+            if let Err(err) = gio::AppInfo::launch_default_for_uri(&uri, gio::AppLaunchContext::NONE) {
+                tracing::warn!("No se pudo abrir lo que pide el widget: {err}");
+            }
+        }
+        WidgetAction::Launch { icon, command } => open_app(&icon, &command),
+        WidgetAction::App(ids) => {
+            let Some(app) = ids.iter().find_map(|id| malus_de_common::apps::application_for_window(id)) else { return };
+            open_app(ids[0], &app.exec);
+        }
+        // Las resuelve el propio widget.
+        WidgetAction::Media { .. } | WidgetAction::NextTip | WidgetAction::ChooseCity => return,
+    }
+    hide_notification_center();
+}
+
+/// Trae al frente la app si ya está abierta; si no, la abre.
+fn open_app(id: &str, command: &str) {
+    let running = RUNNING_APPS_CACHE.with(|cell| cell.borrow().clone());
+    if let Some(app_id) = resolve_target_running_app(&running, id, "", "").filter(|_| !id.is_empty()) {
+        let _ = send_ipc_message(&IpcMessage::ActivateApp { app_id });
+    } else if let Err(err) = malus_de_common::apps::spawn_desktop_command(command, None) {
+        tracing::warn!("No se pudo abrir la app del widget: {err}");
+    }
+}
+
+/// Cada minuto con la sesión desbloqueada cuenta para la app activa.
+fn count_app_use() {
+    glib::timeout_add_seconds_local(60, || {
+        let app = ACTIVE_APP.with(|cell| cell.borrow().clone());
+        if let Some(app) = app.filter(|_| !SESSION_LOCKED.get()) {
+            gio::spawn_blocking(move || malus_de_widgets::usage::add_minute(&app));
+        }
+        ControlFlow::Continue
+    });
 }
 
 fn open_settings_panel(panel: &str) {

@@ -2859,6 +2859,17 @@ pub const DEFAULT_DOCK_BACKGROUND_OPACITY: f32 = 0.0;
 pub const DEFAULT_DOCK_REFRACTION_INTENSITY: f32 = 0.65;
 
 impl DockConfig {
+    /// Grosor de la barra del Dock: los iconos y el margen de sus lados.
+    pub fn bar_size(&self) -> i32 {
+        let edge = (f64::from(self.icon_size) * 0.308).round().clamp(10.0, 32.0) as i32;
+        self.icon_size as i32 + edge * 2
+    }
+
+    /// Lo que le quita a la pantalla por su lado: nada si se oculta solo.
+    pub fn reserved(&self) -> i32 {
+        if self.auto_hide { 0 } else { self.bar_size() + self.floating_gap as i32 }
+    }
+
     /// Opacidad del color de fondo del Dock acotada al rango válido (`0.0` = totalmente transparente, `0.95` = casi sólido).
     pub fn clamped_background_opacity(&self) -> f32 {
         self.background_opacity.clamp(0.0, 0.95)

@@ -97,6 +97,8 @@ button.notif-close-btn image {
 /* Centro de Notificaciones. El tamaño y el sitio de todo lo pone `center.rs`; el cristal, el
    compositor. Los grises son negros translúcidos, como en macOS: el fondo los tiñe. */
 window.malus-notification-center-window,
+window.nc-desktop,
+window.nc-desktop.background,
 .nc-view {
     background-color: transparent;
 }
@@ -278,4 +280,264 @@ button.nc-icon-button:focus-visible {
 
 .nc-view.dark text.nc-reply-field > placeholder {
     color: rgba(255, 255, 255, 0.40);
+}
+
+.nc-widgets-hint {
+    font-size: 15px;
+    line-height: 20px;
+}
+
+entry.we-search,
+entry.wg-search {
+    background: none;
+    border: none;
+    outline: none;
+    box-shadow: none;
+    min-height: 0;
+    padding: 0 9px;
+    font-size: 13px;
+}
+
+/* Ficha «Editar…» de un widget y su panel «Ubicación»: siempre oscuros, como en macOS. */
+window.we-window,
+window.we-window.background {
+    background-color: transparent;
+    color: rgba(255, 255, 255, 0.9);
+}
+
+entry.we-search {
+    color: inherit;
+    padding: 0 13px;
+}
+
+.we-title {
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.we-app {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.45);
+}
+
+.we-about {
+    font-size: 12px;
+    line-height: 15px;
+    color: rgba(255, 255, 255, 0.5);
+}
+
+button.we-done,
+button.we-row,
+button.we-place,
+button.we-close {
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+    outline: none;
+    box-shadow: none;
+    text-shadow: none;
+    background: none;
+    color: inherit;
+}
+
+button.we-done {
+    min-height: 24px;
+    padding: 0 12px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 400;
+    background-color: rgba(255, 255, 255, 0.09);
+}
+
+button.we-done:hover {
+    background-color: rgba(255, 255, 255, 0.15);
+}
+
+button.we-done:active {
+    background-color: rgba(255, 255, 255, 0.22);
+}
+
+.we-rows {
+    background-color: #3b3b3b;
+    border-radius: 12px;
+}
+
+button.we-row {
+    min-height: 53px;
+    padding: 0 19px;
+    border-radius: 0;
+    font-size: 13px;
+    font-weight: 400;
+}
+
+button.we-row + button.we-row {
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.we-name {
+    color: rgba(255, 255, 255, 0.6);
+}
+
+button.we-row:active .we-value {
+    opacity: 0.45;
+}
+
+button.we-done:focus-visible,
+button.we-close:focus-visible,
+button.we-row:focus-visible,
+button.we-place:focus-visible {
+    box-shadow: inset 0 0 0 2px #0a6cff;
+}
+
+button.we-close {
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 9999px;
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+button.we-close:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+.we-section {
+    min-height: 28px;
+    padding: 0 16px;
+    font-size: 11px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.5);
+    background-color: rgba(255, 255, 255, 0.03);
+}
+
+button.we-place {
+    padding-left: 16px;
+    border-radius: 0;
+    font-size: 15px;
+    font-weight: 400;
+}
+
+button.we-place:hover {
+    background-color: rgba(255, 255, 255, 0.05);
+}
+
+button.we-place:active {
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+.we-place-line {
+    min-height: 44px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.we-note {
+    font-size: 11px;
+    line-height: 14px;
+    padding: 12px 16px;
+    color: rgba(255, 255, 255, 0.42);
+}
+
+/* Galería de widgets. El cristal, la forma y la sombra los pone el compositor. */
+window.wg-window,
+window.wg-window.background,
+window.wg-window decoration {
+    background: none;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+window.wg-window {
+    color: rgba(0, 0, 0, 0.86);
+}
+
+window.wg-window.dark {
+    color: rgba(255, 255, 255, 0.94);
+}
+
+window.wg-window entry.wg-search {
+    color: inherit;
+}
+
+button.wg-row,
+button.wg-row:hover,
+button.wg-row:active,
+button.wg-card,
+button.wg-card:hover,
+button.wg-card:active,
+button.wg-done,
+button.wg-done:hover,
+button.wg-done:active {
+    background: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+    min-height: 0;
+    color: inherit;
+}
+
+.wg-app {
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.wg-section {
+    font-size: 13px;
+    font-weight: 700;
+    opacity: 0.56;
+}
+
+.wg-name {
+    font-size: 12.5px;
+    font-weight: 700;
+}
+
+.wg-about {
+    font-size: 12.5px;
+    line-height: 15px;
+    opacity: 0.62;
+}
+
+.wg-hint {
+    font-size: 13.5px;
+    font-weight: 700;
+}
+
+.wg-banner-title {
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.wg-banner-body {
+    font-size: 13px;
+    line-height: 16px;
+    opacity: 0.86;
+}
+
+.wg-line {
+    min-height: 1px;
+    background-color: rgba(0, 0, 0, 0.11);
+}
+
+window.wg-window.dark .wg-line {
+    background-color: rgba(255, 255, 255, 0.13);
+}
+
+.wg-done-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: #ffffff;
+}
+
+/* El hueco ya dice dónde cae: sin el recuadro de GTK. */
+.nc-view:drop(active),
+.nc-view:drop(active) * {
+    border-color: transparent;
+    box-shadow: none;
+    outline: none;
 }

@@ -20,6 +20,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
+mod widget_bar;
+
+pub use widget_bar::{
+    carried, minus_button, set_carried, tint, widget_glass, Carried, LIFT_PX, MINUS, MINUS_AT, TINT, COPYING,
+};
+
+use malus_de_widgets::paint::Action;
+use widget_bar::Bar;
+
 use crate::history::{
     relative_time, split_subtitle, NotificationAction, NotificationGroup, NotificationRecord,
     INLINE_REPLY_ACTION,
@@ -36,6 +45,8 @@ const CARD_RADIUS: f64 = 28.0;
 const CARD_EXPONENT: f64 = 3.0;
 /// Sin notificaciones la sombra baja un poco más que el pie.
 const EMPTY_VEIL_EXTRA: f64 = 30.0;
+/// Alto mínimo de la sombra al editar los widgets.
+const EDITING_VEIL: f64 = 400.0;
 /// Recorrido de la entrada desde el borde derecho.
 const SLIDE_PX: f64 = VIEW_WIDTH as f64;
 
@@ -99,6 +110,10 @@ pub enum CenterEvent {
     Dismiss(Vec<u32>),
     ClearAll,
     EditWidgets,
+    /// «OK», Escape o cerrar el centro con la edición abierta.
+    EditDone,
+    /// Un clic en un widget.
+    Widget(Action),
     FocusOff,
     NotificationSettings,
     MuteApp(u32),
@@ -127,6 +142,11 @@ fn send_glass(regions: Vec<GlassRegion>) {
 /// Si el compositor sabe dibujar el cristal de las tarjetas.
 pub fn compositor_glass() -> bool {
     COMPOSITOR_GLASS.get()
+}
+
+/// Los cristales de la lista los pinta ella, y no el compositor.
+pub fn own_glass() -> bool {
+    !COMPOSITOR_GLASS.get() || !crate::NOTIF_REFRACTION_ENABLED.get()
 }
 
 /// Lo que contesta el compositor cuando se le anuncia el primer cristal. Devuelve si ha cambiado.
@@ -714,6 +734,7 @@ struct State {
     scroll: Spring,
     max_scroll: f64,
     view_h: f64,
+    bar: Bar,
 }
 
 /// Dónde queda cada cosa cuando todo se detiene.
@@ -871,6 +892,7 @@ impl Center {
             scroll: Spring::at(0.0),
             max_scroll: 0.0,
             view_h: 0.0,
+            bar: Bar::new(&view),
         };
         let this = Rc::new(Self {
             window: window.clone(),
@@ -889,6 +911,8 @@ impl Center {
             this.watch(&st.clear.button);
             this.watch(&st.edit.button);
             this.watch(&st.dismiss.button);
+            this.watch(st.bar.done_button());
+            this.emit_on_click(st.bar.done_button(), || CenterEvent::EditDone);
             this.emit_on_click(&st.clear.button, || CenterEvent::ClearAll);
             this.emit_on_click(&st.edit.button, || CenterEvent::EditWidgets);
             this.emit_on_click(&focus_off, || CenterEvent::FocusOff);
@@ -900,6 +924,7 @@ impl Center {
             });
         }
         this.connect_view();
+        this.connect_widget_drags();
         window.set_child(Some(&view));
         // Los «hace 2 min» se ponen al día mientras está abierto.
         let weak = Rc::downgrade(&this);
@@ -952,6 +977,9 @@ impl Center {
         let weak = Rc::downgrade(self);
         click.connect_released(move |g, _, x, y| {
             let Some(c) = weak.upgrade() else { return };
+            if c.click_widget(g.current_button(), x, y) {
+                return;
+            }
             let Some(id) = c.card_at(x, y).filter(|id| !c.in_drawer(*id, y)) else { return };
             match g.current_button() {
                 gdk::BUTTON_PRIMARY => c.card_clicked(id),
@@ -988,6 +1016,7 @@ impl Center {
             let writing = c.state.borrow().drawer.is_some();
             match key {
                 gdk::Key::Escape if writing => c.set_drawer(None),
+                gdk::Key::Escape if c.is_editing() => c.emit(CenterEvent::EditDone),
                 gdk::Key::Escape => c.hide(),
                 gdk::Key::Down => c.scroll_by(80.0, false),
                 gdk::Key::Up => c.scroll_by(-80.0, false),
@@ -1040,6 +1069,7 @@ impl Center {
         self.open.set(true);
         self.refresh_times();
         if !self.window.is_visible() {
+            self.reload_widgets();
             {
                 let mut st = self.state.borrow_mut();
                 st.slide.snap(1.0);
@@ -1058,6 +1088,7 @@ impl Center {
 
     pub fn hide(self: &Rc<Self>) {
         self.open.set(false);
+        self.end_editing();
         if self.window.is_visible() {
             let mut st = self.state.borrow_mut();
             st.hovered = None;
@@ -1068,8 +1099,16 @@ impl Center {
         }
     }
 
+    /// Al cerrarse con la edición abierta, avisa para que se vaya también la galería.
+    fn end_editing(&self) {
+        if self.is_editing() {
+            self.emit(CenterEvent::EditDone);
+        }
+    }
+
     pub fn hide_now(self: &Rc<Self>) {
         self.open.set(false);
+        self.end_editing();
         self.finish_hiding();
     }
 
@@ -1291,6 +1330,9 @@ impl Center {
     /// Tarjeta bajo el puntero. Mientras está señalada cuenta también la ✕ que le sobresale.
     fn card_at(&self, x: f64, y: f64) -> Option<u32> {
         let st = self.state.borrow();
+        if st.bar.is_on() {
+            return None;
+        }
         let y = y + st.scroll.pos;
         let hit = |c: &&Card| {
             let r = c.rect();
@@ -1754,15 +1796,21 @@ impl Center {
         st.dismiss_a.target = st.title_a.target;
         // Al borrar todo, el pie y «Sin notificaciones» esperan a que se hayan ido las tarjetas.
         let leaving = !any && st.cards.iter().any(|c| c.gone && c.glass.pos > 0.35);
-        st.empty_a.target = f64::from(u8::from(!any && !leaving));
+        let editing = st.bar.is_on();
+        st.empty_a.target = f64::from(u8::from(!any && !leaving && !editing && st.bar.is_empty()));
         st.focus.alpha.target = f64::from(u8::from(st.focus.active));
         st.clear.retarget(true);
         st.edit.retarget(false);
         st.dismiss.retarget(false);
-        if !leaving {
+        let list_end = plan.footer_y - FOOTER_GAP;
+        let above = if leaving { st.bar.above() } else { (any || st.focus.active).then_some(list_end) };
+        let bar_end = st.bar.retarget(above, st.view_h);
+        if !st.bar.is_empty() {
+            st.footer_y.target = bar_end + FOOTER_GAP;
+        } else if !leaving {
             st.footer_y.target = if any { plan.footer_y } else { plan.footer_y + 34.0 };
         }
-        let content = st.footer_y.target + FOOTER_H + FOOTER_GAP;
+        let content = if editing { st.bar.editing_height() } else { st.footer_y.target + FOOTER_H + FOOTER_GAP };
         st.max_scroll = (content - st.view_h).max(0.0);
         st.scroll.target = st.scroll.target.clamp(0.0, st.max_scroll);
         // Con el cajón recién abierto, que quepa entero en pantalla.
@@ -1779,6 +1827,7 @@ impl Center {
         self.retarget();
         let mut done = Vec::new();
         let mut headers = Vec::new();
+        let gone_widgets;
         let moving = {
             let mut st = self.state.borrow_mut();
             let st = &mut *st;
@@ -1800,6 +1849,7 @@ impl Center {
             moving |= st.slide.step(dt, MOVE_OMEGA, 0.0002);
             moving |= st.scroll.step(dt, MOVE_OMEGA, 0.05);
             moving |= st.footer_y.step(dt, MOVE_OMEGA, 0.05);
+            moving |= st.bar.step(dt);
             for a in [&mut st.title_a, &mut st.dismiss_a, &mut st.empty_a, &mut st.focus.alpha] {
                 moving |= a.step(dt, MOVE_OMEGA, 0.004);
             }
@@ -1808,7 +1858,9 @@ impl Center {
             }
             st.title.set_child_visible(st.title_a.pos > 0.004);
             st.clear.button.set_child_visible(st.title_a.pos > 0.004);
-            st.dismiss.button.set_child_visible(st.dismiss_a.pos > 0.004);
+            let foot = 1.0 - st.bar.editing.pos;
+            st.edit.button.set_child_visible(foot > 0.02);
+            st.dismiss.button.set_child_visible(st.dismiss_a.pos * foot > 0.02);
             st.empty.set_child_visible(st.empty_a.pos > 0.004);
             st.focus.row.set_child_visible(st.focus.alpha.pos > 0.004);
 
@@ -1821,6 +1873,7 @@ impl Center {
                     i += 1;
                 }
             }
+            gone_widgets = st.bar.take_gone();
             let mut i = 0;
             while i < st.headers.len() {
                 let h = &st.headers[i];
@@ -1834,6 +1887,7 @@ impl Center {
         };
         // Fuera del préstamo: soltar un widget puede disparar señales.
         drop_cards(done);
+        gone_widgets.iter().for_each(|w| w.unparent());
         for h in headers {
             h.title.unparent();
             h.less.button.unparent();
@@ -1879,7 +1933,7 @@ impl Center {
             self.retarget();
         }
         let st = self.state.borrow();
-        let at = |r: Rect| Rect { x: r.x + st.slide.pos * SLIDE_PX, y: r.y - st.scroll.pos, ..r };
+        let at = |r: Rect| aside(&st, r);
         for c in &st.cards {
             if c.body.is_child_visible() {
                 let r = at(Rect::new(CARD_X + c.x.pos, c.y.pos, CARD_W, c.h.pos));
@@ -1908,10 +1962,12 @@ impl Center {
             place(&st.focus.row, at(Rect::new(CARD_X, FIRST_CARD_Y, CARD_W, FOCUS_H)));
         }
         let (edit, dismiss) = footer_rects(&st);
-        place(&st.edit.button, at(edit));
-        if st.dismiss.button.is_child_visible() {
-            place(&st.dismiss.button, at(dismiss));
+        for (button, r) in [(&st.edit.button, edit), (&st.dismiss.button, dismiss)] {
+            if button.is_child_visible() {
+                place(button, shift(&st, r));
+            }
         }
+        widget_bar::layout(&st);
 
         let regions = regions(&st);
         drop(st);
@@ -1929,10 +1985,14 @@ impl Center {
             let y1 = (y1 - st.scroll.target).clamp(0.0, st.view_h) as i32;
             (y0, y1 - y0)
         };
-        let next = if self.open.get() {
+        let next = if self.open.get() && st.bar.is_on() {
+            let [x, y, w, h] = Self::editing_input(st.view_h);
+            [x, y, w, h, 0, 0, 0, 0]
+        } else if self.open.get() {
             let (edit, dismiss) = footer_rects(&st);
             let foot = st.footer_y.target;
-            let (y, h) = clip(TITLE_Y - 4.0, foot - FOOTER_GAP + 4.0);
+            let top = if st.title_a.target > 0.0 || st.bar.is_empty() { TITLE_Y - 4.0 } else { 4.0 };
+            let (y, h) = clip(top, foot - FOOTER_GAP + 4.0);
             let (fy, fh) = clip(foot, foot + FOOTER_H);
             let x = (CARD_X - CLOSE_OUT.0) as i32;
             let fw = if st.dismiss_a.target > 0.0 { dismiss.x + dismiss.w - edit.x } else { edit.w };
@@ -1956,7 +2016,7 @@ impl Center {
 
     fn paint(&self, snap: &gtk4::Snapshot) {
         let st = self.state.borrow();
-        let own_glass = !COMPOSITOR_GLASS.get() || !crate::NOTIF_REFRACTION_ENABLED.get();
+        let own_glass = own_glass();
         let dark = self.dark.get();
         let slab = |g: GlassRegion| {
             if own_glass {
@@ -1965,6 +2025,7 @@ impl Center {
         };
         let view = &self.view;
         let scroll = st.scroll.pos;
+        widget_bar::paint(self, &st, snap, own_glass, dark);
         for h in &st.headers {
             let (less, clear) = header_rects(h);
             let alpha = h.alpha.pos * edge(&st, h.y.pos, PILL_H);
@@ -1972,7 +2033,7 @@ impl Center {
             let below = group_top(&st, h) - scroll;
             snap.push_clip(&graphene::Rect::new(0.0, 0.0, VIEW_WIDTH as f32, below as f32));
             for (pill, r) in [(&h.less, less), (&h.clear, clear)] {
-                slab(pill.glass(shift(&st, r), alpha));
+                slab(pill.glass(aside(&st, r), alpha));
                 view.draw(snap, &pill.button, alpha);
             }
             view.draw(snap, &h.title, alpha);
@@ -1991,7 +2052,7 @@ impl Center {
             }
         }
         let title_a = st.title_a.pos * edge(&st, TITLE_Y, PILL_H);
-        slab(st.clear.glass(shift(&st, title_clear_rect(&st)), title_a));
+        slab(st.clear.glass(aside(&st, title_clear_rect(&st)), title_a));
         view.draw(snap, &st.title, title_a);
         view.draw(snap, &st.clear.button, title_a);
         view.draw(snap, &st.empty, st.empty_a.pos);
@@ -1999,7 +2060,7 @@ impl Center {
         slab(focus_glass(&st));
         view.draw(snap, &st.focus.row, focus_a);
         let (edit, dismiss) = footer_rects(&st);
-        let foot_a = edge(&st, st.footer_y.pos, FOOTER_H);
+        let foot_a = edge(&st, st.footer_y.pos, FOOTER_H) * (1.0 - st.bar.editing.pos);
         for (pill, r, a) in [(&st.edit, edit, foot_a), (&st.dismiss, dismiss, foot_a * st.dismiss_a.pos)] {
             slab(pill.glass(shift(&st, r), a));
             view.draw(snap, &pill.button, a);
@@ -2099,6 +2160,12 @@ fn shift(st: &State, r: Rect) -> Rect {
     Rect { x: r.x + st.slide.pos * SLIDE_PX, y: r.y - st.scroll.pos, ..r }
 }
 
+/// Como [`shift`], para las notificaciones: al editar los widgets se van por la derecha.
+fn aside(st: &State, r: Rect) -> Rect {
+    let r = shift(st, r);
+    Rect { x: r.x + st.bar.editing.pos * SLIDE_PX, ..r }
+}
+
 /// «Mostrar menos» y ✕ de la fila de un grupo.
 fn header_rects(h: &Header) -> (Rect, Rect) {
     let clear = h.clear.rect_at(CARD_X + CARD_W - PILL_H, h.y.pos);
@@ -2128,16 +2195,16 @@ fn place_heading(label: &Label, row: Rect) {
 
 fn card_glass(st: &State, c: &Card) -> GlassRegion {
     let alpha = c.glass.pos * edge(st, c.y.pos, c.h.pos);
-    glass_region(shift(st, c.rect()).rounded(), alpha)
+    glass_region(aside(st, c.rect()).rounded(), alpha)
 }
 
 fn close_glass(st: &State, c: &Card) -> GlassRegion {
     let alpha = c.close_a.pos * c.glass.pos * edge(st, c.y.pos, PILL_H);
-    c.close.glass(shift(st, c.close_rect()), alpha)
+    c.close.glass(aside(st, c.close_rect()), alpha)
 }
 
 fn focus_glass(st: &State) -> GlassRegion {
-    let r = shift(st, Rect::new(CARD_X, FIRST_CARD_Y, CARD_W, FOCUS_H)).rounded();
+    let r = aside(st, Rect::new(CARD_X, FIRST_CARD_Y, CARD_W, FOCUS_H)).rounded();
     let alpha = st.focus.alpha.pos * edge(st, FIRST_CARD_Y, FOCUS_H);
     capsule_region(r, alpha)
 }
@@ -2146,7 +2213,9 @@ fn focus_glass(st: &State) -> GlassRegion {
 /// lista, y de ella cuelga el telón.
 fn regions(st: &State) -> Vec<GlassRegion> {
     let bottom = st.footer_y.pos + FOOTER_H + EMPTY_VEIL_EXTRA * st.empty_a.pos - st.scroll.pos;
-    let bottom = bottom.min(st.view_h);
+    // Al editar, el telón llega hasta el último widget, o hasta el aviso de que no hay ninguno.
+    let edited = (st.bar.end() - st.scroll.pos).max(EDITING_VEIL);
+    let bottom = (bottom + (edited - bottom) * st.bar.editing.pos).min(st.view_h);
     let list = shift(st, Rect::new(CARD_X, 0.0, CARD_W, 0.0));
     let list = Rect { y: 0.0, h: bottom.max(1.0), ..list };
     let mut out = vec![glass_region(list.rounded(), 0.0)];
@@ -2155,18 +2224,19 @@ fn regions(st: &State) -> Vec<GlassRegion> {
             out.push(g);
         }
     };
+    widget_bar::regions(st, &mut add);
     for h in &st.headers {
         let (less, clear) = header_rects(h);
         let alpha = h.alpha.pos * edge(st, h.y.pos, PILL_H);
-        add(h.less.glass(shift(st, less), alpha));
-        add(h.clear.glass(shift(st, clear), alpha));
+        add(h.less.glass(aside(st, less), alpha));
+        add(h.clear.glass(aside(st, clear), alpha));
     }
     st.cards.iter().rev().for_each(|c| add(card_glass(st, c)));
     let title_a = st.title_a.pos * edge(st, TITLE_Y, PILL_H);
-    add(st.clear.glass(shift(st, title_clear_rect(st)), title_a));
+    add(st.clear.glass(aside(st, title_clear_rect(st)), title_a));
     add(focus_glass(st));
     let (edit, dismiss) = footer_rects(st);
-    let foot_a = edge(st, st.footer_y.pos, FOOTER_H);
+    let foot_a = edge(st, st.footer_y.pos, FOOTER_H) * (1.0 - st.bar.editing.pos);
     add(st.edit.glass(shift(st, edit), foot_a));
     add(st.dismiss.glass(shift(st, dismiss), foot_a * st.dismiss_a.pos));
     st.cards.iter().for_each(|c| add(close_glass(st, c)));
@@ -2174,7 +2244,7 @@ fn regions(st: &State) -> Vec<GlassRegion> {
 }
 
 /// Fondo sin cristal, para cuando el compositor no puede dibujarlo o se reduce la transparencia.
-fn paint_slab(snap: &gtk4::Snapshot, g: &GlassRegion, dark: bool) {
+pub fn paint_slab(snap: &gtk4::Snapshot, g: &GlassRegion, dark: bool) {
     let alpha = 1.0 - g.fade as f64;
     if alpha < 0.004 {
         return;

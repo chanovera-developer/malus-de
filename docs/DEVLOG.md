@@ -4,6 +4,52 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Widgets en el escritorio
+
+Los mismos widgets del centro de notificaciones, también sobre el fondo de pantalla, como en macOS.
+
+- **Añadir:** «Editar widgets…» en el menú del escritorio abre la galería con los textos del escritorio y esconde los iconos. Se arrastra una muestra a donde se quiera, o se hace clic y va al primer sitio libre. Mientras se arrastra, la galería se aparta y vuelve el Dock.
+- **Mover ([`desktop.rs`](../crates/notifications/src/desktop.rs)):** se arrastran en cualquier momento, sin entrar en la edición. Al soltarlos se alinean con lo que tengan cerca y nunca se pisan ([`settle`](../crates/common/src/widgets.rs)). Durante la edición pasan también al centro de notificaciones y vuelven, y de una pantalla a otra.
+- **Menú:** el del centro de notificaciones ([`widget_menu.rs`](../crates/notifications/src/widget_menu.rs)): tamaño, ciudad o carpeta, eliminar y editar. Al quitar uno se lo traga el agujero negro.
+- **Pantallas:** cada widget recuerda la suya. Si se desconecta, aparece en la principal hasta que vuelva; si la resolución baja, se recoloca dentro.
+- **Iconos ([`wallpaper`](../crates/wallpaper/src/lib.rs)):** se apartan de los widgets a la casilla libre más cercana y vuelven a su sitio cuando el widget se va, salvo que se hayan movido a mano o se haya reiniciado la sesión. Las pilas y «Ordenar» cuentan solo las casillas libres.
+- **Cristal ([`desktop_widgets.rs`](../crates/compositor/src/desktop_widgets.rs)):** el del Centro de Control, dibujado entre el fondo y los iconos. Se guarda ya pintado y solo se rehace si cambia lo que hay debajo.
+- **Ajustes > Escritorio y Dock > Widgets:** funcionan «Mostrar widgets» (en el escritorio y en el organizador visual) y «Atenuar widgets en el escritorio». Atenuados pierden el color y casi todo el fondo (queda un 13 %), así que se ven como los de cristal, con el contenido en claro; en automático, mientras hay una app activa.
+- **Sin widgets no gastan nada:** su ventana se oculta y libera los búferes.
+- **«Editar Pronóstico…» ([`widget_editor.rs`](../crates/notifications/src/widget_editor.rs)):** como en macOS, una ficha negra se funde junto al widget, con lo que hace y la ubicación elegida, y al pulsarla sale el panel «Ubicación»: buscador, «Tus ubicaciones» y «Otras ubicaciones». La ciudad se aplica con «Listo», con Esc o al pulsar fuera. Es una capa propia (`malus-widget-editor`), por encima de la galería, y pulsarla no cierra el centro de notificaciones. Los relojes con ciudad usan la misma ficha, con una fila por reloj.
+- **Clima:** nace en «Mi ubicación», que es la ciudad de la zona horaria del equipo y se averigua sin conexión. Mientras llegan los datos muestra barras que se funden con ellos, y la salida y la puesta de sol van entre sus horas. Las ciudades elegidas se recuerdan (hasta 12, `[[place]]` en `widgets.toml`).
+
+### Verificación
+- Pruebas: `common` 210, compositor 327, Dock 48, notificaciones 36, fondo de pantalla 29, interfaz 55 y widgets 36, todas bien.
+- Fuera de pantalla, en claro y oscuro: añadir con clic y arrastrando, mover con y sin edición, imán, no pisarse, pasar al centro de notificaciones y volver, cambiar tamaño y ciudad, quitar con el «−» y con el menú, abrir una app desde un widget, ventanas encima, atenuado, los ajustes y el Organizador visual. La ficha: desde el escritorio y desde el centro de notificaciones, con la galería abierta y sin ella, buscar, elegir, cerrar de las tres formas y el reloj mundial; el clima, con respuestas simuladas.
+- **Sin probar:** la sesión real y dos monitores.
+
+---
+
+## [2026-12-27] — Widgets en el centro de notificaciones
+
+La galería «Editar widgets» y la barra de widgets de macOS, medidas en una grabación. Los del escritorio están en la entrada de arriba.
+
+- **27 widgets ([`crates/widgets`](../crates/widgets/src), catálogo en [`widgets.rs`](../crates/common/src/widgets.rs)):** carpeta de apps, batería, archivos recientes, calendario (próximo evento, fecha, mes, agenda), clima (resumen, detalles, por días, sol), consejos, fotos, «Ahora suena», notas (carpeta y nota), relojes (digital, tres analógicos, los mismos con ciudad y el mundial), rendimiento y actividad diaria. Cada uno en sus tamaños, en claro y oscuro. Se guardan en `~/.config/malus-de/widgets.toml`.
+- **Galería ([`gallery.rs`](../crates/notifications/src/gallery.rs)):** se abre con «Editar widgets» en el centro de notificaciones o en el menú del escritorio. Tiene buscador, lista por apps y muestras vivas. Se añade con un clic o arrastrando; al arrastrar, la muestra crece hasta su tamaño real y la barra abre un hueco.
+- **Barra ([`widget_bar.rs`](../crates/notifications/src/center/widget_bar.rs)):** va debajo de las notificaciones. Al editar, las notificaciones se apartan y cada widget muestra su «−» y se puede arrastrar para cambiar el orden. El botón derecho cambia el tamaño, elige la ciudad o la carpeta, o lo quita ([`widget_menu.rs`](../crates/notifications/src/widget_menu.rs)).
+- **Compositor ([`widget_sheet.rs`](../crates/compositor/src/widget_sheet.rs)):** la galería sube desde abajo por encima del Dock y las ventanas de esa pantalla se desvanecen, como con la de controles. Abrir una ventana o hacer clic fuera termina la edición. Ese clic ya no activa «mostrar escritorio», tampoco con la galería de controles (`click_desktop`).
+- **Cristal:** batería, carpeta de apps, rendimiento, reloj clásico y «Ahora suena» llevan el de los controles del Centro de Control, con su lente y su filo, tanto en la barra como mientras se arrastran. En la galería la muestra sigue siendo oscura y translúcida, como en macOS. Sin el cristal del compositor, conservan un velo oscuro para que se lea el texto.
+- **Al quitar uno, se lo traga el agujero negro ([`swallow_widget`](../crates/compositor/src/widget_sheet.rs)):** por el «−» o desde el menú, si el efecto está activado para las ventanas. Como el cristal no está en la superficie del widget, el compositor copia lo que se ve en la pantalla (`ScreenCopy` en [`black_hole.rs`](../crates/compositor/src/black_hole.rs)) y lo recorta con sus esquinas; la copia tapa el original hasta que la barra lo quita. Los demás ocupan su sitio cuando acaba.
+- **Esquinas:** el squircle del sistema (n = 4,2) con el radio de los globos de notificación (44), y las piezas de dentro acordes. Las tarjetas de notificación de la lista siguen con la curva medida en macOS (28, n = 3).
+- **El icono de arrastre se anima:** el compositor no le mandaba avisos de fotograma. Vale para cualquier app.
+- **Privacidad:** el clima pide a Open-Meteo el tiempo con las coordenadas redondeadas de la ciudad elegida o, si no se ha elegido, de la ciudad de la zona horaria. No usa GPS ni las redes Wi-Fi cercanas. Al buscar una ciudad se envía también lo escrito, a partir de tres letras. «Actividad diaria» apunta los minutos por app en `~/.local/state/malus-de/usage.json`, solo en el equipo, durante siete días y si «Tiempo en pantalla» tiene activada la actividad.
+- **Calendario:** lee los calendarios locales de Evolution y los `.ics` de `~/.local/share/malus-de/calendars`, más los festivos de México, España y Estados Unidos.
+- **Límites:** los relojes, el calendario, el clima y el rendimiento abren la app equivalente de GNOME o KDE; si no está instalada, el clic no hace nada. Open-Meteo es gratuito solo para uso no comercial y pide atribución. Sin hacer: Bolsa, Recordatorios, Contactos, Casa, Atajos y las cuentas de calendario en línea.
+
+### Verificación
+- Pruebas: widgets 33, notificaciones 31, `common` 204, compositor 326, interfaz 55, fondo de pantalla 27 y barra superior 80, todas bien.
+- Fuera de pantalla, en claro y oscuro: abrir y cerrar la galería, buscar, añadir con clic y arrastrando, reordenar, quitar, cambiar de tamaño y de ciudad, desplazar la barra cuando no cabe, abrir Ajustes y Branches desde un widget, clic fuera con una ventana abierta, y el agujero negro fotograma a fotograma en uno opaco y en uno de cristal.
+- La respuesta real de Open-Meteo tiene el formato que espera el lector, también al buscar ciudades.
+- **Sin probar:** la sesión real, dos monitores, el clima dibujado con datos reales, el selector de carpeta y calendarios de Evolution con eventos.
+
+---
+
 ## [2026-12-27] — Malus Link pasa a llamarse PollenDrop
 
 El polen viaja por el aire de un árbol a otro, que es lo que hace la función con los archivos.

@@ -82,11 +82,6 @@ fn dock_app_recent_key(app_cfg: &DockAppConfig) -> String {
         .unwrap_or_else(|| app_cfg.name.trim().to_lowercase())
 }
 
-fn dock_bar_cross_size(cfg: &DockConfig) -> i32 {
-    let edge_pad = ((cfg.icon_size as f64) * 0.308).round().clamp(10.0, 32.0) as i32;
-    cfg.icon_size as i32 + edge_pad * 2
-}
-
 fn apply_popover_dock_placement(popover: &Popover, position: DockPosition) {
     apply_popover_dock_placement_with_extra(popover, position, 0);
 }
@@ -635,7 +630,7 @@ fn dock_auto_hide_layer_edge(position: DockPosition) -> Edge {
 }
 
 fn dock_auto_hide_hidden_margin(cfg: &DockConfig) -> f64 {
-    let cross = dock_bar_cross_size(cfg);
+    let cross = cfg.bar_size();
     -((cross + cfg.floating_gap as i32 + DOCK_AUTO_HIDE_SHADOW_CLEARANCE_PX) as f64)
 }
 
@@ -903,7 +898,7 @@ fn apply_dock_layout_config(
             // Excluir únicamente la anchura visible de la barra (sin magnification_headroom)
             // para no desplazar ventanas ni agregar padding al top-bar.
             refs.window
-                .set_exclusive_zone(dock_bar_cross_size(cfg) + gap);
+                .set_exclusive_zone(cfg.bar_size() + gap);
         }
     }
 

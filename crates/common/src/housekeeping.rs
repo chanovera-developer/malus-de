@@ -81,7 +81,8 @@ pub fn thumbnails_dir() -> Option<PathBuf> {
     xdg_dir("XDG_CACHE_HOME", ".cache").map(|d| d.join("thumbnails"))
 }
 
-fn state_dir() -> Option<PathBuf> {
+/// Estado propio de Malus (`$XDG_STATE_HOME/malus-de`).
+pub fn state_dir() -> Option<PathBuf> {
     xdg_dir("XDG_STATE_HOME", ".local/state").map(|d| d.join("malus-de"))
 }
 

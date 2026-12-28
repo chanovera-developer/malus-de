@@ -320,7 +320,13 @@ pub(crate) fn draw_capture_ui(
 /// Margen (px lógicos) que ocupa alrededor la sombra de «Editar controles».
 pub(super) const EDITOR_SHADOW_PAD: f64 = 56.0;
 
-/// La ventana «Editar controles» en este fotograma, a mitad quizá de abrirse o cerrarse.
+/// Capas a las que el compositor pone el cristal de ventana y la animación.
+pub(super) fn is_gallery_namespace(namespace: &str) -> bool {
+    matches!(namespace, "malus-control-center-editor" | "malus-widget-gallery")
+}
+
+/// La ventana «Editar controles», o la galería de widgets, en este fotograma, a mitad quizá de abrirse
+/// o cerrarse.
 pub(super) struct EditorLayer {
     id: smithay::backend::renderer::element::Id,
     /// Donde se ve, con su escala ya aplicada.
@@ -328,12 +334,17 @@ pub(super) struct EditorLayer {
     center: Point<i32, Physical>,
     zoom: f64,
     pub alpha: f32,
+    /// Lo que ha bajado la galería de widgets (px físicos).
+    pub drop: i32,
+    /// La galería de widgets, que sale del borde de abajo de la pantalla.
+    sheet: bool,
 }
 
 impl EditorLayer {
     /// `None` mientras no tenga contenido.
     pub fn new(
         state: &mut crate::state::MalusState,
+        namespace: &str,
         output: &str,
         surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
         geo: Rectangle<i32, smithay::utils::Logical>,
@@ -346,8 +357,17 @@ impl EditorLayer {
         if !has_content.unwrap_or(false) || geo.size.w < 2 || geo.size.h < 2 {
             return None;
         }
-        let (zoom, alpha) = state.control_gallery_frame(output, geo, now).map_or((1.0, 1.0), |f| (f.k, f.alpha));
-        let full: Rectangle<i32, Physical> = geo.to_physical_precise_round(scale);
+        let mut full: Rectangle<i32, Physical> = geo.to_physical_precise_round(scale);
+        let sheet = namespace == "malus-widget-gallery";
+        let (zoom, alpha, drop) = if sheet {
+            let (offset, alpha) = state.widget_gallery_frame(output, now);
+            // Con algo de más: la sombra tampoco ha de asomar.
+            (1.0, alpha, (offset * (full.size.h as f64 + EDITOR_SHADOW_PAD * scale)).round() as i32)
+        } else {
+            let (zoom, alpha) = state.control_gallery_frame(output, geo, now).map_or((1.0, 1.0), |f| (f.k, f.alpha));
+            (zoom, alpha, 0)
+        };
+        full.loc.y += drop;
         let center = full.loc + Point::from((full.size.w / 2, full.size.h / 2));
         // Lo mismo que hace `RescaleRenderElement` con la superficie.
         let loc = (full.loc - center).to_f64().upscale(zoom).to_i32_round();
@@ -357,7 +377,14 @@ impl EditorLayer {
             center,
             zoom,
             alpha,
+            drop,
+            sheet,
         })
+    }
+
+    /// Sus textos vienen codificados para `VibrantTextShader`.
+    pub fn is_vibrant(&self) -> bool {
+        !self.sheet
     }
 
     pub fn is(&self, id: &smithay::backend::renderer::element::Id) -> bool {
@@ -423,7 +450,11 @@ pub(super) fn draw_editor_panel(
     (cards, lens): (&crate::cc_glass::GalleryGlass, f32),
 ) {
     const RADIUS: f64 = 34.0;
-    let (rect, alpha) = (layer.rect, layer.alpha);
+    let (mut rect, alpha) = (layer.rect, layer.alpha);
+    if layer.sheet {
+        // Llega hasta el borde de la pantalla: las esquinas de abajo quedan fuera.
+        rect.size.h += (RADIUS * 2.0 * scale).round() as i32;
+    }
     if alpha <= 0.002 {
         return;
     }
@@ -450,7 +481,10 @@ pub(super) fn draw_editor_panel(
                     alpha,
                 },
             );
-            if let Some(cards) = crate::cc_glass::Scene::gallery(rect, cards, alpha, scale, lens) {
+            let cards = Some(cards).filter(|_| !layer.sheet);
+            if let Some(cards) =
+                cards.and_then(|cards| crate::cc_glass::Scene::gallery(rect, cards, alpha, scale, lens))
+            {
                 blur.capture_background_region(gl, projection, screen, rect);
                 blur.render_control_center(gl, projection, screen, &cards);
             }

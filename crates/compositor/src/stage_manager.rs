@@ -180,6 +180,8 @@ pub struct Strip {
     peek: bool,
     /// Opacidad de los iconos del escritorio.
     icons: Spring,
+    /// Opacidad de los widgets del escritorio.
+    widgets: Spring,
     /// Lo que ocupa a lo ancho desde el borde.
     width: f64,
     camera: Camera,
@@ -192,6 +194,7 @@ impl Strip {
             reveal: Spring::at(0.0, FLY),
             peek: false,
             icons: Spring::at(1.0, FADE),
+            widgets: Spring::at(1.0, FADE),
             width: 0.0,
             camera,
         }
@@ -252,7 +255,7 @@ impl StageManager {
     pub fn is_animating(&self) -> bool {
         self.dirty
             || self.sprites.values().any(Sprite::is_moving)
-            || self.strips.values().any(|s| s.reveal.is_moving() || s.icons.is_moving())
+            || self.strips.values().any(|s| s.reveal.is_moving() || s.icons.is_moving() || s.widgets.is_moving())
     }
 
     /// Se dibuja aquí en vez de en su sitio.
@@ -263,6 +266,11 @@ impl StageManager {
     /// Opacidad de los iconos del escritorio en una pantalla.
     pub fn desktop_icons_alpha(&self, output: &str) -> f32 {
         self.strips.get(output).map_or(1.0, |s| s.icons.x as f32)
+    }
+
+    /// Lo mismo, de los widgets.
+    pub fn desktop_widgets_alpha(&self, output: &str) -> f32 {
+        self.strips.get(output).map_or(1.0, |s| s.widgets.x as f32)
     }
 
     pub fn strip(&self, output: &str) -> Option<&Strip> {
@@ -758,6 +766,7 @@ impl MalusState {
             strip.items.clear();
             strip.reveal.goal = 0.0;
             strip.icons.goal = 1.0;
+            strip.widgets.goal = 1.0;
         }
         self.stage.seen.clear();
         self.stage.arranged.clear();
@@ -930,6 +939,7 @@ impl MalusState {
 
         let recents = self.desktop_dock_cfg.stage_manager_recent_apps;
         let show_items = self.desktop_dock_cfg.show_items_in_stage_manager;
+        let show_widgets = self.desktop_dock_cfg.widgets_in_stage_manager;
         let busy = self.show_desktop.is_open() || self.expose.active;
         let pointer = self.last_pointer_location;
         for screen in &screens {
@@ -952,7 +962,7 @@ impl MalusState {
             let held = self.stage.sprites.values().any(|s| s.output == screen.name && s.held.is_some());
             let here = pointer.filter(|p| screen.geo.to_f64().contains(*p)).map(|p| edge(p.x));
             let grabbed = self.stage.pointer_grabbed;
-            let items_shown = show_items || on_stage.is_empty() || self.show_desktop.is_open();
+            let bare = on_stage.is_empty() || self.show_desktop.is_open();
             let Some(strip) = self.stage.strips.get_mut(&screen.name) else { continue };
             strip.peek = match here {
                 Some(d) if strip.peek => d < width + PEEK_MARGIN,
@@ -961,7 +971,8 @@ impl MalusState {
             };
             let wanted = held || strip.peek || (recents && !covered);
             strip.reveal.goal = f64::from(u8::from(wanted && !busy && !screen.fullscreen && shown.is_some()));
-            strip.icons.goal = f64::from(u8::from(items_shown));
+            strip.icons.goal = f64::from(u8::from(show_items || bare));
+            strip.widgets.goal = f64::from(u8::from(show_widgets || bare));
         }
         self.follow_windows(&screens);
     }
@@ -1185,6 +1196,7 @@ impl MalusState {
         for strip in self.stage.strips.values_mut() {
             strip.reveal.step(dt, 0.001);
             strip.icons.step(dt, 0.004);
+            strip.widgets.step(dt, 0.004);
         }
         for sprite in self.stage.sprites.values_mut() {
             sprite.far.step(dt, 0.0004);
@@ -1378,7 +1390,7 @@ impl MalusState {
                         self.stage_activate(front, true);
                     }
                 }
-                PressOn::Desktop => self.toggle_show_desktop(),
+                PressOn::Desktop => self.click_desktop(),
                 _ => {}
             }
             self.stage.point_at(None);

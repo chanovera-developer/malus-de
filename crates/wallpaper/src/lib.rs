@@ -11,6 +11,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use malus_de_common::{
     config::{DesktopIconsConfig, DisplaysConfig, WallpaperConfig},
     i18n::{t, tf},
+    widgets::Place,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -542,7 +543,7 @@ fn grid_icon_positions_for(
     primary_positions: &IconPositions,
 ) -> IconPositions {
     match monitor {
-        Some(m) if !is_primary => secondary_icon_positions(&monitor_desktop_key(m)),
+        Some(m) if !is_primary => secondary_icon_positions(&malus_de_ui::monitors::key(m)),
         _ => primary_positions.clone(),
     }
 }
@@ -550,30 +551,6 @@ fn grid_icon_positions_for(
 fn monitor_geometry_ready(monitor: &gtk4::gdk::Monitor) -> bool {
     let geo = monitor.geometry();
     geo.width() > 0 && geo.height() > 0
-}
-
-/// Desconecta el manejador interno `invalidate` de `gtk4-layer-shell` sobre este monitor.
-/// De lo contrario, al quitar un monitor físico (`wl_registry.global_remove`), `gtk4-layer-shell`
-/// llama a `gtk_layer_set_monitor(win, NULL)` y remapea/destruye `zwlr_layer_surface_v1`,
-/// provocando que GTK4 envíe `commit()` tras destruir y Smithay 0.7.0 cierre el proceso con `InvalidSize`.
-fn disconnect_layer_shell_monitor_invalidate(monitor: &gtk4::gdk::Monitor) {
-    use glib::translate::{IntoGlib, ToGlibPtr};
-    let mon_type = gtk4::gdk::Monitor::static_type().into_glib();
-    let mon_ptr: *mut gtk4::gdk::ffi::GdkMonitor = monitor.to_glib_none().0;
-    unsafe {
-        let sig_id = glib::gobject_ffi::g_signal_lookup(c"invalidate".as_ptr(), mon_type);
-        if sig_id != 0 {
-            glib::gobject_ffi::g_signal_handlers_disconnect_matched(
-                mon_ptr as *mut glib::gobject_ffi::GObject,
-                glib::gobject_ffi::G_SIGNAL_MATCH_ID,
-                sig_id,
-                0,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            );
-        }
-    }
 }
 
 fn ensure_monitor_sync_hooks(
@@ -931,15 +908,6 @@ thread_local! {
     static DESKTOP_GRIDS_REFRESH_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Identidad de una pantalla para recordar sus iconos (la misma que usa la barra de menús).
-fn monitor_desktop_key(monitor: &gtk4::gdk::Monitor) -> String {
-    malus_de_common::config::menubar_display_key(
-        monitor.manufacturer().as_deref(),
-        monitor.model().as_deref(),
-        monitor.connector().as_deref(),
-    )
-}
-
 /// Archivo de posiciones de la pantalla secundaria `key`.
 fn secondary_icon_positions_path(key: &str) -> Option<PathBuf> {
     let base = icon_positions_path()?;
@@ -1039,6 +1007,52 @@ fn save_grid_config(config: &Rc<RefCell<DesktopIconsConfig>>, view: &DesktopIcon
     if let Err(err) = DesktopIconsConfig::save_for_display(view, display.as_deref()) {
         warn!("No se pudo guardar la configuración del escritorio: {err}");
     }
+}
+
+/// Un icono que se ha apartado de un widget: dónde estaba y dónde está.
+#[derive(Clone, Copy)]
+struct Displaced {
+    home: (f64, f64),
+    put: (f64, f64),
+}
+
+thread_local! {
+    static DISPLACED: RefCell<HashMap<PathBuf, Displaced>> = RefCell::default();
+}
+
+/// Si el icono de `path`, que está en `at`, puede volver a donde estaba antes de que lo apartara un widget.
+/// Si entretanto lo han movido, se olvida de aquel sitio.
+fn way_home(
+    path: &Path,
+    at: (f64, f64),
+    occupied: &HashMap<PathBuf, (f64, f64)>,
+    metrics: &IconLayoutMetrics,
+    widgets: &[Place],
+) -> Option<(f64, f64)> {
+    DISPLACED.with_borrow_mut(|all| {
+        let gone = all.get(path)?;
+        let home = gone.home;
+        if gone.put == at {
+            if is_under_widget(home, metrics, widgets) || is_occupied(path, home, occupied, metrics) {
+                return None;
+            }
+            all.remove(path);
+            return Some(home);
+        }
+        all.remove(path);
+        None
+    })
+}
+
+/// Otro icono ocupa la casilla de `pos`.
+fn is_occupied(path: &Path, pos: (f64, f64), occupied: &HashMap<PathBuf, (f64, f64)>, metrics: &IconLayoutMetrics) -> bool {
+    let (near_x, near_y) = (f64::from(metrics.cell_width()) * 0.45, f64::from(metrics.cell_height()) * 0.45);
+    occupied.iter().any(|(other, o)| other != path && (o.0 - pos.0).abs() < near_x && (o.1 - pos.1).abs() < near_y)
+}
+
+/// Los iconos se apartan de los widgets cada vez que cambian de sitio.
+fn follow_widgets() {
+    malus_de_common::widgets::on_taken(refresh_all_desktop_grids_soon);
 }
 
 fn register_desktop_grid(positions: &IconPositions, icons: &Fixed, refresh: &Rc<dyn Fn()>) {
@@ -1327,6 +1341,62 @@ pub fn calculate_grid_position(
             (desktop_size.1 - metrics.box_height - 20).max(top_margin as i32) as f64,
         ),
     )
+}
+
+/// Lo que ocupan los widgets en la pantalla de esta rejilla.
+fn widgets_on_grid(positions: &IconPositions) -> Vec<Place> {
+    let key = icon_positions_owner_key(positions).or_else(|| {
+        let monitors = malus_de_ui::monitors::all();
+        let primary = malus_de_ui::monitors::primary_index(&monitors, &DisplaysConfig::load());
+        monitors.get(primary).map(malus_de_ui::monitors::key)
+    });
+    key.map(|k| malus_de_common::widgets::taken(&k)).unwrap_or_default()
+}
+
+/// Un icono en `pos` quedaría debajo de un widget.
+fn is_under_widget(pos: (f64, f64), metrics: &IconLayoutMetrics, widgets: &[Place]) -> bool {
+    let icon = Place::new(pos.0, pos.1, f64::from(metrics.box_width), f64::from(metrics.box_height));
+    widgets.iter().any(|w| icon.crowds(w, 0.0))
+}
+
+/// Como [`calculate_grid_position`], contando solo las casillas que dejan libres los widgets.
+fn calculate_clear_grid_position(
+    index: usize,
+    rows: usize,
+    metrics: &IconLayoutMetrics,
+    align_left: bool,
+    desktop_size: (i32, i32),
+    top_margin: f64,
+    widgets: &[Place],
+) -> (f64, f64) {
+    let at = |i| calculate_grid_position(i, rows, metrics, align_left, desktop_size, top_margin);
+    if widgets.is_empty() {
+        return at(index);
+    }
+    let columns = (desktop_size.0 / metrics.cell_width()).max(1) as usize;
+    (0..rows.max(1) * columns).map(at).filter(|p| !is_under_widget(*p, metrics, widgets)).nth(index).unwrap_or_else(|| at(index))
+}
+
+/// La casilla libre más cercana a `pos`: ni la tapa un widget ni la ocupa otro icono.
+#[allow(clippy::too_many_arguments)]
+fn nearest_clear_cell(
+    path: &Path,
+    pos: (f64, f64),
+    occupied: &HashMap<PathBuf, (f64, f64)>,
+    rows: usize,
+    metrics: &IconLayoutMetrics,
+    align_left: bool,
+    desktop_size: (i32, i32),
+    top_margin: f64,
+    widgets: &[Place],
+) -> (f64, f64) {
+    let columns = (desktop_size.0 / metrics.cell_width()).max(1) as usize;
+    let far = |p: &(f64, f64)| (p.0 - pos.0).hypot(p.1 - pos.1);
+    (0..rows.max(1) * columns)
+        .map(|i| calculate_grid_position(i, rows, metrics, align_left, desktop_size, top_margin))
+        .filter(|p| !is_under_widget(*p, metrics, widgets) && !is_occupied(path, *p, occupied, metrics))
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
+        .unwrap_or(pos)
 }
 
 pub fn find_first_free_grid_index(
@@ -2538,7 +2608,7 @@ pub fn calculate_organize_targets(
     by: DesktopOrganizeBy,
     top_margin: f64,
 ) -> HashMap<PathBuf, (f64, f64)> {
-    calculate_organize_targets_for(desktop_dir, desktop_size, config, by, top_margin, &|_| true)
+    calculate_organize_targets_for(desktop_dir, desktop_size, config, by, top_margin, &|_| true, &[])
 }
 
 /// Como [`calculate_organize_targets`], solo con los elementos que `include` acepta (los de la
@@ -2550,6 +2620,7 @@ pub fn calculate_organize_targets_for(
     by: DesktopOrganizeBy,
     top_margin: f64,
     include: &dyn Fn(&Path) -> bool,
+    widgets: &[Place],
 ) -> HashMap<PathBuf, (f64, f64)> {
     struct SortEntry {
         path: PathBuf,
@@ -2625,13 +2696,14 @@ pub fn calculate_organize_targets_for(
 
     let mut targets = HashMap::with_capacity(entries_list.len());
     for (index, entry) in entries_list.into_iter().enumerate() {
-        let pos = calculate_grid_position(
+        let pos = calculate_clear_grid_position(
             index,
             rows,
             &metrics,
             config.align_left,
             desktop_size,
             top_margin,
+            widgets,
         );
         targets.insert(entry.path, pos);
     }
@@ -2653,6 +2725,7 @@ pub fn organize_desktop_icons(
         by,
         top_margin,
         &|p| grid_owns_desktop_path(icon_positions, p),
+        &widgets_on_grid(icon_positions),
     );
     let mut positions = icon_positions.borrow_mut();
     positions.clear();
@@ -2788,6 +2861,7 @@ pub fn animate_desktop_organization(
         by,
         top_margin,
         &|p| grid_owns_desktop_path(icon_positions, p),
+        &widgets_on_grid(icon_positions),
     );
     {
         let mut positions = icon_positions.borrow_mut();
@@ -3566,6 +3640,7 @@ fn refresh_desktop_icons(
         let mut sorted_categories: Vec<StackCategory> = grouped.keys().copied().collect();
         sorted_categories.sort_by_key(|c| c.title());
 
+        let widgets = widgets_on_grid(icon_positions);
         let mut slot_index = 0;
         for cat in sorted_categories {
             let cat_items = grouped.remove(&cat).unwrap_or_default();
@@ -3626,13 +3701,14 @@ fn refresh_desktop_icons(
                 malus_de_ui::icon_selection::IconSelectionTheme::DesktopWallpaper,
             );
 
-            let (x, y) = calculate_grid_position(
+            let (x, y) = calculate_clear_grid_position(
                 slot_index,
                 rows,
                 &metrics,
                 config.align_left,
                 desktop_size,
                 top_margin,
+                &widgets,
             );
             fixed.put(&stack_box, x, y);
             slot_index += 1;
@@ -3688,13 +3764,14 @@ fn refresh_desktop_icons(
                     // no en la posición libre que tienen guardada sin pilas (que se conserva).
                     let child_path = child_item.path.clone();
                     let saved_pos = positions.get(&child_path).copied();
-                    let slot_pos = calculate_grid_position(
+                    let slot_pos = calculate_clear_grid_position(
                         slot_index,
                         rows,
                         &metrics,
                         config.align_left,
                         desktop_size,
                         top_margin,
+                        &widgets,
                     );
                     positions.insert(child_path.clone(), slot_pos);
                     render_single_icon(
@@ -6093,7 +6170,7 @@ fn render_single_icon(
     let is_selected = selected_paths.borrow().contains(&path);
     set_desktop_icon_selected(&item_box, is_selected);
 
-    let (x, mut y) = *positions.entry(path.clone()).or_insert_with(|| {
+    let (mut x, mut y) = *positions.entry(path.clone()).or_insert_with(|| {
         calculate_grid_position(
             index,
             rows,
@@ -6105,6 +6182,28 @@ fn render_single_icon(
     });
     if y < top_margin {
         y = top_margin;
+        positions.insert(path.clone(), (x, y));
+    }
+    let widgets = widgets_on_grid(icon_positions);
+    if let Some(home) = way_home(&path, (x, y), positions, metrics, &widgets) {
+        (x, y) = home;
+        positions.insert(path.clone(), home);
+    }
+    if is_under_widget((x, y), metrics, &widgets) {
+        // De un widget a otro, su sitio sigue siendo el primero.
+        let home = DISPLACED.with_borrow(|all| all.get(&path).map_or((x, y), |d| d.home));
+        (x, y) = nearest_clear_cell(
+            &path,
+            (x, y),
+            positions,
+            rows,
+            metrics,
+            config.align_left,
+            desktop_size,
+            top_margin,
+            &widgets,
+        );
+        DISPLACED.with_borrow_mut(|all| all.insert(path.clone(), Displaced { home, put: (x, y) }));
         positions.insert(path.clone(), (x, y));
     }
     fixed.put(&item_box, x, y);
@@ -6562,7 +6661,7 @@ fn create_desktop_icons_layer_window(
     icons_win.init_layer_shell();
     if let Some(mon) = monitor {
         icons_win.set_monitor(mon);
-        disconnect_layer_shell_monitor_invalidate(mon);
+        malus_de_ui::monitors::disconnect_layer_shell_invalidate(mon);
     }
     icons_win.set_layer(Layer::Bottom);
     icons_win.set_namespace("malus-desktop-icons");
@@ -7625,13 +7724,10 @@ fn populate_wallpaper_role(
         {
             let popover_c = bg_popover.downgrade();
             widgets_btn.connect_clicked(move |_| {
-                let mut cmd = std::process::Command::new("malus-de-settings");
-                cmd.arg("--panel").arg("dock");
-                malus_de_common::config::apply_isolated_environment(&mut cmd);
-                let _ = cmd.spawn();
                 if let Some(pop) = popover_c.upgrade() {
                     pop.popdown();
                 }
+                let _ = malus_de_common::ipc::send_ipc_message(&malus_de_common::ipc::IpcMessage::EditDesktopWidgets);
             });
         }
         bg_menu.append(&widgets_btn);
@@ -8693,31 +8789,11 @@ fn populate_wallpaper_role(
     (overlay, attached_key_ctrl)
 }
 
-fn select_primary_monitor_index(
-    monitor_list: &[gtk4::gdk::Monitor],
-    displays_cfg: &DisplaysConfig,
-) -> usize {
-    displays_cfg
-        .primary_output()
-        .and_then(|cfg| {
-            monitor_list.iter().position(|monitor| {
-                let geo = monitor.geometry();
-                cfg.matches_monitor_identity(
-                    monitor.connector().as_deref(),
-                    monitor.model().as_deref(),
-                    monitor.description().as_deref(),
-                    geo.x(),
-                    geo.y(),
-                )
-            })
-        })
-        .unwrap_or(0)
-}
-
 /// Adjunta la superficie transparente de iconos, pilas y menús del escritorio (`Layer::Bottom`)
 /// a la instancia compartida de `malus-de-shell`. El fondo de pantalla lo dibuja `malus-de-compositor`.
 pub fn attach(application: &Application) {
     info!("Iniciando módulo Desktop Icons dentro de Malus DE Shell...");
+    follow_widgets();
 
     let image_path: Option<PathBuf> = None;
     let desktop_dir = resolve_desktop_dir();
@@ -8924,7 +9000,7 @@ pub fn attach(application: &Application) {
             }
             geometry_retry_count.set(0);
 
-            let primary_index = select_primary_monitor_index(&monitor_list, &displays_cfg);
+            let primary_index = malus_de_ui::monitors::primary_index(&monitor_list, &displays_cfg);
             parked_windows_sync
                 .borrow_mut()
                 .retain(|w| w.surface().is_some());
@@ -9979,6 +10055,46 @@ mod squircle_thumb_tests {
         assert_eq!(ta.step('c', &items, Some("Captura2.png")), Some(1));
 
         assert_eq!(ta.step('n', &items, Some("Captura1.png")), Some(3));
+    }
+
+    #[test]
+    fn icons_make_room_for_widgets() {
+        let metrics = IconLayoutMetrics::from_config(&DesktopIconsConfig::default());
+        let (size, top, rows) = ((1920, 1080), DESKTOP_TOP_MARGIN, 7);
+        let at = |i| calculate_grid_position(i, rows, &metrics, false, size, top);
+        // Un widget sobre las dos primeras casillas.
+        let first = at(0);
+        let widgets = [Place::new(first.0, first.1, 100.0, f64::from(metrics.cell_height()) + 20.0)];
+        assert!(is_under_widget(at(0), &metrics, &widgets) && is_under_widget(at(1), &metrics, &widgets));
+        assert!(!is_under_widget(at(2), &metrics, &widgets));
+        let clear = |i| calculate_clear_grid_position(i, rows, &metrics, false, size, top, &widgets);
+        assert_eq!((clear(0), clear(1)), (at(2), at(3)));
+
+        let moved = PathBuf::from("/desk/a.txt");
+        let occupied = [(moved.clone(), at(1)), (PathBuf::from("/desk/b.txt"), at(2))].into_iter().collect();
+        let to = nearest_clear_cell(&moved, at(1), &occupied, rows, &metrics, false, size, top, &widgets);
+        assert!(!is_under_widget(to, &metrics, &widgets));
+        assert!(to != at(2) && to != at(1), "{to:?}");
+    }
+
+    #[test]
+    fn icons_go_back_when_the_widget_leaves() {
+        let metrics = IconLayoutMetrics::from_config(&DesktopIconsConfig::default());
+        let path = PathBuf::from("/desk/vuelve.txt");
+        let (home, put) = ((900.0, 60.0), (700.0, 60.0));
+        let send_away = || DISPLACED.with_borrow_mut(|all| all.insert(path.clone(), Displaced { home, put }));
+        let alone = HashMap::from([(path.clone(), put)]);
+        let widget = [Place::new(home.0, home.1, 100.0, 100.0)];
+        send_away();
+        assert_eq!(way_home(&path, put, &alone, &metrics, &widget), None, "el widget sigue ahí");
+        assert_eq!(way_home(&path, put, &alone, &metrics, &[]), Some(home));
+        assert_eq!(way_home(&path, home, &alone, &metrics, &[]), None, "ya ha vuelto");
+        send_away();
+        let busy = HashMap::from([(path.clone(), put), (PathBuf::from("/desk/otro.txt"), home)]);
+        assert_eq!(way_home(&path, put, &busy, &metrics, &[]), None, "hay otro en su sitio");
+        // Lo han movido a mano: se queda donde lo han puesto.
+        assert_eq!(way_home(&path, (300.0, 300.0), &alone, &metrics, &[]), None);
+        assert_eq!(way_home(&path, put, &alone, &metrics, &[]), None);
     }
 
     #[test]

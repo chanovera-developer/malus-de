@@ -40,6 +40,7 @@ pub mod system_proxy;
 pub mod vpn_prefs;
 pub mod theme;
 pub mod wayland;
+pub mod widgets;
 #[cfg(feature = "dbus")]
 pub mod wifi;
 

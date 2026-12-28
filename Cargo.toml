@@ -28,6 +28,7 @@ members = [
     "crates/ui-gallery",
     "crates/spatial-viewer",
     "crates/store",
+    "crates/widgets",
 ]
 
 [workspace.package]
@@ -43,6 +44,7 @@ publish = false
 malus-de-common = { path = "crates/common" }
 malus-de-dialogs = { path = "crates/dialogs" }
 malus-de-ui = { path = "crates/ui" }
+malus-de-widgets = { path = "crates/widgets" }
 
 # Bucle de eventos Wayland
 calloop = "0.13"

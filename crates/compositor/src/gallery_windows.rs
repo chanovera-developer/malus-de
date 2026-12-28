@@ -137,6 +137,13 @@ impl MalusState {
         }
     }
 
+    /// Clic en el fondo. Con una galería a la vista, o mientras se va, el clic solo la cierra: no aparta las ventanas.
+    pub fn click_desktop(&mut self) {
+        if !self.gallery_windows.is_active() {
+            self.toggle_show_desktop();
+        }
+    }
+
     fn bring_windows_back(&mut self, now: Instant, wait: Duration) {
         self.gallery_windows.turn(false, now, wait);
         self.gallery_windows.known.clear();

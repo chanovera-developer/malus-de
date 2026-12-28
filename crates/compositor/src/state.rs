@@ -874,6 +874,10 @@ pub struct MalusState {
     pub control_gallery_closing: bool,
     /// Las demás ventanas, ocultas mientras se ve.
     pub gallery_windows: crate::gallery_windows::GalleryWindows,
+    /// Galería de widgets: cómo sube, baja y se aparta.
+    pub widget_sheet: crate::widget_sheet::WidgetSheet,
+    /// Se ha pedido abrirla.
+    pub widget_gallery_wanted: bool,
     /// Presencia del modo «Editar controles»: atenúa toda la pantalla.
     pub control_center_editing: f32,
     /// Animación por capas del Centro de Control (`SetControlCenterReveal`): opacidad del telón,
@@ -885,6 +889,7 @@ pub struct MalusState {
     /// a la barra superior para que solo entonces los pinte con el color clave.
     pub cc_glass_ready: bool,
     pub notification_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
+    pub desktop_widgets: crate::desktop_widgets::DesktopWidgets,
     /// Cristal de los globos de notificación que no pintan su relleno.
     pub notification_banner_glass: Vec<malus_de_common::ipc::NotificationBannerGlass>,
     pub input_cfg: malus_de_common::config::InputConfig,
@@ -2525,11 +2530,14 @@ impl MalusState {
             control_gallery_zoom: None,
             control_gallery_closing: false,
             gallery_windows: Default::default(),
+            widget_sheet: Default::default(),
+            widget_gallery_wanted: false,
             control_center_editing: 0.0,
             control_center_reveal: (1.0, 1.0, 1.0),
             control_center_zoom: 1.0,
             cc_glass_ready: false,
             notification_center_glass_regions: Vec::new(),
+            desktop_widgets: Default::default(),
             notification_banner_glass: Vec::new(),
             input_cfg,
             input_config_dirty: false,
@@ -3585,7 +3593,7 @@ impl MalusState {
     /// - Clic sobre `malus-top-bar` (o sus popups) se delega al propio `malus-de-top-bar` para no producir
     ///   doble toggle al pulsar los botones del Centro de Control o del reloj.
     /// - Clic dentro de `malus-control-center` / `malus-control-center-editor` mantiene abierto el Centro de Control.
-    /// - Clic dentro de `malus-notification-center` mantiene abierta la lista de notificaciones.
+    /// - Clic dentro de `malus-notification-center`, de su galería de widgets o de la ficha de uno mantiene abierta la lista de notificaciones.
     /// - Cualquier otro clic (escritorio, fondo, Dock, ventanas normales ya enfocadas, etc.) cierra ambos paneles.
     pub fn decide_top_right_panel_dismissal(
         clicked_layer_ns: Option<&str>,
@@ -3599,7 +3607,10 @@ impl MalusState {
             effective_ns,
             Some("malus-control-center" | "malus-control-center-editor")
         );
-        let hide_nc = effective_ns != Some("malus-notification-center");
+        let hide_nc = !matches!(
+            effective_ns,
+            Some("malus-notification-center" | "malus-widget-gallery" | "malus-widget-editor")
+        );
         (hide_cc, hide_nc)
     }
 
@@ -3608,6 +3619,11 @@ impl MalusState {
         clicked_layer_ns: Option<&str>,
         clicked_popup_parent_ns: Option<&str>,
     ) {
+        // Al editarlos, los widgets del escritorio son parte del Centro de Notificaciones.
+        let on = clicked_layer_ns.or(clicked_popup_parent_ns);
+        if self.widget_sheet.is_shown() && on == Some(crate::desktop_widgets::NAMESPACE) {
+            return;
+        }
         let (hide_cc, hide_nc) =
             Self::decide_top_right_panel_dismissal(clicked_layer_ns, clicked_popup_parent_ns);
         if hide_cc {
@@ -4126,6 +4142,22 @@ impl MalusState {
                     }
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
+                IpcMessage::WidgetGalleryShown { shown } => {
+                    let now = Instant::now();
+                    if !shown && self.widget_sheet.is_shown() {
+                        self.show_windows_after_gallery(now);
+                    }
+                    // Al abrir, el muelle empieza cuando la ventana ya tiene contenido (`EditorLayer`).
+                    if !shown {
+                        self.widget_sheet.set_shown(false, now);
+                    }
+                    self.widget_gallery_wanted = shown;
+                    self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+                }
+                IpcMessage::WidgetGalleryAside { aside } => {
+                    self.widget_sheet.set_aside(aside, Instant::now());
+                    self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+                }
                 IpcMessage::SetControlGalleryGlass { regions, clip, fade } => {
                     self.control_gallery_glass = (regions, clip, fade);
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
@@ -4157,6 +4189,13 @@ impl MalusState {
                     self.notification_center_glass_regions = regions;
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
+                IpcMessage::SetDesktopWidgetGlass { output, regions } => {
+                    if !self.desktop_widgets.has_glass() {
+                        self.announce_control_center_glass();
+                    }
+                    self.desktop_widgets.set_glass(output, regions);
+                    self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+                }
                 IpcMessage::SetNotificationBannerGlass { banners } => {
                     if self.notification_banner_glass.is_empty() {
                         self.announce_control_center_glass();
@@ -4170,7 +4209,7 @@ impl MalusState {
                 }
                 IpcMessage::ToggleShowDesktop => {
                     tracing::info!("📥 IPC ToggleShowDesktop recibido — alternando mostrar escritorio");
-                    self.toggle_show_desktop();
+                    self.click_desktop();
                 }
                 IpcMessage::ToggleNotificationCenter => {
                     tracing::info!(
@@ -4189,6 +4228,9 @@ impl MalusState {
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::EditControlCenter);
                 }
+                IpcMessage::EditWidgets => self.ipc_broadcaster.broadcast(&IpcMessage::EditWidgets),
+                IpcMessage::EditDesktopWidgets => self.ipc_broadcaster.broadcast(&IpcMessage::EditDesktopWidgets),
+                IpcMessage::SwallowWidget { region, output } => self.swallow_widget(region, output),
                 IpcMessage::HideControlCenter => {
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::HideControlCenter);
@@ -4733,6 +4775,7 @@ impl MalusState {
                         is_terminal: flags.is_terminal,
                         custom_corner_radius: None,
                         blur_insets: (0, 0, 0, 0),
+                        on_screen: None,
                         title: window_title_for_ssd(win),
                         cached_layers,
                     });
@@ -4807,6 +4850,7 @@ impl MalusState {
                         is_terminal: flags.is_terminal,
                 custom_corner_radius: None,
                 blur_insets: (0, 0, 0, 0),
+                on_screen: None,
                 title: window_title_for_ssd(win),
                 cached_layers,
             });
@@ -8554,6 +8598,18 @@ impl MalusState {
     pub fn quicklook_zoom_animating(&self) -> bool {
         self.quicklook_zooms.values().chain(&self.control_gallery_zoom).any(|z| z.is_animating())
             || self.gallery_windows.is_animating()
+            || self.widget_sheet.is_animating()
+    }
+
+    /// Fotograma de la galería de widgets en la pantalla `output`: cuánto ha bajado, en partes de su
+    /// alto, y su opacidad. El primero esconde las ventanas de esa pantalla.
+    pub fn widget_gallery_frame(&mut self, output: &str, now: Instant) -> (f64, f32) {
+        if self.widget_gallery_wanted && !self.widget_sheet.is_shown() {
+            self.hide_windows_for_gallery(output, now);
+            self.widget_sheet.set_shown(true, now);
+        }
+        self.widget_sheet.advance(now);
+        (self.widget_sheet.offset(now), self.widget_sheet.alpha(now) as f32)
     }
 
     /// Fotograma de «Editar controles», que ocupa `rect` en la pantalla `output`: el zoom de los modales (ADR 0021). Es una capa y
@@ -13020,7 +13076,7 @@ impl WlrLayerShellHandler for MalusState {
         self.session_locked_flag
             .store(self.is_session_locked(), Ordering::SeqCst);
         let mut notif_black_hole_rect: Option<(Point<i32, Logical>, Size<i32, Logical>)> = None;
-        let mut gallery_gone = false;
+        let (mut gallery_gone, mut sheet_gone) = (false, false);
         let was_desktop = self.desktop_focus_of(&destroyed_wl).is_some();
         for output in self.space.outputs() {
             let mut map = layer_map_for_output(output);
@@ -13047,6 +13103,7 @@ impl WlrLayerShellHandler for MalusState {
                     }
                 }
                 gallery_gone |= layer.namespace() == "malus-control-center-editor";
+                sheet_gone |= layer.namespace() == "malus-widget-gallery";
                 map.unmap_layer(&layer);
                 tracing::info!(
                     "🧹 Layer surface desmapeada de LayerMap: namespace={}",
@@ -13093,6 +13150,7 @@ impl WlrLayerShellHandler for MalusState {
                             crate::media_keys::NOTIFICATION_CORNER_RADIUS as f32,
                         ),
                         blur_insets: (8, 8, 0, 0),
+                        on_screen: None,
                         title: "Notificación".to_string(),
                         cached_layers,
                     });
@@ -13100,8 +13158,12 @@ impl WlrLayerShellHandler for MalusState {
         }
         self.cached_close_snapshots.remove(&destroyed_wl);
         // Aunque la barra se cierre sin avisar, las ventanas vuelven.
-        if gallery_gone {
+        if gallery_gone || (sheet_gone && self.widget_sheet.is_shown()) {
             self.show_windows_after_gallery(Instant::now());
+        }
+        if sheet_gone {
+            self.widget_sheet.reset();
+            self.widget_gallery_wanted = false;
         }
         // Sus ventanas minimizadas vuelven al Dock principal.
         if was_secondary_dock {
@@ -15916,6 +15978,16 @@ mod tests {
         assert_eq!(
             MalusState::decide_top_right_panel_dismissal(None, Some("malus-control-center")),
             (false, true)
+        );
+
+        // La galería de widgets es parte del Centro de Notificaciones
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(Some("malus-widget-gallery"), None),
+            (true, false)
+        );
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(Some("malus-widget-editor"), None),
+            (true, false)
         );
 
         // Clic dentro del Centro de Notificaciones (o popup hijo)

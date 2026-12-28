@@ -21,6 +21,11 @@ impl Spring {
         Self { pos: v, vel: 0.0, target: v }
     }
 
+    /// En `v`, camino de `target`.
+    pub fn toward(v: f64, target: f64) -> Self {
+        Self { target, ..Self::at(v) }
+    }
+
     pub fn snap(&mut self, v: f64) {
         *self = Self::at(v);
     }
@@ -190,25 +195,7 @@ pub fn height_for(child: &impl IsA<gtk4::Widget>, width: f64) -> f64 {
 
 /// Traza un rectángulo con esquinas de superelipse de exponente `n` (2 = circular).
 pub fn superellipse(cr: &cairo::Context, r: Rect, radius: f64, n: f64) {
-    let radius = radius.min(r.w * 0.5).min(r.h * 0.5).max(0.0);
-    cr.new_path();
-    const STEPS: usize = 16;
-    // Centro de cada esquina y cuadrante hacia el que mira, en el sentido de las agujas.
-    let corners = [
-        (r.x + r.w - radius, r.y + radius, 1.0, -1.0, false),
-        (r.x + r.w - radius, r.y + r.h - radius, 1.0, 1.0, true),
-        (r.x + radius, r.y + r.h - radius, -1.0, 1.0, false),
-        (r.x + radius, r.y + radius, -1.0, -1.0, true),
-    ];
-    for (cx, cy, sx, sy, from_side) in corners {
-        for i in 0..=STEPS {
-            let t = i as f64 / STEPS as f64;
-            let a = FRAC_PI_2 * if from_side { 1.0 - t } else { t };
-            let (dx, dy) = (a.sin().powf(2.0 / n), a.cos().powf(2.0 / n));
-            cr.line_to(cx + sx * radius * dx, cy + sy * radius * dy);
-        }
-    }
-    cr.close_path();
+    malus_de_ui::shape::superellipse(cr, r.x, r.y, r.w, r.h, radius, n);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -9,6 +9,7 @@
 //! 3. **Colapso y desaparición (`0.76 -> 1.00`)**: el horizonte de sucesos y el disco de acreción
 //!    se contraen rápidamente con un destello final de implosión hasta desaparecer por completo.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::time::{Duration, Instant};
@@ -87,6 +88,9 @@ pub struct PendingBlackHoleClose {
     pub custom_corner_radius: Option<f32>,
     /// Márgenes lógicos `(left, top, right, bottom)` excluidos del blur offscreen (sombra/botón ✕).
     pub blur_insets: (i32, i32, i32, i32),
+    /// Lo que se traga es lo que se ve en la pantalla, cristal incluido, y no solo la superficie: radio
+    /// lógico y exponente de sus esquinas.
+    pub on_screen: Option<(f32, f32)>,
     pub title: String,
     pub cached_layers: Vec<CachedSurfaceLayer>,
 }
@@ -222,6 +226,54 @@ pub struct ActiveBlackHoleClose {
     pub started_at: Instant,
     pub duration: Duration,
     pub live_backdrop: Option<LiveBackdropGlass>,
+    pub on_screen: Option<ScreenCopy>,
+}
+
+/// Captura que se copia de la pantalla en el primer fotograma, con el original aún debajo.
+pub struct ScreenCopy {
+    /// Radio físico y exponente de las esquinas con las que se recorta.
+    shape: (f32, f32),
+    /// Una vez copiada: las filas van de abajo arriba.
+    copied: Cell<Option<bool>>,
+}
+
+impl ScreenCopy {
+    /// Copia `rect` de la pantalla en `texture`. Va una vez dibujado lo que hay debajo.
+    fn take(&self, gl: &ffi::Gles2, projection: &[f32; 9], texture: &GlesTexture, rect: Rectangle<i32, Physical>) {
+        if self.copied.get().is_some() {
+            return;
+        }
+        let mut viewport = [0; 4];
+        unsafe { gl.GetIntegerv(ffi::VIEWPORT, viewport.as_mut_ptr()) };
+        let screen = Size::<i32, Physical>::from((viewport[2], viewport[3]));
+        let top_down = projection[4] > 0.0;
+        self.copied.set(Some(!top_down));
+        let Some(seen) = rect.intersection(Rectangle::from_size(screen)) else { return };
+        let (from_y, to_y) = if top_down {
+            (seen.loc.y, seen.loc.y - rect.loc.y)
+        } else {
+            let bottom = |r: Rectangle<i32, Physical>| r.loc.y + r.size.h;
+            (screen.h - bottom(seen), bottom(rect) - bottom(seen))
+        };
+        unsafe {
+            let mut previous = 0;
+            gl.GetIntegerv(ffi::READ_BUFFER, &mut previous);
+            gl.ReadBuffer(if top_down { ffi::COLOR_ATTACHMENT0 } else { ffi::BACK });
+            gl.BindTexture(ffi::TEXTURE_2D, texture.tex_id());
+            gl.CopyTexSubImage2D(
+                ffi::TEXTURE_2D,
+                0,
+                seen.loc.x - rect.loc.x,
+                to_y,
+                seen.loc.x,
+                from_y,
+                seen.size.w,
+                seen.size.h,
+            );
+            gl.BindTexture(ffi::TEXTURE_2D, 0);
+            gl.ReadBuffer(previous as ffi::types::GLenum);
+        }
+    }
 }
 
 impl ActiveBlackHoleClose {
@@ -782,6 +834,10 @@ pub fn capture_closing_window_texture(
         started_at: Instant::now(),
         duration: if modal { crate::quicklook_zoom::MODAL_CLOSE_DURATION } else { BLACK_HOLE_DURATION },
         live_backdrop: if modal { None } else { live_backdrop },
+        on_screen: pending.on_screen.map(|(radius, exponent)| ScreenCopy {
+            shape: (radius * scale as f32, exponent),
+            copied: Cell::new(None),
+        }),
     })
 }
 
@@ -860,9 +916,18 @@ out vec4 frag_color;
 uniform sampler2D u_tex;     // textura premultiplicada de la ventana
 uniform vec2 u_bh_center;
 uniform float u_horizon_r;
+uniform vec4 u_win_rect;
+uniform vec2 u_shape;        // radio (px) y exponente de las esquinas de una copia de la pantalla; 0 = no lo es
+uniform float u_bottom_up;   // sus filas van de abajo arriba
 
 void main() {
-    vec4 tex = texture(u_tex, v_uv);
+    vec4 tex = texture(u_tex, vec2(v_uv.x, mix(v_uv.y, 1.0 - v_uv.y, u_bottom_up)));
+    if (u_shape.x > 0.0) {
+        vec2 half_size = u_win_rect.zw * 0.5;
+        vec2 q = max(abs(v_uv * u_win_rect.zw - half_size) - half_size + vec2(u_shape.x), vec2(0.0)) / u_shape.x;
+        float inside = 1.0 - pow(pow(q.x, u_shape.y) + pow(q.y, u_shape.y), 1.0 / u_shape.y);
+        tex = vec4(tex.rgb, 1.0) * clamp(inside / max(fwidth(inside), 1e-4) + 0.5, 0.0, 1.0);
+    }
     if (tex.a <= 0.002) {
         discard;
     }
@@ -1009,6 +1074,8 @@ pub struct BlackHolePipeline {
     u_warp_grid_cols: ffi::types::GLint,
     u_warp_grid_rows: ffi::types::GLint,
     u_warp_horizon_r: ffi::types::GLint,
+    u_warp_shape: ffi::types::GLint,
+    u_warp_bottom_up: ffi::types::GLint,
     u_warp_tex: ffi::types::GLint,
 
     bh_program: ffi::types::GLuint,
@@ -1050,6 +1117,8 @@ impl BlackHolePipeline {
                 u_warp_grid_cols: get_loc(warp_program, "u_grid_cols"),
                 u_warp_grid_rows: get_loc(warp_program, "u_grid_rows"),
                 u_warp_horizon_r: get_loc(warp_program, "u_horizon_r"),
+                u_warp_shape: get_loc(warp_program, "u_shape"),
+                u_warp_bottom_up: get_loc(warp_program, "u_bottom_up"),
                 u_warp_tex: get_loc(warp_program, "u_tex"),
                 warp_program,
 
@@ -1137,6 +1206,11 @@ impl BlackHolePipeline {
             gl.DisableVertexAttribArray(1);
             gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
 
+            if let Some(copy) = &active.on_screen {
+                gl.ActiveTexture(ffi::TEXTURE0);
+                copy.take(gl, projection, &active.texture, active.win_rect);
+            }
+
             // Pase 1: Malla deformada de la ventana siendo absorbida en espiral
             if sample.suction < 0.999 {
                 gl.UseProgram(self.warp_program);
@@ -1177,6 +1251,11 @@ impl BlackHolePipeline {
                 gl.Uniform1i(self.u_warp_grid_rows, GRID_ROWS);
                 gl.Uniform1f(self.u_warp_horizon_r, sample.horizon_radius_px);
                 gl.Uniform1i(self.u_warp_tex, 0);
+                let copy = active.on_screen.as_ref();
+                let (radius, exponent) = copy.map_or((0.0, 2.0), |c| c.shape);
+                gl.Uniform2f(self.u_warp_shape, radius.min(win_w * 0.5).min(win_h * 0.5), exponent);
+                let bottom_up = copy.is_some_and(|c| c.copied.get() == Some(true));
+                gl.Uniform1f(self.u_warp_bottom_up, if bottom_up { 1.0 } else { 0.0 });
 
                 gl.DrawArrays(ffi::TRIANGLES, 0, GRID_COLS * GRID_ROWS * 6);
                 gl.BindTexture(ffi::TEXTURE_2D, 0);

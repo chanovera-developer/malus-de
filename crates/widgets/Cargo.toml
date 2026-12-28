@@ -1,0 +1,21 @@
+[package]
+name = "malus-de-widgets"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+malus-de-common.workspace = true
+malus-de-ui.workspace = true
+gtk4.workspace = true
+gdk-pixbuf.workspace = true
+glib.workspace = true
+gio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+zbus.workspace = true
+libc = "0.2"
+pangocairo = "0.20"

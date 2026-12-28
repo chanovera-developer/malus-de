@@ -2297,6 +2297,7 @@ dependencies = [
  "libadwaita",
  "malus-de-common",
  "malus-de-ui",
+ "malus-de-widgets",
  "serde",
  "serde_json",
  "toml 0.8.23",
@@ -2595,6 +2596,24 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "malus-de-widgets"
+version = "0.1.0"
+dependencies = [
+ "gdk-pixbuf",
+ "gio",
+ "glib",
+ "gtk4",
+ "libc",
+ "malus-de-common",
+ "malus-de-ui",
+ "pangocairo",
+ "serde",
+ "serde_json",
+ "tracing",
+ "zbus",
 ]
 
 [[package]]

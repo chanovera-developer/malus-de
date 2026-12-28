@@ -864,20 +864,14 @@ pub fn create_dock_pane(
     // ========================================================================
     // Sección 3: Widgets & Navegador predeterminado
     // ========================================================================
-    let widgets_hdr = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .margin_top(6)
-        .build();
-    widgets_hdr.append(
+    pane.append(
         &Label::builder()
             .label(t("settings_dock.section_widgets"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
+            .margin_top(6)
             .build(),
     );
-    widgets_hdr.append(&make_pending_badge());
-    pane.append(&widgets_hdr);
 
     let widgets_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let (w_show_row, chk_w_desk, chk_w_sm) = build_dual_checkbox_row(

@@ -1092,6 +1092,7 @@ pub fn run_winit() -> Result<()> {
                 };
 
                 let session_locked = state.is_session_locked();
+                let desk_glass = state.desktop_glass(&output, size, 1.0);
                 let layer_map = smithay::desktop::layer_map_for_output(&output);
                 let has_fullscreen_window = state.has_fullscreen_window_on_output(&output);
                 let mut lower_elements = Vec::new();
@@ -1099,6 +1100,10 @@ pub fn run_winit() -> Result<()> {
                 // Superficie de «Editar controles» y su rectángulo: su cristal va justo debajo.
                 let mut editor_root: Option<super::EditorLayer> = None;
                 let mut upper_elements = Vec::new();
+                // La galería de widgets sale por delante del Dock.
+                let mut gallery_elements = Vec::new();
+                // La ficha «Editar…» de un widget va por encima de la galería.
+                let mut widget_card_elements = Vec::new();
                 let mut lock_elements = Vec::new();
                 let mut dock_clip_roots = Vec::new();
                 let mut canopy_backdrop_elements = Vec::new();
@@ -1157,22 +1162,21 @@ pub fn run_winit() -> Result<()> {
                                 super::control_center_pivot(geo.to_physical_precise_round(1.0), size),
                             ));
                         }
-                        if namespace == "malus-control-center-editor" {
-                            editor_root =
-                                super::EditorLayer::new(&mut state, &output.name(), surface.wl_surface(), geo, 1.0, now);
+                        let gallery = super::is_gallery_namespace(namespace)
+                            .then(|| super::EditorLayer::new(&mut state, namespace, &output.name(), surface.wl_surface(), geo, 1.0, now))
+                            .flatten();
+                        let gallery_look = gallery.as_ref().map(|g| (g.alpha, g.drop));
+                        if gallery.is_some() {
+                            editor_root = gallery;
                         }
                         if canopy_active && namespace == "malus-canopy-results" {
                             canopy_shadow_rects.push(geo.to_physical_precise_round(1.0));
                         }
-                        // El Organizador visual esconde los iconos del escritorio.
-                        let layer_alpha = if namespace == "malus-desktop-icons" {
-                            state.stage.desktop_icons_alpha(&output.name())
-                        } else if namespace == "malus-control-center-editor" {
-                            editor_root.as_ref().map_or(1.0, |editor| editor.alpha)
-                        } else {
-                            1.0
-                        };
-                        let layer_loc = geo.loc.to_physical_precise_round(1.0);
+                        let layer_alpha = state
+                            .desktop_layer_alpha(namespace, &output.name(), now)
+                            .unwrap_or(gallery_look.map_or(1.0, |(alpha, _)| alpha));
+                        let mut layer_loc: Point<i32, Physical> = geo.loc.to_physical_precise_round(1.0);
+                        layer_loc.y += gallery_look.map_or(0, |(_, drop)| drop);
                         let s_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                             render_elements_from_surface_tree(
                                 renderer,
@@ -1278,7 +1282,7 @@ pub fn run_winit() -> Result<()> {
                                 }
                             } else if matches!(
                                 surface.namespace(),
-                                "malus-wallpaper" | "malus-desktop-icons"
+                                "malus-wallpaper" | "malus-desktop-icons" | crate::desktop_widgets::NAMESPACE
                             ) {
                                 let popup_rect = Rectangle::new(
                                     layer_loc + popup_offset.to_physical_precise_round(1.0),
@@ -1296,6 +1300,12 @@ pub fn run_winit() -> Result<()> {
                         } else if namespace == "malus-lock" {
                             lock_elements.extend(s_elems);
                             lock_elements.extend(p_elems);
+                        } else if namespace == "malus-widget-gallery" {
+                            gallery_elements.extend(s_elems);
+                            gallery_elements.extend(p_elems);
+                        } else if namespace == "malus-widget-editor" {
+                            widget_card_elements.extend(s_elems);
+                            widget_card_elements.extend(p_elems);
                         } else if matches!(surface.layer(), Layer::Background | Layer::Bottom) {
                             lower_elements.extend(s_elems);
                             upper_elements.extend(p_elems);
@@ -1312,6 +1322,8 @@ pub fn run_winit() -> Result<()> {
                         }
                     }
                 }
+                upper_elements.extend(gallery_elements);
+                upper_elements.extend(widget_card_elements);
                 if let Some(ext_lock_surf) =
                     state.authorized_ext_lock_surface_for_output(&output.name())
                 {
@@ -1933,15 +1945,6 @@ pub fn run_winit() -> Result<()> {
                                 draw_render_elements(&mut frame, 1.0, &lock_elements, &[damage]);
                         }
                     } else {
-                        // 1. Renderizar fondo (wallpaper GPU nativo y capas inferiores) solo si no está 100% ocluido por una ventana pantalla completa
-                        if !wallpaper_occluded {
-                            wallpaper_gpu.render(&mut frame, size, &[damage]);
-                            if !lower_elements.is_empty() {
-                                let _ =
-                                    draw_render_elements(&mut frame, 1.0, &lower_elements, &[damage]);
-                            }
-                        }
-
                         // Inicializar pipeline de sombras squircle si aún no se intentó
                         if !shadow_init_attempted {
                             shadow_init_attempted = true;
@@ -1958,6 +1961,24 @@ pub fn run_winit() -> Result<()> {
                                 .with_context(|gl| crate::blur::GaussianBlur::new(gl))
                                 .ok()
                                 .flatten();
+                        }
+
+                        // 1. Renderizar fondo (wallpaper GPU nativo y capas inferiores) solo si no está 100% ocluido por una ventana pantalla completa
+                        if !wallpaper_occluded {
+                            wallpaper_gpu.render(&mut frame, size, &[damage]);
+                            if let Some(blur) = blur_pipeline.as_mut().filter(|_| !desk_glass.is_empty()) {
+                                let projection = *frame.projection();
+                                let _ = frame.with_context(|gl| {
+                                    for tile in &desk_glass {
+                                        blur.capture_background_region(gl, &projection, size, tile.scene.region(size));
+                                        blur.render_control_center(gl, &projection, size, &tile.scene);
+                                    }
+                                });
+                            }
+                            if !lower_elements.is_empty() {
+                                let _ =
+                                    draw_render_elements(&mut frame, 1.0, &lower_elements, &[damage]);
+                            }
                         }
 
                         let projection = *frame.projection();
@@ -3132,7 +3153,7 @@ pub fn run_winit() -> Result<()> {
                                     .as_ref()
                                     .filter(|_| {
                                         cc.is_some()
-                                            || editor_root.as_ref().is_some_and(|editor| editor.is(elem.id()))
+                                            || editor.is_some_and(|editor| editor.is_vibrant())
                                     });
                                 if let Some(shader) = vibrant {
                                     shader.apply(&mut frame);
@@ -3996,6 +4017,10 @@ pub fn run_winit() -> Result<()> {
                 {
                     send_frames_surface_tree(popup.wl_surface(), now_ms);
                 }
+            }
+            // Lo que se arrastra puede estar animado.
+            if let Some(icon) = &state.dnd_icon {
+                send_frames_surface_tree(icon, now_ms);
             }
             if let Some(ext_ls) = state.authorized_ext_lock_surface_for_output(&output.name()) {
                 send_frames_surface_tree(ext_ls.wl_surface(), now_ms);

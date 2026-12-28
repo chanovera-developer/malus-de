@@ -46,6 +46,30 @@ fn corner_point(r: f64, t: f64) -> (f64, f64) {
     (r * a.sin().powf(p), r * a.cos().powf(p))
 }
 
+/// Traza un rectángulo con esquinas de superelipse de exponente `n` (2 = circular): el de las piezas
+/// que van sobre un cristal, para que su contorno sea el mismo que recorta el compositor.
+pub fn superellipse(cr: &Context, x: f64, y: f64, width: f64, height: f64, radius: f64, n: f64) {
+    let r = clamp_radius(radius, width, height);
+    cr.new_path();
+    const STEPS: usize = 16;
+    // Centro de cada esquina y cuadrante hacia el que mira, en el sentido de las agujas.
+    let corners = [
+        (x + width - r, y + r, 1.0, -1.0, false),
+        (x + width - r, y + height - r, 1.0, 1.0, true),
+        (x + r, y + height - r, -1.0, 1.0, false),
+        (x + r, y + r, -1.0, -1.0, true),
+    ];
+    for (cx, cy, sx, sy, from_side) in corners {
+        for i in 0..=STEPS {
+            let t = i as f64 / STEPS as f64;
+            let a = FRAC_PI_2 * if from_side { 1.0 - t } else { t };
+            let (dx, dy) = (a.sin().powf(2.0 / n), a.cos().powf(2.0 / n));
+            cr.line_to(cx + sx * r * dx, cy + sy * r * dy);
+        }
+    }
+    cr.close_path();
+}
+
 /// Traza un rectángulo squircle con todas las esquinas redondeadas.
 pub fn squircle(cr: &Context, x: f64, y: f64, width: f64, height: f64, radius: f64) {
     squircle_corners(cr, x, y, width, height, radius, Corners::ALL);

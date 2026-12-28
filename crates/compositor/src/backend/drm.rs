@@ -1962,7 +1962,7 @@ fn reconcile_drm_outputs(
                     preserved_shell_layers.push(layer);
                 } else if matches!(
                     layer.namespace(),
-                    "malus-wallpaper" | "malus-desktop-icons"
+                    "malus-wallpaper" | "malus-desktop-icons" | crate::desktop_widgets::NAMESPACE
                 ) && !connected_list.is_empty()
                 {
                     // Evita que gtk4-layer-shell cierre la ventana y GTK4 envíe commit tras destroy,
@@ -2402,10 +2402,8 @@ fn find_layer_under_layer(
         }
         let output_local_point = point - output_geo.loc.to_f64();
         let layer_map = smithay::desktop::layer_map_for_output(output);
-        let under_layer = layer_map
-            .layer_under(target_layer, output_local_point);
-
-        if let Some(layer) = under_layer {
+        let widgets_shown = state.desktop_widgets_alpha(&output.name()) > 0.5;
+        for layer in &crate::desktop_widgets::layers_under(&layer_map, target_layer, output_local_point, widgets_shown) {
             if let Some(geo) = layer_map.layer_geometry(layer) {
                 let local_point = output_local_point - geo.loc.to_f64();
                 let surface_hit = if !state.active_popups.is_empty() {
@@ -4737,6 +4735,7 @@ pub fn run_drm() -> Result<()> {
                                         | "malus-dock-secondary"
                                         | "malus-wallpaper"
                                         | "malus-desktop-icons"
+                                        | crate::desktop_widgets::NAMESPACE
                                 ) {
                                     quick_popups +=
                                         smithay::desktop::PopupManager::popups_for_surface(
@@ -4877,6 +4876,8 @@ pub fn run_drm() -> Result<()> {
                     None
                 };
 
+                // Cristal de los widgets del escritorio de este fotograma, entre el fondo y los iconos.
+                let desk_glass = state.desktop_glass(&out_surface.output, out_surface.size, scale);
                 let hide_desktop =
                     out_surface.hides_desktop(state.is_session_locked(), &state.idle);
                 let layer_map = smithay::desktop::layer_map_for_output(&out_surface.output);
@@ -4890,6 +4891,10 @@ pub fn run_drm() -> Result<()> {
                 let mut cc_scene: Option<crate::cc_glass::Scene> = None;
                 let mut nc_scene: Option<crate::cc_glass::Scene> = None;
                 let mut upper_elements = Vec::new();
+                // La galería de widgets sale por delante del Dock.
+                let mut gallery_elements = Vec::new();
+                // La ficha «Editar…» de un widget va por encima de la galería.
+                let mut widget_card_elements = Vec::new();
                 let mut lock_elements = Vec::new();
                 let mut dock_clip_roots = Vec::new();
                 let mut canopy_backdrop_elements = Vec::new();
@@ -4911,22 +4916,21 @@ pub fn run_drm() -> Result<()> {
                                 super::control_center_pivot(geo.to_physical_precise_round(scale), out_surface.size),
                             ));
                         }
-                        if namespace == "malus-control-center-editor" {
-                            editor_root =
-                                super::EditorLayer::new(&mut state, &out_surface.output.name(), surface.wl_surface(), geo, scale, now);
+                        let gallery = super::is_gallery_namespace(namespace)
+                            .then(|| super::EditorLayer::new(&mut state, namespace, &out_surface.output.name(), surface.wl_surface(), geo, scale, now))
+                            .flatten();
+                        let gallery_look = gallery.as_ref().map(|g| (g.alpha, g.drop));
+                        if gallery.is_some() {
+                            editor_root = gallery;
                         }
                         if canopy_active && namespace == "malus-canopy-results" {
                             canopy_shadow_rects.push(geo.to_physical_precise_round(scale));
                         }
-                        // El Organizador visual esconde los iconos del escritorio.
-                        let layer_alpha = if namespace == "malus-desktop-icons" {
-                            state.stage.desktop_icons_alpha(&out_surface.output.name())
-                        } else if namespace == "malus-control-center-editor" {
-                            editor_root.as_ref().map_or(1.0, |editor| editor.alpha)
-                        } else {
-                            1.0
-                        };
-                        let layer_loc = geo.loc.to_physical_precise_round(scale);
+                        let layer_alpha = state
+                            .desktop_layer_alpha(namespace, &out_surface.output.name(), now)
+                            .unwrap_or(gallery_look.map_or(1.0, |(alpha, _)| alpha));
+                        let mut layer_loc: Point<i32, Physical> = geo.loc.to_physical_precise_round(scale);
+                        layer_loc.y += gallery_look.map_or(0, |(_, drop)| drop);
                         let s_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                             render_elements_from_surface_tree(
                                 &mut renderer,
@@ -5032,7 +5036,7 @@ pub fn run_drm() -> Result<()> {
                                 }
                             } else if matches!(
                                 surface.namespace(),
-                                "malus-wallpaper" | "malus-desktop-icons"
+                                "malus-wallpaper" | "malus-desktop-icons" | crate::desktop_widgets::NAMESPACE
                             ) {
                                 let popup_rect = Rectangle::new(
                                     layer_loc + popup_offset.to_physical_precise_round(scale),
@@ -5050,6 +5054,12 @@ pub fn run_drm() -> Result<()> {
                         } else if namespace == "malus-lock" {
                             lock_elements.extend(s_elems);
                             lock_elements.extend(p_elems);
+                        } else if namespace == "malus-widget-gallery" {
+                            gallery_elements.extend(s_elems);
+                            gallery_elements.extend(p_elems);
+                        } else if namespace == "malus-widget-editor" {
+                            widget_card_elements.extend(s_elems);
+                            widget_card_elements.extend(p_elems);
                         } else if matches!(surface.layer(), Layer::Background | Layer::Bottom) {
                             lower_elements.extend(s_elems);
                             upper_elements.extend(p_elems);
@@ -5066,6 +5076,8 @@ pub fn run_drm() -> Result<()> {
                         }
                     }
                 }
+                upper_elements.extend(gallery_elements);
+                upper_elements.extend(widget_card_elements);
                 if let Some(ext_lock_surf) =
                     state.authorized_ext_lock_surface_for_output(&out_surface.output.name())
                 {
@@ -7006,7 +7018,7 @@ pub fn run_drm() -> Result<()> {
                         }
                     } else if matches!(
                         surface.namespace(),
-                        "malus-notifications" | "malus-control-center-editor"
+                        "malus-notifications" | "malus-control-center-editor" | "malus-widget-gallery"
                     ) {
                         let notif_shadow_pad = if surface.namespace() == "malus-notifications" {
                             notif_shadow_pad
@@ -7144,6 +7156,7 @@ pub fn run_drm() -> Result<()> {
                         scale,
                         dark: is_dark_theme,
                         wallpaper: (!wallpaper_occluded).then(|| wallpaper_gpu.version()),
+                        desk: &desk_glass,
                         lower: &lower_elements,
                         windows: window_render_data
                             .iter()
@@ -7172,7 +7185,8 @@ pub fn run_drm() -> Result<()> {
                             })
                             .collect(),
                     };
-                    let mut wanted = scene.window_keys();
+                    let mut wanted = scene.desk_keys();
+                    wanted.extend(scene.window_keys());
                     let dock_look = crate::glass_cache::DockLook {
                         radii: state.dock_cfg.dock_corner_radii(),
                         refraction: state
@@ -7232,19 +7246,6 @@ pub fn run_drm() -> Result<()> {
                                 );
                             }
                         } else {
-                            // 1. Renderizar fondo (wallpaper GPU nativo y capas inferiores) solo si no está 100% ocluido por una ventana pantalla completa
-                            if !wallpaper_occluded {
-                                wallpaper_gpu.render(&mut frame, out_surface.size, damage);
-                                if !lower_elements.is_empty() {
-                                    let _ = draw_render_elements(
-                                        &mut frame,
-                                        scale,
-                                        &lower_elements,
-                                        damage,
-                                    );
-                                }
-                            }
-
                             // Inicializar pipeline de sombras squircle si aún no se intentó
                             if !shadow_init_attempted {
                                 shadow_init_attempted = true;
@@ -7263,6 +7264,35 @@ pub fn run_drm() -> Result<()> {
                                     .ok()
                                     .flatten()
                                     .map(|b| std::sync::Arc::new(std::sync::Mutex::new(b)));
+                            }
+
+                            // 1. Renderizar fondo (wallpaper GPU nativo y capas inferiores) solo si no está 100% ocluido por una ventana pantalla completa
+                            if !wallpaper_occluded {
+                                wallpaper_gpu.render(&mut frame, out_surface.size, damage);
+                                if !desk_glass.is_empty() {
+                                    if let Some(mut blur) = blur_pipeline.as_ref().and_then(|b| b.lock().ok()) {
+                                        let (projection, screen) = (*frame.projection(), out_surface.size);
+                                        let cache = &mut out_surface.glass_cache;
+                                        let _ = frame.with_context(|gl| {
+                                            for tile in &desk_glass {
+                                                if cache.restore(gl, &projection, &tile.id) {
+                                                    continue;
+                                                }
+                                                blur.capture_background_region(gl, &projection, screen, tile.scene.region(screen));
+                                                blur.render_control_center(gl, &projection, screen, &tile.scene);
+                                                cache.store(gl, &projection, &tile.id);
+                                            }
+                                        });
+                                    }
+                                }
+                                if !lower_elements.is_empty() {
+                                    let _ = draw_render_elements(
+                                        &mut frame,
+                                        scale,
+                                        &lower_elements,
+                                        damage,
+                                    );
+                                }
                             }
 
                             let projection = *frame.projection();
@@ -8976,7 +9006,7 @@ pub fn run_drm() -> Result<()> {
                                         .as_ref()
                                         .filter(|_| {
                                             cc.is_some()
-                                                || editor_root.as_ref().is_some_and(|editor| editor.is(elem.id()))
+                                                || editor.is_some_and(|editor| editor.is_vibrant())
                                         });
                                     if let Some(shader) = vibrant {
                                         shader.apply(&mut frame);
@@ -10416,6 +10446,10 @@ pub fn run_drm() -> Result<()> {
                         );
                     }
                 }
+            }
+            // Lo que se arrastra puede estar animado.
+            if let Some(icon) = &state.dnd_icon {
+                send_frames_surface_tree(icon, now_ms);
             }
             if let Some(ext_ls) = state.authorized_ext_lock_surface_for_output(&output.name()) {
                 send_frames_surface_tree(ext_ls.wl_surface(), now_ms);

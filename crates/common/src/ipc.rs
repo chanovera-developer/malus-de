@@ -100,6 +100,9 @@ pub const MODAL_CLOSE_MS: u64 = 150;
 /// Lo que tarda en cerrarse «Editar controles», en milisegundos.
 pub const GALLERY_CLOSE_MS: u64 = 220;
 
+/// Lo que tarda en bajar la galería de widgets, en milisegundos.
+pub const WIDGET_GALLERY_CLOSE_MS: u64 = 300;
+
 /// Cristal de un globo de notificación: sus tarjetas, de la de más atrás a la de delante, relativas a
 /// la capa cuya `wl_surface` es la número `surface`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -322,6 +325,17 @@ pub enum IpcMessage {
     SleepDisplays,
     /// Abrir el Centro de Control en «Editar controles»
     EditControlCenter,
+    /// Abrir el Centro de Notificaciones en «Editar widgets»
+    EditWidgets,
+    /// Lo mismo, desde el menú del escritorio: un clic en la galería lo pone en él.
+    EditDesktopWidgets,
+    /// Se quita un widget: el agujero negro se lo traga por su «−». `region` es su sitio y su forma
+    /// dentro de la ventana del Centro de Notificaciones o, con `output`, del escritorio de esa pantalla.
+    SwallowWidget {
+        region: GlassRegion,
+        #[serde(default)]
+        output: Option<String>,
+    },
     /// Alternar Centro de Notificaciones / Centro de Control (esquina activa o atajo)
     ToggleNotificationCenter,
     /// Cerrar el Centro de Notificaciones si está abierto (p. ej. al abrir el Centro de Control o mostrar OSD de volumen/brillo)
@@ -551,8 +565,14 @@ pub enum IpcMessage {
     /// La ventana «Editar controles» va a mostrarse o empieza a cerrarse. El compositor la anima y
     /// desvanece las demás; al cerrar, la barra la oculta pasados [`GALLERY_CLOSE_MS`].
     ControlGalleryShown { shown: bool },
-    /// Se ha activado o abierto una ventana con «Editar controles» a la vista: la barra lo cierra.
+    /// Se ha activado o abierto una ventana con «Editar controles» o «Editar widgets» a la vista: quien
+    /// lo enseña lo cierra.
     EndControlCenterEditing,
+    /// La galería de widgets va a mostrarse o empieza a cerrarse. El compositor la hace subir desde
+    /// abajo y desvanece las ventanas; al cerrar, se oculta pasados [`WIDGET_GALLERY_CLOSE_MS`].
+    WidgetGalleryShown { shown: bool },
+    /// Se está arrastrando un widget: la galería se aparta mientras dura.
+    WidgetGalleryAside { aside: bool },
     /// Cristal de las tarjetas de la galería de «Editar controles», relativas a su ventana. `clip`
     /// (`x`, `y`, ancho y alto) es la parte de la lista que se ve: lo de fuera no se dibuja. `fade` es
     /// lo que tardan en desvanecerse junto a su borde de arriba y al de abajo.
@@ -562,7 +582,7 @@ pub enum IpcMessage {
         #[serde(default)]
         fade: [f32; 2],
     },
-    /// Cristal del control del Centro de Control que se arrastra, relativo a la esquina del icono de
+    /// Cristal del control del Centro de Control, o del widget de la galería, que se arrastra, relativo a la esquina del icono de
     /// arrastre (`None` = el icono va sin cristal).
     SetControlCenterDragGlass {
         region: Option<GlassRegion>,
@@ -583,6 +603,9 @@ pub enum IpcMessage {
     SetNotificationCenterGlassRegions {
         regions: Vec<GlassRegion>,
     },
+    /// Cristal de los widgets del escritorio de una pantalla, relativo a su ventana. Va sobre el fondo de
+    /// pantalla, debajo de los iconos y de las ventanas.
+    SetDesktopWidgetGlass { output: String, regions: Vec<GlassRegion> },
     /// Cristal de todos los globos de notificación a la vista. Los que no estén en la lista pintan
     /// su propio relleno.
     SetNotificationBannerGlass {

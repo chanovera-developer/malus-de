@@ -15,7 +15,10 @@ use smithay::backend::renderer::utils::CommitCounter;
 use smithay::backend::renderer::Offscreen;
 use smithay::utils::{Buffer, Physical, Rectangle, Scale, Size, Transform};
 
+use malus_de_common::ipc::GlassRegion;
+
 use crate::cc_glass::WindowTone;
+use crate::desktop_widgets::DeskTile;
 
 /// Fotogramas seguidos con la misma clave antes de guardar. Con un vídeo detrás la clave cambia cada dos o
 /// tres, y guardar para no usarlo saldría más caro que no guardar.
@@ -75,11 +78,15 @@ pub struct DockLook {
 enum Glass {
     Window(WindowLook),
     Dock(DockLook),
+    /// Un widget del escritorio.
+    Desk,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 enum Below {
     Wallpaper(u64),
+    /// Los cristales del escritorio.
+    Desk(Vec<GlassRegion>),
     Element(Drawn),
     Window(WindowLook),
 }
@@ -113,6 +120,8 @@ pub struct Scene<'a, E, T> {
     pub dark: bool,
     /// Versión del fondo de pantalla, o `None` si una ventana lo tapa entero y no se dibuja.
     pub wallpaper: Option<u64>,
+    /// Cristales de los widgets del escritorio, entre el fondo y los iconos.
+    pub desk: &'a [DeskTile],
     /// Capas de debajo de las ventanas, como el escritorio.
     pub lower: &'a [E],
     pub windows: Vec<Window<'a, E, T>>,
@@ -142,6 +151,30 @@ impl<E: Element, T: Element> Scene<'_, E, T> {
     /// Clave del cristal del Dock, que va encima de todas las ventanas.
     pub fn dock_key(&self, rect: Rectangle<i32, Physical>, look: DockLook) -> Option<Key> {
         self.key(self.windows.len(), rect, Glass::Dock(look))
+    }
+
+    /// Clave del cristal de cada widget del escritorio. Los que están juntos se ven unos en otros.
+    pub fn desk_keys(&self) -> Vec<(Id, Key)> {
+        let Some(wallpaper) = self.wallpaper else { return Vec::new() };
+        self.desk
+            .iter()
+            .filter_map(|tile| {
+                let area = tile.scene.region(self.screen);
+                let key = Key {
+                    area,
+                    screen: self.screen,
+                    scale: self.scale,
+                    dark: self.dark,
+                    glass: Glass::Desk,
+                    below: vec![self.desk_glass(), Below::Wallpaper(wallpaper)],
+                };
+                (!area.is_empty()).then(|| (tile.id.clone(), key))
+            })
+            .collect()
+    }
+
+    fn desk_glass(&self) -> Below {
+        Below::Desk(self.desk.iter().map(|t| t.region).collect())
     }
 
     fn key(&self, windows_below: usize, rect: Rectangle<i32, Physical>, glass: Glass) -> Option<Key> {
@@ -178,6 +211,9 @@ impl<E: Element, T: Element> Scene<'_, E, T> {
         }
         if let Some(version) = self.wallpaper {
             self.push_elements(&mut below, self.lower, reads);
+            if self.desk.iter().any(|t| t.scene.region(self.screen).overlaps(reads)) {
+                below.push(self.desk_glass());
+            }
             below.push(Below::Wallpaper(version));
         }
         below
@@ -485,6 +521,7 @@ mod tests {
             scale: 1.0,
             dark: true,
             wallpaper: Some(wallpaper),
+            desk: &[],
             lower,
             windows: windows
                 .iter()
