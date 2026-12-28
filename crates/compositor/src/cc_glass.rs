@@ -211,6 +211,8 @@ pub struct Scene {
     pub gallery: Option<Rectangle<i32, Physical>>,
     /// En cuántos píxeles se desvanecen sus tarjetas junto al borde de arriba y al de abajo.
     pub gallery_fade: [f32; 2],
+    /// Cristal que conserva la luz de lo que tiene detrás (`0`–`1`): los widgets atenuados.
+    pub clear: f32,
 }
 
 fn build_tile(
@@ -279,6 +281,7 @@ impl Scene {
             opacity: 1.0,
             gallery: None,
             gallery_fade: [0.0; 2],
+            clear: 0.0,
         })
     }
 
@@ -353,6 +356,7 @@ impl Scene {
             opacity: 1.0,
             gallery: None,
             gallery_fade: [0.0; 2],
+            clear: 0.0,
         })
     }
 
@@ -393,6 +397,7 @@ impl Scene {
             opacity,
             gallery: None,
             gallery_fade: [0.0; 2],
+            clear: 0.0,
         })
     }
 
@@ -436,7 +441,15 @@ impl Scene {
             opacity: 1.0,
             gallery: None,
             gallery_fade: [0.0; 2],
+            clear: 0.0,
         }
+    }
+
+    /// El mismo cristal, que en la medida `clear` ya no baja la luz de lo que tiene detrás.
+    pub fn cleared(mut self, clear: f32) -> Self {
+        self.clear = clear.clamp(0.0, 1.0);
+        self.look.dim.peak *= 1.0 - self.clear;
+        self
     }
 
     /// Las tarjetas de la galería sobre el cristal de su ventana (`panel`), ya dibujado y capturado.
@@ -1018,6 +1031,7 @@ uniform float u_opacity;
 // Zona visible (x0, y0, x1, y1) y si hay que acotar el brillo para el texto blanco (galería).
 uniform vec4 u_clip;
 uniform float u_tame;
+uniform float u_clear;
 // Opacidad pedida, y en cuántos píxeles se desvanece la galería por arriba y por abajo.
 uniform float u_opaque;
 uniform vec2 u_fade;
@@ -1172,11 +1186,14 @@ void main() {
     vec3 col = frosted(v_px - lens_n * disp, mix(2.3, 3.9, u_panel) * u_scale);
 
     float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    // Conserva la luz del fondo; solo modera lo muy claro, para que se lea el texto blanco.
+    vec3 clear = vec3(0.06 + 0.92 * (min(luma, 0.5) + 0.45 * max(luma - 0.5, 0.0))) + 1.2 * (col - vec3(luma));
     col = mix(0.69, 0.63, u_panel) * mix(vec3(luma), col, mix(1.79, 1.70, u_panel))
         + vec3(mix(0.1055, 0.1008, u_panel));
     float bright = dot(col, vec3(0.2126, 0.7152, 0.0722));
     vec3 calm = vec3(min(bright, 0.16 + 0.5 * bright)) + (col - vec3(bright)) * 1.25;
     col = mix(col, calm, u_tame * smoothstep(0.32, 0.45, bright));
+    col = mix(col, clear, u_clear);
 
     // Halo y filo de luz: fuertes arriba y abajo, nulos en los lados.
     float ny = pow(abs(n.y), 2.2);
@@ -2125,6 +2142,7 @@ impl ControlCenterGlass {
             let [x, y, w, h] = rect_f(scene.gallery.unwrap_or(everywhere));
             p.f4(gl, c"u_clip", [x, y, x + w, y + h]);
             p.f1(gl, c"u_tame", if scene.gallery.is_some() { 1.0 } else { 0.0 });
+            p.f1(gl, c"u_clear", scene.clear);
             gl.Uniform2f(p.loc(gl, c"u_fade"), scene.gallery_fade[0], scene.gallery_fade[1]);
             for t in scene.tiles.iter().filter(|t| t.alpha > 0.002) {
                 gl.BindTexture(
@@ -2768,6 +2786,7 @@ mod tests {
             opacity: 1.0,
             gallery: None,
             gallery_fade: [0.0; 2],
+            clear: 0.0,
         }
     }
 

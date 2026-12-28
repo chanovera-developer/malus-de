@@ -61,7 +61,8 @@ impl DesktopWidgets {
                 (shown > 0.002 && rect.overlaps(Rectangle::from_size(screen))).then(|| DeskTile {
                     id: id.clone(),
                     region,
-                    scene: Scene::balloon(rect, r.radius * scale as f32, r.exponent.unwrap_or(4.2), shown, scale, 1.0),
+                    scene: Scene::balloon(rect, r.radius * scale as f32, r.exponent.unwrap_or(4.2), shown, scale, 1.0)
+                        .cleared(r.clear),
                 })
             })
             .collect()
@@ -144,6 +145,9 @@ mod tests {
         assert_eq!((moved.len(), moved[0].id == first[0].id), (1, true));
         assert!((moved[0].region.fade - 0.5).abs() < 1e-6 && moved[0].scene.tiles[0].alpha == 0.5);
         assert!(w.tiles("eDP-1", screen, 2.5, 0.0).is_empty());
+        // Atenuado, su cristal deja de bajar la luz del fondo.
+        w.set_glass("eDP-1".into(), vec![GlassRegion { clear: 1.0, ..region(300) }]);
+        assert_eq!((moved[0].scene.clear, w.tiles("eDP-1", screen, 2.5, 1.0)[0].scene.clear), (0.0, 1.0));
         w.set_glass("eDP-1".into(), Vec::new());
         assert!(!w.has_glass());
     }

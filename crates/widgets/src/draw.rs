@@ -140,11 +140,11 @@ impl<'a> Pen<'a> {
     }
 
     pub fn ink2(&self) -> Rgba {
-        self.ink().with_alpha(0.55)
+        self.ink().with_alpha(0.55 + 0.20 * (1.0 - self.wash))
     }
 
     pub fn ink3(&self) -> Rgba {
-        self.ink().with_alpha(0.32)
+        self.ink().with_alpha(0.32 + 0.16 * (1.0 - self.wash))
     }
 
     pub fn line_color(&self) -> Rgba {

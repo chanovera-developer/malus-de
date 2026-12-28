@@ -79,6 +79,9 @@ pub struct GlassRegion {
     /// Lo que crece por cada lado (ancho, alto) sin cambiar de sitio, en fracciones de píxel lógico.
     #[serde(default)]
     pub grow: [f32; 2],
+    /// Cristal que conserva la luz de lo que tiene detrás, en vez de bajarla (`0`–`1`).
+    #[serde(default)]
+    pub clear: f32,
     #[serde(default)]
     pub material: GlassMaterial,
 }

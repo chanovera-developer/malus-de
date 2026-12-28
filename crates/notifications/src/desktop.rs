@@ -34,10 +34,10 @@ const UNDER_BAR: f64 = 10.0;
 /// Frecuencias (1/s) de los muelles: moverse, aparecer y atenuarse.
 const MOVE_OMEGA: f64 = 20.0;
 const DIM_OMEGA: f64 = 11.0;
-/// Atenuados: cuánto pierden de color, de fondo y de opacidad.
-const DIM_COLOR: f64 = 0.85;
-const DIM_WASH: f64 = 0.82;
-const DIM_INK: f64 = 0.28;
+/// Atenuados, como en macOS, son solo su contenido, en gris, sobre el cristal: lo que ganan de luz para
+/// que los colores no queden oscuros y lo que pierden de opacidad.
+const DIM_GAIN: f64 = 0.25;
+const DIM_INK: f64 = 0.10;
 /// Margen alrededor de cada uno en el que también se recibe el puntero al editar, por el «−».
 const REACH: f64 = 8.0;
 
@@ -683,7 +683,7 @@ impl Desk {
             let mut moving = st.editing.step(dt, MOVE_OMEGA, 0.002);
             moving |= st.dim.step(dt, DIM_OMEGA, 0.002);
             for s in &mut st.slots {
-                s.view.set_wash(1.0 - DIM_WASH * st.dim.pos);
+                s.view.set_wash(1.0 - st.dim.pos);
                 if s.gone {
                     (s.a.target, s.grow.target) = (0.0, 0.8);
                     if s.swallowed {
@@ -773,9 +773,9 @@ impl Desk {
             if own_glass {
                 if let Some(g) = slot_glass(s, dim) {
                     paint_slab(snap, &g, dark);
-                    if glass {
-                        tint(snap, r.rounded(), k, TINT * s.a.pos);
-                    }
+                    // Sin el cristal del compositor hace falta algo de tono para leer el texto blanco.
+                    let tone = if glass { 1.0 - 0.5 * dim } else { 0.5 * dim };
+                    tint(snap, r.rounded(), k, TINT * tone * s.a.pos);
                 }
             }
             snap.save();
@@ -786,7 +786,7 @@ impl Desk {
                 snap.translate(&graphene::Point::new(-cx, -cy));
             }
             if dim > 0.004 {
-                snap.push_color_matrix(&saturation(1.0 - DIM_COLOR * dim), &graphene::Vec4::zero());
+                snap.push_color_matrix(&saturation(1.0 - dim, 1.0 + DIM_GAIN * dim), &graphene::Vec4::zero());
             }
             self.view.draw(snap, s.view.widget(), s.a.pos * (1.0 - DIM_INK * dim));
             if dim > 0.004 {
@@ -801,13 +801,13 @@ impl Desk {
 /// El cristal de un widget. Los de fondo opaco solo lo tienen, detrás, al atenuarse.
 fn slot_glass(s: &Slot, dim: f64) -> Option<GlassRegion> {
     let alpha = s.a.pos * if is_glass(s.item.kind) { 1.0 } else { dim };
-    (alpha > 0.004).then(|| widget_glass(s.rect(), s.grow.pos, alpha))
+    (alpha > 0.004).then(|| GlassRegion { clear: dim as f32, ..widget_glass(s.rect(), s.grow.pos, alpha) })
 }
 
-/// Matriz que deja `k` del color (`1` = todo, `0` = gris).
-fn saturation(k: f64) -> graphene::Matrix {
-    let k = k as f32;
-    let part = |own: f32| (own + (1.0 - own) * k, own * (1.0 - k));
+/// Matriz que deja `k` del color (`1` = todo, `0` = gris) y multiplica la luz por `gain`.
+fn saturation(k: f64, gain: f64) -> graphene::Matrix {
+    let (k, gain) = (k as f32, gain as f32);
+    let part = |own: f32| (gain * (own + (1.0 - own) * k), gain * own * (1.0 - k));
     let ((r, r0), (g, g0), (b, b0)) = (part(0.213), part(0.715), part(0.072));
     graphene::Matrix::from_float([r, r0, r0, 0.0, g0, g, g0, 0.0, b0, b0, b, 0.0, 0.0, 0.0, 0.0, 1.0])
 }
