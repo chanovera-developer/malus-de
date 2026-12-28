@@ -35,6 +35,8 @@ mod lockscreen_pane;
 mod login_items_pane;
 mod menubar_options;
 mod menubar_pane;
+mod gesture_pane;
+mod gesture_preview;
 mod mouse_pane;
 mod network_pane;
 mod notifications_pane;
@@ -51,7 +53,6 @@ mod siri_pane;
 mod sound_pane;
 mod system_report;
 mod trackpad_pane;
-mod trackpad_preview;
 mod users_pane;
 mod link_contacts;
 mod link_my_devices;
@@ -1064,6 +1065,18 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         })
     };
 
+    // La del ratón llega más tarde, y solo se enseña si se sigue en su sección.
+    let mouse_battery_cb: battery_pane::BatteryHeaderCallback = {
+        let show = battery_header_cb.clone();
+        let row = header_sub_row.clone();
+        Rc::new(move |icon_name: &str, text: &str| {
+            if SETTINGS_ACTIVE_PANEL.with(|cell| cell.borrow().as_deref() == Some(mouse_pane::MOUSE_PANEL_ID)) {
+                show(icon_name, text);
+                row.set_visible(true);
+            }
+        })
+    };
+
     // Cargadores perezosos para grupos con subvistas (construyen cada página una sola vez)
     let load_general_pane =
         general_pane::create_general_pane_loader(&window, &stack, nav_general.clone());
@@ -1093,6 +1106,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         let nav_fw_c = nav_fw.clone();
         let nav_gen_c = nav_general.clone();
         let bat_cb_c = battery_header_cb.clone();
+        let mouse_bat_c = mouse_battery_cb.clone();
         let load_gen = load_general_pane.clone();
         let load_a11y = load_accessibility_pane.clone();
         let load_app = load_appearance_pane.clone();
@@ -1287,7 +1301,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                         refreshed_on_construct = true;
                     }
                     "mouse" => {
-                        let (pane, rf) = mouse_pane::create_mouse_pane(&win_c);
+                        let (pane, rf) = mouse_pane::create_mouse_pane(&win_c, mouse_bat_c.clone());
                         configure_right_pane_widget(pane.upcast_ref());
                         stack_c.add_named(&pane, Some("mouse"));
                         refreshers_c.borrow_mut().insert("mouse".to_string(), rf);
@@ -1974,6 +1988,7 @@ pub(crate) fn present_attached_modal(dialog: &gtk4::Window, parent: &impl IsA<gt
         .vexpand(true)
         .build();
 
+    let focus_before = gtk4::prelude::GtkWindowExt::focus(parent).map(|w| w.downgrade());
     overlay.add_overlay(&backdrop_handle);
 
     // Teardown idempotente al cerrar/destruir `dialog`
@@ -1989,6 +2004,11 @@ pub(crate) fn present_attached_modal(dialog: &gtk4::Window, parent: &impl IsA<gt
                 return;
             }
             if handle_c.parent().is_some() {
+                // El foco vuelve a donde estaba; si no, GTK lo lleva al buscador.
+                let inside = gtk4::prelude::GtkWindowExt::focus(&parent_c).is_some_and(|w| w.is_ancestor(&handle_c));
+                if let Some(before) = focus_before.as_ref().filter(|_| inside).and_then(|w| w.upgrade()) {
+                    before.grab_focus();
+                }
                 overlay_c.remove_overlay(&handle_c);
             }
             let dlg_opt = dlg_weak.upgrade();

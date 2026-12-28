@@ -47,6 +47,7 @@ pub mod gtk_shell;
 pub mod ssd;
 pub mod state;
 pub mod theme_transition;
+pub mod touch_mouse;
 pub mod trackpad;
 pub mod wallpaper;
 pub mod widget_sheet;

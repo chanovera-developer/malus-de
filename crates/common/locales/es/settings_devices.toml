@@ -226,9 +226,6 @@ swipe_pages_1 = "Ir a la izquierda o la derecha con 1 dedo"
 swipe_pages_2 = "Ir a la izquierda o la derecha con 2 dedos"
 swipe_pages_1_or_2 = "Deslizar con 1 o 2 dedos"
 
-wireless_mouse_fallback = "Mouse inalámbrico"
-bluetooth_mouse_fallback = "Mouse Bluetooth"
-
 advanced_modal_title = "Avanzado"
 pointer_accel_title = "Aceleración del puntero"
 pointer_accel_sub = "Si se activa, el puntero se desplazará más rápido al realizar movimientos rápidos con el mouse, y con más precisión al realizar movimientos lentos."
@@ -254,7 +251,7 @@ mission_control_sub = "Presionar dos veces con 2 dedos"
 advanced_btn = "Avanzado..."
 setup_bt_btn = "Configurar mouse Bluetooth..."
 help_tooltip = "Ayuda de Mouse"
-help_body = "Ajusta la velocidad del cursor, el desplazamiento natural, el clic secundario (diestro/zurdo) y la aceleración del puntero.\n\nLos controles compatibles con libinput se aplican en tiempo real en Malus DE."
+help_body = "Los cambios se aplican al momento.\n\n«Zoom inteligente» y «Más gestos» son para un mouse con superficie táctil, como el Magic Mouse. Con cualquier otro no hacen nada."
 
 [settings_printers]
 paper_letter = "Carta (EE.UU.)"

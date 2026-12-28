@@ -4,9 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Mouse, como en macOS
+
+- **El panel** ([`mouse_pane.rs`](../crates/settings/src/mouse_pane.rs)) enseña cada gesto con la misma animación que Trackpad, con los dedos sobre un ratón. Las filas y la vista previa son ahora de los dos paneles ([`gesture_pane.rs`](../crates/settings/src/gesture_pane.rs), [`gesture_preview.rs`](../crates/settings/src/gesture_preview.rs)). La batería del ratón sale bajo el título, si la dice; antes podía salir la del teclado.
+- **Pasar página con dos dedos y cambiar entre apps en pantalla completa** son el mismo movimiento: al elegir uno, el otro cede.
+- **Funciona lo que solo se guardaba**, con un ratón de superficie táctil como el Magic Mouse ([`touch_mouse.rs`](../crates/compositor/src/touch_mouse.rs)): dos toques con un dedo para el zoom inteligente y con dos para Mission Control, y deslizar de lado para pasar página o cambiar de espacio. No cuentan los toques si se pulsa un botón o se mueve el ratón.
+- **Cómo se sabe:** para libinput es un ratón corriente y no cuenta nada de los dedos. Se escucha el dispositivo que ya está abierto y se le pregunta al kernel, como con el trackpad. El que además manda movimientos es un ratón, y no se le aplican los gestos del trackpad.
+- **Clic secundario «Desactivado»** no hacía nada: ahora los dos lados hacen clic normal, con cualquier ratón.
+- **«Avanzado…»:** Intro pulsaba otra vez el botón de detrás y abría un segundo diálogo. Ahora pulsa «Listo». Al cerrar una hoja de Ajustes, el foco vuelve a donde estaba.
+- **Límites:** con un dedo, el deslizamiento que pasa página también desplaza lo que haya debajo, si puede ir de lado. «Cambiar entre apps en pantalla completa» cambia de espacio, porque en Malus la pantalla completa no tiene el suyo.
+- Pruebas de `compositor` (cinco nuevas), `settings` y `common`. En una sesión aislada: las dos pestañas, los menús y el diálogo, y con dedos simulados, Mission Control, pasar página y cambiar de espacio. **Sin probar:** un ratón táctil de verdad, porque el equipo de desarrollo no tiene; el zoom inteligente con él, y la batería en pantalla.
+
 ## [2026-12-28] — Trackpad, como en macOS
 
-- **El panel** ([`trackpad_pane.rs`](../crates/settings/src/trackpad_pane.rs)) enseña cada gesto con una animación ([`trackpad_preview.rs`](../crates/settings/src/trackpad_preview.rs)): a la izquierda los dedos sobre el trackpad y a la derecha lo que pasa en la pantalla. Al pasar por una fila queda resaltada y la animación cambia; los dedos son los de la opción elegida. Con las animaciones apagadas se ve una imagen fija.
+- **El panel** ([`trackpad_pane.rs`](../crates/settings/src/trackpad_pane.rs)) enseña cada gesto con una animación ([`gesture_preview.rs`](../crates/settings/src/gesture_preview.rs)): a la izquierda los dedos sobre el trackpad y a la derecha lo que pasa en la pantalla. Al pasar por una fila queda resaltada y la animación cambia; los dedos son los de la opción elegida. Con las animaciones apagadas se ve una imagen fija.
 - **Pasar página y cambiar de espacio** nunca se quedan los dos con tres dedos: al elegir uno, el otro pasa a cuatro o a dos.
 - **Funcionan opciones que solo se guardaban** ([`trackpad.rs`](../crates/compositor/src/trackpad.rs)):
   - Centro de notificaciones: dos dedos hacia la izquierda desde el borde derecho.

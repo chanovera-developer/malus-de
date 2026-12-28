@@ -924,6 +924,9 @@ pub struct MalusState {
     pub notification_banner_glass: Vec<malus_de_common::ipc::NotificationBannerGlass>,
     pub input_cfg: malus_de_common::config::InputConfig,
     pub trackpad: crate::trackpad::Trackpad,
+    pub touch_mouse: crate::touch_mouse::TouchMouse,
+    /// Avisos del kernel de que cambian los dedos sobre cada ratón táctil.
+    touch_mouse_sources: HashMap<String, smithay::reexports::calloop::RegistrationToken>,
     /// Superficie que el zoom inteligente ha ampliado: el siguiente la devuelve a su tamaño.
     smart_zoomed: Option<WlSurface>,
     pub input_config_dirty: bool,
@@ -2606,6 +2609,8 @@ impl MalusState {
             notification_banner_glass: Vec::new(),
             input_cfg,
             trackpad: crate::trackpad::Trackpad::new(malus_de_common::config::TrackpadPrefsConfig::load()),
+            touch_mouse: crate::touch_mouse::TouchMouse::new(malus_de_common::config::MousePrefsConfig::load()),
+            touch_mouse_sources: HashMap::new(),
             smart_zoomed: None,
             input_config_dirty: false,
             show_desktop: Default::default(),
@@ -4333,6 +4338,7 @@ impl MalusState {
                     tracing::info!("📥 IPC ReloadInputConfig recibido");
                     self.input_cfg = malus_de_common::config::InputConfig::load();
                     self.trackpad.prefs = malus_de_common::config::TrackpadPrefsConfig::load();
+                    self.touch_mouse.prefs = malus_de_common::config::MousePrefsConfig::load();
                     self.input_config_dirty = true;
                     if let Some(kb) = self.seat.get_keyboard() {
                         kb.change_repeat_info(
@@ -7178,8 +7184,10 @@ impl MalusState {
         if !pressed {
             return self.trackpad.release(button);
         }
-        let Some(contacts) = self.trackpad.pads.contacts(device) else {
-            return Some(button);
+        let contacts = self.trackpad.pads.contacts(device).filter(|_| !self.trackpad.pads.is_mouse(device));
+        let Some(contacts) = contacts else {
+            self.touch_mouse.clicked();
+            return Some(self.trackpad.press_mouse(button, &self.input_cfg));
         };
         match self.trackpad.press(button, &contacts, &self.input_cfg, Instant::now()) {
             Click::Deliver(button) => Some(button),
@@ -7204,6 +7212,54 @@ impl MalusState {
                 None
             }
         }
+    }
+
+    /// Si `device` es un ratón táctil, atiende a sus dedos. libinput no cuenta nada de ellos, así que se
+    /// escucha el mismo dispositivo: el aviso solo dice que hay algo nuevo, y los eventos los lee él.
+    pub(crate) fn watch_touch_mouse(&mut self, device: &str) {
+        use smithay::reexports::calloop::{generic::Generic, Interest, Mode, PostAction};
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        if let Some(old) = self.touch_mouse_sources.remove(device) {
+            handle.remove(old);
+        }
+        let Some(fd) = self.trackpad.pads.watch(device) else {
+            return;
+        };
+        let name = device.to_string();
+        // Por flancos: un dispositivo retirado avisaría sin parar.
+        let source = handle.insert_source(Generic::new(fd, Interest::READ, Mode::Edge), move |_, _, state: &mut MalusState| {
+            Ok(if state.touch_mouse_changed(&name) { PostAction::Continue } else { PostAction::Remove })
+        });
+        if let Ok(token) = source {
+            self.touch_mouse_sources.insert(device.to_string(), token);
+        }
+    }
+
+    /// Mira los dedos del ratón táctil `device` y hace su gesto. Devuelve si el dispositivo sigue ahí.
+    fn touch_mouse_changed(&mut self, device: &str) -> bool {
+        use crate::touch_mouse::Gesture;
+        let Some(contacts) = self.trackpad.pads.contacts(device) else {
+            return false;
+        };
+        let gesture = self.touch_mouse.touched(&contacts, Instant::now());
+        if self.is_session_locked() || self.spatial.is_capturing_universal_control() {
+            return true;
+        }
+        match gesture {
+            Some(Gesture::SmartZoom) => self.smart_zoom(),
+            Some(Gesture::MissionControl) => self.toggle_expose(crate::expose::ExposeMode::Global),
+            Some(Gesture::Page { back }) => self.turn_page(back),
+            Some(Gesture::Space(delta)) => self.switch_workspace_delta(delta),
+            None => {}
+        }
+        true
+    }
+
+    /// Un desplazamiento lateral de un ratón táctil que en realidad es un gesto de dos dedos.
+    pub(crate) fn touch_mouse_swallows(&self, device: &str, sideways: Option<f64>) -> bool {
+        sideways.is_some_and(|amount| amount != 0.0) && self.trackpad.pads.is_mouse(device) && self.touch_mouse.swallows_sideways()
     }
 
     /// El segundo toque no llegó: el primero era un clic secundario.

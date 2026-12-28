@@ -382,7 +382,7 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 - **Mission Control:** espacios separados por pantalla.
 - **Teclado:** sustituciones de texto, dictado, tecla Globo, navegación con el teclado y retroiluminación automática.
 - **Trackpad:** firmeza del clic, clic silencioso, clic fuerte y «Consultar», que piden un trackpad con sensor de presión y un diccionario. Probar los gestos en un equipo que tenga trackpad.
-- **Ratón táctil:** zoom inteligente y pasar páginas.
+- **Ratón táctil:** probar los gestos y la batería con un Magic Mouse.
 - **Fondo y sonido:** mostrar el fondo en todos los espacios y los sonidos de la interfaz.
 
 En la línea de comandos, `malus-ctl pip` y `malus-ctl ocr` solo escriben un mensaje. El compositor ya atiende la orden de reconocer texto (`TriggerOcrCapture`), así que a `ocr` solo le falta enviarla.

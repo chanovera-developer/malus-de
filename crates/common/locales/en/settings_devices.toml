@@ -226,9 +226,6 @@ swipe_pages_1 = "Scroll Left or Right with One Finger"
 swipe_pages_2 = "Scroll Left or Right with Two Fingers"
 swipe_pages_1_or_2 = "Swipe with One or Two Fingers"
 
-wireless_mouse_fallback = "Wireless Mouse"
-bluetooth_mouse_fallback = "Bluetooth Mouse"
-
 advanced_modal_title = "Advanced"
 pointer_accel_title = "Pointer acceleration"
 pointer_accel_sub = "When enabled, the pointer moves faster for quick mouse movements and more precisely for slow movements."
@@ -254,7 +251,7 @@ mission_control_sub = "Double-tap with two fingers"
 advanced_btn = "Advanced..."
 setup_bt_btn = "Set Up Bluetooth Mouse..."
 help_tooltip = "Mouse Help"
-help_body = "Adjust tracking speed, natural scrolling, secondary click (right/left), and pointer acceleration.\n\nControls supported by libinput apply in real time in Malus DE."
+help_body = "Changes apply right away.\n\n“Smart zoom” and “More Gestures” are for a mouse with a touch surface, such as the Magic Mouse. They do nothing with any other mouse."
 
 [settings_printers]
 paper_letter = "US Letter"

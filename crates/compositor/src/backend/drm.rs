@@ -3601,10 +3601,10 @@ pub fn run_drm() -> Result<()> {
         match event {
             InputEvent::DeviceAdded { mut device } => {
                 apply_libinput_device_config(&mut device, &state.input_cfg);
+                state.watch_touch_mouse(device.sysname());
                 libinput_devices_ev.borrow_mut().push(device);
             }
             InputEvent::DeviceRemoved { device } => {
-                state.trackpad.pads.forget(device.sysname());
                 libinput_devices_ev.borrow_mut().retain(|d| d != &device);
             }
             InputEvent::Keyboard { event } => {
@@ -3638,6 +3638,7 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             InputEvent::PointerMotion { event } => {
+                state.touch_mouse.moved(event.delta_x().hypot(event.delta_y()));
                 if let Some(pointer) = state.seat.get_pointer() {
                     let mut current_pos = pointer.current_location();
                     current_pos.x += event.delta_x();
@@ -3799,6 +3800,9 @@ pub fn run_drm() -> Result<()> {
                     if state.spatial.handle_local_pointer_axis(dx, dy, disc_x, disc_y) {
                         return;
                     }
+                }
+                if state.touch_mouse_swallows(&event.device().id(), event.amount(Axis::Horizontal)) {
+                    return;
                 }
                 if event.source() == AxisSource::Finger {
                     let (dx, dy) = (event.amount(Axis::Horizontal).unwrap_or(0.0), event.amount(Axis::Vertical).unwrap_or(0.0));

@@ -1,11 +1,14 @@
-//! Vista previa animada de Ajustes > Trackpad: a la izquierda, los dedos sobre el trackpad; a la derecha,
-//! un escritorio en miniatura donde se ve lo que hace el gesto. Se repite sola mientras está a la vista.
+//! Vista previa animada de Ajustes > Trackpad y Ajustes > Mouse: a la izquierda, los dedos sobre el
+//! trackpad o el ratón; a la derecha, un escritorio en miniatura donde se ve lo que hace el gesto. Se
+//! repite sola mientras está a la vista.
 //!
 //! Todo se dibuja en puntos sobre dos tarjetas de [`CARD_W`] × [`CARD_H`], con las medidas y los tiempos
 //! de macOS.
 
 use gtk4::cairo::{Context, LinearGradient};
 use gtk4::prelude::*;
+use gtk4::gdk::prelude::GdkCairoContextExt;
+use gtk4::gdk_pixbuf::{Pixbuf, PixbufLoader};
 use gtk4::{glib, DrawingArea};
 use malus_de_ui::tokens::Rgba;
 use malus_de_ui::{glass, paint, shape};
@@ -36,6 +39,13 @@ pub(crate) enum Demo {
     Notifications,
     Apps,
     ShowDesktop,
+    // Los de un ratón táctil.
+    MouseScroll(bool),
+    MouseSecondary { left: bool },
+    MouseSmartZoom,
+    MousePages(u8),
+    MouseSpaces,
+    MouseMissionControl,
 }
 
 /// Dónde se hace el clic secundario.
@@ -155,9 +165,29 @@ fn double_tap(t: f64, at: f64) -> (f64, f64) {
     (press(at) + press(second), ripple.clamp(0.0, 1.0))
 }
 
+/// Dos toques, un rato con lo que hacen, y otros dos para deshacerlo, sin levantar la mano del ratón.
+const TAP_TAP: f64 = 5.9;
+
+fn tapped(t: f64) -> f64 {
+    ramp(t, 1.15, 1.6) - ramp(t, 3.2, 3.7)
+}
+
+fn tap_tap_touch(t: f64) -> Touch {
+    let (first, second) = (double_tap(t, 0.7), double_tap(t, 2.7));
+    Touch {
+        alpha: ramp(t, 0.0, 0.3) - ramp(t, 5.0, 5.3),
+        press: first.0 + second.0,
+        ripple: if t < 2.0 { first.1 } else { second.1 },
+        ..Touch::default()
+    }
+}
+
 impl Demo {
     fn length(self) -> f64 {
         match self {
+            Self::MouseSecondary { .. } => 3.6,
+            Self::MouseScroll(_) => 5.4,
+            Self::MouseSmartZoom | Self::MouseMissionControl => TAP_TAP,
             Self::ForceClick => 4.6,
             Self::LookUpTap | Self::Secondary(_) | Self::Tap => 3.6,
             Self::Scroll(_) => 5.4,
@@ -166,9 +196,19 @@ impl Demo {
         }
     }
 
+    fn on_mouse(self) -> bool {
+        matches!(
+            self,
+            Self::MouseScroll(_) | Self::MouseSecondary { .. } | Self::MouseSmartZoom | Self::MousePages(_) | Self::MouseSpaces | Self::MouseMissionControl
+        )
+    }
+
     /// Instante que se enseña con las animaciones quitadas: el gesto ya hecho y los dedos puestos.
     fn still(self) -> f64 {
         match self {
+            Self::MouseSecondary { .. } => 2.4,
+            Self::MouseScroll(_) => 2.3,
+            Self::MouseSmartZoom | Self::MouseMissionControl => 2.2,
             Self::ForceClick | Self::LookUpTap | Self::Secondary(_) | Self::Tap => 2.4,
             Self::Scroll(_) => 2.3,
             Self::SmartZoom => 2.2,
@@ -212,7 +252,26 @@ fn blend(a: Rgba, b: Rgba, k: f64) -> Rgba {
     Rgba::new(mix(a.r, b.r, k), mix(a.g, b.g, k), mix(a.b, b.b, k), mix(a.a, b.a, k))
 }
 
-fn finger(cr: &Context, x: f64, y: f64, touch: Touch, accent: Rgba) {
+/// Colores de los dedos: grises sobre el trackpad, y del color de acento sobre el ratón.
+#[derive(Clone, Copy)]
+struct Look {
+    accent: Rgba,
+    pressed: Rgba,
+    resting: Rgba,
+    trail: Rgba,
+}
+
+impl Look {
+    fn new(accent: Rgba, on_mouse: bool) -> Self {
+        if on_mouse {
+            let soft = accent.with_alpha(0.68);
+            return Self { accent, pressed: soft, resting: accent.with_alpha(0.32), trail: accent.with_alpha(0.4) };
+        }
+        Self { accent, pressed: accent, resting: Rgba::new(0.55, 0.60, 0.68, 0.62), trail: Rgba::new(0.25, 0.28, 0.34, 0.6) }
+    }
+}
+
+fn finger(cr: &Context, x: f64, y: f64, touch: Touch, look: Look) {
     if touch.alpha <= 0.0 {
         return;
     }
@@ -226,8 +285,9 @@ fn finger(cr: &Context, x: f64, y: f64, touch: Touch, accent: Rgba) {
         cr.translate(x, y);
         cr.rotate((-dy).atan2(-dx));
         let shade = LinearGradient::new(0.0, 0.0, length + radius, 0.0);
-        shade.add_color_stop_rgba(0.0, 0.25, 0.28, 0.34, 0.6 * touch.alpha);
-        shade.add_color_stop_rgba(1.0, 0.25, 0.28, 0.34, 0.0);
+        let Rgba { r, g, b, a } = look.trail;
+        shade.add_color_stop_rgba(0.0, r, g, b, a * touch.alpha);
+        shade.add_color_stop_rgba(1.0, r, g, b, 0.0);
         let _ = cr.set_source(&shade);
         cr.rectangle(0.0, -radius, length + radius, radius * 2.0);
         let _ = cr.fill();
@@ -235,13 +295,13 @@ fn finger(cr: &Context, x: f64, y: f64, touch: Touch, accent: Rgba) {
     }
     if touch.ripple > 0.0 && touch.ripple < 1.0 {
         disc(cr, x, y, 4.0 + 6.0 * touch.ripple);
-        fill(cr, accent.with_alpha(0.42 * (1.0 - touch.ripple) * touch.alpha));
+        fill(cr, look.accent.with_alpha(0.42 * (1.0 - touch.ripple) * touch.alpha));
     }
-    let resting = Rgba::new(0.55, 0.60, 0.68, 0.55);
+    let color = blend(look.resting, look.pressed, press);
     disc(cr, x, y, radius);
-    fill(cr, blend(resting, accent, press).with_alpha(mix(0.62, 1.0, press) * touch.alpha));
+    fill(cr, color.with_alpha(color.a * touch.alpha));
     disc(cr, x, y, radius);
-    stroke(cr, accent.with_alpha(touch.alpha), 1.2);
+    stroke(cr, look.accent.with_alpha(mix(look.accent.a, look.pressed.a, press) * touch.alpha), 1.2);
 }
 
 /// Posición de `count` dedos en reposo, en arco, alrededor de `(0, 0)`.
@@ -260,10 +320,10 @@ fn grip(spread: f64) -> [(f64, f64); 4] {
     [(-13.5 * k, -13.0 * k), (0.0, -20.0 * k), (13.5 * k, -13.0 * k), (0.0, 20.5 * k)]
 }
 
-fn fingers(cr: &Context, demo: Demo, t: f64, accent: Rgba) {
+fn fingers(cr: &Context, demo: Demo, t: f64, look: Look) {
     let place = |points: &[(f64, f64)], x: f64, y: f64, touch: Touch| {
         for (dx, dy) in points {
-            finger(cr, x + dx, y + dy, touch, accent);
+            finger(cr, x + dx, y + dy, touch, look);
         }
     };
     let (go, trail) = (travel(t), wake(t));
@@ -299,7 +359,7 @@ fn fingers(cr: &Context, demo: Demo, t: f64, accent: Rgba) {
             for side in [-1.0, 1.0] {
                 let (ux, uy) = (0.76 * side, -0.65 * side);
                 let touch = Touch { trail: (ux * back, uy * back), ..round_trip_touch(t) };
-                finger(cr, ux * reach, uy * reach, touch, accent);
+                finger(cr, ux * reach, uy * reach, touch, look);
             }
         }
         Demo::Rotate => {
@@ -307,7 +367,7 @@ fn fingers(cr: &Context, demo: Demo, t: f64, accent: Rgba) {
                 let angle = start - PI * 0.75 + go * FRAC_PI_2;
                 let along = 15.0 * FRAC_PI_2 * trail;
                 let touch = Touch { trail: (-angle.sin() * along, angle.cos() * along), ..round_trip_touch(t) };
-                finger(cr, 15.0 * angle.cos(), 15.0 * angle.sin(), touch, accent);
+                finger(cr, 15.0 * angle.cos(), 15.0 * angle.sin(), touch, look);
             }
         }
         Demo::Pages(count) | Demo::Spaces(count) => {
@@ -322,6 +382,27 @@ fn fingers(cr: &Context, demo: Demo, t: f64, accent: Rgba) {
             let touch = Touch { trail: (0.0, 34.0 * trail), ..round_trip_touch(t) };
             place(&hand(count), 0.0, mix(-19.5, 14.5, go), touch);
         }
+        Demo::MouseScroll(_) => {
+            let (go, trail) = (scroll_travel(t), scroll_travel(t) - scroll_travel(t - 0.2));
+            let touch = Touch {
+                alpha: ramp(t, 0.0, 0.3) - ramp(t, 4.7, 5.0),
+                press: ramp(t, 0.5, 0.7) - ramp(t, 3.8, 4.0),
+                trail: (0.0, -22.5 * trail),
+                ..Touch::default()
+            };
+            place(&hand(1), 0.0, mix(-1.0, -23.5, go), touch);
+        }
+        Demo::MouseSecondary { left } => place(&hand(1), if left { -8.0 } else { 8.0 }, MOUSE_Y, click_touch(t, 0.5, 0.08, 2.6)),
+        Demo::MouseSmartZoom => place(&hand(1), 0.0, MOUSE_Y, tap_tap_touch(t)),
+        Demo::MouseMissionControl => place(&pair(8.2), 0.0, MOUSE_Y, tap_tap_touch(t)),
+        Demo::MousePages(1) => {
+            let touch = Touch { trail: (18.0 * trail, 0.0), ..round_trip_touch(t) };
+            place(&hand(1), mix(-8.5, 9.5, go), MOUSE_Y, touch);
+        }
+        Demo::MousePages(_) | Demo::MouseSpaces => {
+            let touch = Touch { trail: (-12.5 * trail, 0.0), ..round_trip_touch(t) };
+            place(&pair(6.7), mix(6.7, -5.8, go), MOUSE_Y, touch);
+        }
         Demo::Notifications => {
             let touch = Touch { trail: (-28.0 * trail, 0.0), ..round_trip_touch(t) };
             place(&hand(2), mix(37.5, 9.5, go), -9.0, touch);
@@ -331,10 +412,18 @@ fn fingers(cr: &Context, demo: Demo, t: f64, accent: Rgba) {
             let speed = if demo == Demo::Apps { -trail } else { trail };
             for (now, far) in grip(spread).into_iter().zip(grip(1.0)) {
                 let touch = Touch { trail: (far.0 * 0.58 * speed, far.1 * 0.58 * speed), ..round_trip_touch(t) };
-                finger(cr, now.0, now.1, touch, accent);
+                finger(cr, now.0, now.1, touch, look);
             }
         }
     }
+}
+
+/// Altura del ratón a la que se hacen los gestos.
+const MOUSE_Y: f64 = -20.0;
+
+/// Dos dedos juntos: en el ratón no caben más separados.
+fn pair(half_gap: f64) -> [(f64, f64); 2] {
+    [(-half_gap, 0.0), (half_gap, 0.0)]
 }
 
 fn scroll_travel(t: f64) -> f64 {
@@ -627,8 +716,22 @@ fn behind_front(target: (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
     (cx - w / 2.0, cy - h / 2.0, w, h)
 }
 
+/// Lo que se ve en la pantalla con un gesto del ratón es lo mismo que con el suyo del trackpad.
+fn shown(demo: Demo, t: f64) -> (Demo, f64) {
+    match demo {
+        Demo::MouseScroll(natural) => (Demo::Scroll(natural), 0.0),
+        Demo::MouseSecondary { .. } => (Demo::Secondary(Corner::TwoFingers), 0.0),
+        Demo::MousePages(1) => (Demo::Pages(1), travel(t)),
+        // Con dos dedos la página no los sigue: cambia de golpe.
+        Demo::MousePages(count) => (Demo::Pages(count), if (2.1..5.1).contains(&t) { 1.0 } else { 0.0 }),
+        Demo::MouseSpaces => (Demo::Spaces(2), 1.0 - travel(t)),
+        Demo::MouseMissionControl => (Demo::MissionControl(2), tapped(t)),
+        _ => (demo, travel(t)),
+    }
+}
+
 fn screen(cr: &Context, demo: Demo, t: f64) {
-    let go = travel(t);
+    let (demo, go) = shown(demo, t);
     if let Demo::Spaces(_) = demo {
         // Dos aplicaciones a pantalla completa, separadas por la franja negra.
         let step = CARD_W + 6.0;
@@ -713,6 +816,18 @@ fn screen(cr: &Context, demo: Demo, t: f64) {
             let near = ramp(t, 1.15, 1.6) - ramp(t, 3.55, 4.0);
             window(cr, false, |cr| picture_page(cr, 7.0 * near, mix(1.0, 1.6, near), 0.0));
         }
+        Demo::MouseSmartZoom => {
+            let near = tapped(t);
+            // El cuadrado del centro, que acaba en medio de la ventana.
+            let (cx, cy) = (114.2, 79.5);
+            window(cr, false, |cr| {
+                cr.translate(cx, mix(cy, 64.0, near));
+                cr.scale(mix(1.0, 2.39, near), mix(1.0, 2.39, near));
+                cr.translate(-cx, -cy);
+                article(cr, 24.4);
+            });
+            cursor(cr, 124.5, 93.0);
+        }
         Demo::Rotate => window(cr, false, |cr| picture_page(cr, 0.0, 1.0, go * FRAC_PI_2)),
         Demo::Pages(_) => window(cr, true, |cr| {
             let (x, y, w, h) = WINDOW;
@@ -796,7 +911,7 @@ fn screen(cr: &Context, demo: Demo, t: f64) {
                 plain_window(cr, between(frame, gone, go));
             }
         }
-        Demo::Spaces(_) => {}
+        Demo::Spaces(_) | Demo::MouseScroll(_) | Demo::MouseSecondary { .. } | Demo::MousePages(_) | Demo::MouseSpaces | Demo::MouseMissionControl => {}
     }
     let bar = match demo {
         Demo::MissionControl(_) | Demo::AppExpose(_) => 1.0 - ramp(go, 0.0, 0.4),
@@ -804,6 +919,53 @@ fn screen(cr: &Context, demo: Demo, t: f64) {
     };
     menu_bar(cr, bar);
     dock(cr);
+}
+
+/// Silueta del ratón, algo más ancha por el centro, con el logotipo abajo.
+fn mouse(cr: &Context, color: Rgba) {
+    let (top, bottom) = (-42.0, 45.4);
+    cr.new_path();
+    cr.move_to(0.0, top);
+    for side in [1.0, -1.0] {
+        // El segundo lado sube de vuelta.
+        let (from, to, step) = if side > 0.0 { (top, bottom, 1.0) } else { (bottom, top, -1.0) };
+        cr.curve_to(14.0 * side, from, 20.4 * side, from + 4.0 * step, 21.3 * side, from + 21.0 * step);
+        cr.curve_to(22.9 * side, from + 36.0 * step, 22.9 * side, to - 36.0 * step, 21.3 * side, to - 21.0 * step);
+        cr.curve_to(20.4 * side, to - 4.0 * step, 14.0 * side, to, 0.0, to);
+    }
+    cr.close_path();
+    stroke(cr, color, 2.0);
+    emblem(cr, 0.0, 25.5, 14.0, color);
+}
+
+/// El logotipo de Malus DE de un solo color, centrado en `(x, y)`.
+fn emblem(cr: &Context, x: f64, y: f64, size: f64, color: Rgba) {
+    const PIXELS: i32 = 64;
+    thread_local! {
+        static LOGO: Option<Pixbuf> = {
+            let loader = PixbufLoader::with_type("svg").ok();
+            loader.and_then(|loader| {
+                loader.set_size(PIXELS, PIXELS);
+                loader.write(include_bytes!("../../../data/icons/menu-logo.svg")).ok()?;
+                loader.close().ok()?;
+                loader.pixbuf()
+            })
+        };
+    }
+    LOGO.with(|logo| {
+        let Some(logo) = logo else { return };
+        cr.save().ok();
+        cr.translate(x - size / 2.0, y - size / 2.0);
+        cr.scale(size / PIXELS as f64, size / PIXELS as f64);
+        cr.push_group();
+        cr.set_source_pixbuf(logo, 0.0, 0.0);
+        let _ = cr.paint();
+        if let Ok(shape) = cr.pop_group() {
+            cr.set_source_rgba(color.r, color.g, color.b, color.a);
+            let _ = cr.mask(&shape);
+        }
+        cr.restore().ok();
+    });
 }
 
 fn draw(area: &DrawingArea, cr: &Context, width: f64, demo: Demo, t: f64) {
@@ -814,9 +976,14 @@ fn draw(area: &DrawingArea, cr: &Context, width: f64, demo: Demo, t: f64) {
     block(cr, 0.0, 0.0, CARD_W, CARD_H, 12.0, ink(if dark { 0.06 } else { 0.038 }));
     cr.save().ok();
     cr.translate(CARD_W / 2.0, CARD_H / 2.0);
-    shape::squircle(cr, -47.2, -35.4, 94.4, 70.8, 10.0);
-    stroke(cr, ink(if dark { 0.38 } else { 0.30 }), 2.0);
-    fingers(cr, demo, t, paint::theme_accent(area));
+    let outline = ink(if dark { 0.38 } else { 0.30 });
+    if demo.on_mouse() {
+        mouse(cr, outline);
+    } else {
+        shape::squircle(cr, -47.2, -35.4, 94.4, 70.8, 10.0);
+        stroke(cr, outline, 2.0);
+    }
+    fingers(cr, demo, t, Look::new(paint::theme_accent(area), demo.on_mouse()));
     cr.restore().ok();
 
     cr.save().ok();
@@ -831,7 +998,7 @@ fn draw(area: &DrawingArea, cr: &Context, width: f64, demo: Demo, t: f64) {
 mod tests {
     use super::*;
 
-    const ALL: [Demo; 15] = [
+    const ALL: [Demo; 22] = [
         Demo::ForceClick,
         Demo::LookUpTap,
         Demo::Secondary(Corner::TwoFingers),
@@ -847,6 +1014,13 @@ mod tests {
         Demo::Notifications,
         Demo::Apps,
         Demo::ShowDesktop,
+        Demo::MouseScroll(true),
+        Demo::MouseSecondary { left: true },
+        Demo::MouseSmartZoom,
+        Demo::MousePages(1),
+        Demo::MousePages(2),
+        Demo::MouseSpaces,
+        Demo::MouseMissionControl,
     ];
 
     #[test]
@@ -867,10 +1041,16 @@ mod tests {
             for step in 0..64 {
                 let t = demo.length() * step as f64 / 64.0;
                 screen(&cr, demo, t);
-                fingers(&cr, demo, t, Rgba::hex(0x0A84FF));
+                fingers(&cr, demo, t, Look::new(Rgba::hex(0x0A84FF), demo.on_mouse()));
             }
             assert!(cr.status().is_ok(), "{demo:?}");
         }
+    }
+
+    #[test]
+    fn what_two_taps_do_two_more_undo() {
+        assert_eq!((tapped(0.5), tapped(2.2), tapped(TAP_TAP)), (0.0, 1.0, 0.0));
+        assert!(tap_tap_touch(TAP_TAP).alpha.abs() < 1e-9);
     }
 
     #[test]

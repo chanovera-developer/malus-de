@@ -8,7 +8,7 @@
 use malus_de_common::config::{InputConfig, TrackpadPrefsConfig};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -78,9 +78,28 @@ fn slot_values(fd: &OwnedFd, axis: u32) -> Option<[i32; SLOTS]> {
     ok.then_some(slots.values)
 }
 
-/// Trackpads abiertos por la sesión, por su nombre en el sistema (`event7`).
+/// Si el dispositivo manda movimientos relativos: es un ratón. Un trackpad solo dice dónde están los dedos.
+fn moves_relatively(fd: &OwnedFd) -> bool {
+    const EV_REL: u32 = 0x02;
+    let mut axes = [0u8; 2];
+    let code = ior(0x20 + EV_REL, axes.len());
+    // SAFETY: el kernel escribe como mucho `axes.len()` bytes, que van en la petición.
+    let ok = unsafe { libc::ioctl(fd.as_raw_fd(), code as _, axes.as_mut_ptr()) } >= 0;
+    // Los dos primeros bits son `REL_X` y `REL_Y`.
+    ok && axes[0] & 3 == 3
+}
+
+struct Pad {
+    fd: OwnedFd,
+    /// El que usa libinput, para saber cuándo lo cierra.
+    original: RawFd,
+    /// Ratón con superficie táctil.
+    mouse: bool,
+}
+
+/// Trackpads y ratones táctiles abiertos por la sesión, por su nombre en el sistema (`event7`).
 #[derive(Clone, Default)]
-pub struct Pads(Rc<RefCell<HashMap<String, OwnedFd>>>);
+pub struct Pads(Rc<RefCell<HashMap<String, Pad>>>);
 
 impl Pads {
     fn remember(&self, path: &Path, fd: &OwnedFd) {
@@ -90,20 +109,30 @@ impl Pads {
         self.0.borrow_mut().remove(name);
         if axis_range(fd, ABS_MT_POSITION_X).is_some() {
             if let Ok(copy) = fd.try_clone() {
-                self.0.borrow_mut().insert(name.to_string(), copy);
+                let pad = Pad { mouse: moves_relatively(fd), original: fd.as_raw_fd(), fd: copy };
+                self.0.borrow_mut().insert(name.to_string(), pad);
             }
         }
     }
 
-    pub fn forget(&self, name: &str) {
-        self.0.borrow_mut().remove(name);
+    fn forget(&self, original: RawFd) {
+        self.0.borrow_mut().retain(|_, pad| pad.original != original);
     }
 
-    /// Dedos sobre el trackpad `name`, de `(0, 0)` arriba a la izquierda a `(1, 1)`. `None` si no es un
-    /// trackpad o no contesta.
+    pub fn is_mouse(&self, name: &str) -> bool {
+        self.0.borrow().get(name).is_some_and(|pad| pad.mouse)
+    }
+
+    /// Otro descriptor del ratón táctil `name`, para enterarse de cuándo cambian los dedos.
+    pub fn watch(&self, name: &str) -> Option<OwnedFd> {
+        self.0.borrow().get(name).filter(|pad| pad.mouse)?.fd.try_clone().ok()
+    }
+
+    /// Dedos sobre el trackpad o el ratón `name`, de `(0, 0)` arriba a la izquierda a `(1, 1)`. `None` si
+    /// no es táctil o no contesta.
     pub fn contacts(&self, name: &str) -> Option<Vec<(f64, f64)>> {
         let pads = self.0.borrow();
-        let fd = pads.get(name)?;
+        let fd = &pads.get(name)?.fd;
         let (left, right) = axis_range(fd, ABS_MT_POSITION_X)?;
         let (top, bottom) = axis_range(fd, ABS_MT_POSITION_Y)?;
         let ids = slot_values(fd, ABS_MT_TRACKING_ID)?;
@@ -134,6 +163,7 @@ impl<I: smithay::reexports::input::LibinputInterface> smithay::reexports::input:
     }
 
     fn close_restricted(&mut self, fd: OwnedFd) {
+        self.pads.forget(fd.as_raw_fd());
         self.inner.close_restricted(fd);
     }
 }
@@ -223,6 +253,13 @@ impl Trackpad {
             BTN_RIGHT if !tapped && matches!(mode, "off" | "bottom_left") => Click::Deliver(BTN_LEFT),
             _ => Click::Deliver(button),
         }
+    }
+
+    /// Se aprieta `button` en un ratón. Con el clic secundario desactivado, los dos lados hacen el mismo.
+    pub fn press_mouse(&mut self, button: u32, input: &InputConfig) -> u32 {
+        let given = if button == BTN_RIGHT && input.mouse_secondary_click == "off" { BTN_LEFT } else { button };
+        self.pressed.insert(button, Some(given));
+        given
     }
 
     /// Se suelta `button`: el botón que hay que soltar, si se llegó a entregar.
@@ -324,6 +361,17 @@ mod tests {
         assert!(!pad.take_waiting(tap, &off), "desactivado, un toque no hace nada");
         pad.prefs.smart_zoom = false;
         assert_eq!(pad.press(BTN_RIGHT, &[], &off, now), Click::Swallow);
+    }
+
+    #[test]
+    fn a_mouse_without_secondary_click_only_clicks() {
+        let mut pad = Trackpad::default();
+        let mut input = InputConfig::default();
+        assert_eq!(pad.press_mouse(BTN_RIGHT, &input), BTN_RIGHT);
+        assert_eq!(pad.release(BTN_RIGHT), Some(BTN_RIGHT));
+        input.mouse_secondary_click = "off".into();
+        assert_eq!(pad.press_mouse(BTN_RIGHT, &input), BTN_LEFT);
+        assert_eq!(pad.release(BTN_RIGHT), Some(BTN_LEFT));
     }
 
     #[test]
