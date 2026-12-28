@@ -4,6 +4,8 @@
 //! La forma es una superficie de Bézier de 4 × 4 puntos. De cada uno se guarda cuánto se aparta de su sitio
 //! y un muelle lo devuelve. Aquí se calcula y se fotografía la ventana; la dibuja [`crate::stage_draw`].
 
+pub mod tiles;
+
 use std::time::Instant;
 
 use smithay::backend::renderer::element::Id;
@@ -341,15 +343,18 @@ pub struct JellyWindows {
     /// Cada pantalla y su espacio libre. Se guarda porque al dibujar no se puede preguntar: el mapa de
     /// capas ya está cogido y el compositor se quedaría bloqueado.
     zones: Vec<(Rectangle<i32, Logical>, Rectangle<i32, Logical>)>,
+    /// Los widgets del escritorio.
+    tiles: Vec<tiles::JellyTile>,
 }
 
 impl JellyWindows {
     pub fn is_animating(&self) -> bool {
-        self.windows.iter().any(Jelly::is_moving)
+        self.windows.iter().any(Jelly::is_moving) || self.tiles.iter().any(tiles::JellyTile::is_moving)
     }
 
     pub fn clear(&mut self) {
         self.windows.clear();
+        self.tiles.clear();
     }
 
     /// Lo que la forma de la ventana se sale de su rectángulo por cada lado, en píxeles lógicos.
@@ -542,10 +547,11 @@ impl MalusState {
                 .collect();
         }
         self.jelly_take_off();
-        if self.jelly.windows.is_empty() {
-            return false;
-        }
         let was_moving = self.jelly.is_animating();
+        self.tick_jelly_tiles(now);
+        if self.jelly.windows.is_empty() {
+            return was_moving || self.jelly.is_animating();
+        }
         let grabbed = self.seat.get_pointer().is_some_and(|p| p.is_grabbed());
         let strength = self.desktop_dock_cfg.jelly_strength();
         let enabled = self.desktop_dock_cfg.jelly_windows && !self.expose.active;
@@ -618,7 +624,7 @@ pub fn prepare(
     let mut painted = JellyFrame::default();
     // La orden de encajar puede haber llegado después de avanzar los muelles de este fotograma.
     state.jelly_take_off();
-    if !state.jelly.is_animating() || !state.stage.painter.is_ready(renderer) {
+    if !state.jelly.windows.iter().any(Jelly::is_moving) || !state.stage.painter.is_ready(renderer) {
         return painted;
     }
     let strength = state.desktop_dock_cfg.jelly_strength();

@@ -127,6 +127,8 @@ uniform vec4 u_paper;
 uniform int u_fill_on;     // 0, nada; 1, color liso; 2, esmerilado
 uniform vec4 u_fill;
 uniform float u_fill_left; // dónde empieza
+
+uniform vec4 u_crop;       // el trozo de la imagen que se enseña, tal cual; todo ceros, la imagen entera
 "#,
     crate::cc_glass::squircle_glsl!(),
     r#"
@@ -192,6 +194,12 @@ vec4 shot(vec2 uv, vec2 dx, vec2 dy) {
 }
 
 void main() {
+    if (u_crop.z > 0.0) {
+        float edge = squircle(v_at - u_size * 0.5, u_size * 0.5, u_round);
+        float cover = u_round > 0.0 ? clamp(0.5 - edge / max(fwidth(edge), 1e-4), 0.0, 1.0) : 1.0;
+        color = texture(u_tex, u_crop.xy + v_at * u_crop.zw) * u_alpha * cover;
+        return;
+    }
     vec2 uv = v_at / u_photo;
     vec2 dx = dFdx(uv);
     vec2 dy = dFdy(uv);
@@ -256,6 +264,7 @@ struct Program {
     fill_on: ffi::types::GLint,
     fill: ffi::types::GLint,
     fill_left: ffi::types::GLint,
+    crop: ffi::types::GLint,
 }
 
 /// Una ventana lista para pintarse. Todo en píxeles físicos.
@@ -277,6 +286,8 @@ pub(crate) struct Quad {
     /// Lo que ocupa la imagen, si no es la ventana entera (ver [`Quad::framed`]).
     photo: Option<(f32, f32)>,
     fill: Option<Fill>,
+    /// Trozo de la imagen que se enseña, sin sombra ni cristal: dónde empieza y lo que avanza por píxel.
+    crop: [f32; 4],
 }
 
 /// Con qué se rellena lo que la imagen no cubre.
@@ -314,7 +325,50 @@ impl Quad {
             bend: Some(points),
             photo: None,
             fill: None,
+            crop: [0.0; 4],
         }
+    }
+
+    /// Una imagen sin sombra ni cristal, doblada según `points` y con las esquinas recortadas.
+    pub(crate) fn cut_out(
+        texture: GlesTexture,
+        rect: Rectangle<i32, Physical>,
+        points: [[f32; 2]; POINTS],
+        radius: f32,
+    ) -> Self {
+        Self {
+            texture,
+            warp: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, rect.loc.x as f32, rect.loc.y as f32, 1.0],
+            size: (rect.size.w as f32, rect.size.h as f32),
+            // Sitio para el borde suavizado.
+            pad: 2.0,
+            radius: 0.0,
+            round: radius,
+            shade: (0.0, 0.0),
+            alpha: 1.0,
+            shadow: [0.0; 4],
+            glass: None,
+            scale: 1.0,
+            bend: Some(points),
+            photo: None,
+            fill: None,
+            crop: [0.0; 4],
+        }
+    }
+
+    /// Un trozo de una imagen mayor. `crop` dice de dónde sale; con `badge`, se enseña también lo que
+    /// sobresale hasta ahí, y entonces no se recortan las esquinas.
+    pub(crate) fn cropped(
+        texture: GlesTexture,
+        rect: Rectangle<i32, Physical>,
+        points: [[f32; 2]; POINTS],
+        crop: [f32; 4],
+        radius: f32,
+        badge: f32,
+        alpha: f32,
+    ) -> Self {
+        let (pad, round) = if badge > 0.0 { (badge, 0.0) } else { (2.0, radius) };
+        Self { crop, pad, alpha, ..Self::cut_out(texture, rect, points, round) }
     }
 
     /// Con la sombra a esa parte de su fuerza.
@@ -465,6 +519,7 @@ impl Program {
                 fill_on: at("u_fill_on"),
                 fill: at("u_fill"),
                 fill_left: at("u_fill_left"),
+                crop: at("u_crop"),
             })
         }
     }
@@ -538,6 +593,7 @@ impl Program {
                 gl.Uniform1f(self.scale, glass.scale);
                 gl.Uniform4fv(self.paper, 1, glass.paper.as_ptr());
             }
+            gl.Uniform4fv(self.crop, 1, quad.crop.as_ptr());
             gl.Uniform1i(self.mesh, if quad.bend.is_some() { CELLS } else { 0 });
             if let Some(points) = &quad.bend {
                 gl.Uniform2fv(self.points, POINTS as i32, points.as_ptr().cast());
@@ -721,6 +777,7 @@ fn card(
         bend: None,
         photo: None,
         fill: None,
+        crop: [0.0; 4],
     }
 }
 
@@ -815,6 +872,7 @@ fn reduce(
             bend: None,
             photo: None,
             fill: None,
+            crop: [0.0; 4],
         };
         frame.with_context(|gl| program.draw(gl, &projection, &quad, None)).ok()?;
         let _ = frame.finish().ok()?;

@@ -372,6 +372,11 @@ fn top_down(projection: &[f32; 9]) -> bool {
     projection[4] > 0.0
 }
 
+/// Copia en `texture` lo que hay ahora en `area` de la pantalla. Solo con el búfer como en DRM.
+pub unsafe fn store_region(gl: &ffi::Gles2, texture: &GlesTexture, area: Rectangle<i32, Physical>) -> bool {
+    copy(gl, texture, area, Direction::Store)
+}
+
 enum Direction {
     Store,
     Restore,

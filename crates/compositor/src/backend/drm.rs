@@ -4881,6 +4881,7 @@ pub fn run_drm() -> Result<()> {
 
                 // Cristal de los widgets del escritorio de este fotograma, entre el fondo y los iconos.
                 let desk_glass = state.desktop_glass(&out_surface.output, out_surface.size, scale);
+                let mut desk_layer: Option<smithay::backend::renderer::element::Id> = None;
                 let hide_desktop =
                     out_surface.hides_desktop(state.is_session_locked(), &state.idle);
                 let layer_map = smithay::desktop::layer_map_for_output(&out_surface.output);
@@ -4917,6 +4918,11 @@ pub fn run_drm() -> Result<()> {
                                     surface.wl_surface(),
                                 ),
                                 super::control_center_pivot(geo.to_physical_precise_round(scale), out_surface.size),
+                            ));
+                        }
+                        if namespace == crate::desktop_widgets::NAMESPACE {
+                            desk_layer = Some(smithay::backend::renderer::element::Id::from_wayland_resource(
+                                surface.wl_surface(),
                             ));
                         }
                         let gallery = super::is_gallery_namespace(namespace)
@@ -5481,6 +5487,16 @@ pub fn run_drm() -> Result<()> {
                         &places,
                     )
                 };
+
+                let bent_widgets = crate::jelly::tiles::prepare(
+                    &mut state,
+                    &mut renderer,
+                    (&out_surface.output.name(), &layer_map),
+                    desk_layer.as_ref(),
+                    scale,
+                    &desk_glass,
+                    &lower_elements,
+                );
 
                 // Inicializar shaders y pipelines declarativos de renderizado una sola vez por contexto GL
                 if state.renderer_context_id.is_none() {
@@ -7286,9 +7302,10 @@ pub fn run_drm() -> Result<()> {
                                 if !desk_glass.is_empty() {
                                     if let Some(mut blur) = blur_pipeline.as_ref().and_then(|b| b.lock().ok()) {
                                         let (projection, screen) = (*frame.projection(), out_surface.size);
+                                        bent_widgets.copy_glass(&mut frame, screen, &mut blur, &wallpaper_gpu, &desk_glass);
                                         let cache = &mut out_surface.glass_cache;
                                         let _ = frame.with_context(|gl| {
-                                            for tile in &desk_glass {
+                                            for tile in desk_glass.iter().filter(|t| !bent_widgets.holds_glass(&t.id)) {
                                                 if cache.restore(gl, &projection, &tile.id) {
                                                     continue;
                                                 }
@@ -7300,8 +7317,10 @@ pub fn run_drm() -> Result<()> {
                                     }
                                 }
                                 if !lower_elements.is_empty() {
-                                    let _ = draw_render_elements(
+                                    bent_widgets.draw(
                                         &mut frame,
+                                        &state.stage.painter,
+                                        out_surface.size,
                                         scale,
                                         &lower_elements,
                                         damage,

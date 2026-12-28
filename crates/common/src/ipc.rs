@@ -97,6 +97,25 @@ impl GlassRegion {
     }
 }
 
+/// Dónde está un widget del escritorio, relativo a su ventana.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct WidgetSpot {
+    pub id: u32,
+    /// x, y, ancho y alto.
+    pub rect: [i32; 4],
+    pub radius: f32,
+    /// El número de su cristal en la lista, si tiene.
+    pub glass: Option<usize>,
+}
+
+/// Widget del escritorio que se arrastra.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct HeldWidget {
+    pub id: u32,
+    /// Por dónde se tiene cogido, de `0` a `1` en cada eje.
+    pub grab: [f64; 2],
+}
+
 /// Lo que tarda en cerrarse un modal (ADR 0021), en milisegundos.
 pub const MODAL_CLOSE_MS: u64 = 150;
 
@@ -610,7 +629,15 @@ pub enum IpcMessage {
     },
     /// Cristal de los widgets del escritorio de una pantalla, relativo a su ventana. Va sobre el fondo de
     /// pantalla, debajo de los iconos y de las ventanas.
-    SetDesktopWidgetGlass { output: String, regions: Vec<GlassRegion> },
+    SetDesktopWidgetGlass {
+        output: String,
+        regions: Vec<GlassRegion>,
+        /// Todos los widgets de esa pantalla, tengan cristal o no.
+        #[serde(default)]
+        widgets: Vec<WidgetSpot>,
+        #[serde(default)]
+        held: Option<HeldWidget>,
+    },
     /// Cristal de todos los globos de notificación a la vista. Los que no estén en la lista pintan
     /// su propio relleno.
     SetNotificationBannerGlass {

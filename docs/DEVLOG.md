@@ -4,6 +4,15 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Los widgets del escritorio también son de gelatina
+
+- **Con el efecto gelatina activado**, un widget del escritorio se dobla al arrastrarlo, el punto por el que se agarró va con el puntero y, al soltarlo, viaja a su sitio y rebota. Misma malla e intensidad que las ventanas. El ajuste pasa a llamarse «Efecto Gelatina en ventanas y widgets».
+- **Cómo se dibuja** ([`tiles.rs`](../crates/compositor/src/jelly/tiles.rs)): los widgets comparten una sola ventana del shell, así que no se pueden fotografiar uno a uno. El contenido se recorta de esa ventana y el cristal se copia de la pantalla recién dibujado, y las dos imágenes se doblan con la misma malla. Quieto, se dibuja como siempre.
+- **El shell dice dónde está cada widget** y cuál se arrastra (`SetDesktopWidgetGlass`), también los que no son de cristal. Ese mensaje puede llegar un fotograma antes que el dibujo: el sitio bueno es el que coincide con la zona de ratón, que viaja con él ([`shown_at`](../crates/compositor/src/desktop_widgets.rs)).
+- **Límite:** al pasar por encima de otro widget, lo que queda al descubierto entre la forma doblada y su sitio enseña el fondo de pantalla, y no el widget de debajo. Son unos píxeles y solo mientras se mueve.
+- **No llega** a los widgets que se mueven dentro del centro de notificaciones, que se dibuja de otra forma, ni al compositor en ventana (`winit`).
+- Pruebas de `compositor` (tres nuevas) y `notifications`. En una sesión aislada: un widget de cristal y el del clima, uno por encima del otro, en «Editar widgets» con su «−», y con el efecto apagado. **Sin probar:** la sesión real, dos monitores y lo que gasta la gráfica.
+
 ## [2026-12-27] — Restaurar una ventana arrastrándola, sin saltos
 
 - **Qué pasaba:** al tirar de una ventana maximizada, saltaba hacia un lado con su tamaño grande, a veces medio fuera de la pantalla, y luego encogía de golpe. GTK pide salir de pantalla completa al empezar a arrastrar, y el compositor restauraba la ventana aunque no lo estuviera. Después el arrastre la recolocaba con el tamaño nuevo mientras la aplicación seguía con el viejo.

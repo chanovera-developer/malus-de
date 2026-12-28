@@ -12,7 +12,7 @@ use gtk4::prelude::*;
 use gtk4::{cairo, gdk, glib, graphene, Application, Button, DropTarget, GestureClick, GestureDrag, Window};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use malus_de_common::config::{DesktopDockConfig, DisplaysConfig, DockConfig, DockPosition, TOP_BAR_HEIGHT};
-use malus_de_common::ipc::{send_ipc_message, GlassRegion, IpcMessage};
+use malus_de_common::ipc::{send_ipc_message, GlassRegion, HeldWidget, IpcMessage, WidgetSpot};
 use malus_de_common::widgets::{
     arrange_desktop, set_taken, settle, DesktopWidget, Place, WidgetItem, WidgetKind, WidgetSize,
 };
@@ -39,7 +39,7 @@ const DIM_OMEGA: f64 = 11.0;
 /// que los colores no queden oscuros y lo que pierden de opacidad.
 const DIM_INK: f64 = 0.10;
 /// Margen alrededor de cada uno en el que también se recibe el puntero al editar, por el «−».
-const REACH: f64 = 8.0;
+const REACH: i32 = 8;
 
 thread_local! {
     static APP: RefCell<Option<Application>> = const { RefCell::new(None) };
@@ -102,6 +102,13 @@ impl Slot {
         Rect::new(self.x.pos + w * (1.0 - k) * 0.5, self.y.pos + h * (1.0 - k) * 0.5, w * k, h * k)
     }
 
+    /// Lo que ocupa ahora en la pantalla, en píxeles enteros.
+    fn spot(&self) -> [i32; 4] {
+        let (w, h) = self.item.size.pixels();
+        let r = Rect::new(self.x.pos, self.y.pos, w, h).rounded();
+        [r.x as i32, r.y as i32, r.w as i32, r.h as i32]
+    }
+
     fn place(&self) -> Place {
         let (w, h) = self.item.size.pixels();
         Place::new(self.x.target, self.y.target, w, h)
@@ -111,8 +118,18 @@ impl Slot {
 struct State {
     slots: Vec<Slot>,
     held: Option<u32>,
+    /// Por dónde se tiene cogido.
+    grab: (f64, f64),
     editing: Spring,
     dim: Spring,
+}
+
+/// Lo que se le dice al compositor: los cristales, dónde está cada widget y cuál se arrastra.
+#[derive(Clone, Default, PartialEq)]
+struct Sent {
+    regions: Vec<GlassRegion>,
+    widgets: Vec<WidgetSpot>,
+    held: Option<HeldWidget>,
 }
 
 struct Desk {
@@ -123,7 +140,7 @@ struct Desk {
     ticking: Cell<bool>,
     last_us: Cell<i64>,
     input: RefCell<Option<Vec<[i32; 4]>>>,
-    sent: RefCell<Vec<GlassRegion>>,
+    sent: RefCell<Sent>,
     /// Cambia con cada región de entrada: GTK no manda un fotograma en el que no se pinta nada distinto.
     beat: Cell<bool>,
 }
@@ -282,7 +299,7 @@ pub fn carry(id: u32, monitor: &gdk::Monitor, at: (f64, f64), grab: (f64, f64)) 
     };
     let Some((desk, (x, y))) = to.or_else(stay) else { return };
     let slot = from.filter(|d| !Rc::ptr_eq(d, desk)).and_then(|d| d.take_slot(id));
-    desk.hold(id, slot, (x - grab.0, y - grab.1));
+    desk.hold(id, slot, (x - grab.0, y - grab.1), grab);
     if let Some(c) = center.filter(|c| c.holds(id)) {
         c.give_away(id);
     }
@@ -326,6 +343,7 @@ impl Desk {
             state: RefCell::new(State {
                 slots: Vec::new(),
                 held: None,
+                grab: (0.0, 0.0),
                 editing: Spring::at(0.0),
                 dim: Spring::at(0.0),
             }),
@@ -516,7 +534,7 @@ impl Desk {
     }
 
     /// El widget `id` va cogido, con la esquina en `at`. `slot` es el que traía si viene de otra pantalla.
-    fn hold(self: &Rc<Self>, id: u32, slot: Option<Slot>, at: (f64, f64)) {
+    fn hold(self: &Rc<Self>, id: u32, slot: Option<Slot>, at: (f64, f64), grab: (f64, f64)) {
         if !self.has(id) {
             let key = monitors::key(&self.monitor);
             widget_store::change(|cfg| cfg.move_to_desktop(id, &key, at));
@@ -536,7 +554,7 @@ impl Desk {
         }
         {
             let mut st = self.state.borrow_mut();
-            st.held = Some(id);
+            (st.held, st.grab) = (Some(id), grab);
             // Encima de los demás.
             st.slots.sort_by_key(|s| s.item.id == id);
             if let Some(s) = st.slots.iter_mut().find(|s| s.item.id == id && !s.gone) {
@@ -625,19 +643,20 @@ impl Desk {
         if !self.is_needed() && self.window.is_visible() {
             self.window.set_visible(false);
             gtk4::prelude::WidgetExt::unrealize(&self.window);
-            self.send_glass(Vec::new());
+            self.send_glass(Sent::default());
         }
     }
 
-    fn send_glass(&self, regions: Vec<GlassRegion>) {
-        if *self.sent.borrow() == regions {
+    fn send_glass(&self, next: Sent) {
+        if *self.sent.borrow() == next {
             return;
         }
         let Some(output) = self.monitor.connector() else { return };
-        let message = IpcMessage::SetDesktopWidgetGlass { output: output.to_string(), regions: regions.clone() };
+        let Sent { regions, widgets, held } = next.clone();
+        let message = IpcMessage::SetDesktopWidgetGlass { output: output.to_string(), regions, widgets, held };
         // Si el compositor aún no escucha, se vuelve a mandar en el fotograma siguiente.
         if send_ipc_message(&message).is_ok() {
-            *self.sent.borrow_mut() = regions;
+            *self.sent.borrow_mut() = next;
         }
     }
 
@@ -648,10 +667,11 @@ impl Desk {
             vec![[0, 0, geo.width(), geo.height()]]
         } else {
             let st = self.state.borrow();
-            let reach = if EDITING.get() { REACH } else { 0.0 };
+            let reach = if EDITING.get() { REACH } else { 0 };
             let place = |s: &Slot| {
-                let r = s.place();
-                [(r.x - reach) as i32, (r.y - reach) as i32, (r.w + 2.0 * reach) as i32, (r.h + 2.0 * reach) as i32]
+                // Donde se ve: por ella sabe el compositor en qué sitio lo ha pintado este fotograma.
+                let [x, y, w, h] = s.spot();
+                [x - reach, y - reach, w + 2 * reach, h + 2 * reach]
             };
             st.slots.iter().filter(|s| !s.gone && !s.swallowed).map(place).collect()
         };
@@ -743,8 +763,9 @@ impl Desk {
     }
 
     fn layout(&self) {
-        let regions = {
+        let next = {
             let st = self.state.borrow();
+            let mut next = Sent::default();
             for s in &st.slots {
                 let (w, h) = s.item.size.pixels();
                 place(s.view.widget(), Rect::new(s.x.pos, s.y.pos, w, h));
@@ -753,10 +774,26 @@ impl Desk {
                     place(&s.minus, Rect::new(r.x + MINUS_AT - MINUS * 0.5, r.y + MINUS_AT - MINUS * 0.5, MINUS, MINUS));
                 }
             }
-            st.slots.iter().filter(|s| !(s.gone && s.swallowed)).filter_map(|s| slot_glass(s, st.dim.pos)).collect()
+            for s in st.slots.iter().filter(|s| !(s.gone && s.swallowed)) {
+                let glass = slot_glass(s, st.dim.pos);
+                if !s.gone {
+                    next.widgets.push(WidgetSpot {
+                        id: s.item.id,
+                        rect: s.spot(),
+                        radius: widget_glass(s.rect(), 1.0, 1.0).radius,
+                        glass: glass.is_some().then_some(next.regions.len()),
+                    });
+                    if st.held == Some(s.item.id) {
+                        let (w, h) = s.item.size.pixels();
+                        next.held = Some(HeldWidget { id: s.item.id, grab: [st.grab.0 / w, st.grab.1 / h] });
+                    }
+                }
+                next.regions.extend(glass);
+            }
+            next
         };
         if self.window.is_visible() {
-            self.send_glass(regions);
+            self.send_glass(next);
             self.update_input();
         }
     }

@@ -4250,11 +4250,11 @@ impl MalusState {
                     self.notification_center_glass_regions = regions;
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
-                IpcMessage::SetDesktopWidgetGlass { output, regions } => {
-                    if !self.desktop_widgets.has_glass() {
+                IpcMessage::SetDesktopWidgetGlass { output, regions, widgets, held } => {
+                    if self.desktop_widgets.is_empty() {
                         self.announce_control_center_glass();
                     }
-                    self.desktop_widgets.set_glass(output, regions);
+                    self.desktop_widgets.set_glass(output, regions, widgets, held);
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
                 IpcMessage::SetNotificationBannerGlass { banners } => {
