@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Widgets: buscador de ciudades propio, sin internet
+
+- **Fallo:** al buscar una ciudad, el widget del clima podía ofrecer un barrio del mismo nombre en otro estado, a cientos de kilómetros. GeoNames, la base del buscador de Open-Meteo, incluye los barrios, y el buscador no los distinguía. Al elegirlo, también el pronóstico era el del otro sitio. El pronóstico es correcto para las coordenadas que se le piden.
+- **Ahora** el buscador usa una lista propia ([`cities.tsv.gz`](../crates/widgets/data/cities.tsv.gz), 2,4 MB): las 162.620 poblaciones de GeoNames con más de mil habitantes o que son cabecera, sin colonias, lugares históricos ni pueblos abandonados. Primero van las que se llaman como lo escrito y, a igualdad, las más pobladas.
+- **Sin internet:** lo que se escribe ya no se envía a nadie, y responde al momento.
+- **Nombres** en español o en inglés; se encuentran por cualquiera de los dos, por el local y sin tildes.
+- **Licencia:** los datos del buscador de Open-Meteo no admiten uso comercial; los de GeoNames son CC BY 4.0. El pronóstico sigue siendo de Open-Meteo.
+- La lista se rehace con [`generar-ciudades.py`](../crates/widgets/data/generar-ciudades.py).
+- **Las ciudades ya elegidas no cambian:** hay que volver a elegirlas.
+
+### Verificación
+- Pruebas de `widgets` y `notifications`, y la de textos de `common`. Una comprueba que un barrio no aparece en lugar de su ciudad; otra, que la lista está entera y se encuentra por cualquier nombre.
+- En una sesión aislada, sin tocar la del usuario: buscar, no encontrar nada y elegir una ciudad para un reloj mundial.
+- **Sin probar:** la sesión real.
+
 ## [2026-12-27] — PollenDrop arranca a demanda
 
 - **Antes** `malus-de-link` estaba en marcha toda la sesión, aunque nadie lo usara. **Ahora** lo arranca D-Bus al abrir su panel o al enviar algo, y se cierra tras 5 minutos sin uso. Sigue en marcha mientras el equipo sea visible o tenga otro equipo o un teléfono enlazados. El detalle, en el [ADR 0027](decisiones/0027-fluidez-equipos-modestos.md), fase 6.

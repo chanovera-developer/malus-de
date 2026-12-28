@@ -1,6 +1,8 @@
-//! Ciudades que se pueden elegir sin conexión, y la búsqueda del resto en Open-Meteo.
+//! Las ciudades de los widgets, sin conexión: unas pocas conocidas, que se ofrecen sin escribir nada,
+//! y las del mundo con más de mil habitantes, de GeoNames (`data/generar-ciudades.py`).
 
 use std::cell::RefCell;
+use std::io::Read;
 
 use malus_de_common::is_spanish_locale;
 use malus_de_common::widgets::{City, WidgetItem};
@@ -154,11 +156,13 @@ pub fn plain(text: &str) -> String {
     text.to_lowercase()
         .chars()
         .map(|c| match c {
-            'á' | 'ã' | 'à' | 'â' => 'a',
-            'é' | 'è' | 'ê' => 'e',
-            'í' => 'i',
-            'ó' | 'õ' | 'ô' => 'o',
-            'ú' | 'ü' => 'u',
+            'á' | 'ã' | 'à' | 'â' | 'ä' | 'å' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'õ' | 'ô' | 'ò' | 'ö' => 'o',
+            'ú' | 'ü' | 'ù' | 'û' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
             _ => c,
         })
         .collect()
@@ -179,42 +183,58 @@ pub fn search(query: &str) -> Vec<City> {
     found
 }
 
-/// Pregunta a Open-Meteo por una ciudad que no está en la lista. Bloquea: fuera del hilo principal.
-/// Solo se envía lo que se ha escrito.
-pub fn search_online(query: &str) -> Option<Vec<City>> {
-    let query = query.trim();
-    if query.chars().count() < 3 {
-        return Some(Vec::new());
+/// Zonas, regiones y ciudades, de más a menos habitantes. El formato, en `data/generar-ciudades.py`.
+static WORLD_CITIES: &[u8] = include_bytes!("../data/cities.tsv.gz");
+/// Cuántas del mundo se ofrecen como mucho.
+const MAX_FOUND: usize = 12;
+
+/// Las del mundo que responden a `query`: primero las que se llaman así, luego las que empiezan así y
+/// después las demás; dentro de cada grupo, las más pobladas. Descomprime la lista entera: fuera del
+/// hilo principal.
+pub fn search_world(query: &str) -> Vec<City> {
+    let query = plain(query.trim());
+    if query.is_empty() {
+        return Vec::new();
     }
-    let language = if is_spanish_locale() { "es" } else { "en" };
-    let name = glib::Uri::escape_string(query, None, true);
-    let url = format!("https://geocoding-api.open-meteo.com/v1/search?name={name}&count=6&language={language}");
-    parse_online(&crate::data::fetch(&url)?)
+    let mut text = String::new();
+    if flate2::read::GzDecoder::new(WORLD_CITIES).read_to_string(&mut text).is_err() {
+        return Vec::new();
+    }
+    find_in(&text, &query, is_spanish_locale())
 }
 
-fn parse_online(raw: &[u8]) -> Option<Vec<City>> {
-    let json: serde_json::Value = serde_json::from_slice(raw).ok()?;
-    let rows = json.get("results").and_then(|r| r.as_array()).cloned().unwrap_or_default();
-    let text = |row: &serde_json::Value, key: &str| row.get(key).and_then(|v| v.as_str()).map(str::to_string);
-    Some(
-        rows.iter()
-            .filter_map(|row| {
-                let mut name = text(row, "name")?;
-                // Hay muchas con el mismo nombre: se distinguen por la región.
-                if let Some(region) = text(row, "admin1").or_else(|| text(row, "country")) {
-                    if region != name {
-                        name = format!("{name}, {region}");
-                    }
-                }
-                Some(City {
-                    name,
-                    zone: text(row, "timezone")?,
-                    lat: row.get("latitude")?.as_f64()?,
-                    lon: row.get("longitude")?.as_f64()?,
-                })
-            })
-            .collect(),
-    )
+fn find_in(text: &str, query: &str, spanish: bool) -> Vec<City> {
+    let mut blocks = text.split("\n\n");
+    let mut block = || blocks.next().unwrap_or_default().lines();
+    let (zones, regions): (Vec<&str>, Vec<&str>) = (block().collect(), block().collect());
+    let mut found: Vec<(usize, &str)> =
+        block().filter_map(|line| Some((line.split('\t').take(4).filter_map(|n| rank(n, query)).min()?, line))).collect();
+    // El orden es estable: a igualdad, se queda el de la lista, por habitantes.
+    found.sort_by_key(|(rank, _)| *rank);
+    let city = |line: &str| {
+        let cols: Vec<&str> = line.split('\t').collect();
+        let [main, es, en, _, region, zone, lat, lon] = cols[..] else { return None };
+        let own = if spanish { es } else { en };
+        let name = if own.is_empty() { main } else { own };
+        let (region_es, region_en) = regions.get(region.parse::<usize>().ok()?)?.split_once('\t')?;
+        let region = if spanish { region_es } else { region_en };
+        // Hay muchas con el mismo nombre: se distinguen por la región.
+        let name = if region.is_empty() || region == name { name.to_string() } else { format!("{name}, {region}") };
+        Some(City { name, zone: zones.get(zone.parse::<usize>().ok()?)?.to_string(), lat: lat.parse().ok()?, lon: lon.parse().ok()? })
+    };
+    found.into_iter().filter_map(|(_, line)| city(line)).take(MAX_FOUND).collect()
+}
+
+/// Lo bien que `name` responde a `query`, de mejor a peor; nada si no la contiene.
+fn rank(name: &str, query: &str) -> Option<usize> {
+    let name = plain(name);
+    let at = name.find(query)?;
+    Some(match at {
+        0 if name.len() == query.len() => 0,
+        0 => 1,
+        _ if !name[..at].ends_with(char::is_alphanumeric) => 2,
+        _ => 3,
+    })
 }
 
 /// Tres letras para los relojes pequeños: «CDM», «TOK».
@@ -251,13 +271,46 @@ mod tests {
     }
 
     #[test]
-    fn online_answers_are_read_and_empty_ones_are_not_an_error() {
-        let raw = br#"{"results":[{"name":"Lugo","latitude":43.0,"longitude":-7.55,"timezone":"Europe/Madrid","admin1":"Galicia"},{"name":"Sin zona"}]}"#;
-        let found = parse_online(raw).unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!((found[0].name.as_str(), found[0].zone.as_str()), ("Lugo, Galicia", "Europe/Madrid"));
-        assert_eq!(parse_online(b"{\"generationtime_ms\":0.1}"), Some(Vec::new()));
-        assert_eq!(parse_online(b"<html>"), None);
+    fn a_neighbourhood_does_not_take_the_place_of_its_namesake_city() {
+        // En GeoNames hay también un barrio Campo Grande en la ciudad de São Paulo.
+        let found = search_world("campo grande");
+        assert!(found[0].name.starts_with("Campo Grande, Mato Grosso d"), "{found:?}");
+        assert_eq!(found[0].zone, "America/Campo_Grande");
+        assert!((found[0].lat + 20.44).abs() < 0.05 && (found[0].lon + 54.65).abs() < 0.05);
+        assert!(!found.iter().any(|c| c.name.contains("São Paulo")), "{found:?}");
+    }
+
+    #[test]
+    fn the_world_list_is_whole_and_searched_by_any_name() {
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(WORLD_CITIES).read_to_string(&mut text).unwrap();
+        let blocks: Vec<&str> = text.split("\n\n").collect();
+        assert_eq!(blocks.len(), 3);
+        assert!(blocks[0].lines().all(|z| crate::data::zone(z).is_some()));
+        let (zones, regions) = (blocks[0].lines().count(), blocks[1].lines().count());
+        for line in blocks[2].lines() {
+            let cols: Vec<&str> = line.split('\t').collect();
+            assert_eq!(cols.len(), 8, "{line}");
+            assert!(cols[4].parse::<usize>().unwrap() < regions && cols[5].parse::<usize>().unwrap() < zones, "{line}");
+            assert!(cols[6].parse::<f64>().unwrap().abs() <= 90.0 && cols[7].parse::<f64>().unwrap().abs() <= 180.0);
+        }
+        let first = |q: &str, spanish| find_in(&text, &plain(q), spanish)[0].name.clone();
+        assert_eq!(first("nueva york", true), "Nueva York");
+        assert!(first("NEW YORK", false).starts_with("New York"));
+        assert!(first("munich", true).starts_with("Múnich, "));
+        assert!(first("köln", false).starts_with("Cologne, "));
+        assert!(first("a coruna", true).starts_with("A Coruña"));
+        assert!(find_in(&text, "qqqq", true).is_empty());
+        assert!(find_in(&text, "san", true).len() <= MAX_FOUND);
+    }
+
+    #[test]
+    fn the_exact_name_goes_first_and_then_the_most_populated() {
+        let text = "Z/A\n\nUno\tOne\nDos\tTwo\n\nNuevo Lugo\t\t\t\t0\t0\t1.00\t1.00\nLugones\t\t\t\t0\t0\t2.00\t2.00\n\
+                    Lugo\t\t\t\t1\t0\t3.00\t3.00\nLugo\t\t\t\t0\t0\t4.00\t4.00\n";
+        let names = |spanish| find_in(text, "lugo", spanish).into_iter().map(|c| c.name).collect::<Vec<_>>();
+        assert_eq!(names(true), ["Lugo, Dos", "Lugo, Uno", "Lugones, Uno", "Nuevo Lugo, Uno"]);
+        assert_eq!(names(false)[0], "Lugo, Two");
     }
 
     #[test]

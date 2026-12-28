@@ -2601,6 +2601,7 @@ dependencies = [
 name = "malus-de-widgets"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "gdk-pixbuf",
  "gio",
  "glib",

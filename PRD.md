@@ -173,7 +173,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 ### 3.7. Notificaciones y Concentración (`crates/notifications`)
 
 - Avisos agrupados por aplicación, con acciones, respuesta rápida, miniaturas y Centro de Notificaciones.
-- **Widgets** en el Centro de Notificaciones, con una galería para añadirlos, cambiarles el tamaño y ordenarlos. Los datos del clima son de Open-Meteo.
+- **Widgets** en el Centro de Notificaciones, con una galería para añadirlos, cambiarles el tamaño y ordenarlos. Los datos del clima son de Open-Meteo, y las ciudades, de una lista propia (GeoNames) que se busca sin internet.
 - **Concentración:** perfiles con horarios, aplicaciones permitidas y excepción para lo urgente.
 - Privacidad: la vista previa puede ocultarse con la sesión bloqueada.
 

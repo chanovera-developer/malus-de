@@ -332,8 +332,8 @@ impl Editor {
         self.list.append(&note);
     }
 
-    /// Sin nada escrito, las tuyas. Al escribir, primero las de la lista propia, y cuando se deja de
-    /// escribir, también las de fuera.
+    /// Sin nada escrito, las tuyas. Al escribir, primero las más conocidas, y cuando se deja de
+    /// escribir, también las del resto del mundo.
     fn find(self: &Rc<Self>, query: &str) {
         let turn = self.turn.get().wrapping_add(1);
         self.turn.set(turn);
@@ -355,25 +355,16 @@ impl Editor {
         }
         let found = cities::search(&query);
         self.section(t("widgets.other_places"), found.iter().cloned().map(Some).collect());
-        if query.chars().count() < 3 {
-            if found.is_empty() {
-                self.note(t("widgets.city_none"));
-            }
-            return;
-        }
-        if found.is_empty() {
-            self.note(t("widgets.city_searching"));
-        }
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let current = |w: &Weak<Self>| w.upgrade().filter(|e| e.turn.get() == turn);
-            glib::timeout_future(Duration::from_millis(450)).await;
+            glib::timeout_future(Duration::from_millis(120)).await;
             if current(&weak).is_none() {
                 return;
             }
-            let online = gio::spawn_blocking(move || cities::search_online(&query)).await.ok().flatten();
+            let world = gio::spawn_blocking(move || cities::search_world(&query)).await;
             let Some(e) = current(&weak) else { return };
-            let all = merge(found, online.unwrap_or_default());
+            let all = merge(found, world.unwrap_or_default());
             e.clear();
             if all.is_empty() {
                 e.note(t("widgets.city_none"));
@@ -488,10 +479,10 @@ impl Editor {
     }
 }
 
-/// Las de fuera que no están ya entre las propias.
-fn merge(own: Vec<City>, online: Vec<City>) -> Vec<City> {
+/// Las del mundo que no están ya entre las conocidas.
+fn merge(own: Vec<City>, world: Vec<City>) -> Vec<City> {
     let near = |a: &City, b: &City| (a.lat - b.lat).abs() < 0.2 && (a.lon - b.lon).abs() < 0.2;
-    let new: Vec<City> = online.into_iter().filter(|c| !own.iter().any(|o| near(o, c))).collect();
+    let new: Vec<City> = world.into_iter().filter(|c| !own.iter().any(|o| near(o, c))).collect();
     own.into_iter().chain(new).collect()
 }
 
