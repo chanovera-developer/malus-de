@@ -78,6 +78,24 @@ impl SpatialManager {
         });
     }
 
+    /// Quita los bordes de Control Universal: al cerrarse este programa no queda quien los atienda.
+    pub fn disable_universal_control_in_compositor(&self) {
+        let _ = IpcClient::send_command(IpcMessage::ConfigureUniversalControl {
+            enabled: false,
+            push_through_edge: true,
+            left_edge_device: None,
+            right_edge_device: None,
+        });
+    }
+
+    /// Si hay una pantalla, una ventana o el teclado compartidos con otro equipo.
+    pub fn is_active(&self) -> bool {
+        let st = self.inner.lock().unwrap();
+        st.active_virtual_display.is_some()
+            || st.active_remote_window.is_some()
+            || st.active_universal_control.is_some()
+    }
+
     pub fn status_snapshot(&self) -> SpatialStatusSnapshot {
         let st = self.inner.lock().unwrap();
         SpatialStatusSnapshot {

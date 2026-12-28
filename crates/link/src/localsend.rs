@@ -400,9 +400,16 @@ impl LocalSendEngine {
         let contacts = load_contacts(&data_dir);
         let my_devices = load_my_devices(&data_dir);
 
-        // Bind del servidor TCP LocalSend (53317 o puerto efímero si ya está ocupado)
-        let listener = TcpListener::bind(("0.0.0.0", LOCALSEND_DEFAULT_PORT))
-            .or_else(|_| TcpListener::bind(("0.0.0.0", 0)));
+        // Bind del servidor TCP LocalSend (53317 o puerto efímero si ya está ocupado). Se insiste un
+        // momento: puede tenerlo aún el proceso anterior, que se estaba cerrando por falta de uso.
+        let listener = (0..4)
+            .find_map(|attempt| {
+                if attempt > 0 {
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+                TcpListener::bind(("0.0.0.0", LOCALSEND_DEFAULT_PORT)).ok()
+            })
+            .map_or_else(|| TcpListener::bind(("0.0.0.0", 0)), Ok);
         let (listener_opt, bound_port) = match listener {
             Ok(l) => {
                 let p = l
@@ -530,6 +537,19 @@ impl LocalSendEngine {
                 sweep_local_network(&shared_ref);
             });
         }
+    }
+
+    /// Si tiene que seguir en marcha aunque nadie lo use: visible para otros, con equipos propios
+    /// enlazados, o a medias de emparejar, preguntar o recibir.
+    pub fn needs_to_run(&self) -> bool {
+        prune_stale_state(&self.shared);
+        let mut st = self.shared.lock().unwrap();
+        st.effective_mode() != AirDropMode::Off
+            || !st.my_devices.is_empty()
+            || st.pairing.as_ref().is_some_and(|w| w.is_active())
+            || st.prompt_active
+            || !st.sessions.is_empty()
+            || ACTIVE_HTTP_CONNS.load(Ordering::Relaxed) > 0
     }
 
     pub fn port(&self) -> u16 {
@@ -847,7 +867,7 @@ impl LocalSendEngine {
             return Err(tf("link.err_file_missing", &[("path", file_path)]));
         }
 
-        let peer = self.resolve_target_peer(target_id)?;
+        let peer = self.find_target_peer(target_id)?;
         // Un contacto ya confiable nunca puede degradarse a HTTP en claro (ADR 0024, M7).
         if !peer.protocol.eq_ignore_ascii_case("https")
             && self
@@ -1001,7 +1021,7 @@ impl LocalSendEngine {
         if trimmed.is_empty() {
             return Err(t("link.err_empty_url").to_string());
         }
-        let peer = self.resolve_target_peer(target_id)?;
+        let peer = self.find_target_peer(target_id)?;
         // Un contacto ya confiable nunca puede degradarse a HTTP en claro (ADR 0024, M7).
         if !peer.protocol.eq_ignore_ascii_case("https")
             && self
@@ -1093,6 +1113,15 @@ impl LocalSendEngine {
         );
         notify_airdrop(t("link.localsend_sent_title"), &msg);
         Ok(msg)
+    }
+
+    /// Como [`Self::resolve_target_peer`], pero recién arrancado, sin haber visto aún a nadie,
+    /// busca antes en la red.
+    fn find_target_peer(&self, target_id: &str) -> Result<LocalSendPeer, String> {
+        if self.shared.lock().unwrap().peers.is_empty() {
+            self.scan_peers(2);
+        }
+        self.resolve_target_peer(target_id)
     }
 
     fn resolve_target_peer(&self, target_id: &str) -> Result<LocalSendPeer, String> {
@@ -3770,7 +3799,7 @@ fn copy_chunked_body_limited<R: BufRead>(
 // Identidad TLS autofirmada, saneamiento de rutas y utilidades
 // =========================================================================
 
-fn resolve_link_data_dir() -> PathBuf {
+pub(crate) fn resolve_link_data_dir() -> PathBuf {
     if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
         if !xdg.trim().is_empty() {
             return PathBuf::from(xdg).join("malus-de/link");

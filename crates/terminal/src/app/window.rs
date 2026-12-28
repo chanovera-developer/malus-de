@@ -1370,32 +1370,10 @@ fn publish_terminal_graft_cwd(cwd: &std::path::Path) {
         state: serde_json::Value::Null,
         updated_at: now,
     };
-    if let Ok(json) = serde_json::to_string(&activity) {
-        std::thread::spawn(move || {
-            if let Ok(conn) = zbus::blocking::Connection::session() {
-                let _ = conn.call_method(
-                    Some("org.malus_de.Link"),
-                    "/org/malus_de/Link",
-                    Some("org.malus_de.Link"),
-                    "PublishGraftActivity",
-                    &("dev.malus.Terminal", json.as_str()),
-                );
-            }
-        });
-    }
+    std::thread::spawn(move || malus_de_common::graft::publish_activity_blocking(&activity));
 }
 
 fn clear_terminal_graft_activity() {
     LAST_TERMINAL_GRAFT_CWD.with(|cell| *cell.borrow_mut() = None);
-    std::thread::spawn(|| {
-        if let Ok(conn) = zbus::blocking::Connection::session() {
-            let _ = conn.call_method(
-                Some("org.malus_de.Link"),
-                "/org/malus_de/Link",
-                Some("org.malus_de.Link"),
-                "ClearGraftActivity",
-                &("dev.malus.Terminal",),
-            );
-        }
-    });
+    std::thread::spawn(|| malus_de_common::graft::clear_activity_blocking("dev.malus.Terminal"));
 }

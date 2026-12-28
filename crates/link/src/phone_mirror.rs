@@ -116,6 +116,14 @@ impl PhoneMirrorManager {
         }
     }
 
+    /// Si hay una pantalla duplicada o un emparejamiento a medias.
+    pub fn is_busy(&self) -> bool {
+        let mut st = self.inner.lock().unwrap();
+        reap_exited_mirrors(&mut st.active_mirrors);
+        !st.active_mirrors.is_empty()
+            || st.wireless_pairing.as_ref().is_some_and(|w| Instant::now() < w.expires_at)
+    }
+
     pub fn first_ready_serial(&self) -> Option<String> {
         let st = self.inner.lock().unwrap();
         st.devices

@@ -16,6 +16,7 @@ mod graft;
 mod graft_pairing;
 mod kdeconnect;
 mod localsend;
+mod on_demand;
 mod phone_camera;
 mod phone_mirror;
 mod protocol;
@@ -28,6 +29,7 @@ use airdrop::{
 use kdeconnect::KdeConnectEngine;
 use localsend::{LocalSendEngine, LOCALSEND_PEER_PREFIX};
 use malus_de_common::phone::{PhoneCameraFacing, PhoneContinuityPrefs};
+use on_demand::{Launch, Sending};
 use phone_camera::PhoneCameraManager;
 use phone_mirror::PhoneMirrorManager;
 use spatial::SpatialManager;
@@ -43,6 +45,19 @@ pub struct LinkServer {
     pub awdl_enabled: Arc<AtomicBool>,
     #[allow(dead_code)]
     pub is_running: Arc<AtomicBool>,
+}
+
+impl LinkServer {
+    /// Si tiene que seguir en marcha aunque nadie lo use.
+    fn needs_to_run(&self) -> bool {
+        Sending::any()
+            || self.awdl_enabled.load(Ordering::SeqCst)
+            || self.localsend.needs_to_run()
+            || self.kdeconnect.needs_to_run()
+            || self.spatial.is_active()
+            || self.phone_mirror.is_busy()
+            || self.phone_camera.active_serial().is_some()
+    }
 }
 
 #[interface(name = "org.malus_de.Link")]
@@ -220,6 +235,7 @@ impl LinkServer {
         let awdl_on = self.awdl_enabled.load(Ordering::SeqCst);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
+            let _sending = Sending::start();
             let use_localsend = target.starts_with(LOCALSEND_PEER_PREFIX)
                 || ls.has_peer(&target)
                 || ((target.trim().is_empty() || target.trim() == "auto") && !ls.peers().is_empty())
@@ -249,6 +265,7 @@ impl LinkServer {
         let awdl_on = self.awdl_enabled.load(Ordering::SeqCst);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
+            let _sending = Sending::start();
             let use_localsend = target.starts_with(LOCALSEND_PEER_PREFIX)
                 || ls.has_peer(&target)
                 || ((target.trim().is_empty() || target.trim() == "auto") && !ls.peers().is_empty())
@@ -343,6 +360,7 @@ impl LinkServer {
         let kdc = Arc::clone(&self.kdeconnect);
         let awdl_on = self.awdl_enabled.load(Ordering::SeqCst);
         std::thread::spawn(move || {
+            let _sending = Sending::start();
             if !device_id.starts_with(LOCALSEND_PEER_PREFIX)
                 && !ls.has_peer(&device_id)
                 && !kdc.paired_connected_devices().is_empty()
@@ -782,9 +800,42 @@ impl LinkServer {
     }
 }
 
+/// Al arrancarlo D-Bus, el `PATH` no es el de la sesión: puede faltar la carpeta de Malus DE, y de
+/// ahí salen Branches y la Terminal que se abren al continuar algo de otro equipo.
+fn add_own_folder_to_path() {
+    let Some(dir) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_path_buf())) else {
+        return;
+    };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<_> = std::env::split_paths(&path).collect();
+    if !dirs.contains(&dir) {
+        if let Ok(joined) = std::env::join_paths(std::iter::once(dir).chain(dirs)) {
+            std::env::set_var("PATH", joined);
+        }
+    }
+}
+
 fn main() -> Result<()> {
     init_logging("malus_de_link");
     let _ = malus_de_common::i18n::init();
+    let on_demand = match Launch::from_args(std::env::args()) {
+        Launch::Resident => false,
+        Launch::OnDemand => true,
+        Launch::SessionStart => {
+            let registered = on_demand::register();
+            let data_dir = localsend::resolve_link_data_dir();
+            if registered && !on_demand::wanted_at_startup(&data_dir, &PhoneContinuityPrefs::load()) {
+                info!("PollenDrop arrancará cuando haga falta: no hay equipos ni teléfonos enlazados");
+                return Ok(());
+            }
+            registered
+        }
+        Launch::SessionEnd => {
+            on_demand::unregister();
+            return Ok(());
+        }
+    };
+    add_own_folder_to_path();
     info!("Iniciando PollenDrop Daemon (LocalSend v2.1 Wi-Fi/LAN + Graft + AirDrop AWDL opcional)...");
 
     let is_running = Arc::new(AtomicBool::new(true));
@@ -905,6 +956,7 @@ fn main() -> Result<()> {
         }
     });
 
+    let for_idle = s_server.clone();
     zbus::block_on(async {
         let connection = zbus::connection::Builder::session()?
             .name("org.malus_de.Link")?
@@ -913,6 +965,14 @@ fn main() -> Result<()> {
             .await?;
 
         info!("Servicio D-Bus org.malus_de.Link listo (LocalSend v2.1 + Graft activos).");
+        if on_demand {
+            let spatial = Arc::clone(&for_idle.spatial);
+            on_demand::exit_when_idle(
+                connection.clone(),
+                move || for_idle.needs_to_run(),
+                move || spatial.disable_universal_control_in_compositor(),
+            );
+        }
         while let Ok(offer_json) = offer_rx.recv().await {
             if let Ok(iface_ref) = connection
                 .object_server()

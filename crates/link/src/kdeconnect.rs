@@ -258,6 +258,13 @@ impl KdeConnectEngine {
         self.shared.lock().unwrap().prefs.clone()
     }
 
+    /// Si hay un teléfono enlazado, que espera encontrar este equipo.
+    pub fn needs_to_run(&self) -> bool {
+        let st = self.shared.lock().unwrap();
+        st.prefs.kdeconnect_enabled
+            && (!st.paired.is_empty() || st.phones.values().any(|p| p.pending_incoming_pair))
+    }
+
     pub fn set_prefs(&self, prefs: PhoneContinuityPrefs) -> bool {
         let should_start = {
             let mut st = self.shared.lock().unwrap();

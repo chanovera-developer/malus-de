@@ -430,7 +430,7 @@ fn clear_branches_graft_activity() {
             "ClearGraftActivity",
             Some(&("dev.malus.Branches",).to_variant()),
             Some(glib::VariantTy::new("(b)").unwrap()),
-            gio::DBusCallFlags::NONE,
+            gio::DBusCallFlags::NO_AUTO_START,
             1500,
             gio::Cancellable::NONE,
         );
@@ -7500,7 +7500,7 @@ impl BranchesWindow {
                         "PublishGraftActivity",
                         Some(&("dev.malus.Branches", json).to_variant()),
                         Some(glib::VariantTy::new("(bs)").unwrap()),
-                        gio::DBusCallFlags::NONE,
+                        gio::DBusCallFlags::NO_AUTO_START,
                         1500,
                         gio::Cancellable::NONE,
                     );

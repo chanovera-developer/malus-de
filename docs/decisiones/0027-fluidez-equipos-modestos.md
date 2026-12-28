@@ -175,7 +175,10 @@ La sesión fija `GSK_RENDERER=cairo`: ahorra memoria y a cambio dibuja con la CP
 ## Fase 6 — Memoria
 
 - [ ] **Memoria retenida en el compositor.** Durante la medición pasó de 116 a 202 MB, en cuatro zonas de unos 26 MB que glibc reserva por hilo. Podría venir de los hilos que compilan shaders en AMD, y entonces no afectaría al N5100. Reproducirlo antes de probar `mallopt(M_ARENA_MAX)` o `release_free_heap()`.
-- [ ] **PollenDrop solo si se usa (26 MB).** Arranca siempre, aunque nadie lo use. **Decidido el 2026-12-27:** arranca a demanda, al abrir su panel o al enviar algo, y se cierra cuando no hace falta. Mientras el equipo sea visible, o haya equipos o un teléfono enlazados, sigue en marcha para poder recibir.
+- [x] **PollenDrop solo si se usa (26 MB).** *(2026-12-27)* Lo arranca D-Bus al abrir su panel o al enviar algo, y se cierra tras 5 minutos sin uso ([`on_demand.rs`](../../crates/link/src/on_demand.rs)).
+  - **Sigue en marcha mientras hace falta:** si el equipo es visible («Sólo contactos» o «Todos»), si hay equipos propios o un teléfono enlazados, y durante un envío, una recepción, un emparejamiento, una duplicación o la cámara. Con algo enlazado arranca ya con la sesión.
+  - **Sin instalar nada:** `malus-de-link --session-start` deja su archivo de servicio en `$XDG_RUNTIME_DIR/dbus-1/services`, apuntando a su propio ejecutable, y `--session-end` lo quita. Si el bus no lo admite, se queda en marcha toda la sesión, como antes.
+  - **Quien solo informa no lo arranca ni lo mantiene despierto** (`NO_AUTO_START`): la carpeta abierta en Branches y la Terminal, la pestaña del navegador, lo copiado, el Dock y el estado que enseña el Centro de Control al abrirse ([`common/src/link.rs`](../../crates/common/src/link.rs)).
 - [ ] **Xwayland al abrir la primera app X11 (33 MB).** Smithay 0.7 lo lanza al crear los sockets, así que el compositor tendría que crearlos y vigilarlos él. Solo ahorra si no se usan apps X11. Si resulta frágil, se descarta.
 
 ---

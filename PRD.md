@@ -54,10 +54,10 @@ graph TD
         Shell["malus-de-shell (único proceso GTK4)<br/>barra superior, Dock, notificaciones,<br/>iconos del escritorio"]
         Clip["malus-de-clipboard<br/>historial, sin ventana"]
         Polkit["malus-de-polkit-agent<br/>sin ventana"]
-        Link["malus-de-link<br/>archivos, Graft y teléfono"]
     end
 
     subgraph Demanda ["Se abren al usarlos"]
+        Link["malus-de-link<br/>archivos, Graft y teléfono"]
         Apps["Branches · Ajustes · Terminal · Contraseñas · Vista Previa · Tienda"]
         Dialogs["clipboard-ui · polkit-dialog · screenshot<br/>portal · spatial-viewer"]
         Lock["malus-de-session-lock<br/>bloqueo y pantalla de acceso"]
@@ -79,6 +79,8 @@ graph TD
     Apps --> Sys
     Polkit --> Sys
 ```
+
+`malus-de-link` arranca al usarlo, y sigue en marcha mientras el equipo sea visible o tenga otro equipo o un teléfono enlazados ([ADR 0027](docs/decisiones/0027-fluidez-equipos-modestos.md)).
 
 El shell se unificó en un proceso para ahorrar memoria ([ADR 0026](docs/decisiones/0026-arquitectura-ligera-shell-unificado.md)). La barra, el Dock, las notificaciones y el escritorio son bibliotecas dentro de `malus-de-shell`.
 
@@ -449,6 +451,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 
 **Se puede probar en la sesión de siempre**
 
+- [ ] **PollenDrop a demanda:** que no esté en marcha al entrar, que arranque al abrir su panel y que se cierre a los 5 minutos con la visibilidad en «Nadie».
 - [ ] **Vista Previa:** menú global, cristal, arrastrar miniaturas, imprimir y escanear.
 - [ ] **Tienda:** Flatpak, los orígenes del sistema, la actualización al reiniciar y los menús.
 - [ ] **Panel Abrir/Guardar:** abrir, guardar y cancelar en Brave, en una app Electron y en una Qt.

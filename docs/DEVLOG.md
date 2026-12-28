@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — PollenDrop arranca a demanda
+
+- **Antes** `malus-de-link` estaba en marcha toda la sesión, aunque nadie lo usara. **Ahora** lo arranca D-Bus al abrir su panel o al enviar algo, y se cierra tras 5 minutos sin uso. Sigue en marcha mientras el equipo sea visible o tenga otro equipo o un teléfono enlazados. El detalle, en el [ADR 0027](decisiones/0027-fluidez-equipos-modestos.md), fase 6.
+- **Se registra solo**, sin `sudo`: al empezar la sesión deja su archivo de servicio en la carpeta temporal del usuario, y al salir lo quita.
+- **No lo despiertan** los avisos de Branches, la Terminal, el navegador, el portapapeles y el Dock, ni abrir el Centro de Control.
+- **Recién arrancado** aún no conoce a nadie: al enviar busca antes en la red, y el panel vuelve a mirar los teléfonos a los 2,5 s.
+- Al cerrarse quita al compositor los bordes de Control Universal, que se quedarían avisando a nadie.
+
+### Verificación
+- Pruebas: `common` 204, PollenDrop 51 (cinco nuevas), portapapeles 12, barra 80, Dock 51 y Terminal 16, todas bien. Branches, 131 de 133, con los dos fallos que ya tenía.
+- El programa real en un bus aislado, con `dbus-broker` y un `systemd` simulado: no arranca con la sesión, no lo despierta una llamada pasiva, arranca y contesta en 25 ms, se cierra sin uso, no se cierra en «Sólo contactos», se queda si hay un equipo enlazado y no se puede arrancar tras el fin de sesión. Con la carpeta sin permisos, se queda en marcha.
+- Dos programas reales en redes virtuales separadas: uno recién arrancado, que aún no conoce a nadie, encuentra al otro y le envía un archivo en 1,6 s.
+- **Sin probar:** la sesión real, `dbus-daemon` (Debian y Ubuntu) y la prueba de NixOS, que se ha adaptado.
+
 ## [2026-12-27] — README al día y repaso de las decisiones
 
 - **README:** widgets, Centro de Control editable, gelatina, aplicaciones propias, Night Shift manual, crates y la lista de ADR con trabajo pendiente. Atribución de Open-Meteo en los créditos.
@@ -17,7 +31,7 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
   - [PRD](../PRD.md): widgets, Night Shift manual, galería de controles y el crate `widgets`.
 - **Decisiones tomadas:**
   - Los botones y el reloj de la barra se quedan en cápsula ([ADR 0022](decisiones/0022-framework-ui-malus.md)).
-  - PollenDrop arrancará a demanda ([ADR 0027](decisiones/0027-fluidez-equipos-modestos.md)).
+  - PollenDrop arranca a demanda ([ADR 0027](decisiones/0027-fluidez-equipos-modestos.md)).
 - **PollenDrop, probado:** recibe archivos de un Mac con la aplicación oficial de LocalSend, en uso real.
 - **PR #24 (polkit y bloqueo), cerrado sin fusionar:** las ventanas de bloqueo huérfanas ya estaban resueltas en `e35cd443`. Llamar al agente de polkit desde otro proceso no es posible con la política predeterminada del bus de sistema: una llamada de prueba entre dos conexiones propias se rechaza con `AccessDenied`.
 

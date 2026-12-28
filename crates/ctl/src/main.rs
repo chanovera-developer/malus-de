@@ -837,6 +837,9 @@ fn main() -> Result<()> {
                     binary.to_string()
                 };
                 let mut cmd = Command::new(&exec_cmd);
+                if binary == "malus-de-link" {
+                    cmd.arg("--session-start");
+                }
                 cmd.env("WAYLAND_DISPLAY", &wayland_disp);
                 cmd.env("GDK_BACKEND", "wayland");
                 cmd.process_group(0);
@@ -1549,15 +1552,13 @@ fn publish_graft_url_dbus(app_id: &str, url: &str, title: &str) -> Result<bool> 
         updated_at: now,
     };
     let json = serde_json::to_string(&activity)?;
-    let conn = zbus::blocking::Connection::session()?;
-    let reply = conn.call_method(
-        Some("org.malus_de.Link"),
-        "/org/malus_de/Link",
-        Some("org.malus_de.Link"),
+    // Sin PollenDrop en marcha no hay a quién ofrecérselo: el navegador publica a cada pestaña.
+    let Some((ok, err)) = malus_de_common::link::call_if_running_blocking::<_, (bool, String)>(
         "PublishGraftActivity",
         &(clean_app, json.as_str()),
-    )?;
-    let (ok, err): (bool, String) = reply.body().deserialize()?;
+    ) else {
+        return Ok(false);
+    };
     if !ok && !err.is_empty() {
         anyhow::bail!("{}", err);
     }
@@ -1570,16 +1571,7 @@ fn clear_graft_activity_dbus(app_id: &str) -> Result<bool> {
     } else {
         app_id.trim()
     };
-    let conn = zbus::blocking::Connection::session()?;
-    let reply = conn.call_method(
-        Some("org.malus_de.Link"),
-        "/org/malus_de/Link",
-        Some("org.malus_de.Link"),
-        "ClearGraftActivity",
-        &(clean_app,),
-    )?;
-    let ok: bool = reply.body().deserialize()?;
-    Ok(ok)
+    Ok(malus_de_common::link::call_if_running_blocking("ClearGraftActivity", &(clean_app,)).unwrap_or(false))
 }
 
 fn handle_graft_command(action: GraftAction) -> Result<()> {

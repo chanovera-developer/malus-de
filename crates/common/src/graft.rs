@@ -220,15 +220,10 @@ impl GraftActivity {
 pub fn publish_activity_blocking(activity: &GraftActivity) -> Result<(), String> {
     activity.validate()?;
     let json = serde_json::to_string(activity).map_err(|e| e.to_string())?;
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
-    conn.call_method(
-        Some("org.malus_de.Link"),
-        "/org/malus_de/Link",
-        Some("org.malus_de.Link"),
+    let _: Option<(bool, String)> = crate::link::call_if_running_blocking(
         "PublishGraftActivity",
         &(activity.app_id.as_str(), json.as_str()),
-    )
-    .map_err(|e| e.to_string())?;
+    );
     Ok(())
 }
 
@@ -238,15 +233,7 @@ pub fn clear_activity_blocking(app_id: &str) -> Result<(), String> {
     if !is_valid_graft_id(app_id) {
         return Err("app_id inválido".to_string());
     }
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
-    conn.call_method(
-        Some("org.malus_de.Link"),
-        "/org/malus_de/Link",
-        Some("org.malus_de.Link"),
-        "ClearGraftActivity",
-        &(app_id,),
-    )
-    .map_err(|e| e.to_string())?;
+    let _: Option<bool> = crate::link::call_if_running_blocking("ClearGraftActivity", &(app_id,));
     Ok(())
 }
 

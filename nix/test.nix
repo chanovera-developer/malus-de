@@ -68,6 +68,10 @@ in
         capture("2-escritorio")
         print(machine.succeed(f"cat {log}"))
 
+    with subtest("PollenDrop no está en marcha hasta que se le llama"):
+        machine.fail("pgrep -u alicia -x malus-de-link")
+        machine.succeed(in_session("gdbus call --session --dest org.malus_de.Link --object-path /org/malus_de/Link --method org.malus_de.Link.GetAirDropMode"))
+
     with subtest("Los programas salen del paquete y los datos se encuentran"):
         for name in ["malus-de-compositor", "malus-de-shell", "malus-de-link"]:
             exe = machine.succeed(f"readlink /proc/$(pgrep -u alicia -f /{name} | head -1)/exe").strip()

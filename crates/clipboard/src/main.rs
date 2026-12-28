@@ -1220,15 +1220,10 @@ fn should_publish_to_universal_clipboard(
 #[allow(dead_code)]
 fn publish_universal_clipboard_async(mime_type: String, data: Vec<u8>) {
     std::thread::spawn(move || {
-        if let Ok(conn) = zbus::blocking::Connection::session() {
-            let _ = conn.call_method(
-                Some("org.malus_de.Link"),
-                "/org/malus_de/Link",
-                Some("org.malus_de.Link"),
-                "PublishUniversalClipboard",
-                &(mime_type, data),
-            );
-        }
+        let _: Option<bool> = malus_de_common::link::call_if_running_blocking(
+            "PublishUniversalClipboard",
+            &(mime_type, data),
+        );
     });
 }
 

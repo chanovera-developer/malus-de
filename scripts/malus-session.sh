@@ -392,9 +392,9 @@ echo "🍏 [2/3] Iniciando Shell Unificado (malus-de-shell)..."
 SHELL_PID=$!
 
 # 3. Iniciar Demonio PollenDrop & AirDrop (D-Bus org.malus_de.Link)
-echo "📡 [3/3] Iniciando Demonio de Enlace y AirDrop (malus-de-link)..."
-"$BIN_DIR/malus-de-link" &
-LINK_PID=$!
+#    Arranca a demanda: esto lo registra y solo se queda si hay equipos o un teléfono enlazados.
+echo "📡 [3/3] Registrando PollenDrop (malus-de-link)..."
+"$BIN_DIR/malus-de-link" --session-start &
 
 # 7. Iniciar Aplicación de prueba (Calculadora GNOME)
 echo "🧮 Lanzando ventana de prueba (gnome-calculator)..."
@@ -421,7 +421,8 @@ cleanup() {
     fi
     [ -n "$POLKIT_AGENT_PID" ] && kill "$POLKIT_AGENT_PID" 2>/dev/null || true
     kill "$CALC_PID" 2>/dev/null || true
-    kill "$LINK_PID" 2>/dev/null || true
+    "$BIN_DIR/malus-de-link" --session-end 2>/dev/null || true
+    pkill -u "$(id -u)" -x malus-de-link 2>/dev/null || true
     kill "$SHELL_PID" 2>/dev/null || true
     kill "$COMPOSITOR_PID" 2>/dev/null || true
     echo "Sesión finalizada limpiamente."

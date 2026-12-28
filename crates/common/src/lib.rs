@@ -24,6 +24,7 @@ pub mod i18n;
 pub mod icon_tile;
 pub mod housekeeping;
 pub mod ipc;
+pub mod link;
 pub mod logging;
 pub mod memory;
 pub mod menubar_apps;

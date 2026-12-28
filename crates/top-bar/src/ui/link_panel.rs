@@ -339,6 +339,19 @@ pub(crate) fn build(close: Rc<dyn Fn()>, on_mode: Rc<dyn Fn(&str)>) -> LinkPanel
                     u(&get_link_mode_dbus().await);
                     set_link_status(&s, t("tray.airdrop_dbus_unavailable"));
                 }
+                // Recién arrancado aún no sabe qué teléfonos hay: se vuelve a mirar.
+                glib::timeout_future(std::time::Duration::from_millis(2500)).await;
+                refresh_phone_widget_section(
+                    &ph_sec,
+                    &ph_lbl,
+                    &ph_mir,
+                    &ph_cam,
+                    &ph_ring,
+                    &ph_cam_flag,
+                    &ph_kdc_id,
+                    &ph_adb_ser,
+                )
+                .await;
             });
         })
     };
@@ -669,6 +682,16 @@ pub(super) fn set_link_mode_dbus_and_refresh(mode: &'static str, refresh: Rc<dyn
             });
         }
     });
+}
+
+/// Modo de recepción sin arrancar PollenDrop: si no está en marcha, nadie puede enviar nada.
+pub(super) async fn link_mode_if_running() -> String {
+    let Ok(conn) = zbus::Connection::session().await else {
+        return "off".to_string();
+    };
+    malus_de_common::link::call_if_running(&conn, "GetAirDropMode", &())
+        .await
+        .unwrap_or_else(|| "off".to_string())
 }
 
 pub(super) async fn get_airdrop_status_json_dbus() -> Option<serde_json::Value> {

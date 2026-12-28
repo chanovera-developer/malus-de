@@ -12,11 +12,10 @@ async-channel.workspace = true
 calloop.workspace = true
 calloop-wayland-source.workspace = true
 libc = "0.2"
-malus-de-common.workspace = true
+malus-de-common = { workspace = true, features = ["dbus"] }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 toml.workspace = true
 wayland-client.workspace = true
 wayland-protocols-wlr.workspace = true
-zbus.workspace = true

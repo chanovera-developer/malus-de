@@ -1894,8 +1894,9 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         let rv_r = refresh_volume.clone();
         let (wifi, bt, airdrop) = (wifi_tile, bt_tile, airdrop_tile);
         let (bright, bright_lock) = (brightness_scale.clone(), is_updating_brightness.clone());
-        // Las listas que tardan en llegar se piden ya, para que su panel se abra lleno.
-        let warm: Vec<Rc<dyn Fn()>> = ["wifi", "bluetooth", "airdrop", "sound"]
+        // Las listas que tardan en llegar se piden ya, para que su panel se abra lleno. La de
+        // PollenDrop no: pedirla lo arranca, y solo hace falta al abrir su panel.
+        let warm: Vec<Rc<dyn Fn()>> = ["wifi", "bluetooth", "sound"]
             .iter()
             .filter_map(|page| refreshers.get(page).cloned())
             .collect();
@@ -1917,7 +1918,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             glib::MainContext::default().spawn_local(async move {
                 update_wifi_ui_async(&wifi).await;
                 update_bluetooth_ui_async(&bt).await;
-                let mode = crate::ui::link_panel::get_link_mode_dbus().await;
+                let mode = crate::ui::link_panel::link_mode_if_running().await;
                 update_airdrop_ui_mode(&airdrop, &mode);
                 let level = BrightnessService::get_brightness().await;
                 *bright_lock.borrow_mut() = true;

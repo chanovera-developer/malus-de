@@ -9521,7 +9521,7 @@ fn start_graft_offer_listener(
                         "GetRemoteGraftOfferJson",
                         None,
                         Some(glib::VariantTy::new("(s)").unwrap()),
-                        gio::DBusCallFlags::NONE,
+                        gio::DBusCallFlags::NO_AUTO_START,
                         2000,
                         gio::Cancellable::NONE,
                     )

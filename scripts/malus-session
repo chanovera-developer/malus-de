@@ -666,9 +666,10 @@ echo "🍏 [1/2] Iniciando Shell Unificado (malus-de-shell)..."
 ) &
 SHELL_PID=$!
 
-echo "📡 [2/2] Iniciando PollenDrop & AirDrop (malus-de-link)..."
-"$BIN_DIR/malus-de-link" &
-LINK_PID=$!
+# PollenDrop arranca a demanda: esto lo registra en D-Bus y solo se queda si hay equipos o un
+# teléfono enlazados. Lo demás (abrir su panel, enviar un archivo) lo pone en marcha D-Bus.
+echo "📡 [2/2] Registrando PollenDrop (malus-de-link)..."
+"$BIN_DIR/malus-de-link" --session-start &
 
 # ------------------------------------------------------------------------------
 # 3. Servicios auxiliares en paralelo (Keyring, Polkit y Portales XDG)
@@ -890,7 +891,8 @@ cleanup() {
     if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
         rm -f "$XDG_RUNTIME_DIR/malus-xwayland-display" 2>/dev/null || true
     fi
-    kill "$LINK_PID" 2>/dev/null || true
+    "$BIN_DIR/malus-de-link" --session-end 2>/dev/null || true
+    pkill -u "$(id -u)" -x malus-de-link 2>/dev/null || true
     kill "$SHELL_PID" 2>/dev/null || true
     pkill -f malus-de-shell 2>/dev/null || true
     kill "$COMPOSITOR_PID" 2>/dev/null || true
