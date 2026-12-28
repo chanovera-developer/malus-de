@@ -21,7 +21,7 @@
   sqlite,
   systemdLibs,
   wayland,
-  gexiv2,
+  gexiv2_0_16,
   lcms2,
   poppler,
   gnome,
@@ -139,7 +139,7 @@ let
   # Bibliotecas que se cargan con dlopen(): el enlazador no las ve. Sin `linux-pam` no se
   # podría desbloquear la pantalla.
   dlopenLibraries = [
-    gexiv2 # Vista Previa: metadatos de las fotos
+    gexiv2_0_16 # Vista Previa: metadatos de las fotos
     lcms2 # Vista Previa: perfiles de color
     libglvnd
     libxkbcommon

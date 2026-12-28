@@ -4,6 +4,13 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — NixOS: Malus se puede volver a instalar
+
+- **Qué pasaba:** `nixos-rebuild` se detenía con «'gexiv2' attribute has been removed from nixpkgs». NixOS 26.11 ya no tiene `gexiv2` a secas, sino un paquete por versión, y el nuestro lo pedía desde que lo usa Vista Previa (26 de diciembre). Fallaba en cualquier equipo, también con el nixpkgs de `flake.lock`.
+- **Ahora** [`package.nix`](../nix/package.nix) pide `gexiv2_0_16`, la versión que Vista Previa busca primero. Ninguna otra dependencia del paquete está retirada.
+- **Quien ya tenga Malus en su configuración** lo recibe con `nix flake update malus-de`.
+- El error y el arreglo se comprobaron con el nixpkgs de `flake.lock` y con el de quien avisó. [`test.nix`](../nix/test.nix), en máquina virtual con el primero, todo correcto. **Sin probar:** un equipo real y los metadatos de una foto en Vista Previa dentro de NixOS.
+
 ## [2026-12-28] — Teclado, como en macOS
 
 - **El panel** ([`keyboard_pane.rs`](../crates/settings/src/keyboard_pane.rs)) sigue el orden y las hojas de macOS. La retroiluminación solo sale si el teclado la tiene; se apaga tras un rato sin usarlo y, con sensor de luz, se enciende sola ([`keyboard_light.rs`](../crates/compositor/src/keyboard_light.rs)).
