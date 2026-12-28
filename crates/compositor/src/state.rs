@@ -1185,6 +1185,16 @@ pub fn adjacent_window_location(
     Point::from((vis_x - win_geo.loc.x, vis_y - win_geo.loc.y))
 }
 
+/// Alarga por abajo la zona de un menú hasta el punto donde se abre. Con el clic junto al Dock, ese punto
+/// queda fuera de la zona libre: el menú no cabría ni hacia arriba y se saldría de la pantalla.
+pub fn popup_target_reaching_anchor(
+    mut target: Rectangle<i32, Logical>,
+    anchor: Rectangle<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    target.size.h = target.size.h.max(anchor.loc.y + anchor.size.h - target.loc.y);
+    target
+}
+
 /// Convierte un rectángulo objetivo en coordenadas globales al espacio del padre
 /// directo de un popup, descontando el origen del root y el desplazamiento acumulado
 /// de los popups intermedios (necesario para submenús anidados).
@@ -5931,6 +5941,7 @@ impl MalusState {
         };
 
         // `target` debe expresarse en el sistema de coordenadas del padre directo del popup.
+        let mut on_free_zone = false;
         let (target, root_origin) = if let Some(window) = self.window_for_surface(&root) {
             let Some(window_loc) = self.space.element_location(&window) else {
                 return;
@@ -5990,6 +6001,7 @@ impl MalusState {
                 if let Some(clipped) = usable.intersection(zone_global) {
                     usable = clipped;
                 }
+                on_free_zone = true;
                 // Un popup puede solapar con su propia capa. Los menús de la Top Bar caen 1 px
                 // dentro de ella (botón + offset de GTK); como la zona útil empieza bajo la barra
                 // y GTK pide `resize_y`, se recortaba ese píxel del alto y la lista mostraba scroll.
@@ -6014,6 +6026,11 @@ impl MalusState {
             popup_target_in_parent_space(target, root_origin, get_popup_toplevel_coords(&kind));
 
         popup.with_pending_state(|state| {
+            let target = if on_free_zone {
+                popup_target_reaching_anchor(target, state.positioner.anchor_rect)
+            } else {
+                target
+            };
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
     }
@@ -15039,6 +15056,16 @@ mod tests {
             super::adjacent_window_location(usable, win_with_shadow, 0, Point::from((100, 100))),
             Point::from((124, 108))
         );
+    }
+
+    #[test]
+    fn a_menu_opened_next_to_the_dock_can_unfold_upwards() {
+        use smithay::utils::{Point, Rectangle, Size};
+        let free = Rectangle::new(Point::from((0, 26)), Size::from((1536, 670)));
+        let at = |y| Rectangle::new(Point::from((760, y)), Size::from((1, 1)));
+        assert_eq!(super::popup_target_reaching_anchor(free, at(400)), free);
+        let reached = super::popup_target_reaching_anchor(free, at(740));
+        assert_eq!((reached.loc.y, reached.loc.y + reached.size.h), (26, 741));
     }
 
     #[test]

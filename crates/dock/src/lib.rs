@@ -1867,6 +1867,10 @@ thread_local! {
         const { RefCell::new(None) };
     static DOCK_MAIN_WINDOW: RefCell<Option<glib::WeakRef<ApplicationWindow>>> =
         const { RefCell::new(None) };
+    /// Lo que sobresale de su tamaño el icono más ampliado (px): 0 en reposo.
+    static DOCK_ZOOM_PX: Cell<i32> = const { Cell::new(0) };
+    /// Desde cuándo está el puntero sobre el Dock.
+    static DOCK_ZOOM_SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
     static DOCK_KBD_NAV_ACTIVE: Cell<bool> = const { Cell::new(false) };
     static DOCK_KBD_FOCUSED_BUTTON: RefCell<Option<glib::WeakRef<Button>>> =
         const { RefCell::new(None) };
@@ -3570,12 +3574,35 @@ fn attach_dock_hover_tooltip(anchor: &Button, label_text: &str) -> Popover {
     tooltip
 }
 
+/// Zona `(x, y, ancho, alto)` en la que el Dock atiende al puntero: la barra y lo que asoman sus iconos
+/// ampliados. El resto del hueco del zoom deja pasar los clics a lo que haya detrás.
+fn dock_input_rect(position: DockPosition, width: i32, height: i32, headroom: i32, zoom: i32) -> (i32, i32, i32, i32) {
+    let free = (headroom - zoom.max(0)).max(0);
+    let (width, height) = (width.max(1), height.max(1));
+    match position {
+        DockPosition::Bottom => (0, free.min(height - 1), width, (height - free).max(1)),
+        DockPosition::Left => (0, 0, (width - free).max(1), height),
+        DockPosition::Right => (free.min(width - 1), 0, (width - free).max(1), height),
+    }
+}
+
+/// GTK avisa de que el puntero «entra» en (−1, −1) al cerrarse un menú de otra ventana del mismo
+/// proceso. El puntero no está ahí, así que tampoco llegaría el aviso de que sale.
+fn is_real_pointer(x: f64, y: f64) -> bool {
+    x >= 0.0 && y >= 0.0
+}
+
 fn update_dock_surface_input_region(window: &ApplicationWindow, revealed: bool, width: i32, height: i32) {
     if let Some(surface) = window.surface() {
         if revealed {
-            let region = gtk4::cairo::Region::create_rectangle(
-                &gtk4::cairo::RectangleInt::new(0, 0, width.max(1), height.max(1)),
-            );
+            let position = DOCK_CURRENT_POSITION.get();
+            let headroom = window
+                .child()
+                .and_then(|root| if position == DockPosition::Left { root.last_child() } else { root.first_child() })
+                .filter(|w| w.has_css_class("dock-headroom") && w.is_visible())
+                .map_or(0, |w| if position == DockPosition::Bottom { w.height_request() } else { w.width_request() });
+            let (x, y, w, h) = dock_input_rect(position, width, height, headroom, DOCK_ZOOM_PX.get());
+            let region = gtk4::cairo::Region::create_rectangle(&gtk4::cairo::RectangleInt::new(x, y, w, h));
             surface.set_input_region(&region);
         } else {
             let empty = gtk4::cairo::Region::create();
@@ -4755,6 +4782,7 @@ fn build_dock_ui(app: &Application) {
     dock_root.add_css_class("dock-root");
     dock_root.set_overflow(gtk4::Overflow::Visible);
     let magnification_headroom = GtkBox::new(Orientation::Horizontal, 0);
+    magnification_headroom.add_css_class("dock-headroom");
     magnification_headroom.set_size_request(-1, dock_headroom_height(&initial_cfg));
     dock_root.append(&magnification_headroom);
 
@@ -5434,6 +5462,9 @@ fn build_dock_ui(app: &Application) {
         let anim_run_ptr = icon_size_animation_running.clone();
         Rc::new(move |x: f64, y: f64| {
             hovered_ptr.set(true);
+            if DOCK_ZOOM_SINCE.get().is_none() {
+                DOCK_ZOOM_SINCE.set(Some(Instant::now()));
+            }
             leave_gen_ptr.set(leave_gen_ptr.get().wrapping_add(1));
 
             let cfg = cfg_ptr.borrow();
@@ -5616,7 +5647,9 @@ fn build_dock_ui(app: &Application) {
     let motion_controller = EventControllerMotion::new();
     let ptr_enter = update_dock_pointer_hover.clone();
     motion_controller.connect_enter(move |_, x, y| {
-        ptr_enter(x, y);
+        if is_real_pointer(x, y) {
+            ptr_enter(x, y);
+        }
     });
     let ptr_motion = update_dock_pointer_hover.clone();
     motion_controller.connect_motion(move |_, x, y| {
@@ -5641,6 +5674,7 @@ fn build_dock_ui(app: &Application) {
     let leave_gen_leave = leave_gen.clone();
     motion_controller.connect_leave(move |_| {
         hovered_leave.set(false);
+        DOCK_ZOOM_SINCE.set(None);
         if DOCK_CONTEXT_MENU_OPEN.get() || DOCK_KBD_NAV_ACTIVE.get() {
             // Mantener el zoom congelado mientras el menú contextual o la navegación por teclado esté abierta.
             return;
@@ -6272,10 +6306,19 @@ fn build_dock_ui(app: &Application) {
     });
     let ah_map = auto_hide_revealed.clone();
     let cfg_map = dock_config.clone();
+    let (root_map, bar_map) = (dock_root.downgrade(), dock_bar.downgrade());
     window.connect_map(move |win| {
         if cfg_map.borrow().auto_hide && !ah_map.get() {
             update_dock_surface_input_region(win, false, 1, 1);
+            return;
         }
+        // Sin esto respondería toda la ventana, con el hueco del zoom, hasta el primer cambio de tamaño.
+        let (win, root, bar) = (win.downgrade(), root_map.clone(), bar_map.clone());
+        glib::idle_add_local_once(move || {
+            if let (Some(win), Some(root), Some(bar)) = (win.upgrade(), root.upgrade(), bar.upgrade()) {
+                queue_dock_resize(&win, &root, &bar);
+            }
+        });
     });
     window.present();
     if should_animate_lang_enter {
@@ -8373,6 +8416,16 @@ fn update_icon_size_animation_targets(
     }
 }
 
+/// Parte del camino que hace el zoom en `dt` segundos. Entra y sale con suavidad; con el puntero ya
+/// dentro (`since`, segundos) lo sigue casi al momento.
+fn dock_zoom_step(dt: f64, since: Option<f64>) -> f64 {
+    const EASE: f64 = 0.040;
+    const FOLLOW: f64 = 0.010;
+    const SETTLE: f64 = 0.14;
+    let tau = since.map_or(EASE, |t| EASE + (FOLLOW - EASE) * (t / SETTLE).clamp(0.0, 1.0));
+    1.0 - (-dt.max(0.0) / tau).exp()
+}
+
 fn start_icon_size_animation(
     animations: &Rc<RefCell<Vec<IconSizeAnimation>>>,
     animation_running: &Rc<Cell<bool>>,
@@ -8388,12 +8441,16 @@ fn start_icon_size_animation(
 
     let animations = animations.clone();
     let animation_running = animation_running.clone();
-    let window = window.clone();
     let dock_root = dock_root.clone();
     let dock_bar = dock_bar.clone();
     let apps_box = apps_box.clone();
     let apps_placeholder = apps_placeholder.clone();
-    glib::timeout_add_local(Duration::from_millis(16), move || {
+    let last = Cell::new(None::<i64>);
+    window.add_tick_callback(move |window, clock| {
+        let now = clock.frame_time();
+        let dt = last.replace(Some(now)).map_or(1.0 / 60.0, |t| (now - t) as f64 / 1_000_000.0);
+        let step = dock_zoom_step(dt, DOCK_ZOOM_SINCE.get().map(|t| t.elapsed().as_secs_f64()));
+        let mut zoom_px = 0.0_f64;
         let mut layout_changed = false;
         let mut settled = true;
         let mut animations = animations.borrow_mut();
@@ -8413,9 +8470,11 @@ fn start_icon_size_animation(
             if difference.abs() < 0.5 {
                 animation.current_size = animation.target_size;
             } else {
-                animation.current_size += difference * 0.22;
+                animation.current_size += difference * step;
                 settled = false;
             }
+            let size = animation.current_size.max(animation.target_size);
+            zoom_px = zoom_px.max(size - f64::from(animation.base_size));
             layout_changed |= update_icon_size_recursive(
                 &animation.widget,
                 animation.current_size.round() as i32,
@@ -8426,9 +8485,10 @@ fn start_icon_size_animation(
         });
         drop(animations);
 
-        if layout_changed {
+        let zoom_px = zoom_px.ceil() as i32;
+        if DOCK_ZOOM_PX.replace(zoom_px) != zoom_px || layout_changed {
             sync_dock_apps_placeholder(&apps_box, &apps_placeholder);
-            queue_dock_resize(&window, &dock_root, &dock_bar);
+            queue_dock_resize(window, &dock_root, &dock_bar);
         }
         if settled {
             animation_running.set(false);
@@ -11291,6 +11351,32 @@ fn spawn_dock_app(name: &str, cmd: &str, extra_args: &[&str]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pointer_without_position_does_not_zoom() {
+        assert!(!is_real_pointer(-1.0, -1.0));
+        assert!(is_real_pointer(0.0, 12.0));
+    }
+
+    #[test]
+    fn only_the_bar_and_its_zoomed_icons_take_the_pointer() {
+        // En reposo, el hueco del zoom deja pasar los clics.
+        assert_eq!(dock_input_rect(DockPosition::Bottom, 600, 190, 110, 0), (0, 110, 600, 80));
+        assert_eq!(dock_input_rect(DockPosition::Bottom, 600, 190, 110, 48), (0, 62, 600, 128));
+        assert_eq!(dock_input_rect(DockPosition::Left, 190, 600, 110, 0), (0, 0, 80, 600));
+        assert_eq!(dock_input_rect(DockPosition::Right, 190, 600, 110, 48), (62, 0, 128, 600));
+        assert_eq!(dock_input_rect(DockPosition::Bottom, 600, 190, 110, 500), (0, 0, 600, 190));
+    }
+
+    #[test]
+    fn the_zoom_follows_the_pointer_and_does_not_depend_on_the_frame_rate() {
+        let frame = 1.0 / 60.0;
+        assert!(dock_zoom_step(frame, Some(1.0)) > 0.8, "con el puntero dentro lo sigue");
+        assert!(dock_zoom_step(frame, Some(0.0)) < 0.4, "al entrar es suave");
+        assert!(dock_zoom_step(frame, None) < 0.4, "al salir también");
+        let twice = 1.0 - (1.0 - dock_zoom_step(frame / 2.0, None)).powi(2);
+        assert!((twice - dock_zoom_step(frame, None)).abs() < 1e-9);
+    }
     use malus_de_common::i18n::{set_language, Language};
     use std::sync::Mutex;
 

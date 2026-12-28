@@ -4,6 +4,18 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-27] — Dock: zoom sin puntero, franja vacía y retardo
+
+- **El primer icono se quedaba ampliado sin tener el puntero encima.** Al cerrarse un menú contextual de otra ventana del mismo proceso, como el de un widget, GTK avisa al Dock de que el puntero entra en (−1, −1). El Dock lo tomaba por su esquina izquierda y, como el puntero nunca estuvo allí, no llegaba el aviso de salida. Ahora se descarta (`is_real_pointer`).
+- **La franja vacía sobre los iconos** (el hueco para el zoom y el rebote) ampliaba los iconos y se quedaba con los clics. El Dock solo atiende al puntero en la barra y en lo que asoman los iconos ampliados (`dock_input_rect`).
+- **Retardo:** el zoom avanzaba un 22 % cada 16 ms con un temporizador ajeno a los fotogramas: unos 360 ms hasta llegar, y siempre por detrás del puntero. Ahora va con cada fotograma y según el tiempo real: entra en unos 110 ms, después sigue al puntero casi al momento y sale con la misma suavidad (`dock_zoom_step`).
+- **Menús del escritorio junto al Dock:** abiertos en esa franja se salían por abajo. La zona del menú llega ahora hasta el punto donde se abre, y se despliega hacia arriba (`popup_target_reaching_anchor`).
+
+### Verificación
+- Pruebas: compositor 328 y Dock 51, todas bien, con tres nuevas en el Dock y una en el compositor.
+- Fuera de pantalla, 90 vueltas de acciones al azar alrededor del Dock (mover, clics, menús, abrir y cerrar el editor y Ajustes, arrastrar): antes acababa enganchado en 9; ahora, en ninguna. También con el Dock a la izquierda y con ocultación automática.
+- **Sin probar:** la sesión real y dos monitores.
+
 ## [2026-12-27] — Widgets en el escritorio
 
 Los mismos widgets del centro de notificaciones, también sobre el fondo de pantalla, como en macOS.
