@@ -4,6 +4,13 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — El hoyo negro se abre sobre el botón de cerrar, también con el ratón
+
+- **Qué pasaba:** al cerrar con el ratón, el hoyo negro salía en el punto exacto del clic, que casi nunca es el centro del botón. Con `Super + Q` salía en la posición apuntada para cada aplicación. Además, cada clic cambiaba esa posición, y el cierre con teclado siguiente heredaba el desvío.
+- **Ahora** un clic sobre el botón cuenta como su centro ([`close_click_origin`](../crates/compositor/src/state.rs)). Solo se aprende de los clics en las aplicaciones cuyo botón no se conoce.
+- **Posiciones puestas al día** (`known_close_button_offset`): eran de antes del rediseño del semáforo y se desviaban unos 3 px en las aplicaciones de Malus y 7 en Firefox. Hay que volver a medirlas si cambia el semáforo o el margen de una barra.
+- Pruebas de `compositor` (una nueva). En una sesión aislada, medido en las capturas: Branches con ratón y con teclado da el mismo punto, en el centro del botón; Firefox y Vista Previa, con teclado. En VS Code y Antigravity la posición sale de su hoja de estilos. **Sin probar:** la sesión real, y VS Code y Antigravity en pantalla.
+
 ## [2026-12-27] — Los widgets del escritorio también son de gelatina
 
 - **Con el efecto gelatina activado**, un widget del escritorio se dobla al arrastrarlo, el punto por el que se agarró va con el puntero y, al soltarlo, viaja a su sitio y rebota. Misma malla e intensidad que las ventanas. El ajuste pasa a llamarse «Efecto Gelatina en ventanas y widgets».

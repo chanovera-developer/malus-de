@@ -126,6 +126,11 @@ const SNAP_BUFFER_GRACE: Duration = Duration::from_millis(300);
 /// encoge por delante del marco y deja ver el respaldo a su derecha y debajo.
 const SNAP_RESTORE_CONFIGURE_AT: f64 = 0.85;
 
+/// Lo lejos que puede caer un clic del centro del botón de cerrar y seguir siendo sobre él (px lógicos).
+const CLOSE_CLICK_REACH: f64 = 12.0;
+/// Lo mismo en una aplicación en la que ese centro es aproximado: solo si cae encima.
+const CLOSE_CLICK_REACH_GUESSED: f64 = 7.0;
+
 /// Forma de un popover con flecha superior (estilo Finder), en px lógicos.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PopupArrowShape {
@@ -4611,19 +4616,30 @@ impl MalusState {
         is_firefox: bool,
         uses_ssd: bool,
     ) -> (f64, f64) {
+        Self::known_close_button_offset(app_id, is_firefox, uses_ssd).unwrap_or((21.0, 23.0))
+    }
+
+    /// Centro del botón de cerrar, si se sabe dónde lo pone esa aplicación.
+    fn known_close_button_offset(
+        app_id: Option<&str>,
+        is_firefox: bool,
+        uses_ssd: bool,
+    ) -> Option<(f64, f64)> {
         if uses_ssd {
-            return (crate::ssd::BTN_CLOSE_X, crate::ssd::BTN_Y);
+            return Some((crate::ssd::BTN_CLOSE_X, crate::ssd::BTN_Y));
         }
         let app_lower = app_id.unwrap_or("").trim().to_ascii_lowercase();
+        // Medidos en pantalla: cambian si cambia el semáforo o el margen de la barra de cada una.
+        if app_lower == "dev.malus.passwords" || app_lower == "dev.malus.preview" {
+            return Some((25.0, 26.0));
+        }
         if app_lower == "dev.malus.branches"
             || app_lower == "dev.malus.settings"
             || app_lower == "dev.malus.clipboard"
-            || app_lower == "dev.malus.passwords"
-            || app_lower == "dev.malus.preview"
             || app_lower == "dev.malus.store"
             || app_lower == "dev.malus.terminal"
         {
-            return (20.5, 24.0);
+            return Some((23.0, 26.0));
         }
         if app_lower.contains("antigravity")
             || app_lower == "code"
@@ -4631,12 +4647,24 @@ impl MalusState {
             || app_lower.contains("codium")
             || app_lower.contains("cursor")
         {
-            return (20.5, 17.5);
+            return Some((21.0, 17.5));
         }
         if is_firefox {
-            return (16.5, 21.0);
+            return Some((23.0, 18.0));
         }
-        (22.0, 23.0)
+        None
+    }
+
+    /// Dónde se abre el Hoyo Negro al pulsar el botón de cerrar: en su `center` si el clic ha caído sobre
+    /// él. Más lejos, el botón está en otro sitio y la mejor pista es el clic.
+    fn close_click_origin(
+        click: Point<f64, Logical>,
+        center: Point<f64, Logical>,
+        is_known: bool,
+    ) -> Point<f64, Logical> {
+        let reach = if is_known { CLOSE_CLICK_REACH } else { CLOSE_CLICK_REACH_GUESSED };
+        let off = click - center;
+        if off.x.hypot(off.y) <= reach { center } else { click }
     }
 
     fn close_button_center_logical(
@@ -4762,7 +4790,15 @@ impl MalusState {
                         (hint_pt, "compositor-close")
                     }
                     Some((hint_pt, BlackHoleCloseReason::CsdCloseClick)) => {
-                        if !uses_ssd {
+                        let is_known = Self::known_close_button_offset(
+                            surf_app_id.as_deref(),
+                            is_firefox_window(win),
+                            uses_ssd,
+                        )
+                        .is_some();
+                        let origin = Self::close_click_origin(hint_pt, fallback_origin, is_known);
+                        // Solo se aprende de un clic cuando no se sabía dónde está el botón.
+                        if !is_known && origin == hint_pt {
                             let rel_x = hint_pt.x - loc.x as f64;
                             let rel_y = hint_pt.y - loc.y as f64;
                             let is_dialog = Self::is_dialog_or_modal_window(win);
@@ -4788,7 +4824,7 @@ impl MalusState {
                                 }
                             }
                         }
-                        (hint_pt, "csd-close-click")
+                        (origin, "csd-close-click")
                     }
                     Some((hint_pt, BlackHoleCloseReason::CancelAction)) => (hint_pt, "cancel"),
                     _ => (fallback_origin, "default-close"),
@@ -13891,6 +13927,26 @@ mod tests {
     }
 
     #[test]
+    fn the_black_hole_opens_at_the_center_of_the_close_button() {
+        use super::MalusState;
+        use smithay::utils::{Logical, Point};
+
+        let at = |x: f64, y: f64| Point::<f64, Logical>::from((x, y));
+        let center = at(120.5, 74.0);
+        // En el borde del botón también cuenta como su centro.
+        assert_eq!(MalusState::close_click_origin(at(127.0, 79.0), center, true), center);
+        assert_eq!(MalusState::close_click_origin(at(124.0, 71.0), center, false), center);
+        // Con el botón en otro sitio, vale el clic.
+        for known in [true, false] {
+            assert_eq!(MalusState::close_click_origin(at(150.0, 74.0), center, known), at(150.0, 74.0));
+        }
+        let known = |id| MalusState::known_close_button_offset(Some(id), false, false);
+        assert_eq!(known("dev.malus.branches"), Some((23.0, 26.0)));
+        assert_eq!(known("dev.malus.preview"), Some((25.0, 26.0)));
+        assert_eq!(known("org.gnome.Calculator"), None);
+    }
+
+    #[test]
     fn a_window_dragged_out_of_maximized_shrinks_around_the_pointer() {
         use smithay::utils::{Logical, Point, Rectangle};
         use std::time::Duration;
@@ -15044,7 +15100,7 @@ mod tests {
                 false,
                 false
             ),
-            (20.5, 24.0)
+            (23.0, 26.0)
         );
         assert_eq!(
             super::MalusState::close_button_offset_for_app_id(
@@ -15052,15 +15108,15 @@ mod tests {
                 false,
                 false
             ),
-            (20.5, 24.0)
+            (23.0, 26.0)
         );
         assert_eq!(
             super::MalusState::close_button_offset_for_app_id(Some("antigravity"), false, false),
-            (20.5, 17.5)
+            (21.0, 17.5)
         );
         assert_eq!(
             super::MalusState::close_button_offset_for_app_id(Some("firefox"), true, false),
-            (16.5, 21.0)
+            (23.0, 18.0)
         );
         assert_eq!(
             super::MalusState::close_button_offset_for_app_id(
@@ -15068,7 +15124,7 @@ mod tests {
                 false,
                 false
             ),
-            (22.0, 23.0)
+            (21.0, 23.0)
         );
     }
 
