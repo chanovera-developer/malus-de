@@ -272,7 +272,7 @@ impl Win {
             }
             "go-up" | "go-down" => {
                 if let Some(a) = self.canvas.vadjustment() {
-                    let d = a.page_size() * 0.9;
+                    let d = self.canvas.screenful();
                     a.set_value(a.value() + if name == "go-up" { -d } else { d });
                 }
             }

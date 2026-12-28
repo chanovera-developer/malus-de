@@ -415,6 +415,53 @@ mod imp {
         }
     }
 
+    /// Lo que hay en la franja de arriba, en una imagen a los píxeles de la pantalla (`plain`), y esa imagen
+    /// desenfocada. La barra y sus cápsulas parten de ella: dibujar el contenido para cada una sale caro si
+    /// dentro hay una foto grande, y el desenfoque de GTK se aclara junto a los bordes de la ventana.
+    struct Strip {
+        plain: gtk4::gsk::RenderNode,
+        blurred: gtk4::gsk::RenderNode,
+    }
+
+    fn capture_strip(obj: &super::FrostedHeaderOverlay, node: &gtk4::gsk::RenderNode, w: f32, height: f32, blur_radius: f32) -> Option<Strip> {
+        use gtk4::cairo;
+        use gtk4::graphene::{Point, Rect};
+        let native = obj.native()?;
+        let scale = native.surface()?.scale();
+        let at = obj.compute_point(native.upcast_ref::<gtk4::Widget>(), &Point::new(0.0, 0.0))?;
+        let (tx, ty) = native.surface_transform();
+        // Alineada a los píxeles, también con escalas fraccionarias.
+        let part = |v: f64| (v * scale).rem_euclid(1.0);
+        let (fx, fy) = (part(f64::from(at.x()) + tx), part(f64::from(at.y()) + ty));
+        let (pw, ph) = ((f64::from(w) * scale + fx).ceil() as i32, (f64::from(height) * scale + fy).ceil() as i32);
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, pw, ph).ok()?;
+        {
+            let cr = cairo::Context::new(&surface).ok()?;
+            cr.translate(fx, fy);
+            cr.scale(scale, scale);
+            node.draw(&cr);
+        }
+        surface.flush();
+        // En este formato las filas van seguidas, sin relleno.
+        let pixels = surface.data().ok()?.to_vec();
+        let (pw, ph) = (pw as usize, ph as usize);
+        // El radio de GTK son dos desviaciones típicas.
+        let (soft, sw, sh) = crate::toolbar_glass::soften(&pixels, pw, ph, blur_radius * 0.5 * scale as f32);
+        let to_node = |pixels: Vec<u8>, w: usize, h: usize, zoom: f64| {
+            let texture = gdk::MemoryTexture::new(
+                w as i32,
+                h as i32,
+                gdk::MemoryFormat::B8g8r8a8Premultiplied,
+                &glib::Bytes::from_owned(pixels),
+                w * 4,
+            );
+            let size = |v: usize| (v as f64 * zoom / scale) as f32;
+            let rect = Rect::new((-fx / scale) as f32, (-fy / scale) as f32, size(w), size(h));
+            gtk4::gsk::TextureNode::new(&texture, &rect).upcast()
+        };
+        Some(Strip { plain: to_node(pixels, pw, ph, 1.0), blurred: to_node(soft, sw, sh, 4.0) })
+    }
+
     /// Desenfoque parejo (mismo radio en toda la franja) con borde recto, estilo Finder Tahoe.
     fn append_uniform_band(
         snapshot: &gtk4::Snapshot,
@@ -768,8 +815,15 @@ mod imp {
                     let content_snap = gtk4::Snapshot::new();
                     self.snapshot_content(&content, &content_snap, w, h);
                     if let Some(node) = content_snap.to_node() {
+                        let r_uniform = (max_r * UNIFORM_BLUR_FACTOR).max(2.0);
+                        // Los controles con fondo propio desenfocan más y necesitan ver más allá.
+                        let reach = if self.backdrops.borrow().is_empty() { r_uniform } else { max_r } * 2.2;
+                        let strip = top.as_ref().filter(|_| uniform).and_then(|t| {
+                            let below = reach.max(crate::toolbar_glass::MARGIN);
+                            capture_strip(&obj, &node, w, (t.band.band_h + below).min(h), r_uniform)
+                        });
                         if has_backdrops {
-                            backdrop_source = Some(node.clone());
+                            backdrop_source = Some(strip.as_ref().map_or_else(|| node.clone(), |s| s.plain.clone()));
                         }
                         // Zona central 100% nítida (ruta rápida).
                         let y0 = top.as_ref().map_or(0.0, |t| t.band.band_h);
@@ -780,9 +834,13 @@ mod imp {
                             snapshot.pop();
                         }
                         if uniform {
-                            let r = (max_r * UNIFORM_BLUR_FACTOR).max(2.0);
-                            for edge in top.iter().chain(bottom.iter()) {
-                                append_uniform_band(snapshot, &node, edge, w, h, r);
+                            if let (Some(edge), Some(strip)) = (&top, &strip) {
+                                snapshot.push_clip(&edge.rect(w, h));
+                                snapshot.append_node(&strip.blurred);
+                                snapshot.pop();
+                            }
+                            for edge in top.iter().filter(|_| strip.is_none()).chain(bottom.iter()) {
+                                append_uniform_band(snapshot, &node, edge, w, h, r_uniform);
                             }
                         } else {
                             if let Some(ref edge) = top {

@@ -15,6 +15,7 @@ list.pv-list:focus-within > row:selected label.pv-row-detail { color: alpha(@acc
 label.pv-count { font-size: 11px; font-weight: 600; color: alpha(@view_fg_color, 0.5); padding: 4px 16px; }
 label.pv-empty { font-size: 13px; color: alpha(@view_fg_color, 0.5); padding: 28px 18px; }
 listview.pv-outline { background: none; padding: 4px 8px; }
+listview.pv-outline > header { padding: 0; margin: 0; min-height: 0; background: none; border: none; }
 listview.pv-outline > row { min-height: 26px; padding: 0 6px; border-radius: 7px; }
 listview.pv-outline > row:hover { background: alpha(@view_fg_color, 0.06); }
 listview.pv-outline > row:selected { background: alpha(@view_fg_color, 0.12); color: inherit; }
@@ -67,7 +68,10 @@ button.pv-dot:hover { opacity: 0.8; }
 button.pv-dot:focus-visible { box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.7); }
 
 /* ---- Contenido ---- */
+/* El fondo va con el contenido: así el cristal de la barra lo refracta también. */
 box.pv-content { background-color: @window_bg_color; }
+.pv-frosted { background-color: @window_bg_color; }
+.pv-frosted > .malus-frosted-header-veil.malus-frosted-veil-uniform { background-color: alpha(@window_bg_color, 0.5); }
 box.pv-header { min-height: 53px; padding: 0 8px; }
 label.pv-title { font-weight: 700; font-size: 14px; }
 label.pv-subtitle { font-size: 11.5px; color: alpha(@window_fg_color, 0.55); }

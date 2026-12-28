@@ -7,6 +7,7 @@ use super::markup::{Bar, Mode};
 use super::side::{Pane, Side};
 use super::thumbs::{ThumbEvent, Thumbs};
 use super::toolbar::Toolbar;
+use malus_de_ui::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
 use super::{widgets, AppRc};
 use gtk4::prelude::*;
 use gtk4::{Align, ApplicationWindow, Box as GtkBox, Button, Label, Orientation, PackType, Revealer, RevealerTransitionType, Stack, WindowControls, WindowHandle};
@@ -20,6 +21,8 @@ use std::rc::Rc;
 
 const SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
 const INSET: i32 = 8;
+/// Alto de la barra de herramientas y de la cabecera lateral, antes de medirlas.
+const HEADER_HEIGHT: i32 = 53;
 
 pub struct Win {
     pub app: AppRc,
@@ -91,8 +94,10 @@ impl Win {
         head.append(&controls());
         head.append(&GtkBox::builder().hexpand(true).build());
         head.append(&pill);
-        col.append(&WindowHandle::builder().child(&head).build());
-        col.append(&side.stack);
+        let head = WindowHandle::builder().child(&head).build();
+        let side_frosted = FrostedHeaderOverlay::new(&side.stack, &head, 24.0, 4.0, FrostedHeaderKind::GlassSidebar);
+        side.float_under(&side_frosted, &thumbs, HEADER_HEIGHT);
+        col.append(&side_frosted);
         let foot = GtkBox::builder().margin_start(INSET).margin_end(INSET).margin_bottom(INSET).margin_top(4).build();
         let add = widgets::tool("add", t("preview.menu_insert_file"), None);
         foot.append(&widgets::capsule(&[add.upcast_ref()]));
@@ -137,16 +142,35 @@ impl Win {
 
         // ---- Contenido ----
         let body = Stack::builder().hexpand(true).vexpand(true).transition_type(gtk4::StackTransitionType::Crossfade).transition_duration(120).build();
-        body.add_named(&gtk4::ScrolledWindow::builder().child(&canvas).css_classes(["pv-canvas-scroll"]).build(), Some("canvas"));
+        let canvas_scroll = gtk4::ScrolledWindow::builder().child(&canvas).css_classes(["pv-canvas-scroll"]).build();
+        body.add_named(&canvas_scroll, Some("canvas"));
         body.add_named(&sheet_scroll, Some("sheet"));
-        let middle = GtkBox::new(Orientation::Horizontal, 0);
+        let middle = GtkBox::builder().css_classes(["pv-content"]).build();
         middle.append(&body);
         middle.append(&inspector.root);
-        let content = GtkBox::builder().orientation(Orientation::Vertical).hexpand(true).css_classes(["pv-content"]).build();
-        content.append(&header);
-        content.append(&bar.root);
-        content.append(&info_bar);
-        content.append(&middle);
+        // Las barras flotan juntas sobre el contenido, que pasa por debajo.
+        let bars = GtkBox::new(Orientation::Vertical, 0);
+        bars.append(&header);
+        bars.append(&bar.root);
+        bars.append(&info_bar);
+        let content = FrostedHeaderOverlay::new(&middle, &bars, 24.0, 6.0, FrostedHeaderKind::Content);
+        content.add_css_class("pv-frosted");
+        content.set_uniform(true);
+        content.set_hairlines(true);
+        let set_top = {
+            let (canvas, sheet, side) = (canvas.downgrade(), sheet.downgrade(), inspector.root.downgrade());
+            let scroll = canvas_scroll.downgrade();
+            move |h: i32| {
+                if let (Some(c), Some(sheet), Some(side), Some(scroll)) = (canvas.upgrade(), sheet.upgrade(), side.upgrade(), scroll.upgrade()) {
+                    c.set_top(f64::from(h));
+                    sheet.set_top(h);
+                    side.set_margin_top(h);
+                    scroll.vscrollbar().set_margin_top(h);
+                }
+            }
+        };
+        set_top(HEADER_HEIGHT);
+        content.connect_header_height_changed(set_top);
         let row = GtkBox::new(Orientation::Horizontal, 0);
         row.append(&sidebar);
         row.append(&content);

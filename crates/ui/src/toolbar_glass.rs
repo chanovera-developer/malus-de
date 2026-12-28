@@ -258,7 +258,8 @@ impl Frosted {
     }
 }
 
-/// Desenfoque gaussiano separable de una imagen BGRA, en RGB de 0 a 1.
+/// Desenfoque gaussiano separable de una imagen BGRA, en RGBA de 0 a 1 y a la mitad de tamaño. En los
+/// bordes repite el último píxel.
 fn frost(bgra: &[u8], full_w: usize, full_h: usize, sigma: f32) -> Frosted {
     let (w, h) = (full_w.div_ceil(2), full_h.div_ceil(2));
     let sigma = sigma * 0.5;
@@ -272,13 +273,13 @@ fn frost(bgra: &[u8], full_w: usize, full_h: usize, sigma: f32) -> Frosted {
         let (r0, r1) = (y * 2 * full_w, (y * 2 + 1).min(full_h - 1) * full_w);
         for (x, out) in row.iter_mut().enumerate() {
             let (x0, x1) = (x * 2, (x * 2 + 1).min(full_w - 1));
-            let mut sum = [0u32; 3];
+            let mut sum = [0u32; 4];
             for i in [r0 + x0, r0 + x1, r1 + x0, r1 + x1] {
-                for (c, s) in sum.iter_mut().enumerate() {
-                    *s += u32::from(bgra[i * 4 + 2 - c]);
+                for (s, at) in sum.iter_mut().zip([2, 1, 0, 3]) {
+                    *s += u32::from(bgra[i * 4 + at]);
                 }
             }
-            *out = [sum[0] as f32 / 1020.0, sum[1] as f32 / 1020.0, sum[2] as f32 / 1020.0, 0.0];
+            *out = sum.map(|s| s as f32 / 1020.0);
         }
     }
     let add = |out: &mut [f32; 4], p: &[f32; 4], q: &[f32; 4], k: f32| {
@@ -307,6 +308,24 @@ fn frost(bgra: &[u8], full_w: usize, full_h: usize, sigma: f32) -> Frosted {
         }
     }
     Frosted { px: a, w, h }
+}
+
+/// Difumina una imagen BGRA (alfa premultiplicado) de `w` × `h` píxeles y la devuelve a un cuarto de tamaño:
+/// para la franja de una barra, donde ya no queda detalle que perder.
+pub(crate) fn soften(bgra: &[u8], w: usize, h: usize, sigma: f32) -> (Vec<u8>, usize, usize) {
+    let (hw, hh) = (w.div_ceil(2), h.div_ceil(2));
+    let mut half = Vec::with_capacity(hw * hh * 4);
+    for y in 0..hh {
+        let (r0, r1) = (y * 2 * w, (y * 2 + 1).min(h - 1) * w);
+        for x in 0..hw {
+            let (x0, x1) = (x * 2, (x * 2 + 1).min(w - 1));
+            let px = [r0 + x0, r0 + x1, r1 + x0, r1 + x1];
+            half.extend((0..4).map(|c| (px.iter().map(|i| u32::from(bgra[i * 4 + c])).sum::<u32>() / 4) as u8));
+        }
+    }
+    let f = frost(&half, hw, hh, sigma * 0.5);
+    let out = f.px.iter().flat_map(|p| [p[2], p[1], p[0], p[3]].map(|v| (v * 255.0 + 0.5) as u8)).collect();
+    (out, f.w, f.h)
 }
 
 /// Cristal de una cápsula: lo rellena la barra que la contiene y lo dibuja la propia cápsula.
@@ -482,6 +501,19 @@ mod tests {
 
     fn at(m: &Mold, img: &[u8], x: usize, y: usize) -> [u8; 4] {
         img[(y * m.shape.width + x) * 4..][..4].try_into().unwrap()
+    }
+
+    #[test]
+    fn the_strip_keeps_its_color_up_to_the_edges() {
+        // Lisa, sigue lisa hasta la esquina: ni se aclara ni pierde opacidad.
+        let (w, h) = (203, 57);
+        let (out, ow, oh) = soften(&[40, 80, 160, 200].repeat(w * h), w, h, 12.0);
+        assert_eq!((ow, oh, out.len()), (51, 15, 51 * 15 * 4));
+        assert!(out.chunks(4).all(|p| p.iter().zip([40u8, 80, 160, 200]).all(|(a, b)| a.abs_diff(b) <= 1)));
+        // Un borde duro se difumina.
+        let half: Vec<u8> = (0..w * h).flat_map(|i| [if i % w < w / 2 { 0 } else { 255 }, 0, 0, 255]).collect();
+        let (out, ow, _) = soften(&half, w, h, 12.0);
+        assert!(out[0] < 3 && out[(ow - 1) * 4] > 252 && (90..166).contains(&out[ow / 2 * 4]), "{}", out[ow / 2 * 4]);
     }
 
     #[test]

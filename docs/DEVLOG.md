@@ -14,6 +14,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 - **Arrastrar una ventana al borde** ya no cruza al otro equipo, y lo que se pulsó aquí se suelta aquí: antes podía quedarse una tecla o un botón pulsado al cruzar.
 - Pruebas de `compositor` (cinco nuevas, una con el caso del fallo) y `link`. **Sin probar:** la sesión real y el paso a otro equipo de verdad.
 
+## [2026-12-27] — Vista Previa: la barra flota sobre el documento
+
+- **Barra semitransparente**, la misma de Branches y Ajustes ([`window.rs`](../crates/preview/src/app/window.rs)): el documento, la hoja de contactos y las listas de la barra lateral pasan por debajo, desenfocados, y los botones son de cristal. Antes la barra y el documento iban uno debajo del otro. La de anotaciones y el aviso de autorrelleno flotan con ella; el inspector sigue a un lado.
+- **El lienzo cuenta con el alto de la barra** ([`Canvas::set_top`](../crates/preview/src/app/canvas/mod.rs)) al ajustar a la ventana, ir a una página, buscar, avanzar una pantalla y arrastrar una selección. Nada queda tapado al abrir un archivo ni al mostrar la barra de anotaciones.
+- **Con las flechas**, la fila elegida del índice y de las demás listas no se queda bajo la cabecera.
+- **Barra compartida** ([`capture_strip`](../crates/ui/src/frosted_header.rs)): dibujaba el contenido una vez para el desenfoque y otra por cada cápsula. Ahora lo dibuja una vez y todas parten de esa imagen. Se ve igual en Branches.
+- **Rendimiento:** CPU gastada en desplazarse 2 s, sumando todos los hilos y, entre paréntesis, el principal.
+
+| | Antes, sin barra flotante | Sin la imagen compartida | Ahora |
+|---|---|---|---|
+| Foto de 24 MP al 100 % | 5,1 s (0,8) | 10,2 s (1,3) | 6,2 s (0,9) |
+| PDF de 30 páginas | 5,8 s (1,6) | 10,0 s (2,0) | 6,9 s (1,9) |
+
+- Pruebas de `ui` y `preview`. En una sesión aislada: PDF, foto, modelo 3D, las tres distribuciones de página, hoja de contactos, índice, búsqueda, anotaciones e inspector; en claro y, con el documento y la búsqueda, en oscuro. **Sin probar:** la sesión real.
+
 ## [2026-12-27] — Botones de las barras de herramientas, menos transparentes
 
 - **Botones** ([`BODY_VEIL`](../crates/ui/src/toolbar_glass.rs)): dejaban ver lo mismo que la barra, el 50 % de lo que pasa por debajo. Ahora dejan ver el 35 %. La lente, el esmerilado, la línea y la sombra no cambian, y sin nada debajo se ven igual que antes.

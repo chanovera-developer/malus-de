@@ -2,11 +2,13 @@
 //! resultados de búsqueda. También la búsqueda misma, página a página en otro hilo.
 
 use super::markup::kind_name;
+use super::thumbs::Thumbs;
 use super::widgets;
 use super::window::Win;
 use gtk4::prelude::*;
 use gtk4::{gio, Box as GtkBox, Label, ListBox, Orientation, ScrolledWindow, Stack};
 use malus_de_common::i18n::{t, tf};
+use malus_de_ui::frosted_header::FrostedHeaderOverlay;
 use preview_core::annot::Kind;
 use preview_core::document::{resolve_target, Renderer};
 use preview_core::geom::Rect;
@@ -46,6 +48,10 @@ type Texts = HashMap<u64, (usize, Arc<PageText>)>;
 
 pub struct Side {
     pub stack: Stack,
+    /// Las listas, cada una con su zona de desplazamiento.
+    scrolls: Vec<(gtk4::Widget, ScrolledWindow)>,
+    /// Alto de la cabecera, que flota encima.
+    top: Rc<Cell<i32>>,
     pub pane: Cell<Pane>,
     outline: ScrolledWindow,
     outlined: Cell<u64>,
@@ -101,6 +107,28 @@ fn clear(l: &ListBox) {
     l.remove_all();
 }
 
+/// Con el teclado, la fila elegida puede quedar bajo la cabecera: baja la lista lo que falte.
+fn keep_clear(list: &impl IsA<gtk4::Widget>, scroll: &ScrolledWindow, top: &Rc<Cell<i32>>) {
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let (list_ref, scroll, top) = (list.upcast_ref::<gtk4::Widget>().downgrade(), scroll.downgrade(), top.clone());
+    keys.connect_key_pressed(move |_, _, _, _| {
+        let (list, scroll, top) = (list_ref.clone(), scroll.clone(), top.get());
+        // Después de que la lista atienda la tecla.
+        glib::idle_add_local_once(move || {
+            let (Some(list), Some(scroll)) = (list.upgrade(), scroll.upgrade()) else { return };
+            let Some(row) = list.focus_child().and_then(|r| r.compute_bounds(&scroll)) else { return };
+            let hidden = f64::from(top) - f64::from(row.y());
+            if hidden > 0.0 {
+                let a = scroll.vadjustment();
+                a.set_value(a.value() - hidden);
+            }
+        });
+        glib::Propagation::Proceed
+    });
+    list.add_controller(keys);
+}
+
 impl Side {
     pub fn new(thumbs: &impl IsA<gtk4::Widget>) -> Self {
         let stack = Stack::builder().vexpand(true).transition_type(gtk4::StackTransitionType::Crossfade).transition_duration(120).build();
@@ -111,14 +139,24 @@ impl Side {
         let count = widgets::label("", "pv-count");
         let found = GtkBox::new(Orientation::Vertical, 0);
         found.append(&count);
-        found.append(&scrolled(&results));
+        found.append(&results);
+        let found_scroll = scrolled(&found);
+        let notes_scroll = scrolled(&notes);
+        let bookmarks_scroll = scrolled(&bookmarks);
         stack.add_named(thumbs, Some("thumbnails"));
         stack.add_named(&outline, Some("outline"));
-        stack.add_named(&scrolled(&notes), Some("notes"));
-        stack.add_named(&scrolled(&bookmarks), Some("bookmarks"));
-        stack.add_named(&found, Some("results"));
+        stack.add_named(&notes_scroll, Some("notes"));
+        stack.add_named(&bookmarks_scroll, Some("bookmarks"));
+        stack.add_named(&found_scroll, Some("results"));
+        let top: Rc<Cell<i32>> = Rc::default();
+        for (list, scroll) in [(&notes, &notes_scroll), (&bookmarks, &bookmarks_scroll), (&results, &found_scroll)] {
+            keep_clear(list, scroll, &top);
+        }
+        let scrolls = vec![(notes.clone().upcast(), notes_scroll), (bookmarks.clone().upcast(), bookmarks_scroll), (found.upcast(), found_scroll)];
         Self {
             stack,
+            scrolls,
+            top,
             pane: Cell::default(),
             outline,
             outlined: Cell::new(0),
@@ -133,6 +171,50 @@ impl Side {
             found: RefCell::default(),
             turn: Cell::new(0),
         }
+    }
+
+    /// Las listas pasan por debajo de la cabecera de `bar`, que se esmerila al desplazarse la que se ve.
+    pub fn float_under(&self, bar: &FrostedHeaderOverlay, thumbs: &Thumbs, height: i32) {
+        let set_top = {
+            let (thumbs, top) = (thumbs.downgrade(), self.top.clone());
+            let lists: Vec<_> = self.scrolls.iter().map(|(l, s)| (l.downgrade(), s.downgrade())).collect();
+            let outline = self.outline.downgrade();
+            move |h: i32| {
+                top.set(h);
+                if let Some(t) = thumbs.upgrade() {
+                    t.set_top(h);
+                }
+                for (l, s) in &lists {
+                    if let (Some(l), Some(s)) = (l.upgrade(), s.upgrade()) {
+                        l.set_margin_top(h);
+                        s.vscrollbar().set_margin_top(h);
+                    }
+                }
+                if let Some(o) = outline.upgrade() {
+                    o.vscrollbar().set_margin_top(h);
+                }
+            }
+        };
+        set_top(height);
+        bar.connect_header_height_changed(set_top);
+        let sync = {
+            let (bar, stack) = (bar.downgrade(), self.stack.downgrade());
+            move || {
+                let (Some(bar), Some(stack)) = (bar.upgrade(), stack.upgrade()) else { return };
+                if let Some(s) = stack.visible_child().and_downcast::<ScrolledWindow>() {
+                    bar.sync_to(&s);
+                }
+            }
+        };
+        let mut page = self.stack.first_child();
+        while let Some(p) = page {
+            if let Some(s) = p.downcast_ref::<ScrolledWindow>() {
+                let sync = sync.clone();
+                s.vadjustment().connect_value_changed(move |_| sync());
+            }
+            page = p.next_sibling();
+        }
+        self.stack.connect_visible_child_notify(move |_| sync());
     }
 
     pub fn connect(&self, win: &Rc<Win>) {
@@ -183,7 +265,7 @@ impl Side {
         }
         let items = win.canvas.with_doc(|d| d.outline.clone()).unwrap_or_default();
         if items.is_empty() {
-            self.outline.set_child(Some(&Label::builder().label(t("preview.no_outline")).wrap(true).justify(gtk4::Justification::Center).css_classes(["pv-empty"]).build()));
+            self.outline.set_child(Some(&Label::builder().label(t("preview.no_outline")).wrap(true).margin_top(self.top.get()).justify(gtk4::Justification::Center).css_classes(["pv-empty"]).build()));
             return;
         }
         let model = |items: &[OutlineItem]| {
@@ -223,8 +305,18 @@ impl Side {
                 l.set_tooltip_text(Some(&title));
             }
         });
+        // El hueco de la cabecera, como encabezado: el margen de una lista así no se desplaza con ella.
+        let space = gtk4::SignalListItemFactory::new();
+        let top = self.top.clone();
+        space.connect_setup(move |_, h| {
+            if let Some(h) = h.downcast_ref::<gtk4::ListHeader>() {
+                h.set_child(Some(&GtkBox::builder().height_request(top.get()).build()));
+            }
+        });
         let sel = gtk4::SingleSelection::builder().model(&tree).autoselect(false).can_unselect(true).build();
         let list = gtk4::ListView::builder().model(&sel).factory(&factory).single_click_activate(true).css_classes(["pv-outline"]).build();
+        list.set_header_factory(Some(&space));
+        keep_clear(&list, &self.outline, &self.top);
         let w = Rc::downgrade(win);
         list.connect_activate(move |l, i| {
             let (Some(w), Some(row)) = (w.upgrade(), l.model().and_then(|m| m.item(i)).and_downcast::<gtk4::TreeListRow>()) else { return };
@@ -241,6 +333,18 @@ impl Side {
             }
         });
         self.outline.set_child(Some(&list));
+        // La lista se ancla a la primera fila y dejaría el hueco fuera de la vista.
+        let (o, frames) = (self.outline.downgrade(), Cell::new(0));
+        list.add_tick_callback(move |_, _| {
+            // Una vez colocada.
+            if frames.replace(frames.get() + 1) == 0 {
+                return glib::ControlFlow::Continue;
+            }
+            if let Some(o) = o.upgrade() {
+                o.vadjustment().set_value(0.0);
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     fn fill_notes(&self, win: &Rc<Win>) {

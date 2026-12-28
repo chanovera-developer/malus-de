@@ -175,6 +175,8 @@ mod imp {
         pub anim: RefCell<Option<libadwaita::TimedAnimation>>,
         pub autoscroll: RefCell<Option<gtk4::TickCallbackId>>,
         pub history: RefCell<(Vec<(usize, f64)>, Vec<(usize, f64)>)>,
+        /// Alto de la barra que flota encima: las páginas pasan por debajo.
+        pub top: Cell<f64>,
     }
 
     // A mano: `ScrollablePolicy` no tiene valor por defecto.
@@ -198,6 +200,7 @@ mod imp {
                 anim: RefCell::default(),
                 autoscroll: RefCell::default(),
                 history: RefCell::default(),
+                top: Cell::default(),
             }
         }
     }
@@ -484,14 +487,45 @@ impl Canvas {
         self.native().and_then(|n| n.surface()).map_or(1.0, |s| s.scale()).max(1.0)
     }
 
+    /// Lo que tapa por arriba la barra.
+    pub(super) fn top(&self) -> f64 {
+        self.imp().top.get()
+    }
+
+    /// Alto de la vista bajo la barra.
+    pub(super) fn clear_height(&self) -> f64 {
+        (f64::from(self.height()) - self.top()).max(1.0)
+    }
+
+    /// Lo que avanza una pantalla: lo que se ve entero, con un poco repetido.
+    pub fn screenful(&self) -> f64 {
+        self.clear_height() * 0.9
+    }
+
+    /// Cambia el alto de la barra. Lo que estaba justo debajo de ella sigue estándolo.
+    pub fn set_top(&self, top: f64) {
+        let old = self.imp().top.replace(top);
+        if old != top {
+            self.relayout_from(old, None);
+        }
+    }
+
     /// Coloca las páginas. `focus`: punto de la vista que no debe moverse.
     pub(super) fn relayout(&self, focus: Option<Point>) {
+        self.relayout_from(self.top(), focus);
+    }
+
+    /// `was`: alto de la barra con el que están colocadas ahora.
+    fn relayout_from(&self, was: f64, focus: Option<Point>) {
         let (vw, vh) = (f64::from(self.width()), f64::from(self.height()));
         if vw < 2.0 || vh < 2.0 {
             return;
         }
+        let top = self.top();
+        // Al principio del documento se sigue en el principio.
+        let start = focus.is_none() && self.vadjustment().is_none_or(|a| a.value() < 0.5);
         // Qué hay ahora bajo el punto fijo: página y proporción dentro de ella.
-        let focus = focus.unwrap_or((vw / 2.0, 0.0));
+        let (focus, to) = focus.map_or(((vw / 2.0, was), (vw / 2.0, top)), |f| (f, f));
         let held = {
             let o = self.origin();
             let s = self.st();
@@ -516,7 +550,7 @@ impl Canvas {
                 }
             };
             if d.kind == DocKind::Model {
-                s.items = d.pages.iter().take(1).map(|p| Item { id: p.id, index: 0, r: Rect::new(0.0, 0.0, vw, vh), s: vw / p.size().0 }).collect();
+                s.items = d.pages.iter().take(1).map(|p| Item { id: p.id, index: 0, r: Rect::new(0.0, top, vw, (vh - top).max(1.0)), s: vw / p.size().0 }).collect();
                 s.content = (vw, vh);
                 return;
             }
@@ -532,7 +566,7 @@ impl Canvas {
             if s.mode == Some(ZoomMode::Fit) {
                 let (mw, mh) = dims.iter().fold((1.0f64, 1.0f64), |a, b| (a.0.max(b.0), a.1.max(b.1)));
                 let mw = if two { dims.iter().map(|d| d.0).sum::<f64>() + GAP * (dims.len() as f64 - 1.0) } else { mw };
-                let (fw, fh) = ((vw - GAP * 2.0) / mw, (vh - GAP * 2.0) / mh);
+                let (fw, fh) = ((vw - GAP * 2.0) / mw, (vh - top - GAP * 2.0) / mh);
                 s.zoom = if d.kind == DocKind::Image && single {
                     fw.min(fh).min(1.0)
                 } else if s.layout == PageLayout::Continuous && !single {
@@ -555,17 +589,17 @@ impl Canvas {
                 .collect();
             let row_w = if two { sized.iter().map(|d| d.0).sum::<f64>() + GAP * (sized.len() as f64 - 1.0) } else { sized.iter().map(|d| d.0).fold(0.0, f64::max) };
             let cw = row_w + GAP * 2.0;
-            let (mut x, mut y) = (GAP, GAP);
+            let (mut x, mut y) = (GAP, top + GAP);
             let tallest = sized.iter().map(|d| d.1).fold(0.0, f64::max);
             let mut items = Vec::with_capacity(sized.len());
             for (&index, (w, h, k)) in shown.iter().zip(&sized) {
-                let r = if two { Rect::new(snap(x), snap(GAP + (tallest - h) / 2.0), *w, *h) } else { Rect::new(snap((cw - w) / 2.0), snap(y), *w, *h) };
+                let r = if two { Rect::new(snap(x), snap(top + GAP + (tallest - h) / 2.0), *w, *h) } else { Rect::new(snap((cw - w) / 2.0), snap(y), *w, *h) };
                 items.push(Item { id: d.pages[index].id, index, r, s: *k });
                 x += w + GAP;
                 y += h + GAP;
             }
             s.items = items;
-            s.content = (cw, if two { tallest + GAP * 2.0 } else { y });
+            s.content = (cw, if two { top + tallest + GAP * 2.0 } else { y });
         });
         if laid.is_none() {
             self.st().content = (vw, vh);
@@ -575,16 +609,16 @@ impl Canvas {
             if let Some(a) = adj {
                 let upper = size.max(page).ceil();
                 let v = want.unwrap_or(a.value()).clamp(0.0, (upper - page).max(0.0));
-                a.configure(v, 0.0, upper, 40.0, page * 0.9, page);
+                a.configure(v, 0.0, upper, 40.0, (page - top).max(1.0) * 0.9, page);
             }
         };
         // Lo que estaba bajo el punto fijo sigue debajo.
         let at = held.and_then(|(id, fx, fy)| {
             let s = self.st();
-            s.items.iter().find(|i| i.id == id).map(|i| (i.r.x + fx * i.r.w - focus.0, i.r.y + fy * i.r.h - focus.1))
+            s.items.iter().find(|i| i.id == id).map(|i| (i.r.x + fx * i.r.w - to.0, i.r.y + fy * i.r.h - to.1))
         });
         set(self.hadjustment(), content.0, vw, at.map(|a| a.0));
-        set(self.vadjustment(), content.1, vh, at.map(|a| a.1));
+        set(self.vadjustment(), content.1, vh, if start { Some(0.0) } else { at.map(|a| a.1) });
         self.place_editor();
         self.schedule();
         self.queue_draw();
@@ -611,7 +645,7 @@ impl Canvas {
 
     fn update_current(&self) {
         let o = self.origin();
-        let vh = f64::from(self.height());
+        let (top, vh) = (self.top(), f64::from(self.height()));
         let new = {
             let mut s = self.st();
             if s.layout != PageLayout::Continuous {
@@ -619,8 +653,8 @@ impl Canvas {
             }
             // La que más ocupa en la vista.
             let best = s.items.iter().max_by(|a, b| {
-                let shown = |i: &Item| (i.r.bottom() + o.1).min(vh) - (i.r.y + o.1).max(0.0);
-                (shown(a) / a.r.h.min(vh)).total_cmp(&(shown(b) / b.r.h.min(vh)))
+                let shown = |i: &Item| (i.r.bottom() + o.1).min(vh) - (i.r.y + o.1).max(top);
+                (shown(a) / a.r.h.min(vh - top)).total_cmp(&(shown(b) / b.r.h.min(vh - top)))
             });
             match best.map(|b| b.index) {
                 Some(i) if i != s.cur => {
@@ -639,7 +673,7 @@ impl Canvas {
         self.st().cur
     }
 
-    /// Lleva la página `index` arriba, con `y` (en sus unidades) a la vista.
+    /// Lleva la página `index` arriba, bajo la barra, con `y` (en sus unidades) a la vista.
     pub fn go_to(&self, index: usize, y: f64, animate: bool) {
         let n = self.with_doc(|d| d.pages.len()).unwrap_or(0);
         if n == 0 {
@@ -657,7 +691,7 @@ impl Canvas {
         } else if self.st().items.is_empty() {
             self.relayout(None);
         }
-        let to = self.st().items.iter().find(|i| i.index == index).map(|i| i.r.y + y * i.s - GAP);
+        let to = self.st().items.iter().find(|i| i.index == index).map(|i| i.r.y + y * i.s - GAP - self.top());
         if let (Some(a), Some(v)) = (self.vadjustment(), to) {
             let far = (v - a.value()).abs() > a.page_size() * 4.0;
             self.scroll_to(&a, v, animate && !far);
@@ -699,13 +733,13 @@ impl Canvas {
         let o = self.origin();
         let Some(i) = self.st().items.iter().find(|i| i.index == index).copied() else { return };
         let v = Rect::new(i.r.x + r.x * i.s, i.r.y + r.y * i.s, r.w * i.s, r.h * i.s);
-        for (adj, lo, hi, o, len) in [
-            (self.vadjustment(), v.y, v.bottom(), o.1, f64::from(self.height())),
-            (self.hadjustment(), v.x, v.right(), o.0, f64::from(self.width())),
+        for (adj, lo, hi, o, from, to) in [
+            (self.vadjustment(), v.y, v.bottom(), o.1, self.top(), f64::from(self.height())),
+            (self.hadjustment(), v.x, v.right(), o.0, 0.0, f64::from(self.width())),
         ] {
-            if lo + o < 30.0 || hi + o > len - 30.0 {
+            if lo + o < from + 30.0 || hi + o > to - 30.0 {
                 if let Some(a) = adj {
-                    self.scroll_to(&a, (lo + hi) / 2.0 - len / 2.0, true);
+                    self.scroll_to(&a, (lo + hi - from - to) / 2.0, true);
                 }
             }
         }
@@ -716,7 +750,7 @@ impl Canvas {
     fn place(&self) -> (usize, f64) {
         let o = self.origin();
         let s = self.st();
-        let y = s.items.iter().find(|i| i.index == s.cur).map_or(0.0, |i| (-o.1 + GAP - i.r.y) / i.s);
+        let y = s.items.iter().find(|i| i.index == s.cur).map_or(0.0, |i| (-o.1 + GAP + self.top() - i.r.y) / i.s);
         (s.cur, y)
     }
 
@@ -779,7 +813,7 @@ impl Canvas {
                 s.zoom = z.clamp(MIN_ZOOM, MAX_ZOOM);
             }
         }
-        let c = (f64::from(self.width()) / 2.0, f64::from(self.height()) / 2.0);
+        let c = (f64::from(self.width()) / 2.0, self.top() + self.clear_height() / 2.0);
         self.relayout(Some(focus.unwrap_or(c)));
         self.emit(Event::Zoom);
     }
@@ -798,7 +832,7 @@ impl Canvas {
     /// Escala para que `r` llene la vista.
     pub fn zoom_to_rect(&self, page: u64, r: Rect) {
         let Some(i) = self.st().items.iter().find(|i| i.id == page).copied() else { return };
-        let (vw, vh) = (f64::from(self.width()), f64::from(self.height()));
+        let (vw, vh) = (f64::from(self.width()), self.clear_height());
         let k = ((vw - 40.0) / (r.w * i.s)).min((vh - 40.0) / (r.h * i.s));
         self.set_zoom(ZoomMode::Fixed(self.zoom() * k), None);
         let Some(i) = self.st().items.iter().find(|i| i.id == page).copied() else { return };
@@ -807,7 +841,7 @@ impl Canvas {
             a.set_value(i.r.x + c.0 * i.s - vw / 2.0);
         }
         if let Some(a) = self.vadjustment() {
-            a.set_value(i.r.y + c.1 * i.s - vh / 2.0);
+            a.set_value(i.r.y + c.1 * i.s - vh / 2.0 - self.top());
         }
     }
 
@@ -1370,7 +1404,7 @@ impl Canvas {
             let o = self.origin();
             let s = self.st();
             let it = s.items.iter().find(|i| i.id == page.id)?;
-            let view = Rect::new(-o.0, -o.1, f64::from(self.width()), f64::from(self.height()));
+            let view = Rect::new(-o.0, self.top() - o.1, f64::from(self.width()), self.clear_height());
             let seen = it.r.intersect(&view).unwrap_or(it.r).center();
             ((seen.0 - it.r.x) / it.s, (seen.1 - it.r.y) / it.s)
         };

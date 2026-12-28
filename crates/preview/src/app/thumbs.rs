@@ -72,6 +72,8 @@ mod imp {
         pub on_event: RefCell<Option<Rc<dyn Fn(ThumbEvent)>>>,
         pub scheduled: Cell<bool>,
         pub laid_width: Cell<i32>,
+        /// Alto de la barra que flota encima.
+        pub top: Cell<i32>,
     }
 
     #[glib::object_subclass]
@@ -187,6 +189,17 @@ impl Thumbs {
         self.queue_draw();
     }
 
+    /// Deja arriba el hueco de la barra: las miniaturas pasan por debajo.
+    pub fn set_top(&self, top: i32) {
+        if self.imp().top.replace(top) == top {
+            return;
+        }
+        if let Some(s) = self.imp().scroll.get().and_then(|s| s.upgrade()) {
+            s.vscrollbar().set_margin_top(top);
+        }
+        self.sync();
+    }
+
     pub fn set_size(&self, s: f64) {
         self.imp().size.set(s);
         self.sync();
@@ -209,7 +222,7 @@ impl Thumbs {
         let w = f64::from(width);
         let size = i.size.get();
         let (mut cells, mut headers) = (Vec::new(), Vec::new());
-        let mut y = if grid { 12.0 } else { 4.0 };
+        let mut y = f64::from(i.top.get()) + if grid { 12.0 } else { 4.0 };
         for d in docs.iter() {
             let old = st.values.get(&d.id).filter(|v| ***v == d.values).cloned();
             st.values.insert(d.id, old.unwrap_or_else(|| Arc::new(d.values.clone())));
@@ -405,8 +418,9 @@ impl Thumbs {
             cell_rect(c, self.imp().size.get())
         };
         let Some(a) = self.imp().scroll.get().and_then(|s| s.upgrade()).map(|s| s.vadjustment()) else { return };
-        if r.y < a.value() {
-            a.set_value(r.y - 6.0);
+        let top = f64::from(self.imp().top.get());
+        if r.y < a.value() + top {
+            a.set_value(r.y - 6.0 - top);
         } else if r.bottom() > a.value() + a.page_size() {
             a.set_value(r.bottom() + 6.0 - a.page_size());
         }

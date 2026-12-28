@@ -98,7 +98,7 @@ impl Canvas {
                 let at = c.st().pointer;
                 let k = if wheel { 1.15f64.powf(-dy) } else { 1.006f64.powf(-dy) };
                 if c.is_model() && !wheel && !zooming {
-                    let h = f64::from(c.height()).max(1.0);
+                    let h = c.clear_height();
                     c.edit_view(|_, v| v.pan((-dx / h) as f32, (-dy / h) as f32));
                 } else {
                     c.zoom_by(k, at);
@@ -402,7 +402,7 @@ impl Canvas {
         let Source::Model(scene, view) = &page.source else { return };
         let tool = self.tool();
         let manip = matches!(tool, Tool::Move3d | Tool::Rotate3d | Tool::Scale3d);
-        let picked = (button == 1).then(|| model::render::pick(scene, view, self.width().max(1) as usize, self.height().max(1) as usize, x, y)).flatten();
+        let picked = (button == 1).then(|| model::render::pick(scene, view, self.width().max(1) as usize, self.clear_height() as usize, x, y - self.top())).flatten();
         if manip && picked.is_some() {
             let id = picked.unwrap_or(0);
             self.edit_view(|_, v| v.selected = id);
@@ -439,7 +439,7 @@ impl Canvas {
             Drag::None => Drag::None,
             Drag::Pan(px, py) => {
                 if self.is_model() {
-                    let h = f64::from(self.height()).max(1.0);
+                    let h = self.clear_height();
                     self.edit_view(|_, v| v.pan(((x - px) / h) as f32, ((y - py) / h) as f32));
                 } else {
                     if let Some(a) = self.hadjustment() {
@@ -556,7 +556,7 @@ impl Canvas {
     fn drag_object(&self, page: u64, orig: &Arc<Scene>, dx: f64, dy: f64) {
         let tool = self.tool();
         let pivot = self.st().pivot;
-        let h = f64::from(self.height()).max(1.0);
+        let h = self.clear_height();
         self.with_doc_mut(|d| {
             let Some(Source::Model(s, v)) = d.page_mut(page).map(|p| &mut p.source) else { return };
             let mut scene = (**orig).clone();
@@ -689,8 +689,8 @@ impl Canvas {
     fn auto_scroll(&self, x: f64, y: f64) {
         let wants = matches!(*self.imp().drag.borrow(), Drag::Text { .. } | Drag::Rect { .. } | Drag::Annots { .. });
         let (w, h) = (f64::from(self.width()), f64::from(self.height()));
-        let over = |v: f64, max: f64| if v < 0.0 { v } else if v > max { v - max } else { 0.0 };
-        let (dx, dy) = (over(x, w), over(y, h));
+        let over = |v: f64, min: f64, max: f64| if v < min { v - min } else if v > max { v - max } else { 0.0 };
+        let (dx, dy) = (over(x, 0.0, w), over(y, self.top(), h));
         if !wants || (dx == 0.0 && dy == 0.0) {
             if let Some(t) = self.imp().autoscroll.borrow_mut().take() {
                 t.remove();
@@ -792,7 +792,7 @@ impl Canvas {
                     if self.st().layout != PageLayout::Continuous && ((down && a.value() > room - 1.0) || (!down && a.value() < 1.0)) {
                         self.step_page(down);
                     } else {
-                        let v = a.value() + a.page_size() * if down { 0.9 } else { -0.9 };
+                        let v = a.value() + if down { self.screenful() } else { -self.screenful() };
                         a.set_value(v);
                     }
                 }
