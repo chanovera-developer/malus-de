@@ -149,6 +149,9 @@ pub(crate) enum UiEvent {
     Refresh,
     ShowWindow,
     ToggleWindow,
+    ToggleEmoji,
+    /// Pegar un texto en una app que no admite que se le escriba.
+    PasteText(String),
     SensitiveSkipped,
     Copied,
     LanguageChanged,
@@ -389,6 +392,7 @@ fn run_manager(show_on_start: bool) -> Result<()> {
         filter_sensitive_content.clone(),
         manager_slot.clone(),
     )?;
+    let paste_control = data_control.clone();
     let manager = Manager {
         history,
         history_path,
@@ -407,7 +411,7 @@ fn run_manager(show_on_start: bool) -> Result<()> {
     if show_on_start {
         show_ui(&mut ui_child);
     }
-    run_headless_event_loop(event_rx, &mut ui_child);
+    run_headless_event_loop(event_rx, &mut ui_child, paste_control.as_ref());
     Ok(())
 }
 
@@ -1360,6 +1364,13 @@ fn mark_manager_payload(history: &mut ClipboardHistory, mime_type: &str, data: &
     ));
 }
 
+/// Deja `text` en el portapapeles y pide que se pegue en la ventana activa.
+fn paste_text(data_control: Option<&DataControlHandle>, text: &str) -> Result<()> {
+    copy_to_selection(data_control, "text/plain;charset=utf-8", text.as_bytes(), false)?;
+    malus_de_common::ipc::send_ipc_message(&malus_de_common::ipc::IpcMessage::PasteIntoFocusedWindow)
+        .context("No se pudo pedir al compositor que pegue")
+}
+
 fn copy_to_selection(
     data_control: Option<&DataControlHandle>,
     mime_type: &str,
@@ -1420,6 +1431,16 @@ fn start_compositor_listener(event_tx: Sender<UiEvent>) -> Result<()> {
                                         return;
                                     }
                                 }
+                                Ok(IpcMessage::ToggleEmojiPicker) => {
+                                    if event_tx.send_blocking(UiEvent::ToggleEmoji).is_err() {
+                                        return;
+                                    }
+                                }
+                                Ok(IpcMessage::PasteText { text }) => {
+                                    if event_tx.send_blocking(UiEvent::PasteText(text)).is_err() {
+                                        return;
+                                    }
+                                }
                                 Ok(IpcMessage::LanguageChanged { .. }) => {
                                     malus_de_common::i18n::reload_from_disk();
                                     let _ = event_tx.send_blocking(UiEvent::LanguageChanged);
@@ -1447,11 +1468,25 @@ fn start_compositor_listener(event_tx: Sender<UiEvent>) -> Result<()> {
     Ok(())
 }
 
-fn run_headless_event_loop(receiver: Receiver<UiEvent>, ui_child: &mut Option<Child>) {
+fn run_headless_event_loop(
+    receiver: Receiver<UiEvent>,
+    ui_child: &mut Option<Child>,
+    data_control: Option<&DataControlHandle>,
+) {
     while let Ok(event) = receiver.recv_blocking() {
         match event {
             UiEvent::ShowWindow => show_ui(ui_child),
             UiEvent::ToggleWindow => toggle_ui(ui_child),
+            // Una segunda orden lo cierra: es una aplicación única.
+            UiEvent::ToggleEmoji => match Command::new(resolve_ui_binary()).arg("--emoji").spawn() {
+                Ok(mut child) => drop(thread::spawn(move || child.wait())),
+                Err(err) => warn!("No se pudo abrir el selector de emojis: {err}"),
+            },
+            UiEvent::PasteText(text) => {
+                if let Err(err) = paste_text(data_control, &text) {
+                    error!("No se pudo pegar el texto: {err:#}");
+                }
+            }
             UiEvent::LanguageChanged => {
                 malus_de_common::i18n::reload_from_disk();
                 if reap_ui(ui_child) {

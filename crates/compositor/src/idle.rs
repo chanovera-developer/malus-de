@@ -110,6 +110,10 @@ impl IdleMachine {
     }
 
     /// Hubo entrada. Devuelve si la pantalla estaba apagada.
+    pub fn time_idle(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.last_activity)
+    }
+
     pub fn activity(&mut self, now: Instant) -> bool {
         let was_off = self.phase == IdlePhase::DisplayOff;
         self.last_activity = now;
@@ -301,6 +305,10 @@ impl IdleState {
     }
 
     /// Tiempo desde que la entrada, o volver de una suspensión, encendió las pantallas.
+    pub fn time_idle(&self, now: Instant) -> Duration {
+        self.machine.time_idle(now)
+    }
+
     pub fn since_wake(&self, now: Instant) -> Option<Duration> {
         self.woke_at.map(|at| now.saturating_duration_since(at))
     }

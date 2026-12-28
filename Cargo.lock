@@ -2189,6 +2189,7 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "libc",
+ "roxmltree",
  "serde",
  "serde_json",
  "toml 0.8.23",
@@ -2450,11 +2451,13 @@ dependencies = [
  "malus-de-common",
  "malus-de-dialogs",
  "malus-de-ui",
+ "pangocairo",
  "qrcode 0.14.1",
  "serde",
  "serde_json",
  "toml 0.8.23",
  "tracing",
+ "xkbcommon",
  "zbus",
 ]
 

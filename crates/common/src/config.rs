@@ -5104,31 +5104,17 @@ impl InputConfig {
         std::fs::write(path, format!("{}{}", header, toml_str))
     }
 
-    pub fn layout_display_name(&self) -> &'static str {
-        let key = match self.keyboard_layout.as_str() {
-            "latam" => "config_ui.layout_latam",
-            "es" => "config_ui.layout_es",
-            "us" => "config_ui.layout_us",
-            "fr" => "config_ui.layout_fr",
-            "de" => "config_ui.layout_de",
-            "br" => "config_ui.layout_br",
-            "it" => "config_ui.layout_it",
-            _ => "config_ui.layout_custom",
-        };
-        crate::i18n::t(key)
+    /// La distribución activa, como fuente de entrada.
+    pub fn input_source(&self) -> crate::keyboard_layouts::InputSource {
+        crate::keyboard_layouts::InputSource::new(&self.keyboard_layout, &self.keyboard_variant)
     }
 
-    pub fn layout_short_badge(&self) -> &'static str {
-        match self.keyboard_layout.as_str() {
-            "latam" => "LAT",
-            "es" => "ES",
-            "us" => "US",
-            "fr" => "FR",
-            "de" => "DE",
-            "br" => "BR",
-            "it" => "IT",
-            _ => "KB",
-        }
+    pub fn layout_display_name(&self) -> String {
+        self.input_source().display_name()
+    }
+
+    pub fn layout_short_badge(&self) -> String {
+        self.input_source().badge()
     }
 }
 
@@ -5137,6 +5123,104 @@ impl InputConfig {
 pub struct TextReplacementEntry {
     pub trigger: String,
     pub replacement: String,
+}
+
+/// Forma de las comillas que se ponen solas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum QuoteStyle {
+    /// “abc” o ‘abc’.
+    #[default]
+    Curly,
+    /// «abc» o ‹abc›.
+    Angle,
+    /// „abc“ o ‚abc‘.
+    Low,
+    /// Sin cambios.
+    Straight,
+}
+
+impl QuoteStyle {
+    pub const ALL: [Self; 4] = [Self::Curly, Self::Angle, Self::Low, Self::Straight];
+
+    /// Apertura y cierre, para comillas dobles o simples.
+    pub fn marks(self, double: bool) -> (char, char) {
+        match (self, double) {
+            (Self::Curly, true) => ('“', '”'),
+            (Self::Curly, false) => ('‘', '’'),
+            (Self::Angle, true) => ('«', '»'),
+            (Self::Angle, false) => ('‹', '›'),
+            (Self::Low, true) => ('„', '“'),
+            (Self::Low, false) => ('‚', '‘'),
+            (Self::Straight, true) => ('"', '"'),
+            (Self::Straight, false) => ('\'', '\''),
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+}
+
+/// Lo que hace una tecla modificadora.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModifierRole {
+    CapsLock,
+    Control,
+    Option,
+    Command,
+    Escape,
+    Globe,
+    Nothing,
+}
+
+impl ModifierRole {
+    /// En el orden del menú de Ajustes.
+    pub const ALL: [Self; 7] = [
+        Self::CapsLock,
+        Self::Control,
+        Self::Option,
+        Self::Command,
+        Self::Escape,
+        Self::Globe,
+        Self::Nothing,
+    ];
+}
+
+/// Teclas modificadoras de un teclado, por el nombre con el que se presenta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModifierMap {
+    pub keyboard: String,
+    pub caps_lock: ModifierRole,
+    pub control: ModifierRole,
+    pub option: ModifierRole,
+    pub command: ModifierRole,
+    pub globe: ModifierRole,
+}
+
+impl Default for ModifierMap {
+    fn default() -> Self {
+        Self {
+            keyboard: String::new(),
+            caps_lock: ModifierRole::CapsLock,
+            control: ModifierRole::Control,
+            option: ModifierRole::Option,
+            command: ModifierRole::Command,
+            globe: ModifierRole::Globe,
+        }
+    }
+}
+
+impl ModifierMap {
+    pub fn for_keyboard(name: &str) -> Self {
+        Self { keyboard: name.to_string(), ..Self::default() }
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::for_keyboard(&self.keyboard)
+    }
 }
 
 /// Preferencias extendidas del panel «Teclado» (`~/.config/malus-de/keyboard.toml`).
@@ -5150,11 +5234,27 @@ pub struct KeyboardPrefsConfig {
     /// Acción tecla Globo/Fn: 0 = Cambiar fuente, 1 = Mostrar emojis y símbolos, 2 = Dictado, 3 = Nada.
     pub globe_key_action_idx: u8,
     pub keyboard_navigation: bool,
-    pub text_replacements: Vec<TextReplacementEntry>,
+    /// Las teclas F1, F2… actúan como tales; si no, hacen lo que llevan dibujado las de Apple.
+    /// Sin elegir, lo que haga el teclado por sí solo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standard_function_keys: Option<bool>,
+    pub auto_capitalize: bool,
+    pub period_with_double_space: bool,
+    pub smart_quotes_and_dashes: bool,
+    pub double_quotes: QuoteStyle,
+    pub single_quotes: QuoteStyle,
     pub dictation_enabled: bool,
     pub dictation_language: String,
     pub dictation_mic_source: String,
     pub dictation_shortcut_idx: u8,
+    // Las tablas van al final: TOML no admite valores sueltos detrás.
+    pub text_replacements: Vec<TextReplacementEntry>,
+    /// Fuentes de entrada elegidas. Vacío: solo la activa.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<crate::keyboard_layouts::InputSource>,
+    /// Solo los teclados con algún cambio.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modifiers: Vec<ModifierMap>,
 }
 
 impl Default for KeyboardPrefsConfig {
@@ -5164,20 +5264,70 @@ impl Default for KeyboardPrefsConfig {
             backlight_level_pct: 65,
             backlight_idle_idx: 5,
             globe_key_action_idx: 1,
-            keyboard_navigation: false,
-            text_replacements: vec![TextReplacementEntry {
-                trigger: "omw".to_string(),
-                replacement: "¡Ya voy en camino!".to_string(),
-            }],
+            keyboard_navigation: true,
+            standard_function_keys: None,
+            auto_capitalize: false,
+            period_with_double_space: false,
+            smart_quotes_and_dashes: false,
+            double_quotes: QuoteStyle::Curly,
+            single_quotes: QuoteStyle::Curly,
             dictation_enabled: false,
             dictation_language: "Español (México)".to_string(),
             dictation_mic_source: "Automático".to_string(),
             dictation_shortcut_idx: 0,
+            text_replacements: vec![TextReplacementEntry {
+                trigger: "omw".to_string(),
+                replacement: "¡Ya voy en camino!".to_string(),
+            }],
+            sources: Vec::new(),
+            modifiers: Vec::new(),
         }
     }
 }
 
 impl KeyboardPrefsConfig {
+    /// Las fuentes de entrada, con la activa siempre entre ellas.
+    pub fn input_sources(&self, input: &InputConfig) -> Vec<crate::keyboard_layouts::InputSource> {
+        let active = input.input_source();
+        let mut sources = self.sources.clone();
+        if !sources.contains(&active) {
+            sources.insert(0, active);
+        }
+        sources
+    }
+
+    /// La que sigue (o precede) a la activa. `None` si no hay otra.
+    pub fn neighbour_source(
+        &self,
+        input: &InputConfig,
+        forward: bool,
+    ) -> Option<crate::keyboard_layouts::InputSource> {
+        let sources = self.input_sources(input);
+        let at = sources.iter().position(|s| *s == input.input_source())?;
+        let step = if forward { 1 } else { sources.len() - 1 };
+        (sources.len() > 1).then(|| sources[(at + step) % sources.len()].clone())
+    }
+
+    pub fn modifier_map(&self, keyboard: &str) -> ModifierMap {
+        self.modifiers
+            .iter()
+            .find(|m| m.keyboard == keyboard)
+            .cloned()
+            .unwrap_or_else(|| ModifierMap::for_keyboard(keyboard))
+    }
+
+    pub fn set_modifier_map(&mut self, map: ModifierMap) {
+        self.modifiers.retain(|m| m.keyboard != map.keyboard);
+        if !map.is_default() {
+            self.modifiers.push(map);
+        }
+    }
+
+    /// Segundos sin usar el teclado hasta apagar su luz.
+    pub fn backlight_idle_secs(&self) -> Option<u64> {
+        [5, 10, 30, 60, 300].get(self.backlight_idle_idx as usize).copied()
+    }
+
     pub fn config_path() -> PathBuf {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         PathBuf::from(home).join(".config/malus-de/keyboard.toml")
@@ -5866,6 +6016,19 @@ pub fn step_keyboard_backlight_pct(delta_pct: f64) -> Option<f64> {
         let _ = write_sysfs_or_logind_brightness("leds", &dev_name, &cur_path, target);
     });
     Some(final_pct)
+}
+
+/// Pone la retroiluminación del teclado en un porcentaje. No hace nada si no tiene.
+pub fn set_keyboard_backlight_pct(pct: f64) {
+    let Some((dev_name, dir)) = find_kbd_backlight_sysfs() else { return };
+    let max = std::fs::read_to_string(dir.join("max_brightness"))
+        .ok()
+        .and_then(|text| text.trim().parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let target = (pct.clamp(0.0, 100.0) / 100.0 * max).round() as u64;
+    std::thread::spawn(move || {
+        let _ = write_sysfs_or_logind_brightness("leds", &dev_name, &dir.join("brightness"), target);
+    });
 }
 
 /// Alterna el encendido/apagado de la retroiluminación de teclado y devuelve el nuevo porcentaje.
@@ -8825,7 +8988,7 @@ mod tests {
     fn test_input_config_latam_default() {
         let cfg = InputConfig::default();
         assert_eq!(cfg.keyboard_layout, "latam");
-        assert_eq!(cfg.layout_short_badge(), "LAT");
+        assert_eq!(cfg.layout_short_badge(), "LA");
         assert!(cfg.use_super_as_command);
 
         let parsed_default: InputConfig = toml::from_str("keyboard_layout = \"es\"\n").unwrap();
@@ -9959,7 +10122,9 @@ apps = []
         assert_eq!(cfg.globe_key_action_idx, 1);
         assert!(!cfg.dictation_enabled);
 
-        cfg.keyboard_navigation = true;
+        cfg.keyboard_navigation = false;
+        cfg.sources = vec![crate::keyboard_layouts::InputSource::new("us", "intl")];
+        cfg.set_modifier_map(ModifierMap { globe: ModifierRole::Nothing, ..ModifierMap::for_keyboard("Teclado") });
         cfg.text_replacements.push(TextReplacementEntry {
             trigger: "@@".to_string(),
             replacement: "correo@ejemplo.com".to_string(),
@@ -9975,6 +10140,39 @@ apps = []
         assert_eq!(KeyboardPrefsConfig::load_in(&dir), cfg);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn input_sources_always_include_the_active_one() {
+        use crate::keyboard_layouts::InputSource;
+        let mut prefs = KeyboardPrefsConfig::default();
+        let mut input = InputConfig { keyboard_layout: "latam".into(), ..Default::default() };
+        let latam = InputSource::new("latam", "");
+        let us = InputSource::new("us", "");
+        assert_eq!(prefs.input_sources(&input), [latam.clone()]);
+        assert_eq!(prefs.neighbour_source(&input, true), None);
+
+        prefs.sources = vec![us.clone()];
+        assert_eq!(prefs.input_sources(&input), [latam.clone(), us.clone()]);
+        prefs.sources = vec![latam.clone(), us.clone(), InputSource::new("es", "cat")];
+        assert_eq!(prefs.neighbour_source(&input, true), Some(us));
+        assert_eq!(prefs.neighbour_source(&input, false), Some(InputSource::new("es", "cat")));
+        (input.keyboard_layout, input.keyboard_variant) = ("es".into(), "cat".into());
+        assert_eq!(prefs.neighbour_source(&input, true), Some(latam));
+    }
+
+    #[test]
+    fn only_changed_keyboards_keep_a_modifier_map() {
+        let mut prefs = KeyboardPrefsConfig::default();
+        let mut map = prefs.modifier_map("Teclado A");
+        assert!(map.is_default());
+        map.caps_lock = ModifierRole::Escape;
+        prefs.set_modifier_map(map.clone());
+        assert_eq!(prefs.modifier_map("Teclado A").caps_lock, ModifierRole::Escape);
+        assert!(prefs.modifier_map("Teclado B").is_default());
+        map.caps_lock = ModifierRole::CapsLock;
+        prefs.set_modifier_map(map);
+        assert!(prefs.modifiers.is_empty());
     }
 
     #[test]

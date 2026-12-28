@@ -565,6 +565,9 @@ fn build_ui(app: &Application) {
                 | malus_de_common::ipc::IpcMessage::ReloadInputConfig => {
                     ui::status_tray::refresh_keyboard_layout_badge();
                 }
+                malus_de_common::ipc::IpcMessage::ActivateMenuItem { title } => {
+                    ui::global_menu::activate_menu_item(&handles_clone, &title);
+                }
                 malus_de_common::ipc::IpcMessage::ScreenRecordingStatus {
                     is_recording,
                     elapsed_secs,

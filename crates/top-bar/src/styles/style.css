@@ -1939,3 +1939,13 @@ window.cc-floating-window scale.cct-slider.cct-slider-panel > trough > slider {
 window.cc-floating-window .cct-bump {
     animation: cct-bump 650ms linear;
 }
+
+/* Las letras de la fuente de entrada, en su recuadro. */
+label.input-source-badge {
+    font-size: 10px;
+    font-weight: 700;
+    min-width: 17px;
+    padding: 1px 2px;
+    border-radius: 4px;
+    background: alpha(currentColor, 0.17);
+}

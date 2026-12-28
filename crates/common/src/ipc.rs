@@ -383,6 +383,21 @@ pub enum IpcMessage {
     /// El gestor del portapapeles acaba de poner un elemento en la selección: el compositor
     /// envía Ctrl+V (Ctrl+Mayús+V en terminales) a la ventana activa en cuanto recupere el foco.
     PasteIntoFocusedWindow,
+    /// Escribir un texto (un emoji) en la ventana activa en cuanto recupere el foco.
+    InsertText { text: String },
+    /// La app activa no admite que se le escriba: el gestor del portapapeles pega el texto.
+    PasteText { text: String },
+    /// Ajustes espera un atajo: el compositor le entrega la próxima combinación sin ejecutarla.
+    CaptureShortcut { request_id: String },
+    CancelShortcutCapture,
+    /// Combinación pulsada, como en `shortcuts.toml`. Sin ella, se canceló con Escape.
+    ShortcutCaptured {
+        request_id: String,
+        #[serde(default)]
+        keys: Option<String>,
+    },
+    /// Atajo de app de Ajustes: la barra activa el elemento de menú que se llama así.
+    ActivateMenuItem { title: String },
     /// Invocación del Selector de Emojis y Símbolos (Super + .)
     ToggleEmojiPicker,
     /// Invocación del Menú flotante Snap Layouts (Super + Z)
@@ -1131,6 +1146,11 @@ impl IpcBroadcaster {
     }
 
     /// Difunde un mensaje JSON a todos los clientes shell conectados (Top Bar, Dock, etc.)
+    /// Trata un mensaje propio como si hubiera llegado de un cliente.
+    pub fn inject(&self, msg: IpcMessage) {
+        let _ = self.incoming_tx.send(msg);
+    }
+
     pub fn broadcast(&self, msg: &IpcMessage) {
         let Ok(json) = serde_json::to_string(msg) else {
             return;
@@ -1242,6 +1262,20 @@ impl IpcClient {
     }
 
     /// Geometría de la ventana de aplicación enfocada, según el compositor (espera 250 ms).
+    /// La próxima combinación de teclas que se pulse, que no llega a ninguna app. `None` si se
+    /// cancela con Escape o pasa el plazo.
+    pub fn capture_shortcut() -> std::io::Result<Option<String>> {
+        let answer = Self::query(
+            std::time::Duration::from_secs(13),
+            |request_id| IpcMessage::CaptureShortcut { request_id },
+            |msg, id| match msg {
+                IpcMessage::ShortcutCaptured { request_id, keys } if request_id == id => Some(keys),
+                _ => None,
+            },
+        )?;
+        Ok(answer.flatten())
+    }
+
     pub fn query_focused_window() -> std::io::Result<Option<WindowGeometry>> {
         let answer = Self::query(
             std::time::Duration::from_millis(250),

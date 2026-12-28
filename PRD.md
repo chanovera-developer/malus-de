@@ -248,6 +248,8 @@ Explorador de archivos, inspirado en Finder. Es el predeterminado del sistema y 
 
 Hay dos modos, que se eligen en Ajustes. En el modo **Super** (predeterminado), `Super` hace de tecla ⌘ y se traduce a `Ctrl` en las aplicaciones: `Super + C` copia y `Super + V` pega.
 
+Estos son los de fábrica. En Ajustes > Teclado > «Atajos de teclado…» se cambia la combinación de casi todos, se desactivan y se asignan los que no traen ninguna, entre ellos los que abren un elemento de menú de una aplicación por su nombre. Se guardan en `~/.config/malus-de/shortcuts.toml`; la tabla completa está en [`shortcuts.rs`](crates/common/src/shortcuts.rs).
+
 | Acción | Modo Super | Modo Ctrl |
 | :--- | :--- | :--- |
 | Canopy | `Super + Espacio` | `Ctrl + Espacio` |
@@ -264,6 +266,9 @@ Hay dos modos, que se eligen en Ajustes. En el modo **Super** (predeterminado), 
 | Bloquear | `Ctrl + Super + Q` | `Ctrl + Alt + L` |
 | Ajustes | `Super + ,` sin ventana activa | `Ctrl + Alt + ,` |
 | Llevar el foco al Dock | `Ctrl + F3` | igual |
+| Ocultar o mostrar siempre el Dock | `Alt + Super + D` | igual |
+| Fuente de entrada anterior / siguiente | `Ctrl + Espacio` / `Ctrl + Alt + Espacio` | `Super + Espacio` / `Mayús + Super + Espacio` |
+| Emojis y símbolos | `Ctrl + Super + Espacio` | igual |
 | Salida de emergencia | `Ctrl + Alt + Retroceso` | igual |
 
 `Impr Pant` captura la pantalla; con `Mayús`, un área. Las teclas de volumen, brillo, multimedia y luz del teclado muestran un OSD.
@@ -380,7 +385,7 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 - **Tiempo de uso:** límites, horario, aplicaciones bloqueadas y restricciones de contenido.
 - **Escritorio y Dock:** preguntar al cerrar documentos y cerrar las ventanas al salir de una app.
 - **Mission Control:** espacios separados por pantalla.
-- **Teclado:** sustituciones de texto, dictado, tecla Globo, navegación con el teclado y retroiluminación automática.
+- **Teclado:** dictado, corrección ortográfica, texto predictivo y respuestas sugeridas. Las sustituciones, las mayúsculas iniciales, las comillas y los guiones no llegan a las aplicaciones que no usan `text-input-v3`: las de X11, y las de Chromium y Electron sin `--enable-wayland-ime`.
 - **Trackpad:** firmeza del clic, clic silencioso, clic fuerte y «Consultar», que piden un trackpad con sensor de presión y un diccionario. Probar los gestos en un equipo que tenga trackpad.
 - **Ratón táctil:** probar los gestos y la batería con un Magic Mouse.
 - **Fondo y sonido:** mostrar el fondo en todos los espacios y los sonidos de la interfaz.

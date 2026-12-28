@@ -1,5 +1,6 @@
-//! Lo que comparten Ajustes > Trackpad y Ajustes > Mouse: filas que, al pasar por ellas, enseñan su gesto
-//! en la vista previa ([`crate::gesture_preview`]), y que guardan y aplican lo elegido al momento.
+//! Lo que comparten Ajustes > Teclado, Trackpad y Mouse: filas que guardan y aplican lo elegido al
+//! momento. En los dos últimos, además, enseñan su gesto en la vista previa al pasar por ellas
+//! ([`crate::gesture_preview`]).
 
 use crate::general_pane::make_pending_badge;
 use crate::gesture_preview::{Demo, Preview};
@@ -50,7 +51,8 @@ pub(crate) trait Choices: 'static {
 pub(crate) type DemoOf<C> = fn(&C) -> Demo;
 
 pub(crate) struct Pane<C> {
-    pub preview: Rc<Preview>,
+    /// Las secciones sin gestos no la tienen.
+    preview: Option<Rc<Preview>>,
     /// La fila resaltada: la última por la que pasó el puntero.
     current: RefCell<Option<(GtkBox, DemoOf<C>)>>,
     /// Ponen cada control como está guardado.
@@ -60,7 +62,25 @@ pub(crate) struct Pane<C> {
 
 impl<C: Choices> Pane<C> {
     pub fn new(demo: Demo) -> Rc<Self> {
-        Rc::new(Self { preview: Preview::new(demo), current: RefCell::default(), controls: RefCell::default(), syncing: Cell::new(false) })
+        Self::build(Some(Preview::new(demo)))
+    }
+
+    pub fn plain() -> Rc<Self> {
+        Self::build(None)
+    }
+
+    fn build(preview: Option<Rc<Preview>>) -> Rc<Self> {
+        Rc::new(Self { preview, current: RefCell::default(), controls: RefCell::default(), syncing: Cell::new(false) })
+    }
+
+    pub fn preview_area(&self) -> Option<&gtk4::DrawingArea> {
+        self.preview.as_ref().map(|preview| &preview.area)
+    }
+
+    fn show(&self, demo: Demo) {
+        if let Some(preview) = &self.preview {
+            preview.show(demo);
+        }
     }
 
     /// Llama a `control` cada vez que hay que poner la sección como está guardada.
@@ -80,6 +100,11 @@ impl<C: Choices> Pane<C> {
         self.sync(&config);
     }
 
+    /// Pone la sección como está guardada.
+    pub fn reload(&self) {
+        self.sync(&C::load());
+    }
+
     pub fn sync(&self, config: &C) {
         self.syncing.set(true);
         for control in self.controls.borrow().iter() {
@@ -87,7 +112,7 @@ impl<C: Choices> Pane<C> {
         }
         self.syncing.set(false);
         if let Some((_, demo)) = self.current.borrow().as_ref() {
-            self.preview.show(demo(config));
+            self.show(demo(config));
         }
     }
 
@@ -96,7 +121,7 @@ impl<C: Choices> Pane<C> {
             old.remove_css_class("trackpad-row-current");
         }
         row.add_css_class("trackpad-row-current");
-        self.preview.show(demo(&C::load()));
+        self.show(demo(&C::load()));
     }
 
     /// `row` enseña `demo` al pasar por encima, y se queda resaltada hasta pasar por otra.

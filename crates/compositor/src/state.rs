@@ -761,6 +761,12 @@ pub struct MalusState {
     /// Estado de remapeo dinámico `Super (⌘) -> Ctrl` para apps Linux en modo macOS.
     pub command_remap: crate::shortcuts::CommandRemapState,
     pub modifier_tap: Option<crate::mission_keys::ModifierTap>,
+    pub shortcuts: crate::shortcut_actions::ShortcutState,
+    pub key_remap: crate::key_remap::KeyRemap,
+    pub text_inputs: crate::text_input::TextInputs,
+    pub keyboard_light: crate::keyboard_light::KeyboardLight,
+    /// Texto por escribir en la ventana activa cuando recupere el foco (emojis).
+    pub pending_text: Option<(String, Instant)>,
     pub window_restore_geometries: HashMap<WlSurface, (Point<i32, Logical>, Size<i32, Logical>)>,
     pub centered_transient_windows: HashMap<WlSurface, (Point<i32, Logical>, Size<i32, Logical>)>,
     /// Hojas y diálogos centrados que el usuario está redimensionando: al soltar el borde
@@ -2408,6 +2414,7 @@ impl MalusState {
         let xdg_dialog_state =
             smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<Self>(&dh);
         crate::gtk_shell::create_global(&dh);
+        crate::text_input::create_global(&dh);
         let xwayland_shell_state =
             smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(&dh);
         // Los clientes aislados no ven las capas, el bloqueo ni el portapapeles en segundo
@@ -2500,6 +2507,11 @@ impl MalusState {
             dock_keyboard_focus_active: false,
             command_remap: crate::shortcuts::CommandRemapState::default(),
             modifier_tap: None,
+            shortcuts: Default::default(),
+            key_remap: Default::default(),
+            text_inputs: Default::default(),
+            keyboard_light: Default::default(),
+            pending_text: None,
             window_restore_geometries: HashMap::new(),
             centered_transient_windows: HashMap::new(),
             recenter_after_resize: HashSet::new(),
@@ -3765,6 +3777,7 @@ impl MalusState {
 
     pub fn process_ipc_messages(&mut self) {
         self.tick_pending_paste();
+        self.tick_pending_text();
         self.tick_desktop_on_demand();
         self.process_spatial_events();
         while let Some(msg) = self.ipc_broadcaster.try_recv() {
@@ -4029,6 +4042,15 @@ impl MalusState {
                 IpcMessage::PasteIntoFocusedWindow => {
                     self.pending_paste = Some(Instant::now());
                 }
+                // Edición > Emojis y símbolos: lo abre el gestor del portapapeles.
+                IpcMessage::ToggleEmojiPicker => {
+                    self.ipc_broadcaster.broadcast(&IpcMessage::ToggleEmojiPicker);
+                }
+                IpcMessage::InsertText { text } => {
+                    self.pending_text = Some((text, Instant::now()));
+                }
+                IpcMessage::CaptureShortcut { request_id } => self.start_shortcut_capture(request_id),
+                IpcMessage::CancelShortcutCapture => self.cancel_shortcut_capture(),
                 IpcMessage::AnimateRestore { window_id } => {
                     tracing::info!(
                         "📥 IPC AnimateRestore recibido para ventana id={}",
@@ -4339,6 +4361,7 @@ impl MalusState {
                     self.input_cfg = malus_de_common::config::InputConfig::load();
                     self.trackpad.prefs = malus_de_common::config::TrackpadPrefsConfig::load();
                     self.touch_mouse.prefs = malus_de_common::config::MousePrefsConfig::load();
+                    self.reload_keyboard_prefs();
                     self.input_config_dirty = true;
                     if let Some(kb) = self.seat.get_keyboard() {
                         kb.change_repeat_info(
@@ -4532,6 +4555,8 @@ impl MalusState {
         input_cfg.keyboard_layout = layout.to_string();
         input_cfg.keyboard_variant = variant.to_string();
         let _ = input_cfg.save();
+        self.input_cfg.keyboard_layout.clone_from(&input_cfg.keyboard_layout);
+        self.input_cfg.keyboard_variant.clone_from(&input_cfg.keyboard_variant);
         self.set_keyboard_layout(&input_cfg);
     }
 
@@ -12221,6 +12246,7 @@ impl SeatHandler for MalusState {
         }
         set_data_device_focus(dh, seat, client.clone());
         set_primary_focus(dh, seat, client);
+        self.text_inputs.set_focus(focused);
 
         if focused.is_none() {
             self.cursor_status = smithay::input::pointer::CursorImageStatus::default_named();

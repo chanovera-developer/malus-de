@@ -152,6 +152,7 @@ pub(crate) struct Sheet {
     window: ApplicationWindow,
     right: GtkBox,
     line: bool,
+    sidebar: Option<(gtk4::Widget, i32)>,
 }
 
 impl Sheet {
@@ -171,12 +172,20 @@ impl Sheet {
         let body = column(10).margin_top(20).margin_bottom(20).margin_start(20).margin_end(20).build();
         let left = GtkBox::builder().spacing(8).valign(Align::Center).hexpand(true).build();
         let right = GtkBox::builder().spacing(12).valign(Align::Center).build();
-        Self { dialog, body, left, window: window.clone(), right, line: true }
+        Self { dialog, body, left, window: window.clone(), right, line: true, sidebar: None }
     }
 
     /// Hoja pequeña que sale de otra: el pie va sin línea.
     pub(crate) fn plain(window: &ApplicationWindow, title: &str, width: i32) -> Self {
         Self { line: false, ..Self::new(window, title, width) }
+    }
+
+    /// Pone una barra lateral a la izquierda del contenido y del pie; la hoja mide `height`.
+    pub(crate) fn with_sidebar(mut self, sidebar: &impl IsA<gtk4::Widget>, width: i32, height: i32) -> Self {
+        sidebar.set_size_request(width, height);
+        self.body.set_vexpand(true);
+        self.sidebar = Some((sidebar.clone().upcast(), width));
+        self
     }
 
     pub(crate) fn help(&self, text: &str) {
@@ -224,7 +233,18 @@ impl Sheet {
             footer.add_css_class("sharing-plain-footer");
         }
         column.append(&footer);
-        self.dialog.set_child(Some(&column));
+        if let Some((sidebar, width)) = &self.sidebar {
+            column.set_hexpand(true);
+            let columns = GtkBox::builder().build();
+            columns.append(sidebar);
+            columns.append(&column);
+            let root = Overlay::builder().child(&crate::wifi_pane::sidebar_background(*width)).build();
+            root.add_overlay(&columns);
+            root.set_measure_overlay(&columns, true);
+            self.dialog.set_child(Some(&root));
+        } else {
+            self.dialog.set_child(Some(&column));
+        }
         crate::present_attached_modal(&self.dialog, &self.window);
     }
 }

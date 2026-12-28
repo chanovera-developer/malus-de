@@ -42,33 +42,21 @@ fn action_for(cfg: &DesktopDockConfig, key: MissionKey) -> Option<HotCornerActio
     .find_map(|(chosen, action)| (chosen == key).then_some(action))
 }
 
-/// Acción de la tecla `sym` con `mods`, sin contar los modificadores sueltos.
-fn action_for_press(cfg: &DesktopDockConfig, sym: Keysym, mods: &ModifiersState, use_super: bool) -> Option<HotCornerAction> {
-    let (ctrl, alt, shift, logo) = (mods.ctrl, mods.alt, mods.shift, mods.logo);
-    if !(ctrl || alt || shift || logo) {
-        let number = sym.raw().checked_sub(keysyms::KEY_F1)? + 1;
-        let key = MissionKey::ALL.into_iter().find(|k| k.function_number() == Some(number))?;
-        return action_for(cfg, key);
+/// Acción de la tecla de función `sym`, si se eligió en Escritorio y Dock. Las combinaciones están en
+/// `shortcut_table`.
+fn action_for_press(cfg: &DesktopDockConfig, sym: Keysym, mods: &ModifiersState) -> Option<HotCornerAction> {
+    if mods.ctrl || mods.alt || mods.shift || mods.logo {
+        return None;
     }
-    let arrows = !shift && ctrl && !logo && alt != use_super;
-    let desktop = if use_super {
-        sym.raw() == keysyms::KEY_F3 && logo && !ctrl && !alt && !shift
-    } else {
-        matches!(sym.raw(), keysyms::KEY_d | keysyms::KEY_D) && ctrl && alt && !logo && !shift
-    };
-    let (chosen, action) = match sym.raw() {
-        keysyms::KEY_Up if arrows => (cfg.mission_control_key, HotCornerAction::MissionControl),
-        keysyms::KEY_Down if arrows => (cfg.app_windows_key, HotCornerAction::AppWindows),
-        _ if desktop => (cfg.show_desktop_key, HotCornerAction::ShowDesktop),
-        _ => return None,
-    };
-    (chosen == MissionKey::Default).then_some(action)
+    let number = sym.raw().checked_sub(keysyms::KEY_F1)? + 1;
+    let key = MissionKey::ALL.into_iter().find(|k| k.function_number() == Some(number))?;
+    action_for(cfg, key)
 }
 
 impl MalusState {
     /// Pulsación de una tecla. Devuelve si era de Mission Control y ya se ha atendido.
     pub fn mission_key_pressed(&mut self, sym: Keysym, mods: &ModifiersState) -> bool {
-        let action = action_for_press(&self.desktop_dock_cfg, sym, mods, self.input_cfg.use_super_as_command);
+        let action = action_for_press(&self.desktop_dock_cfg, sym, mods);
         if let Some(action) = action {
             self.run_mission_action(action);
         }
@@ -117,23 +105,6 @@ mod tests {
     }
 
     #[test]
-    fn default_combinations_depend_on_the_keyboard_mode() {
-        let cfg = DesktopDockConfig::default();
-        let up = Keysym::new(keysyms::KEY_Up);
-        let down = Keysym::new(keysyms::KEY_Down);
-        assert_eq!(action_for_press(&cfg, up, &mods(true, false, false), true), Some(HotCornerAction::MissionControl));
-        assert_eq!(action_for_press(&cfg, down, &mods(true, true, false), false), Some(HotCornerAction::AppWindows));
-        assert_eq!(action_for_press(&cfg, up, &mods(true, true, false), true), None);
-        assert_eq!(action_for_press(&cfg, up, &mods(true, false, false), false), None);
-        let f3 = Keysym::new(keysyms::KEY_F3);
-        assert_eq!(action_for_press(&cfg, f3, &mods(false, false, true), true), Some(HotCornerAction::ShowDesktop));
-        assert_eq!(action_for_press(&cfg, f3, &mods(true, false, false), true), None, "enfoca el Dock");
-        let d = Keysym::new(keysyms::KEY_d);
-        assert_eq!(action_for_press(&cfg, d, &mods(true, true, false), false), Some(HotCornerAction::ShowDesktop));
-        assert_eq!(action_for_press(&cfg, d, &mods(false, false, false), false), None);
-    }
-
-    #[test]
     fn a_chosen_key_replaces_the_default() {
         let cfg = DesktopDockConfig {
             mission_control_key: MissionKey::F9,
@@ -142,13 +113,11 @@ mod tests {
             ..Default::default()
         };
         let none = mods(false, false, false);
-        let press = |key, m: &ModifiersState| action_for_press(&cfg, Keysym::new(key), m, true);
+        let press = |key, m: &ModifiersState| action_for_press(&cfg, Keysym::new(key), m);
         assert_eq!(press(keysyms::KEY_F9, &none), Some(HotCornerAction::MissionControl));
         assert_eq!(press(keysyms::KEY_F11, &none), Some(HotCornerAction::ShowDesktop));
         assert_eq!(press(keysyms::KEY_F10, &none), None);
         assert_eq!(press(keysyms::KEY_F9, &mods(false, true, false)), None);
-        assert_eq!(press(keysyms::KEY_Up, &mods(true, false, false)), None);
-        assert_eq!(press(keysyms::KEY_Down, &mods(true, false, false)), None);
     }
 
     #[test]

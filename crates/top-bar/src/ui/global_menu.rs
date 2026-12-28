@@ -45,6 +45,18 @@ pub struct GtkMenuState {
     shown: bool,
 }
 
+impl GtkMenuState {
+    /// El menú cuyos títulos están en la barra.
+    pub fn visible_menu(&self) -> Option<Rc<GtkMenu>> {
+        self.menu.clone().filter(|_| self.shown)
+    }
+}
+
+/// Activa el elemento de menú que se llama `title` en la app activa.
+pub fn activate_menu_item(handles: &GlobalMenuHandles, title: &str) {
+    super::menu_shortcuts::activate(handles, title);
+}
+
 #[derive(Clone, Copy)]
 pub enum MenuAction {
     HideActiveWindow,

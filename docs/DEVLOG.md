@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Teclado, como en macOS
+
+- **El panel** ([`keyboard_pane.rs`](../crates/settings/src/keyboard_pane.rs)) sigue el orden y las hojas de macOS. La retroiluminación solo sale si el teclado la tiene; se apaga tras un rato sin usarlo y, con sensor de luz, se enciende sola ([`keyboard_light.rs`](../crates/compositor/src/keyboard_light.rs)).
+- **Atajos de teclado…** ([`keyboard_shortcuts.rs`](../crates/settings/src/keyboard_shortcuts.rs)): casi todos los del entorno se cambian, se desactivan o se asignan. Doble clic y la siguiente combinación queda puesta, aunque ya haga otra cosa, porque la entrega el compositor. Un triángulo avisa si dos coinciden. La lista está en un solo sitio ([`shortcuts.rs`](../crates/common/src/shortcuts.rs)) y el diálogo de atajos de Escritorio y Dock usa la misma.
+- **Atajos de app:** abren un elemento de menú por su nombre, en una aplicación o en todas las que tienen menú en la barra.
+- **Teclas modificadoras, de función y Globo** se cambian antes de que las vea XKB ([`key_remap.rs`](../crates/compositor/src/key_remap.rs)); las modificadoras, por teclado.
+- **Fuentes de entrada** ([`keyboard_sources.rs`](../crates/settings/src/keyboard_sources.rs)): varias a la vez, buscadas por idioma y con el dibujo de su teclado. Al agregar la segunda, la tecla Globo pasa a cambiar entre ellas y su menú sale en la barra ([`input_menu.rs`](../crates/top-bar/src/ui/input_menu.rs)).
+- **Ayudas al escribir** ([`typing_aids.rs`](../crates/compositor/src/typing_aids.rs)): sustituciones de texto, mayúsculas iniciales, punto con doble espacio, y comillas y guiones tipográficos. El compositor hace de método de entrada (`zwp_text_input_v3`), así que valen en cualquier aplicación que use ese protocolo.
+- **Emojis y símbolos** ([`emoji.rs`](../crates/clipboard-ui/src/emoji.rs)): un selector con buscador, con `Ctrl + Super + Espacio`, que escribe en el campo donde se estaba.
+- **«Navegación con teclado» desactivada:** en las apps de Malus, el tabulador solo pasa por los campos de texto y las listas ([`tab_focus.rs`](../crates/ui/src/tab_focus.rs)).
+- **Límites:** las ayudas no llegan a las aplicaciones de X11 ni a las de Chromium y Electron sin `--enable-wayland-ime`. La primera letra de un campo vacío solo pasa a mayúscula si la aplicación dice que es de varias líneas. La tecla Alt derecha no se reasigna, porque es la que escribe los terceros símbolos.
+- **Siguen «por implementar»** dictado, corrección ortográfica, texto predictivo y respuestas sugeridas. De macOS no están las categorías de atajos Servicios y Visualización al presentar.
+- Pruebas de `common`, `compositor`, `settings`, `ui`, `top-bar`, `clipboard`, `clipboard-ui` y `session-lock`. En una sesión aislada: grabar un atajo, agregar uno de app y usarlo en Branches, cambiar de fuente con el teclado, las ayudas y el selector de emojis en un campo de GTK, y las hojas, varias en claro y en oscuro. **Sin probar:** la sesión real, un teclado con luz, con tecla Globo o de Apple, el sensor de luz y las teclas modificadoras reasignadas con un teclado de verdad.
+
 ## [2026-12-28] — Mouse, como en macOS
 
 - **El panel** ([`mouse_pane.rs`](../crates/settings/src/mouse_pane.rs)) enseña cada gesto con la misma animación que Trackpad, con los dedos sobre un ratón. Las filas y la vista previa son ahora de los dos paneles ([`gesture_pane.rs`](../crates/settings/src/gesture_pane.rs), [`gesture_preview.rs`](../crates/settings/src/gesture_preview.rs)). La batería del ratón sale bajo el título, si la dice; antes podía salir la del teclado.

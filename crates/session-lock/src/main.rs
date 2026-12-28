@@ -18,7 +18,8 @@ use gtk4::{
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 use malus_de_common::{
-    config::{DisplaysConfig, InputConfig, LockScreenConfig},
+    config::{DisplaysConfig, InputConfig, KeyboardPrefsConfig, LockScreenConfig},
+    keyboard_layouts::InputSource,
     i18n::{t, tf},
     logging::init_logging,
 };
@@ -171,6 +172,16 @@ fn trigger_power_action(action: &'static str) {
             let _ = std::process::Command::new("systemctl").arg(action).spawn();
         }
     });
+}
+
+/// Las fuentes de entrada elegidas; en la pantalla de inicio de sesión no hay ninguna y se ofrecen
+/// las más usadas, para que nadie se quede sin poder escribir su contraseña.
+fn keyboard_prefs() -> KeyboardPrefsConfig {
+    let mut prefs = KeyboardPrefsConfig::load();
+    if prefs.sources.is_empty() {
+        prefs.sources = ["latam", "es", "us"].map(|layout| InputSource::new(layout, "")).to_vec();
+    }
+    prefs
 }
 
 fn main() -> Result<()> {
@@ -2123,7 +2134,7 @@ fn build_lock_window(
                 );
             }
 
-            // Botón de distribución de teclado (LAT / ES / US)
+            // Fuente de entrada: un clic pasa a la siguiente
             let kb_cfg = InputConfig::load();
             let kb_btn = Button::builder()
                 .label(&format!("⌨ {}", kb_cfg.layout_short_badge()))
@@ -2135,18 +2146,16 @@ fn build_lock_window(
             let kb_click = kb_btn.clone();
             kb_btn.connect_clicked(move |_| {
                 let mut cfg = InputConfig::load();
-                let next_layout = match cfg.keyboard_layout.as_str() {
-                    "latam" => "es",
-                    "es" => "us",
-                    _ => "latam",
+                let Some(next) = keyboard_prefs().neighbour_source(&cfg, true) else {
+                    return;
                 };
-                cfg.keyboard_layout = next_layout.to_string();
-                cfg.keyboard_variant = String::new();
+                cfg.keyboard_layout = next.layout.clone();
+                cfg.keyboard_variant = next.variant.clone();
                 let _ = cfg.save();
                 let _ = malus_de_common::ipc::IpcClient::send_command(
                     malus_de_common::ipc::IpcMessage::SetKeyboardLayout {
-                        layout: next_layout.to_string(),
-                        variant: String::new(),
+                        layout: next.layout,
+                        variant: next.variant,
                     },
                 );
                 kb_click.set_label(&format!("⌨ {}", cfg.layout_short_badge()));

@@ -133,6 +133,7 @@ trackpad = "Trackpad"
 enabled = "Activado"
 disabled = "Desactivado"
 language = "Idioma"
+input_source = "Fuente de entrada"
 
 [compositor.recording]
 notif_completed_title = "Grabación de pantalla completada"

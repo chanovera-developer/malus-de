@@ -1314,7 +1314,7 @@ fn main() -> Result<()> {
                         "ctl.keyboard_active",
                         &[
                             ("layout", &cfg.keyboard_layout),
-                            ("name", cfg.layout_display_name()),
+                            ("name", &cfg.layout_display_name()),
                         ]
                     )
                 );
@@ -1349,7 +1349,7 @@ fn main() -> Result<()> {
                         "ctl.keyboard_updated",
                         &[
                             ("layout", &cfg.keyboard_layout),
-                            ("name", cfg.layout_display_name()),
+                            ("name", &cfg.layout_display_name()),
                         ]
                     )
                 );

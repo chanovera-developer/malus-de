@@ -12,6 +12,7 @@ use malus_de_common::config::{
     WallpaperConfig, DOCK_MAX_MAGNIFICATION,
 };
 use malus_de_common::i18n::{t, tf};
+use malus_de_common::shortcuts::{ShortcutAction, ShortcutsConfig};
 use malus_de_common::ipc::{IpcClient, IpcMessage};
 use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
@@ -86,7 +87,7 @@ fn save_dock_and_reload(cfg: &DockConfig) {
     let _ = IpcClient::send_command(IpcMessage::ReloadDockConfig);
 }
 
-fn save_desktop_dock_and_reload(cfg: &DesktopDockConfig) {
+pub(crate) fn save_desktop_dock_and_reload(cfg: &DesktopDockConfig) {
     let _ = cfg.save();
     let _ = IpcClient::send_command(IpcMessage::ReloadDesktopDockConfig);
 }
@@ -1764,7 +1765,7 @@ fn dialog_body(description: &str) -> GtkBox {
 }
 
 /// Rótulo de `key` en el menú; el de la combinación de siempre es `default`.
-fn mission_key_label(key: MissionKey, default: &str) -> String {
+pub(crate) fn mission_key_label(key: MissionKey, default: &str) -> String {
     let side = |text: &str, name: &str| tf(text, &[("key", t(name))]);
     let (left, right) = ("settings_dock.key_left", "settings_dock.key_right");
     match key {
@@ -1796,30 +1797,35 @@ fn open_shortcuts_dialog(parent: &ApplicationWindow, navigate: &Rc<dyn Fn(&str)>
 
     // Las que se pueden cambiar.
     let use_super = InputConfig::load().use_super_as_command;
+    let shortcuts = ShortcutsConfig::load();
+    let keys_of = |action: ShortcutAction| {
+        shortcuts.active_combo(action, use_super).map_or_else(|| "—".to_string(), |combo| combo.spelled_out())
+    };
     let cfg = Rc::new(RefCell::new(DesktopDockConfig::load()));
     let keys_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let keys: [(&str, &str, fn(&mut DesktopDockConfig) -> &mut MissionKey); 3] = [
+    let keys: [(&str, ShortcutAction, fn(&mut DesktopDockConfig) -> &mut MissionKey); 3] = [
         (
             "settings_dock.sc_mission_control",
-            if use_super { "Ctrl + ↑" } else { "Ctrl + Alt + ↑" },
+            ShortcutAction::MissionControl,
             |c| &mut c.mission_control_key,
         ),
         (
             "settings_dock.sc_app_windows",
-            if use_super { "Ctrl + ↓" } else { "Ctrl + Alt + ↓" },
+            ShortcutAction::AppWindows,
             |c| &mut c.app_windows_key,
         ),
         (
             "settings_dock.sc_show_desktop",
-            if use_super { "Super + F3" } else { "Ctrl + Alt + D" },
+            ShortcutAction::ShowDesktop,
             |c| &mut c.show_desktop_key,
         ),
     ];
-    for (idx, (title, default, field)) in keys.into_iter().enumerate() {
+    for (idx, (title, action, field)) in keys.into_iter().enumerate() {
         if idx > 0 {
             keys_card.append(&hairline());
         }
-        let labels: Vec<String> = MissionKey::ALL.into_iter().map(|k| mission_key_label(k, default)).collect();
+        let default = keys_of(action);
+        let labels: Vec<String> = MissionKey::ALL.into_iter().map(|k| mission_key_label(k, &default)).collect();
         let options: Vec<&str> = labels.iter().map(String::as_str).collect();
         let separators = [MissionKey::F1, MissionKey::RightShift, MissionKey::LeftShift, MissionKey::None];
         let initial = field(&mut cfg.borrow_mut()).index();
@@ -1836,17 +1842,13 @@ fn open_shortcuts_dialog(parent: &ApplicationWindow, navigate: &Rc<dyn Fn(&str)>
     }
     vbox.append(&surface::section_card(&keys_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // Las fijas, de consulta.
+    // Las que se cambian en Teclado.
     let card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let keys_of = |name: &str| {
-        let mode = if use_super { "" } else { "_ctrl" };
-        t(&format!("settings_keyboard.shortcut_{name}_keys{mode}"))
-    };
     let entries = [
-        (t("settings_dock.sc_switch_space"), keys_of("spaces")),
-        (t("settings_dock.sc_canopy"), keys_of("canopy")),
-        (t("settings_dock.sc_window_tiling"), keys_of("tiling")),
-        (t("settings_dock.sc_lock_screen"), keys_of("lock")),
+        (t("settings_dock.sc_switch_space"), format!("{} / {}", keys_of(ShortcutAction::SpaceLeft), keys_of(ShortcutAction::SpaceRight))),
+        (t("settings_dock.sc_canopy"), keys_of(ShortcutAction::Canopy)),
+        (t("settings_dock.sc_window_tiling"), keys_of(ShortcutAction::AutoTiling)),
+        (t("settings_dock.sc_lock_screen"), keys_of(ShortcutAction::Lock)),
     ];
     for (idx, (label, keys)) in entries.iter().enumerate() {
         if idx > 0 {
@@ -1865,7 +1867,7 @@ fn open_shortcuts_dialog(parent: &ApplicationWindow, navigate: &Rc<dyn Fn(&str)>
                 .xalign(0.0)
                 .build(),
         );
-        r.append(&Label::builder().label(*keys).css_classes(["card-section-sub"]).xalign(1.0).build());
+        r.append(&Label::builder().label(keys).css_classes(["card-section-sub"]).xalign(1.0).build());
         card.append(&r);
     }
     vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));

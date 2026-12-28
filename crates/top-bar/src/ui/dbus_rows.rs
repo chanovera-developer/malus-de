@@ -51,6 +51,10 @@ impl Target {
                 popover.popdown();
             }
         }
+        self.activate(id);
+    }
+
+    pub(crate) fn activate(&self, id: i32) {
         match self {
             Self::Dbusmenu { service, path } => {
                 let (service, path) = (service.clone(), path.clone());

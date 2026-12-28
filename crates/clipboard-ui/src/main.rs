@@ -4,6 +4,7 @@
 //! únicamente cuando el usuario abre el historial y sale por completo al cerrarse,
 //! liberando toda la memoria de GTK4, Libadwaita y miniaturas de imágenes.
 
+mod emoji;
 mod window;
 
 use anyhow::Result;
@@ -156,6 +157,10 @@ fn _keep_clipkind(_: ClipKind) {}
 fn main() {
     init_logging("malus_de_clipboard_ui");
     let _ = malus_de_common::i18n::init();
+    if std::env::args().any(|arg| arg == "--emoji") {
+        emoji::run();
+        return;
+    }
 
     // Aplicación única (`dev.malus.Clipboard`): si ya está abierta, volver a lanzarla la trae al frente.
     let app = Application::builder()

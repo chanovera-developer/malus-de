@@ -2009,7 +2009,7 @@ pub(crate) fn details_page_box() -> GtkBox {
 
 /// Elemento de la barra lateral del modal de Detalles: fondo squircle de acento cuando está
 /// seleccionado.
-fn details_sidebar_item(
+pub(crate) fn details_sidebar_item(
     child: &impl IsA<gtk4::Widget>,
     radius: f64,
     index: usize,
@@ -3585,6 +3585,46 @@ impl WifiTcpIpPage {
     }
 }
 
+/// Fondo de la barra lateral de un modal, recortado a la forma squircle de este.
+pub(crate) fn sidebar_background(width: i32) -> DrawingArea {
+    let sidebar_bg = DrawingArea::new();
+    sidebar_bg.set_can_target(false);
+    sidebar_bg.set_draw_func(move |_, cr, w, h| {
+        if w <= 2 || h <= 2 {
+            return;
+        }
+        let dark = libadwaita::StyleManager::default().is_dark();
+        let radius = malus_de_common::config::DisplaysConfig::current_window_corner_radius();
+        let sw = width as f64;
+        let _ = cr.save();
+        cr.translate(0.5, 0.5);
+        crate::squircle_path(cr, w as f64 - 1.0, h as f64 - 1.0, radius);
+        cr.clip();
+        cr.rectangle(-1.0, -1.0, sw + 1.0, h as f64 + 2.0);
+        if dark {
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.045);
+        } else {
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.055);
+        }
+        let _ = cr.fill();
+        let _ = cr.restore();
+        cr.rectangle(sw - 1.0, 0.0, 1.0, h as f64);
+        if dark {
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.45);
+        } else {
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.09);
+        }
+        let _ = cr.fill();
+    });
+    let sb_weak = sidebar_bg.downgrade();
+    libadwaita::StyleManager::default().connect_dark_notify(move |_| {
+        if let Some(a) = sb_weak.upgrade() {
+            a.queue_draw();
+        }
+    });
+    sidebar_bg
+}
+
 /// Barra lateral, contenido desplazable y pie de un modal de Detalles con pestañas (Wi-Fi y
 /// VPN), con el fondo de la barra lateral recortado a la forma squircle del modal. Devuelve la
 /// raíz y los botones de la barra lateral (para saltar a una pestaña con un error).
@@ -3654,42 +3694,7 @@ pub(crate) fn details_modal_layout(
     columns.append(&sidebar);
     columns.append(&right);
 
-    // Fondo de la barra lateral recortado a la forma squircle del modal.
-    let sidebar_bg = DrawingArea::new();
-    sidebar_bg.set_can_target(false);
-    sidebar_bg.set_draw_func(|_, cr, w, h| {
-        if w <= 2 || h <= 2 {
-            return;
-        }
-        let dark = libadwaita::StyleManager::default().is_dark();
-        let radius = malus_de_common::config::DisplaysConfig::current_window_corner_radius();
-        let sw = WIFI_DETAILS_SIDEBAR_WIDTH as f64;
-        let _ = cr.save();
-        cr.translate(0.5, 0.5);
-        crate::squircle_path(cr, w as f64 - 1.0, h as f64 - 1.0, radius);
-        cr.clip();
-        cr.rectangle(-1.0, -1.0, sw + 1.0, h as f64 + 2.0);
-        if dark {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.045);
-        } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.055);
-        }
-        let _ = cr.fill();
-        let _ = cr.restore();
-        cr.rectangle(sw - 1.0, 0.0, 1.0, h as f64);
-        if dark {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.45);
-        } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.09);
-        }
-        let _ = cr.fill();
-    });
-    let sb_weak = sidebar_bg.downgrade();
-    libadwaita::StyleManager::default().connect_dark_notify(move |_| {
-        if let Some(a) = sb_weak.upgrade() {
-            a.queue_draw();
-        }
-    });
+    let sidebar_bg = sidebar_background(WIFI_DETAILS_SIDEBAR_WIDTH);
     let root = Overlay::new();
     root.set_child(Some(&sidebar_bg));
     root.add_overlay(&columns);

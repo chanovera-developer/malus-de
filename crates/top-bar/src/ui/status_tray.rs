@@ -5,7 +5,7 @@ use gtk4::{
     PolicyType, Popover, Scale, ScrolledWindow, Separator, Spinner,
 };
 use malus_de_common::config::ControlWidgetKind;
-use malus_de_common::i18n::{t, tf};
+use malus_de_common::i18n::t;
 use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -128,7 +128,7 @@ pub fn create_status_tray_widget() -> GtkBox {
     // Iconos de apps externas (Telegram, Zoom…): a la izquierda de los del sistema, como en macOS.
     tray.append(&super::sni_tray::create_sni_tray_box());
 
-    // 0. Indicador y selector rápido de Teclado (LAT / ES / US)
+    // 0. Indicador y selector rápido de Teclado
     let kb_widget = create_keyboard_tray_button();
     tray.append(&kb_widget);
 
@@ -410,54 +410,8 @@ fn create_desktop_finder_tray_button() -> Button {
     btn
 }
 
-fn create_keyboard_tray_button() -> Button {
-    let input_cfg = malus_de_common::config::InputConfig::load();
-    let btn = Button::builder()
-        .css_classes(["network-pill", "topbar-btn"])
-        .label(&format!("⌨ {}", input_cfg.layout_short_badge()))
-        .tooltip_text(&tf(
-            "tray.kbd_tooltip",
-            &[("layout", input_cfg.layout_display_name())],
-        ))
-        .has_frame(false)
-        .build();
-
-    let btn_click = btn.clone();
-    btn.connect_clicked(move |_| {
-        let mut cfg = malus_de_common::config::InputConfig::load();
-        let next_layout = match cfg.keyboard_layout.as_str() {
-            "latam" => "es",
-            "es" => "us",
-            _ => "latam",
-        };
-        cfg.keyboard_layout = next_layout.to_string();
-        cfg.keyboard_variant = String::new();
-        let _ = cfg.save();
-        let _ = malus_de_common::ipc::IpcClient::send_command(
-            malus_de_common::ipc::IpcMessage::SetKeyboardLayout {
-                layout: next_layout.to_string(),
-                variant: String::new(),
-            },
-        );
-        btn_click.set_label(&format!("⌨ {}", cfg.layout_short_badge()));
-        btn_click.set_tooltip_text(Some(&tf(
-            "tray.kbd_tooltip",
-            &[("layout", cfg.layout_display_name())],
-        )));
-    });
-
-    let btn_sync = btn.clone();
-    let refresh_kb: Rc<dyn Fn()> = Rc::new(move || {
-        let cfg = malus_de_common::config::InputConfig::load();
-        let expected = format!("⌨ {}", cfg.layout_short_badge());
-        if btn_sync.label().as_deref() != Some(expected.as_str()) {
-            btn_sync.set_label(&expected);
-            btn_sync.set_tooltip_text(Some(&tf(
-                "tray.kbd_tooltip",
-                &[("layout", cfg.layout_display_name())],
-            )));
-        }
-    });
+fn create_keyboard_tray_button() -> MenuButton {
+    let (btn, refresh_kb) = super::input_menu::create_button();
     super::bar_registry::register(super::bar_registry::Hook::KeyboardLabel, refresh_kb);
     // Un solo vigilante del archivo para todas las barras.
     let has_monitor = KEYBOARD_CONFIG_MONITOR.with(|cell| cell.borrow().is_some());

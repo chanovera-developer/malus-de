@@ -176,7 +176,9 @@ fn pages_demo(config: &Config) -> Demo {
 pub fn create_mouse_pane(parent: &ApplicationWindow, on_battery: BatteryHeaderCallback) -> (GtkBox, Rc<dyn Fn()>) {
     let pane = Pane::<Config>::new(scroll_demo(&Config::load()));
     let container = GtkBox::builder().orientation(Orientation::Vertical).spacing(12).css_classes(["wifi-content-pane"]).valign(Align::Start).build();
-    container.append(&pane.preview.area);
+    if let Some(area) = pane.preview_area() {
+        container.append(area);
+    }
 
     // ---- Señalamiento y clic ----
     let speed = pane.range_row(

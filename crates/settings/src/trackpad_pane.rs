@@ -311,7 +311,9 @@ fn pages_demo(config: &Config) -> Demo {
 pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
     let pane = Pane::<Config>::new(Demo::ForceClick);
     let container = GtkBox::builder().orientation(Orientation::Vertical).spacing(12).css_classes(["wifi-content-pane"]).valign(Align::Start).build();
-    container.append(&pane.preview.area);
+    if let Some(area) = pane.preview_area() {
+        container.append(area);
+    }
 
     // ---- Señalamiento y clic ----
     let speed = pane.range_row(

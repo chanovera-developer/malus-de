@@ -71,10 +71,12 @@ mod style;
 pub mod surface;
 pub mod switch;
 pub mod system_proxy;
+mod tab_focus;
 pub mod toast;
 pub mod tokens;
 pub mod toolbar_glass;
 pub mod tween;
 pub mod video_thumb;
 
+pub use tab_focus::TAB_STOP_CLASS;
 pub use tokens::Rgba;

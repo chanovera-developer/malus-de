@@ -80,21 +80,29 @@ impl MalusState {
         }
     }
 
-    pub fn start_full_screenshot(&self) {
+    /// `copy`: al portapapeles, en vez de donde se guardan las demás.
+    pub fn start_full_screenshot(&self, copy: bool) {
         if self.is_session_locked() {
             return;
         }
         let mut command = self.screenshot_command();
         command.args(["--mode", "full"]);
+        if copy {
+            command.arg("--clipboard-only");
+        }
         self.spawn_screenshot(command);
     }
 
-    pub fn start_area_screenshot(&self) {
+    /// `copy`: al portapapeles, en vez de donde se guardan las demás.
+    pub fn start_area_screenshot(&self, copy: bool) {
         if self.is_session_locked() {
             return;
         }
         let mut command = self.screenshot_command();
         command.args(["--mode", "area"]);
+        if copy {
+            command.arg("--clipboard-only");
+        }
         self.spawn_screenshot(command);
     }
 

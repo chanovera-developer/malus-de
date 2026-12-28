@@ -38,6 +38,7 @@ pub fn ensure() {
     provider.load_from_string(CSS);
     gtk4::style_context_add_provider_for_display(&display, &provider, PRIORITY);
     INSTALLED.set(true);
+    crate::tab_focus::install();
     // Las filas de lista (`mui-row`) también las usan las apps en filas hechas a mano.
     ensure_list();
 }

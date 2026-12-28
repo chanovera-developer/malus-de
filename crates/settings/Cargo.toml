@@ -22,6 +22,8 @@ gio = { workspace = true }
 clap = { workspace = true }
 tracing = { workspace = true }
 gdk-pixbuf = "0.20"
+pangocairo = "0.20"
+xkbcommon = { version = "0.8", default-features = false }
 async-channel = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

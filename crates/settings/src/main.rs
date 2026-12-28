@@ -31,6 +31,10 @@ mod general_pane;
 #[cfg(test)]
 mod gtk_test;
 mod keyboard_pane;
+mod keyboard_shortcuts;
+mod keyboard_sources;
+mod keyboard_text;
+mod keys_field;
 mod lockscreen_pane;
 mod login_items_pane;
 mod menubar_options;
@@ -49,6 +53,7 @@ mod sharing;
 mod sharing_details;
 mod sharing_pane;
 mod sharing_sheets;
+mod sheet_nav;
 mod siri_pane;
 mod sound_pane;
 mod system_report;

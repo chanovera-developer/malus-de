@@ -121,6 +121,7 @@ pub fn run_winit() -> Result<()> {
     let mut display: Display<MalusState> =
         Display::new().context("Error al crear Display Wayland")?;
     let mut state = MalusState::new(&display);
+    state.reload_keyboard_prefs();
 
     let input_cfg = malus_de_common::config::InputConfig::load();
     let xkb_cfg = smithay::input::keyboard::XkbConfig {

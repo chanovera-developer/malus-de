@@ -3129,6 +3129,7 @@ pub fn run_drm() -> Result<()> {
     let mut display: Display<MalusState> =
         Display::new().context("Error al crear Display Wayland")?;
     let mut state = MalusState::new(&display);
+    state.reload_keyboard_prefs();
 
     // 1. Inicializar sesión de hardware (LibSeat / logind)
     let (mut session, notifier) = match LibSeatSession::new() {
@@ -3608,17 +3609,19 @@ pub fn run_drm() -> Result<()> {
                 libinput_devices_ev.borrow_mut().retain(|d| d != &device);
             }
             InputEvent::Keyboard { event } => {
-                if state.spatial.handle_local_key(
-                    event.key_code().raw(),
-                    event.state() == smithay::backend::input::KeyState::Pressed,
-                ) {
+                let pressed = event.state() == smithay::backend::input::KeyState::Pressed;
+                let Some(key_code) = state.translate_key(&event.device().name(), event.key_code(), pressed)
+                else {
+                    return;
+                };
+                if state.spatial.handle_local_key(key_code.raw(), pressed) {
                     return;
                 }
                 if let Some(keyboard) = state.seat.get_keyboard() {
                     crate::shortcuts::dispatch_keyboard_input(
                         state,
                         &keyboard,
-                        event.key_code(),
+                        key_code,
                         event.state(),
                         SERIAL_COUNTER.next_serial(),
                         event.time_msec(),
@@ -4176,6 +4179,7 @@ pub fn run_drm() -> Result<()> {
         let frame_start = Instant::now();
         state.check_session_lock_liveness();
         state.tick_idle(frame_start);
+        state.tick_keyboard_light(frame_start);
         if state.sleep.is_waiting() {
             // Desde otra terminal virtual las pantallas no son nuestras.
             let desktop_hidden = !session.is_active()
@@ -4448,6 +4452,7 @@ pub fn run_drm() -> Result<()> {
                 // Sin guardar: escribir aquí el archivo que se vigila lo recargaría sin fin.
                 state.set_keyboard_layout(&input_cfg);
                 state.input_cfg = input_cfg;
+                state.reload_keyboard_prefs();
                 state.input_config_dirty = true;
             }
         }
@@ -4532,6 +4537,7 @@ pub fn run_drm() -> Result<()> {
         let loop_busy = compositor_anim_active
             || state.loop_last_activity.elapsed() < ACTIVE_LOOP_GRACE
             || state.pending_paste.is_some()
+            || state.pending_text.is_some()
             || state.desktop_on_demand.is_waiting()
             || state.hot_corner_hover.is_some()
             || state.dnd_drop_hold.is_some()

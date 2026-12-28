@@ -17,5 +17,6 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 libc = "0.2"
+roxmltree = "0.21"
 zbus = { workspace = true, optional = true }
 async-channel = { workspace = true, optional = true }

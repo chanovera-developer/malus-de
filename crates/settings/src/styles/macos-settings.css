@@ -2196,3 +2196,21 @@ checkbutton.sharing-check > label {
 label.login-kind {
     font-size: 12px;
 }
+/* ---- Teclado ---- */
+label.keyboard-value { font-size: 13px; color: alpha(currentColor, 0.55); }
+label.input-source-badge {
+    font-size: 9px;
+    font-weight: 700;
+    min-width: 15px;
+    padding: 1px 2px;
+    border-radius: 4px;
+    color: #ffffff;
+    background: rgba(118, 118, 124, 0.9);
+}
+label.shortcut-f1 { font-size: 8px; font-weight: 700; }
+label.shortcut-column { font-size: 12px; }
+.shortcut-hint { padding: 9px 12px; }
+.shortcut-row { padding: 2px 6px 2px 10px; min-height: 19px; }
+.shortcut-keys { padding: 1px 6px; font-size: 13px; }
+.shortcut-keys label.shortcut-none { font-size: 11px; color: alpha(currentColor, 0.5); }
+image.shortcut-conflict { color: #f0a30a; }
