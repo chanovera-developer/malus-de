@@ -6210,7 +6210,8 @@ impl MalusState {
         WlSurface,
         Point<i32, Logical>,
     )> {
-        if self.desktop_shown_at(point) {
+        // En Mission Control las ventanas van sin menús.
+        if self.expose.active || self.desktop_shown_at(point) {
             return None;
         }
         self.space.elements().rev().find_map(|window| {

@@ -4,6 +4,12 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Los menús de las ventanas, por delante del Dock
+
+- **Qué pasaba:** el compositor dibujaba los menús de las ventanas antes que todas las capas de arriba, así que los iconos del Dock los tapaban, aunque su cristal quedaba detrás. Los clics en esa parte iban al Dock.
+- **Ahora** ([`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs)) el orden es ventanas, Dock, menús de las ventanas y el resto: barra, avisos y Centro de Control. El Dock va siempre debajo de las demás capas de arriba. El puntero sigue el mismo orden, también con los menús del escritorio.
+- Pruebas de `compositor`. En una sesión aislada, con un menú de Branches sobre el Dock: se ve entero, marca la fila bajo el puntero y el clic no abre la aplicación de detrás; los menús del Dock y del escritorio siguen igual. **Sin probar:** la sesión real, el Dock a los lados y un segundo monitor.
+
 ## [2026-12-28] — Cuentas de Internet, con GNOME Online Accounts
 
 - **El panel** ([`accounts_pane.rs`](../crates/settings/src/accounts_pane.rs)) solo guardaba una lista que nadie leía. Ahora agrega cuentas de verdad en GNOME Online Accounts (GOA), el servicio del que ya las toman Geary, Evolution y Calendario de GNOME. No hace falta GNOME: Malus habla con él por D-Bus ([`goa.rs`](../crates/settings/src/goa.rs)).

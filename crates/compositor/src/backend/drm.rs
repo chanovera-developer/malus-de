@@ -3079,6 +3079,12 @@ pub(crate) fn resolve_target_under(
             (None, None, None, false)
         };
     }
+    // Los menús del escritorio y de las ventanas van por delante del Dock.
+    let menu_over_dock = || match find_layer_popup_under(state, point) {
+        Some((_, _, ns)) => !crate::state::is_dock_namespace(&ns),
+        None => state.popup_under(point).is_some(),
+    };
+    let layer_hit = layer_hit.filter(|(_, _, ns, _)| !crate::state::is_dock_namespace(ns) || !menu_over_dock());
     if let Some((surf, focus_loc, ns, can_kb)) = layer_hit {
         (
             Some((surf.clone(), focus_loc)),
@@ -4955,6 +4961,8 @@ pub fn run_drm() -> Result<()> {
                 let mut cc_scene: Option<crate::cc_glass::Scene> = None;
                 let mut nc_scene: Option<crate::cc_glass::Scene> = None;
                 let mut upper_elements = Vec::new();
+                // El Dock va debajo de las demás capas de arriba.
+                let mut dock_elements = Vec::new();
                 // La galería de widgets sale por delante del Dock.
                 let mut gallery_elements = Vec::new();
                 // La ficha «Editar…» de un widget va por encima de la galería.
@@ -5136,8 +5144,9 @@ pub fn run_drm() -> Result<()> {
                             // Por protocolo wlr-layer-shell, Layer::Top está por debajo de ventanas a pantalla completa.
                             // Solo se dibuja en capas superiores cuando NO hay una ventana a pantalla completa en este monitor.
                             if !has_fullscreen_window && !is_collapsed_dock {
-                                upper_elements.extend(s_elems);
-                                upper_elements.extend(p_elems);
+                                let elements = if crate::state::is_dock_namespace(namespace) { &mut dock_elements } else { &mut upper_elements };
+                                elements.extend(s_elems);
+                                elements.extend(p_elems);
                             }
                         } else {
                             upper_elements.extend(s_elems);
@@ -5145,6 +5154,8 @@ pub fn run_drm() -> Result<()> {
                         }
                     }
                 }
+                let dock_elements_len = dock_elements.len();
+                upper_elements.splice(0..0, dock_elements);
                 upper_elements.extend(gallery_elements);
                 upper_elements.extend(widget_card_elements);
                 if let Some(ext_lock_surf) =
@@ -8832,39 +8843,41 @@ pub fn run_drm() -> Result<()> {
                                         }
                                     });
                                 }
+                            }
 
-                                // 3. Renderizar menús contextuales y popups de ventanas en orden back-to-front
-                                // (cada popup dibuja su propia sombra justo antes de su blur y cuerpo para que
-                                // los submenús proyecten sombra sobre su menú padre y queden claramente por delante).
-                                let draw_moving_popup =
-                                    |frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
-                                     popup: &crate::popup_motion::Drawn<'_>| {
-                                        if popup.is_hidden() {
-                                            return;
-                                        }
-                                        let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
-                                        super::draw_menu_glass(
-                                            frame,
-                                            blur.as_deref_mut(),
-                                            shadow_pipeline.as_deref(),
-                                            &projection,
-                                            out_surface.size,
-                                            popup.body(),
-                                            popup.radius(),
-                                            popup.outline(),
-                                            scale,
-                                            is_dark_theme,
-                                            1.0,
-                                            popup.alpha(),
-                                        );
-                                        popup.draw_content(frame);
-                                    };
+                            // 3. Renderizar menús contextuales y popups de ventanas en orden back-to-front
+                            // (cada popup dibuja su propia sombra justo antes de su blur y cuerpo para que
+                            // los submenús proyecten sombra sobre su menú padre y queden claramente por delante).
+                            let draw_moving_popup =
+                                |frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+                                 popup: &crate::popup_motion::Drawn<'_>| {
+                                    if popup.is_hidden() {
+                                        return;
+                                    }
+                                    let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                    super::draw_menu_glass(
+                                        frame,
+                                        blur.as_deref_mut(),
+                                        shadow_pipeline.as_deref(),
+                                        &projection,
+                                        out_surface.size,
+                                        popup.body(),
+                                        popup.radius(),
+                                        popup.outline(),
+                                        scale,
+                                        is_dark_theme,
+                                        1.0,
+                                        popup.alpha(),
+                                    );
+                                    popup.draw_content(frame);
+                                };
+                            let draw_window_menus = |frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>| {
                                 // En Alt+Tab y Mission Control las ventanas no están en su sitio: van sin menús.
                                 let windows_in_place =
                                     app_switcher_deck_frame.is_none() && expose_render_bundle.is_none();
                                 if windows_in_place {
                                     for popup in out_surface.popup_motion.closing(popup_now) {
-                                        draw_moving_popup(&mut frame, &popup);
+                                        draw_moving_popup(frame, &popup);
                                     }
                                 }
                                 for (idx, (_, _, popups, ..)) in
@@ -8886,7 +8899,7 @@ pub fn run_drm() -> Result<()> {
                                         if let Some(popup) =
                                             out_surface.popup_motion.opening(popup_elems, popup_now)
                                         {
-                                            draw_moving_popup(&mut frame, &popup);
+                                            draw_moving_popup(frame, &popup);
                                             continue;
                                         }
                                         let popup_r = match popup_arrow {
@@ -8906,7 +8919,7 @@ pub fn run_drm() -> Result<()> {
                                             let mut blur =
                                                 blur_pipeline.as_ref().and_then(|b| b.lock().ok());
                                             super::draw_menu_glass(
-                                                &mut frame,
+                                                frame,
                                                 blur.as_deref_mut(),
                                                 shadow_pipeline.as_deref(),
                                                 &projection,
@@ -8971,7 +8984,7 @@ pub fn run_drm() -> Result<()> {
                                                         smithay::utils::Scale::from(scale),
                                                     );
                                                     shader.apply_clip_to_frame(
-                                                        &mut frame,
+                                                        frame,
                                                         elem_geo.size,
                                                         popup_rect.loc - elem_geo.loc,
                                                         popup_rect.size,
@@ -8980,7 +8993,7 @@ pub fn run_drm() -> Result<()> {
                                                 }
                                             }
                                             let _ = draw_render_elements(
-                                                &mut frame,
+                                                frame,
                                                 scale,
                                                 std::slice::from_ref(elem),
                                                 damage,
@@ -8997,7 +9010,7 @@ pub fn run_drm() -> Result<()> {
                                                     .collect();
                                                 if !strip_damage.is_empty() {
                                                     let _ = draw_render_elements(
-                                                        &mut frame,
+                                                        frame,
                                                         scale,
                                                         std::slice::from_ref(elem),
                                                         &strip_damage,
@@ -9027,11 +9040,18 @@ pub fn run_drm() -> Result<()> {
                                         }
                                     }
                                 }
-                            }
+                            };
 
-                            // 4. Renderizar capas superiores translúcidas (Dock, Top Bar, Popovers)
+                            // 4. Renderizar capas superiores translúcidas (Dock, Top Bar, Popovers). Los menús de
+                            // las ventanas van por delante del Dock y por detrás de lo demás.
+                            if upper_elements.len() == dock_elements_len {
+                                draw_window_menus(&mut frame);
+                            }
                             if !upper_elements.is_empty() {
-                                for elem in &upper_elements {
+                                for (idx, elem) in upper_elements.iter().enumerate() {
+                                    if idx == dock_elements_len {
+                                        draw_window_menus(&mut frame);
+                                    }
                                     let dock_rect = dock_clip_roots
                                         .iter()
                                         .find(|(root_id, _)| *elem.id() == *root_id)

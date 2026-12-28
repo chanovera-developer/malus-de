@@ -379,6 +379,10 @@ pub fn run_winit() -> Result<()> {
                                 }
                             });
 
+                        // Los menús de las ventanas van por delante del Dock.
+                        let under_layer = under_layer.filter(|layer| {
+                            !crate::state::is_dock_namespace(layer.namespace()) || state.popup_under(point).is_none()
+                        });
                         under_layer.and_then(|layer| {
                             layer_map.layer_geometry(layer).and_then(|geo| {
                                 let local_point = point - geo.loc.to_f64();
@@ -497,6 +501,10 @@ pub fn run_winit() -> Result<()> {
                                 }
                             });
 
+                        // Los menús de las ventanas van por delante del Dock.
+                        let under_layer = under_layer.filter(|layer| {
+                            !crate::state::is_dock_namespace(layer.namespace()) || state.popup_under(point).is_none()
+                        });
                         under_layer.and_then(|layer| {
                             layer_map.layer_geometry(layer).and_then(|geo| {
                                 let local_point = point - geo.loc.to_f64();
@@ -1102,6 +1110,8 @@ pub fn run_winit() -> Result<()> {
                 // Superficie de «Editar controles» y su rectángulo: su cristal va justo debajo.
                 let mut editor_root: Option<super::EditorLayer> = None;
                 let mut upper_elements = Vec::new();
+                // El Dock va debajo de las demás capas de arriba.
+                let mut dock_elements = Vec::new();
                 // La galería de widgets sale por delante del Dock.
                 let mut gallery_elements = Vec::new();
                 // La ficha «Editar…» de un widget va por encima de la galería.
@@ -1315,8 +1325,9 @@ pub fn run_winit() -> Result<()> {
                             // Por protocolo wlr-layer-shell, Layer::Top está por debajo de ventanas a pantalla completa.
                             // Solo se dibuja en capas superiores cuando NO hay una ventana a pantalla completa en este monitor.
                             if !has_fullscreen_window && !is_collapsed_dock {
-                                upper_elements.extend(s_elems);
-                                upper_elements.extend(p_elems);
+                                let elements = if crate::state::is_dock_namespace(namespace) { &mut dock_elements } else { &mut upper_elements };
+                                elements.extend(s_elems);
+                                elements.extend(p_elems);
                             }
                         } else {
                             upper_elements.extend(s_elems);
@@ -1324,6 +1335,8 @@ pub fn run_winit() -> Result<()> {
                         }
                     }
                 }
+                let dock_elements_len = dock_elements.len();
+                upper_elements.splice(0..0, dock_elements);
                 upper_elements.extend(gallery_elements);
                 upper_elements.extend(widget_card_elements);
                 if let Some(ext_lock_surf) =
@@ -2992,126 +3005,135 @@ pub fn run_winit() -> Result<()> {
                             });
                         }
 
+                        let menu_radius = super::POPUP_MENU_CORNER_RADIUS_LOGICAL.round() as i32;
                         // 3. Renderizar menús contextuales y popups de ventanas en orden back-to-front
                         // con su propia sombra antes de cada popup para que los submenús queden por delante.
-                        let menu_radius = super::POPUP_MENU_CORNER_RADIUS_LOGICAL.round() as i32;
-                        for (idx, (_, _, popups, ..)) in
-                            window_render_data.iter().enumerate()
-                        {
-                            if app_switcher_deck_frame.is_some() || body_occluded[idx] {
-                                continue;
-                            }
-                            for (popup_elems, popup_rect, popup_effects_enabled, popup_arrow) in popups {
-                                let popup_r = match popup_arrow {
-                                    Some(arrow) => arrow
-                                        .radius
-                                        .min(popup_rect.size.w as f32 * 0.5)
-                                        .min(popup_rect.size.h as f32 * 0.5),
-                                    None => super::window_popup_corner_radius(
-                                        *popup_rect,
-                                        win_phys_r,
-                                        1.0,
-                                    ),
-                                };
-                                let popup_r_i32 = popup_r.round() as i32;
-                                if let Some(arrow) = popup_arrow.filter(|a| a.glass) {
-                                    super::draw_menu_glass(
-                                        &mut frame,
-                                        blur_pipeline.as_mut(),
-                                        shadow_pipeline.as_ref(),
-                                        &projection,
-                                        size,
-                                        *popup_rect,
-                                        popup_r,
-                                        arrow.outline,
-                                        1.0,
-                                        is_dark_theme,
-                                        1.0,
-                                        1.0,
-                                    );
-                                } else if *popup_effects_enabled {
-                                    if let Some(blur) = blur_pipeline.as_mut() {
-                                        let _ = frame.with_context(|gl| {
-                                            blur.render_blur(
-                                                gl,
-                                                &projection,
-                                                size,
-                                                *popup_rect,
-                                                popup_r,
-                                            );
-                                        });
-                                    }
-                                    if let Some(shadow) = shadow_pipeline.as_ref() {
-                                        let _ = frame.with_context(|gl| {
-                                            shadow.render_menu_shadow(
-                                                gl,
-                                                &projection,
-                                                *popup_rect,
-                                                popup_r,
-                                                1.0,
-                                            );
-                                        });
-                                    }
+                        let draw_window_menus = |frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>, blur_pipeline: &mut Option<crate::blur::GaussianBlur>| {
+                            for (idx, (_, _, popups, ..)) in
+                                window_render_data.iter().enumerate()
+                            {
+                                if app_switcher_deck_frame.is_some() || body_occluded[idx] {
+                                    continue;
                                 }
+                                for (popup_elems, popup_rect, popup_effects_enabled, popup_arrow) in popups {
+                                    let popup_r = match popup_arrow {
+                                        Some(arrow) => arrow
+                                            .radius
+                                            .min(popup_rect.size.w as f32 * 0.5)
+                                            .min(popup_rect.size.h as f32 * 0.5),
+                                        None => super::window_popup_corner_radius(
+                                            *popup_rect,
+                                            win_phys_r,
+                                            1.0,
+                                        ),
+                                    };
+                                    let popup_r_i32 = popup_r.round() as i32;
+                                    if let Some(arrow) = popup_arrow.filter(|a| a.glass) {
+                                        super::draw_menu_glass(
+                                            frame,
+                                            blur_pipeline.as_mut(),
+                                            shadow_pipeline.as_ref(),
+                                            &projection,
+                                            size,
+                                            *popup_rect,
+                                            popup_r,
+                                            arrow.outline,
+                                            1.0,
+                                            is_dark_theme,
+                                            1.0,
+                                            1.0,
+                                        );
+                                    } else if *popup_effects_enabled {
+                                        if let Some(blur) = blur_pipeline.as_mut() {
+                                            let _ = frame.with_context(|gl| {
+                                                blur.render_blur(
+                                                    gl,
+                                                    &projection,
+                                                    size,
+                                                    *popup_rect,
+                                                    popup_r,
+                                                );
+                                            });
+                                        }
+                                        if let Some(shadow) = shadow_pipeline.as_ref() {
+                                            let _ = frame.with_context(|gl| {
+                                                shadow.render_menu_shadow(
+                                                    gl,
+                                                    &projection,
+                                                    *popup_rect,
+                                                    popup_r,
+                                                    1.0,
+                                                );
+                                            });
+                                        }
+                                    }
 
-                                for elem in popup_elems.iter().rev() {
-                                    let apply_clip = *popup_effects_enabled && popup_r_i32 > 0;
-                                    if apply_clip {
-                                        if let Some(shader) = window_squircle_shader.as_ref() {
-                                            let elem_geo = elem.geometry(Scale::from(1.0));
-                                            shader.apply_clip_to_frame(
-                                                &mut frame,
-                                                elem_geo.size,
-                                                popup_rect.loc - elem_geo.loc,
-                                                popup_rect.size,
-                                                popup_r_i32,
+                                    for elem in popup_elems.iter().rev() {
+                                        let apply_clip = *popup_effects_enabled && popup_r_i32 > 0;
+                                        if apply_clip {
+                                            if let Some(shader) = window_squircle_shader.as_ref() {
+                                                let elem_geo = elem.geometry(Scale::from(1.0));
+                                                shader.apply_clip_to_frame(
+                                                    frame,
+                                                    elem_geo.size,
+                                                    popup_rect.loc - elem_geo.loc,
+                                                    popup_rect.size,
+                                                    popup_r_i32,
+                                                );
+                                            }
+                                        }
+                                        let _ = draw_render_elements(
+                                            frame,
+                                            1.0,
+                                            std::slice::from_ref(elem),
+                                            &[damage],
+                                        );
+                                        if apply_clip {
+                                            frame.clear_tex_program_override();
+                                        }
+                                        // El pico queda fuera del cuerpo recortado: su franja, sin recorte.
+                                        if let Some(strip) = popup_arrow
+                                            .map(|a| a.strip)
+                                            .and_then(|s| s.intersection(damage))
+                                        {
+                                            let _ = draw_render_elements(
+                                                frame,
+                                                1.0,
+                                                std::slice::from_ref(elem),
+                                                &[strip],
                                             );
                                         }
                                     }
-                                    let _ = draw_render_elements(
-                                        &mut frame,
-                                        1.0,
-                                        std::slice::from_ref(elem),
-                                        &[damage],
-                                    );
-                                    if apply_clip {
-                                        frame.clear_tex_program_override();
-                                    }
-                                    // El pico queda fuera del cuerpo recortado: su franja, sin recorte.
-                                    if let Some(strip) = popup_arrow
-                                        .map(|a| a.strip)
-                                        .and_then(|s| s.intersection(damage))
-                                    {
-                                        let _ = draw_render_elements(
-                                            &mut frame,
-                                            1.0,
-                                            std::slice::from_ref(elem),
-                                            &[strip],
-                                        );
-                                    }
-                                }
-                                if *popup_effects_enabled && popup_arrow.is_none() {
-                                    if let Some(blur) = blur_pipeline.as_mut() {
-                                        let _ = frame.with_context(|gl| {
-                                            blur.render_glass_highlight(
-                                                gl,
-                                                &projection,
-                                                size,
-                                                *popup_rect,
-                                                popup_r,
-                                                4.2,
-                                                1.0,
-                                                is_dark_theme,
-                                            );
-                                        });
+                                    if *popup_effects_enabled && popup_arrow.is_none() {
+                                        if let Some(blur) = blur_pipeline.as_mut() {
+                                            let _ = frame.with_context(|gl| {
+                                                blur.render_glass_highlight(
+                                                    gl,
+                                                    &projection,
+                                                    size,
+                                                    *popup_rect,
+                                                    popup_r,
+                                                    4.2,
+                                                    1.0,
+                                                    is_dark_theme,
+                                                );
+                                            });
+                                        }
                                     }
                                 }
                             }
-                        }
+                        };
 
-                        // 4. Renderizar capas superiores translúcidas (Dock, Top Bar, Popovers)
+                        // 4. Renderizar capas superiores translúcidas (Dock, Top Bar, Popovers). Los menús de
+                        // las ventanas van por delante del Dock y por detrás de lo demás.
+                        if upper_elements.len() == dock_elements_len {
+                            draw_window_menus(&mut frame, &mut blur_pipeline);
+                        }
                         if !upper_elements.is_empty() {
-                            for elem in &upper_elements {
+                            for (idx, elem) in upper_elements.iter().enumerate() {
+                                if idx == dock_elements_len {
+                                    draw_window_menus(&mut frame, &mut blur_pipeline);
+                                }
                                 let dock_rect = dock_clip_roots
                                     .iter()
                                     .find(|(root_id, _)| *elem.id() == *root_id)
