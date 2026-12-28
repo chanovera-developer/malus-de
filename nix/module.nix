@@ -96,6 +96,8 @@ in
       programs.dconf.enable = mkDefault true;
       security.rtkit.enable = mkDefault true;
       services.accounts-daemon.enable = mkDefault true;
+      # Ajustes > Cuentas de Internet.
+      services.gnome.gnome-online-accounts.enable = mkDefault true;
       # La Tienda instala desde Flathub.
       services.flatpak.enable = mkDefault true;
       services.gvfs.enable = mkDefault true;

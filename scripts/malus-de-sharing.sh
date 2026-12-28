@@ -5,6 +5,7 @@
 # Uso: malus-de-sharing.sh ssh on|off
 #      malus-de-sharing.sh printers on|off
 #      malus-de-sharing.sh printing on|windows
+#      malus-de-sharing.sh accounts on
 #      malus-de-sharing.sh files on USUARIO   < contraseña (1.ª línea, puede ir vacía) + carpetas
 #      malus-de-sharing.sh files off
 #      malus-de-sharing.sh hostname set NOMBRE
@@ -15,6 +16,9 @@
 #
 # printing: deja listo este equipo para imprimir (CUPS) y escanear (SANE), sin compartir nada ni tocar
 #        el cortafuegos; con windows, para usar las impresoras que comparten otros equipos (Samba).
+#
+# accounts: instala GNOME Online Accounts, para Ajustes > Cuentas de Internet, y lo que enseña sus
+#        archivos. No comparte nada.
 #
 # files: las carpetas van en /etc/samba/malus-de-shares.conf, que smb.conf incluye al final. Si la
 #        configuración nueva no es válida se deja la anterior.
@@ -143,6 +147,22 @@ printing_on() {
     fi
 }
 
+accounts_on() {
+    # Sin los archivos (OneDrive, Nextcloud) las cuentas funcionan igual: si no se pueden instalar, se sigue.
+    if has dnf; then
+        dnf install -y gnome-online-accounts >&2
+        dnf install -y gvfs-goa gvfs-fuse >&2 || true
+    elif has apt-get; then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y gnome-online-accounts >&2
+        DEBIAN_FRONTEND=noninteractive apt-get install -y gvfs-backends gvfs-fuse >&2 || true
+    elif has pacman; then
+        pacman -S --needed --noconfirm gnome-online-accounts >&2
+        pacman -S --needed --noconfirm gvfs-goa gvfs-onedrive >&2 || true
+    else
+        die gnome-online-accounts 11
+    fi
+}
+
 printers_on() {
     install_for cupsd cups cups cups
     cups=$(unit cups.service)
@@ -267,10 +287,11 @@ case "${1:-} ${2:-}" in
     "ssh off") ssh_off ;;
     "printing on") printing_on ;;
     "printing windows") install_for smbclient samba-client smbclient smbclient ;;
+    "accounts on") accounts_on ;;
     "printers on") printers_on ;;
     "printers off") printers_off ;;
     "files on") files_on "${3:?}" ;;
     "files off") files_off ;;
     "hostname set") hostname_set "${3:-}" ;;
-    *) die "uso: $0 ssh|printers|files on|off, printing on|windows, hostname set NOMBRE" 2 ;;
+    *) die "uso: $0 ssh|printers|files on|off, printing on|windows, accounts on, hostname set NOMBRE" 2 ;;
 esac

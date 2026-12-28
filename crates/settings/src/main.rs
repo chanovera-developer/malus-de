@@ -16,6 +16,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod accessibility_pane;
+mod accounts_add;
+mod accounts_check;
 mod accounts_pane;
 mod appearance_art;
 mod appearance_pane;
@@ -28,6 +30,8 @@ mod displays_pane;
 mod dock_pane;
 mod focus_pane;
 mod general_pane;
+mod goa;
+mod goa_sign_in;
 #[cfg(test)]
 mod gtk_test;
 mod keyboard_pane;
@@ -992,7 +996,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                     "privacy" => "privacidad seguridad privacy security localizacion location camara camera microfono microphone archivos files disco disk filevault luks accesorios usb accessories analisis analytics mejoras improvements hermetico lockdown flatpak permisos permissions",
                     "biometrics" => "biometria biometría biometrics touch id touchid huella digital fingerprint fprintd contrasena contraseña password cambiar change pam desbloqueo unlock",
                     "users" => "usuarios users grupos groups cuentas accounts administracion admin estandar standard invitado guest inicio sesion login automatico automatic gdm red network agregar add",
-                    "accounts" => "cuentas internet online accounts google icloud nextcloud owncloud microsoft exchange correo mail imap caldav carddav goa nube cloud",
+                    "accounts" => "cuentas internet online accounts google gmail icloud nextcloud owncloud microsoft 365 office outlook exchange yahoo aol fastmail correo mail imap caldav carddav calendario calendar contactos contacts goa nube cloud",
                     "wallet" => "wallet cartera pagos tarjeta card credito credit debito debit autorrelleno autofill domicilio address envio shipping correo email telefono phone navegador browser",
                     "about" => "general acerca about sistema system procesador processor cpu ram memory version informacion info actualizacion update software almacenamiento storage pollendrop pollen malus link airdrop continuidad continuity graft handoff compartir sharing disco arranque startup disk inicio login items extensiones extensions fecha hora date time idioma language region locale time machine",
                     "accessibility" => "accesibilidad accessibility vision voiceover orca zoom pantalla display contraste contrast movimiento motion voz speech teclado keyboard puntero pointer subtitulos captions audio",
@@ -2019,10 +2023,11 @@ pub(crate) fn present_attached_modal(dialog: &gtk4::Window, parent: &impl IsA<gt
                 return;
             }
             if handle_c.parent().is_some() {
-                // El foco vuelve a donde estaba; si no, GTK lo lleva al buscador.
+                // El foco vuelve a donde estaba o, si eso ya no existe, a nada; si no, GTK lo lleva al buscador.
                 let inside = gtk4::prelude::GtkWindowExt::focus(&parent_c).is_some_and(|w| w.is_ancestor(&handle_c));
-                if let Some(before) = focus_before.as_ref().filter(|_| inside).and_then(|w| w.upgrade()) {
-                    before.grab_focus();
+                let returned = || focus_before.as_ref().and_then(|w| w.upgrade()).is_some_and(|before| before.is_mapped() && before.grab_focus());
+                if inside && !returned() {
+                    gtk4::prelude::GtkWindowExt::set_focus(&parent_c, None::<&gtk4::Widget>);
                 }
                 overlay_c.remove_overlay(&handle_c);
             }

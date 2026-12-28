@@ -409,7 +409,7 @@ La lista sale de buscar qué preferencias no lee ningún componente. Puede falta
 
 - **Canopy:** convertir unidades y divisas, buscar dentro de los documentos y ejecutar comandos con `>`.
 - **Dock:** ocultarse solo si una ventana lo tapa, y pasar a la pantalla en la que se insiste con el cursor.
-- **Widgets que faltan:** Bolsa y Casa, que necesitan un proveedor, y Recordatorios, Contactos y Atajos, que necesitan su aplicación. También, los calendarios de cuentas en línea.
+- **Widgets que faltan:** Bolsa y Casa, que necesitan un proveedor, y Recordatorios, Contactos y Atajos, que necesitan su aplicación. También, los calendarios de Cuentas de Internet: ya se agregan, pero el calendario de la barra y sus widgets no los leen.
 - **Temas:** hojas de estilo propias en `~/.config/malus-de/themes/` con recarga en vivo. Las rutas están definidas, pero nadie las lee.
 - **Fondo de vídeo** con transición según la hora del día.
 - **Complementos** de terceros para la barra, el Dock y los widgets.
@@ -468,6 +468,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Bloqueo al suspender:** suspender desde el menú, con las pantallas encendidas y con ellas apagadas por inactividad. Al despertar no se ve el escritorio ni un instante, y se puede desbloquear.
 - [ ] **Inactividad:** que un vídeo o una llamada eviten el apagado, y que las ventanas sigan en su sitio al despertar.
 - [ ] **Wallet:** desbloquear con la contraseña de la cuenta, ver las tarjetas de un navegador real y agregar una propia.
+- [ ] **Cuentas de Internet:** instalar GNOME Online Accounts desde el panel, agregar una cuenta real de Google, Microsoft 365 e iCloud, verla en Geary o Calendario de GNOME, y abrir OneDrive o Nextcloud en Branches.
 - [ ] **Portapapeles:** soltar una imagen y un archivo en ZapFast y en Branches.
 - [ ] **Modales:** en apps GTK 3, Qt, Electron y X11, y con «Reducir movimiento».
 - [ ] **Menú global:** en GIMP y en otras apps GTK y Qt.

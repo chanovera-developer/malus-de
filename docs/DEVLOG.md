@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Cuentas de Internet, con GNOME Online Accounts
+
+- **El panel** ([`accounts_pane.rs`](../crates/settings/src/accounts_pane.rs)) solo guardaba una lista que nadie leía. Ahora agrega cuentas de verdad en GNOME Online Accounts (GOA), el servicio del que ya las toman Geary, Evolution y Calendario de GNOME. No hace falta GNOME: Malus habla con él por D-Bus ([`goa.rs`](../crates/settings/src/goa.rs)).
+- **Agregar cuenta…** ([`accounts_add.rs`](../crates/settings/src/accounts_add.rs)) es la hoja de macOS: se escribe el correo, y Malus sabe por el dominio o por su servidor de correo a qué servicio pertenece, o se elige de una lista.
+    - **Google y Microsoft 365** se abren en el navegador, con las identificaciones de GOA: Malus no registra ninguna ni ve la contraseña. GOA solo ofrece ese paso con una ventana suya de GTK; se usa su biblioteca sin llegar a mostrarla ([`goa_sign_in.rs`](../crates/settings/src/goa_sign_in.rs)).
+    - **Nextcloud**, también en el navegador (Login Flow v2): Malus recibe una contraseña de app.
+    - **iCloud, Yahoo!, AOL y Fastmail**, con una contraseña de app y un enlace para crearla. Sus servidores ya están puestos.
+    - **Exchange propio, IMAP y SMTP, CalDAV y CardDAV**, con su contraseña. Se comprueba antes de guardar la cuenta ([`accounts_check.rs`](../crates/settings/src/accounts_check.rs)), siempre cifrada.
+- **La ficha de una cuenta** activa o desactiva correo, contactos, calendarios y archivos, la elimina y, si el servicio dejó de aceptarla, vuelve a iniciar sesión sin perderla.
+- **Si falta GOA**, «Agregar cuenta…» ofrece instalarlo ([`malus-de-sharing.sh`](../scripts/malus-de-sharing.sh)). En NixOS viene con el módulo.
+- **Branches** enseña en la barra lateral OneDrive y Nextcloud aunque estén sin montar, con los servidores conectados.
+- **Al cerrar una hoja de Ajustes** cuya fila ya no existe, el foco ya no salta a «Buscar».
+- **Límites:** Google Drive no está: GNOME 50 lo retiró; sigue el plan del [ADR 0017](decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md). Malus no tiene aplicaciones de correo, contactos ni calendario: las cuentas se usan en las que ya leen GOA. Las de Outlook y Microsoft 365 van en «Microsoft 365», porque Microsoft está retirando de Exchange Online el protocolo de «Exchange».
+- Pruebas de `settings`, `common` y `branches`. En una sesión aislada, con GOA 3.58 y servidores de mentira: agregar por IMAP, CalDAV, Exchange y Nextcloud, contraseña equivocada, cuenta repetida, cambiar servicios, eliminar y volver a entrar; de Google, hasta que se abre su página y rechaza un código falso. Claro y oscuro. **Sin probar:** una cuenta real de cualquier servicio, la instalación de GOA y OneDrive o Nextcloud en Branches.
+
 ## [2026-12-28] — Wallet, como en macOS y sin Apple Pay
 
 - **El panel** ([`wallet_pane.rs`](../crates/settings/src/wallet_pane.rs)) se llama «Wallet» y sigue el orden de macOS sin lo que depende de Apple Pay: queda «Tarjetas en Autorrelleno», con cuántas hay, y los detalles de pago predeterminados (domicilio, correo y teléfono), que se agregan, se eligen y se eliminan desde su menú.

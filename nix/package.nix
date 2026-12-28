@@ -22,6 +22,7 @@
   systemdLibs,
   wayland,
   gexiv2_0_16,
+  gnome-online-accounts,
   lcms2,
   poppler,
   gnome,
@@ -140,6 +141,7 @@ let
   # podría desbloquear la pantalla.
   dlopenLibraries = [
     gexiv2_0_16 # Vista Previa: metadatos de las fotos
+    gnome-online-accounts # Ajustes: libgoa-backend-1.0, para entrar en Google y Microsoft
     lcms2 # Vista Previa: perfiles de color
     libglvnd
     libxkbcommon

@@ -297,6 +297,17 @@ pub(crate) fn set_printers(on: bool) -> Outcome {
     run_script(&["printers", on_off(on)], "")
 }
 
+/// Instala GNOME Online Accounts, para las cuentas de Internet.
+pub(crate) fn install_accounts() -> Outcome {
+    run_script(&["accounts", "on"], "")?;
+    // Para que el bus de la sesión lo encuentre sin volver a entrar.
+    if let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+        let dbus = "org.freedesktop.DBus";
+        let _ = bus.call_sync(Some(dbus), "/org/freedesktop/DBus", dbus, "ReloadConfig", None, None, gio::DBusCallFlags::NONE, 5_000, gio::Cancellable::NONE);
+    }
+    Ok(())
+}
+
 pub(crate) fn stop_files() -> Outcome {
     run_script(&["files", "off"], "")
 }
@@ -811,6 +822,16 @@ mod tests {
         assert!(code == 0 && log.contains("dnf install -y sane-airscan"), "{log}");
         assert!(!log.contains("cupsctl") && !log.contains("firewall"), "{log}");
         assert_eq!(sandbox.run(&["printing", "windows"], ""), (0, String::new()));
+    }
+
+    #[test]
+    fn script_installs_the_accounts_service() {
+        let sandbox = Sandbox::new("accounts");
+        assert_eq!(sandbox.run(&["accounts", "on"], "").0, 11);
+        sandbox.fake("dnf", "");
+        let (code, log) = sandbox.run(&["accounts", "on"], "");
+        assert!(code == 0 && log.contains("dnf install -y gnome-online-accounts") && log.contains("gvfs-goa"), "{log}");
+        assert!(!log.contains("systemctl") && !log.contains("firewall"), "{log}");
     }
 
     #[test]

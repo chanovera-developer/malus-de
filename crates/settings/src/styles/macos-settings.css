@@ -2220,3 +2220,13 @@ image.shortcut-conflict { color: #f0a30a; }
 .wallet-lock-body { font-size: 13px; margin-top: 4px; }
 .wallet-lock-error { font-size: 12px; color: @error_color; margin-top: 4px; }
 .wallet-sheet-title { font-size: 13px; font-weight: 700; }
+
+/* Cuentas de Internet (accounts_pane.rs y accounts_add.rs). */
+.accounts-title { font-size: 21px; font-weight: 700; }
+.accounts-name { font-size: 15px; font-weight: 700; }
+label.accounts-prompt { font-weight: 700; margin-bottom: -4px; }
+entry.accounts-email { min-height: 34px; font-size: 14px; }
+label.accounts-attention { color: @error_color; }
+/* Opaca: la transparencia de la etiqueta también le llega al enlace. */
+label.mui-row-subtitle.accounts-link { color: inherit; }
+label.accounts-link link { color: @accent_color; text-decoration: none; }

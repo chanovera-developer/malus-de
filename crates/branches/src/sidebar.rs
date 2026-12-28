@@ -1276,17 +1276,20 @@ impl SidebarInner {
         }
 
         // 2. Volúmenes sin montar (se montan al hacer clic)
-        if cfg.sidebar_show_external_disks {
+        if cfg.sidebar_show_external_disks || cfg.sidebar_show_connected_servers {
             for volume in self.volume_monitor.volumes() {
             if volume.get_mount().is_some() || !volume.can_mount() {
                 continue;
             }
-            if !(volume.can_eject() || volume.drive().is_some_and(|d| d.is_removable())) {
+            // Los archivos de una cuenta de Internet (OneDrive, Nextcloud).
+            let is_cloud = volume.identifier("class").as_deref() == Some("network");
+            let is_disk = !is_cloud && (volume.can_eject() || volume.drive().is_some_and(|d| d.is_removable()));
+            if !(is_cloud && cfg.sidebar_show_connected_servers || is_disk && cfg.sidebar_show_external_disks) {
                 continue;
             }
             let row = create_sidebar_row(
                 volume.name().as_str(),
-                "drive-removable-media-symbolic",
+                if is_cloud { "folder-remote-symbolic" } else { "drive-removable-media-symbolic" },
                 PathBuf::new(),
                 false,
             );
@@ -1336,6 +1339,9 @@ impl SidebarInner {
         let mut scan_dirs = vec![PathBuf::from("/media")];
         if let Ok(user) = std::env::var("USER") {
             scan_dirs.push(PathBuf::from("/run/media").join(user));
+        }
+        if !cfg.sidebar_show_external_disks {
+            scan_dirs.clear();
         }
         for dir in scan_dirs {
             let Ok(entries) = std::fs::read_dir(&dir) else {

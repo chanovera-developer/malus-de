@@ -53,7 +53,7 @@ Un proceso nuevo (Rust, sin GTK) que es el único que habla con rclone:
 Será otro proveedor detrás de `dev.malus.Cloud`. Si el backend expone WebDAV o S3, rclone ya lo soporta y no hay que escribir un cliente. Si es un protocolo propio, se cambia rclone por un cliente nuestro para ese proveedor sin tocar Ajustes, Branches ni la barra.
 
 ## Alternativas descartadas
-- **GNOME Online Accounts + gvfs:** acceso a demanda solo para Google (y OneDrive en versiones recientes), sin caché ni sincronización de carpetas, y poco fiable con muchos archivos.
+- **GNOME Online Accounts + gvfs** (para los archivos; Ajustes → Cuentas de Internet sí lo usa para correo, contactos y calendarios, y de paso da OneDrive y Nextcloud. Google Drive lo retiró GNOME 50)**:** acceso a demanda solo para Google (y OneDrive en versiones recientes), sin caché ni sincronización de carpetas, y poco fiable con muchos archivos.
 - **onedriver:** archivos a demanda solo para OneDrive.
 - **abraunegg/onedrive:** sincroniza OneDrive, pero sin archivos a demanda.
 - **Cliente de Nextcloud con archivos virtuales:** solo Nextcloud, y en Linux los marcadores son archivos con sufijo, no transparentes para las apps.

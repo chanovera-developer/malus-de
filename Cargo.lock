@@ -2448,6 +2448,7 @@ dependencies = [
  "glib",
  "gtk4",
  "libadwaita",
+ "libloading",
  "malus-de-common",
  "malus-de-dialogs",
  "malus-de-passwords",
