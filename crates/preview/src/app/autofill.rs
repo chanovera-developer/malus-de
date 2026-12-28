@@ -3,6 +3,7 @@
 //! Se guarda en las preferencias (0600), nunca los campos de contraseña, y se queda aquí.
 
 use super::window::Win;
+use malus_de_common::config::{WalletConfig, WalletDetail};
 use malus_de_common::i18n::{t, tf};
 use preview_core::poppler::{FieldKind, FieldValue};
 use std::rc::Rc;
@@ -32,8 +33,21 @@ fn normal(name: &str) -> String {
     if word.len() < 2 || ["text", "texto", "textfield", "field", "campo", "undefined", "fill"].contains(&word.as_str()) { String::new() } else { out }
 }
 
+/// Los datos predeterminados de Ajustes > Wallet que piden los campos con ese nombre.
+fn wallet_detail(key: &str) -> Option<WalletDetail> {
+    match key {
+        "correo" | "correo electronico" | "email" | "e mail" | "email address" | "mail" => Some(WalletDetail::Email),
+        "telefono" | "numero de telefono" | "telefono movil" | "movil" | "celular" | "phone" | "phone number" | "telephone" | "mobile" => Some(WalletDetail::Phone),
+        "domicilio" | "direccion" | "domicilio de envio" | "direccion de envio" | "address" | "shipping address" => Some(WalletDetail::Shipping),
+        _ => None,
+    }
+}
+
 /// Lo que se sabe de quien usa el equipo.
 fn known(key: &str) -> Option<String> {
+    if let Some(detail) = wallet_detail(key) {
+        return WalletConfig::load().default_detail(detail).map(str::to_string);
+    }
     let real = glib::real_name().to_string_lossy().into_owned();
     let real = Some(real).filter(|r| !r.is_empty() && r != "Unknown")?;
     let mut parts = real.split_whitespace();
@@ -120,5 +134,15 @@ mod tests {
     fn field_names_are_compared_without_marks_or_case() {
         assert_eq!(super::normal("form1.Dirección_Postal:"), "direccion postal");
         assert_eq!(super::normal("Text12"), "", "un nombre genérico no vale");
+    }
+
+    #[test]
+    fn wallet_fills_the_contact_fields() {
+        use malus_de_common::config::WalletDetail::*;
+        let asks = |name| super::wallet_detail(&super::normal(name));
+        assert_eq!(asks("form1.Correo_Electrónico:"), Some(Email));
+        assert_eq!(asks("Teléfono"), Some(Phone));
+        assert_eq!(asks("Dirección"), Some(Shipping));
+        assert_eq!(asks("Dirección IP"), None);
     }
 }

@@ -4,6 +4,16 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Wallet, como en macOS y sin Apple Pay
+
+- **El panel** ([`wallet_pane.rs`](../crates/settings/src/wallet_pane.rs)) se llama «Wallet» y sigue el orden de macOS sin lo que depende de Apple Pay: queda «Tarjetas en Autorrelleno», con cuántas hay, y los detalles de pago predeterminados (domicilio, correo y teléfono), que se agregan, se eligen y se eliminan desde su menú.
+- **Las tarjetas** ([`wallet_cards.rs`](../crates/settings/src/wallet_cards.rs)) están tras la contraseña de la cuenta. La página se bloquea al salir de ella y a los cinco minutos de tener Ajustes en segundo plano. Se agregan, se cambian, se eliminan y se copia su número, que se quita del portapapeles a los 45 s.
+- **Los números van al llavero del sistema** ([`wallet_store.rs`](../crates/settings/src/wallet_store.rs)), con el mismo código que Contraseñas ([`keyring.rs`](../crates/passwords/src/keyring.rs)). Antes solo se guardaban los cuatro últimos dígitos, en `wallet.toml`; esas tarjetas se pasan al llavero. El código de seguridad no se pide ni se guarda.
+- **También salen las de los navegadores** (Brave, Chrome, Chromium, Edge, Vivaldi, Opera y Firefox, con sus Flatpak). Su base de datos se abre solo para leer y el número cifrado no se consulta: de una tarjeta guardada solo en el navegador se ven el nombre y el vencimiento, y para cambiarla se abre el navegador.
+- **Vista Previa** propone el domicilio, el correo y el teléfono predeterminados al rellenar un PDF.
+- **Límites:** Malus no rellena tarjetas en páginas web; eso lo hace cada navegador con las suyas. La contraseña protege la página, no el llavero: con la sesión abierta, otro programa puede leerlo, igual que con Contraseñas. No se desbloquea con la huella.
+- Pruebas de `settings`, `common`, `passwords` y `preview`. En una sesión aislada, con un llavero y un Brave de mentira: contraseña equivocada y correcta, agregar, ver y eliminar una tarjeta, el bloqueo al salir y los detalles de pago, en claro o en oscuro. **Sin probar:** la sesión real con la contraseña de la cuenta, un navegador de verdad y el bloqueo por tiempo.
+
 ## [2026-12-28] — NixOS: Malus se puede volver a instalar
 
 - **Qué pasaba:** `nixos-rebuild` se detenía con «'gexiv2' attribute has been removed from nixpkgs». NixOS 26.11 ya no tiene `gexiv2` a secas, sino un paquete por versión, y el nuestro lo pedía desde que lo usa Vista Previa (26 de diciembre). Fallaba en cualquier equipo, también con el nixpkgs de `flake.lock`.

@@ -218,7 +218,7 @@ Explorador de archivos, inspirado en Finder. Es el predeterminado del sistema y 
 ### 3.12. Ajustes (`crates/settings`)
 
 - Sustituye a GNOME Control Center, con la estructura de Ajustes del Sistema de macOS.
-- **Paneles:** Wi-Fi, Bluetooth, red y firewall, VPN, batería, General, accesibilidad, Aspecto, Canopy, barra de menús, Escritorio y Dock, fondo, pantallas, sonido, notificaciones, Concentración, tiempo de uso, pantalla bloqueada, privacidad, biometría, usuarios, cuentas, cartera, teclado, ratón, trackpad e impresoras.
+- **Paneles:** Wi-Fi, Bluetooth, red y firewall, VPN, batería, General, accesibilidad, Aspecto, Canopy, barra de menús, Escritorio y Dock, fondo, pantallas, sonido, notificaciones, Concentración, tiempo de uso, pantalla bloqueada, privacidad, biometría, usuarios, cuentas, Wallet, teclado, ratón, trackpad e impresoras.
 - **Pendiente:** algunos paneles muestran opciones con la etiqueta «por implementar» ([ADR 0010](docs/decisiones/0010-bateria-pendiente.md), [0011](docs/decisiones/0011-general-pendiente.md), [0012](docs/decisiones/0012-accesibilidad-pendiente.md)). Otras se guardan sin tener efecto: ver [5.5](#55-ajustes-que-se-guardan-pero-no-hacen-nada).
 
 ### 3.13. Terminal (`crates/terminal`)
@@ -467,6 +467,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Cámara y micrófono en uso:** una videollamada con una cámara real, en un navegador y en una app de Flatpak.
 - [ ] **Bloqueo al suspender:** suspender desde el menú, con las pantallas encendidas y con ellas apagadas por inactividad. Al despertar no se ve el escritorio ni un instante, y se puede desbloquear.
 - [ ] **Inactividad:** que un vídeo o una llamada eviten el apagado, y que las ventanas sigan en su sitio al despertar.
+- [ ] **Wallet:** desbloquear con la contraseña de la cuenta, ver las tarjetas de un navegador real y agregar una propia.
 - [ ] **Portapapeles:** soltar una imagen y un archivo en ZapFast y en Branches.
 - [ ] **Modales:** en apps GTK 3, Qt, Electron y X11, y con «Reducir movimiento».
 - [ ] **Menú global:** en GIMP y en otras apps GTK y Qt.

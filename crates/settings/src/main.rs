@@ -69,7 +69,9 @@ mod vpn_cisco;
 mod vpn_ikev2;
 mod vpn_l2tp;
 mod vpn_pane;
+mod wallet_cards;
 mod wallet_pane;
+mod wallet_store;
 mod wallpaper_pane;
 mod wifi_pane;
 
@@ -380,7 +382,7 @@ fn resolve_panel_id(raw: &str) -> &str {
         | "contraseña" | "biometria y contrasena" | "biometría y contraseña" => "biometrics",
         "usuarios" | "grupos" | "usuarios y grupos" | "users-groups" => "users",
         "cuentas" | "cuentas de internet" | "internet-accounts" | "online-accounts" => "accounts",
-        "cartera" | "pagos" | "apple pay" | "wallet y apple pay" => "wallet",
+        "cartera" | "pagos" | "tarjetas" => "wallet",
         "touchpad" | "panel tactil" | "panel táctil" => "trackpad",
         "raton" | "ratón" => "mouse",
         "impresoras" | "escaneres" | "escáneres" | "impresoras y escaneres"
@@ -395,7 +397,7 @@ fn resolve_panel_id(raw: &str) -> &str {
         p if privacy_pane::is_privacy_subpanel(p) => p,
         "wifi" | "bluetooth" | "network" | "network-firewall" | "vpn" | "battery" | "wallpaper"
         | "keyboard" | "mouse" | "trackpad" | "printers" | "appearance" | "menubar" | "sound"
-        | "focus" | "screentime" | "lockscreen" | "biometrics" | "users" | "accounts" | "wallet"
+        | "focus" | "screentime" | "lockscreen" | "biometrics" | "users" | "accounts" | "wallet" | "wallet-cards"
         | "about" | "dock" | "siri" | "canopy" | "notifications" | "displays" => raw,
         _ => "canopy",
     }
@@ -991,7 +993,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                     "biometrics" => "biometria biometría biometrics touch id touchid huella digital fingerprint fprintd contrasena contraseña password cambiar change pam desbloqueo unlock",
                     "users" => "usuarios users grupos groups cuentas accounts administracion admin estandar standard invitado guest inicio sesion login automatico automatic gdm red network agregar add",
                     "accounts" => "cuentas internet online accounts google icloud nextcloud owncloud microsoft exchange correo mail imap caldav carddav goa nube cloud",
-                    "wallet" => "wallet cartera pagos pay apple pay tarjeta card credito credit debito debit autorrelleno autofill domicilio address envio shipping correo email telefono phone pedidos orders",
+                    "wallet" => "wallet cartera pagos tarjeta card credito credit debito debit autorrelleno autofill domicilio address envio shipping correo email telefono phone navegador browser",
                     "about" => "general acerca about sistema system procesador processor cpu ram memory version informacion info actualizacion update software almacenamiento storage pollendrop pollen malus link airdrop continuidad continuity graft handoff compartir sharing disco arranque startup disk inicio login items extensiones extensions fecha hora date time idioma language region locale time machine",
                     "accessibility" => "accesibilidad accessibility vision voiceover orca zoom pantalla display contraste contrast movimiento motion voz speech teclado keyboard puntero pointer subtitulos captions audio",
                     _ => "",
@@ -1305,6 +1307,11 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                         refreshers_c.borrow_mut().insert("wallet".to_string(), rf);
                         refreshed_on_construct = true;
                     }
+                    wallet_cards::PANEL_ID => {
+                        let pane = wallet_cards::create(&win_c);
+                        configure_right_pane_widget(pane.upcast_ref());
+                        stack_c.add_named(&pane, Some(wallet_cards::PANEL_ID));
+                    }
                     "mouse" => {
                         let (pane, rf) = mouse_pane::create_mouse_pane(&win_c, mouse_bat_c.clone());
                         configure_right_pane_widget(pane.upcast_ref());
@@ -1473,6 +1480,8 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
 
             let sidebar_id = if target == "network-firewall" {
                 "network"
+            } else if target == wallet_cards::PANEL_ID {
+                wallet_pane::WALLET_PANEL_ID
             } else if general_pane::is_general_subpanel(target) {
                 "about"
             } else if accessibility_pane::is_accessibility_subpanel(target) {
@@ -1537,6 +1546,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                         "users" => t("settings_main.nav_users"),
                         "accounts" => t("settings_main.nav_accounts"),
                         "wallet" => t("settings_main.nav_wallet"),
+                        wallet_cards::PANEL_ID => t("settings_wallet.cards_title"),
                         _ => t("settings_main.header_fallback"),
                     }
                     .to_string()
@@ -2100,6 +2110,7 @@ enum NavAction {
 
 fn is_subsection_panel(id: &str) -> bool {
     id == "network-firewall"
+        || id == wallet_cards::PANEL_ID
         || id == notifications_pane::NOTIFICATIONS_APP_SUBPANEL_ID
         || (id != focus_pane::FOCUS_PANEL_ID && focus_pane::is_focus_subpanel(id))
         || (id != screentime_pane::SCREENTIME_PANEL_ID
@@ -2113,6 +2124,8 @@ fn is_subsection_panel(id: &str) -> bool {
 fn section_group(id: &str) -> &str {
     if id == "network" || id == "network-firewall" {
         "network"
+    } else if id == wallet_cards::PANEL_ID {
+        wallet_pane::WALLET_PANEL_ID
     } else if general_pane::is_general_subpanel(id) {
         "about"
     } else if accessibility_pane::is_accessibility_subpanel(id) {

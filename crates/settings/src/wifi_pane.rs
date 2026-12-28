@@ -1488,9 +1488,30 @@ fn set_wifi_autoconnect_async(ssid: String, on: bool, reload: Rc<dyn Fn(bool)>) 
     });
 }
 
-/// Copia al portapapeles la contraseña guardada de una red marcada como secreto
-/// (`x-kde-passwordManagerHint`) para que el historial del portapapeles no la persista,
-/// y la borra automáticamente a los 45 s si sigue siendo local (ADR 0024, B6).
+/// Copia `text` marcado como secreto (`x-kde-passwordManagerHint`), para que el historial del portapapeles
+/// no lo guarde, y lo borra a los 45 s si nadie copió otra cosa (ADR 0024, B6).
+pub(crate) fn copy_secret(text: &str) -> bool {
+    use gtk4::gdk::ContentProvider;
+    let Some(clipboard) = gtk4::gdk::Display::default().map(|display| display.clipboard()) else { return false };
+    let bytes = glib::Bytes::from(text.as_bytes());
+    let provider = ContentProvider::new_union(&[
+        ContentProvider::for_bytes("text/plain;charset=utf-8", &bytes),
+        ContentProvider::for_bytes("text/plain", &bytes),
+        ContentProvider::for_bytes("UTF8_STRING", &bytes),
+        ContentProvider::for_bytes("x-kde-passwordManagerHint", &glib::Bytes::from_static(b"secret")),
+    ]);
+    if clipboard.set_content(Some(&provider)).is_err() {
+        return false;
+    }
+    glib::timeout_add_local_once(std::time::Duration::from_secs(45), move || {
+        if clipboard.is_local() {
+            let _ = clipboard.set_content(None::<&ContentProvider>);
+        }
+    });
+    true
+}
+
+/// Copia la contraseña guardada de una red.
 fn copy_wifi_password_async(ssid: String, banner: &Label) {
     let b = banner.clone();
     let (tx, rx) = async_channel::bounded::<Result<String, String>>(1);
@@ -1509,34 +1530,7 @@ fn copy_wifi_password_async(ssid: String, banner: &Label) {
     glib::spawn_future_local(async move {
         match rx.recv().await {
             Ok(Ok(pw)) if !pw.trim().is_empty() => {
-                if let Some(display) = gtk4::gdk::Display::default() {
-                    let clipboard = display.clipboard();
-                    let bytes = glib::Bytes::from(pw.trim().as_bytes());
-                    let provider = gtk4::gdk::ContentProvider::new_union(&[
-                        gtk4::gdk::ContentProvider::for_bytes("text/plain;charset=utf-8", &bytes),
-                        gtk4::gdk::ContentProvider::for_bytes("text/plain", &bytes),
-                        gtk4::gdk::ContentProvider::for_bytes("UTF8_STRING", &bytes),
-                        gtk4::gdk::ContentProvider::for_bytes(
-                            "x-kde-passwordManagerHint",
-                            &glib::Bytes::from_static(b"secret"),
-                        ),
-                    ]);
-                    if clipboard.set_content(Some(&provider)).is_ok() {
-                        b.set_label(t("settings_wifi.password_copied"));
-                        glib::timeout_add_local_once(
-                            std::time::Duration::from_secs(45),
-                            move || {
-                                if clipboard.is_local() {
-                                    let _ = clipboard.set_content(None::<&gtk4::gdk::ContentProvider>);
-                                }
-                            },
-                        );
-                    } else {
-                        b.set_label(t("settings_wifi.clipboard_unavailable"));
-                    }
-                } else {
-                    b.set_label(t("settings_wifi.clipboard_unavailable"));
-                }
+                b.set_label(t(if copy_secret(pw.trim()) { "settings_wifi.password_copied" } else { "settings_wifi.clipboard_unavailable" }));
                 b.set_visible(true);
             }
             _ => {

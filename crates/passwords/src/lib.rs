@@ -4,6 +4,7 @@
 //! - [`vault`]: la colección en memoria con Eliminado de 30 días, categorías, búsqueda y orden,
 //!   sobre un [`vault::Backend`] intercambiable.
 //! - [`secret_service`]: el backend real, el llavero del usuario por `org.freedesktop.secrets`.
+//! - [`keyring`]: los secretos propios en ese llavero; también los de Wallet (Ajustes).
 //! - [`totp`]: códigos de verificación (RFC 6238) y URIs `otpauth://`.
 //! - [`generator`]: contraseñas seguras al estilo de Apple (`abcdef-ghijk1-lmnOpq`).
 //! - [`breach`]: contraseñas vulneradas (Have I Been Pwned, k-anonimato).
@@ -13,6 +14,7 @@
 
 pub mod breach;
 pub mod generator;
+pub mod keyring;
 pub mod model;
 pub mod qr;
 pub mod secret_service;

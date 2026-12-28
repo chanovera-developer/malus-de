@@ -8024,8 +8024,9 @@ impl InternetAccountsConfig {
     }
 }
 
-/// Metadatos seguros de una tarjeta guardada para autorrelleno (solo últimos 4 dígitos).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Tarjeta de las versiones anteriores, de la que solo se guardaban los 4 últimos dígitos. Ajustes las
+/// pasa al llavero, donde están ahora.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WalletCardEntry {
     pub id: String,
@@ -8036,119 +8037,100 @@ pub struct WalletCardEntry {
     pub expiry: String,
 }
 
-impl Default for WalletCardEntry {
-    fn default() -> Self {
-        Self {
-            id: String::new(),
-            label: "Tarjeta".to_string(),
-            brand: "Tarjeta".to_string(),
-            last4: "0000".to_string(),
-            holder: String::new(),
-            expiry: String::new(),
-        }
-    }
-}
-
-/// Configuración persistente de «Wallet» (`~/.config/malus-de/wallet.toml`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Los datos de «Wallet» que no son secretos (`~/.config/malus-de/wallet.toml`). Las tarjetas están en el
+/// llavero.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WalletConfig {
-    pub autofill_cards: Vec<WalletCardEntry>,
     pub shipping_addresses: Vec<String>,
     pub default_shipping_idx: usize,
     pub emails: Vec<String>,
     pub default_email_idx: usize,
     pub phones: Vec<String>,
     pub default_phone_idx: usize,
-    pub add_orders_to_wallet: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub autofill_cards: Vec<WalletCardEntry>,
 }
 
-impl Default for WalletConfig {
-    fn default() -> Self {
-        Self {
-            autofill_cards: Vec::new(),
-            shipping_addresses: Vec::new(),
-            default_shipping_idx: 0,
-            emails: Vec::new(),
-            default_email_idx: 0,
-            phones: Vec::new(),
-            default_phone_idx: 0,
-            add_orders_to_wallet: true,
-        }
-    }
+/// Lo que se propone al rellenar formularios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalletDetail {
+    Shipping,
+    Email,
+    Phone,
 }
 
 impl WalletConfig {
-    pub fn config_path() -> PathBuf {
+    fn config_dir() -> PathBuf {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-        PathBuf::from(home).join(".config/malus-de/wallet.toml")
+        PathBuf::from(home).join(".config/malus-de")
     }
 
     pub fn load_in(dir: &Path) -> Self {
-        let path = dir.join("wallet.toml");
-        std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|content| toml::from_str::<WalletConfig>(&content).ok())
-            .unwrap_or_default()
+        std::fs::read_to_string(dir.join("wallet.toml")).ok().and_then(|content| toml::from_str(&content).ok()).unwrap_or_default()
     }
 
     pub fn load() -> Self {
-        let path = Self::config_path();
-        std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|content| toml::from_str::<WalletConfig>(&content).ok())
-            .unwrap_or_default()
+        Self::load_in(&Self::config_dir())
     }
 
     pub fn save_in(&self, dir: &Path) -> std::io::Result<()> {
-        let _ = std::fs::create_dir_all(dir);
-        let toml_str = toml::to_string_pretty(self)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
-        let header = "# Configuración de Wallet de Malus DE\n\n";
-        write_file_atomic_if_changed(&dir.join("wallet.toml"), &format!("{header}{toml_str}"))
-            .map(|_| ())
+        use std::os::unix::fs::PermissionsExt;
+        let toml_str = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let path = dir.join("wallet.toml");
+        write_file_atomic_if_changed(&path, &format!("# Datos de Wallet de Malus DE\n\n{toml_str}"))?;
+        // Lleva el domicilio y el teléfono.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let path = Self::config_path();
-        if let Some(parent) = path.parent() {
-            return self.save_in(parent);
-        }
-        Ok(())
+        self.save_in(&Self::config_dir())
     }
 
-    pub fn detect_card_brand(raw_digits: &str) -> &'static str {
-        let digits: String = raw_digits.chars().filter(|c| c.is_ascii_digit()).collect();
-        if digits.starts_with('4') {
-            "Visa"
-        } else if digits.starts_with("34") || digits.starts_with("37") {
-            "American Express"
-        } else if digits.len() >= 2 {
-            let p2: u32 = digits[..2].parse().unwrap_or(0);
-            if (51..=55).contains(&p2) {
-                "Mastercard"
-            } else {
-                crate::i18n::t("config_ui.card_generic")
-            }
-        } else {
-            crate::i18n::t("config_ui.card_generic")
+    fn list(&mut self, detail: WalletDetail) -> (&mut Vec<String>, &mut usize) {
+        match detail {
+            WalletDetail::Shipping => (&mut self.shipping_addresses, &mut self.default_shipping_idx),
+            WalletDetail::Email => (&mut self.emails, &mut self.default_email_idx),
+            WalletDetail::Phone => (&mut self.phones, &mut self.default_phone_idx),
         }
     }
 
-    pub fn add_autofill_card(&mut self, mut card: WalletCardEntry) -> String {
-        if card.id.trim().is_empty() {
-            let seq = ATOMIC_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            card.id = format!("card-{}-{}", card.last4, seq);
-        }
-        let id = card.id.clone();
-        self.autofill_cards.push(card);
-        id
+    /// Los guardados y cuál es el predeterminado (0 si no hay ninguno).
+    pub fn details(&self, detail: WalletDetail) -> (&[String], usize) {
+        let (values, at) = match detail {
+            WalletDetail::Shipping => (&self.shipping_addresses, self.default_shipping_idx),
+            WalletDetail::Email => (&self.emails, self.default_email_idx),
+            WalletDetail::Phone => (&self.phones, self.default_phone_idx),
+        };
+        (values, at.min(values.len().saturating_sub(1)))
     }
 
-    pub fn remove_autofill_card(&mut self, id: &str) -> bool {
-        let before = self.autofill_cards.len();
-        self.autofill_cards.retain(|c| c.id != id);
-        self.autofill_cards.len() < before
+    pub fn default_detail(&self, detail: WalletDetail) -> Option<&str> {
+        let (values, at) = self.details(detail);
+        values.get(at).map(String::as_str)
+    }
+
+    pub fn choose_detail(&mut self, detail: WalletDetail, index: usize) {
+        *self.list(detail).1 = index;
+    }
+
+    /// Lo guarda, si no estaba, y pasa a ser el predeterminado.
+    pub fn add_detail(&mut self, detail: WalletDetail, value: &str) {
+        let (values, at) = self.list(detail);
+        *at = values.iter().position(|v| v == value).unwrap_or_else(|| {
+            values.push(value.to_string());
+            values.len() - 1
+        });
+    }
+
+    /// Quita el predeterminado; pasa a serlo el primero que quede.
+    pub fn remove_default_detail(&mut self, detail: WalletDetail) {
+        let index = self.details(detail).1;
+        let (values, at) = self.list(detail);
+        if index < values.len() {
+            values.remove(index);
+        }
+        *at = 0;
     }
 }
 
@@ -10074,43 +10056,29 @@ apps = []
     }
 
     #[test]
-    fn wallet_config_crud_and_brand_detection_work() {
-        let _guard = I18N_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        crate::i18n::set_language(crate::i18n::Language::Es);
-
-        assert_eq!(WalletConfig::detect_card_brand("4111 1111"), "Visa");
-        assert_eq!(WalletConfig::detect_card_brand("5200 1234"), "Mastercard");
-        assert_eq!(WalletConfig::detect_card_brand("3714 4963"), "American Express");
-        assert_eq!(WalletConfig::detect_card_brand("9999"), "Tarjeta");
-        crate::i18n::set_language(crate::i18n::Language::En);
-        assert_eq!(WalletConfig::detect_card_brand("9999"), "Card");
-        crate::i18n::set_language(crate::i18n::Language::Es);
-
+    fn wallet_defaults_can_be_added_chosen_and_removed() {
         let mut cfg = WalletConfig::default();
-        let id = cfg.add_autofill_card(WalletCardEntry {
-            label: "Débito principal".to_string(),
-            brand: "Visa".to_string(),
-            last4: "4242".to_string(),
-            holder: "Cristian Vera".to_string(),
-            expiry: "12/28".to_string(),
-            ..WalletCardEntry::default()
-        });
-        cfg.shipping_addresses.push("Av. Principal 123".to_string());
-        cfg.emails.push("cristian@example.com".to_string());
-        cfg.phones.push("921 124 3148".to_string());
+        assert_eq!(cfg.default_detail(WalletDetail::Email), None);
+        cfg.add_detail(WalletDetail::Email, "a@ejemplo.com");
+        cfg.add_detail(WalletDetail::Email, "b@ejemplo.com");
+        assert_eq!(cfg.default_detail(WalletDetail::Email), Some("b@ejemplo.com"));
+        cfg.add_detail(WalletDetail::Email, "a@ejemplo.com");
+        assert_eq!(cfg.details(WalletDetail::Email), (&["a@ejemplo.com".to_string(), "b@ejemplo.com".to_string()][..], 0));
+        cfg.choose_detail(WalletDetail::Email, 1);
+        cfg.remove_default_detail(WalletDetail::Email);
+        assert_eq!(cfg.default_detail(WalletDetail::Email), Some("a@ejemplo.com"));
+        cfg.add_detail(WalletDetail::Phone, "55 1234 5678");
+        cfg.default_phone_idx = 9;
+        assert_eq!(cfg.default_detail(WalletDetail::Phone), Some("55 1234 5678"));
 
-        let dir = std::env::temp_dir().join(format!(
-            "malus-wallet-cfg-test-{}-{}",
-            std::process::id(),
-            super::ATOMIC_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = std::env::temp_dir().join(format!("malus-wallet-cfg-test-{}", std::process::id()));
         cfg.save_in(&dir).unwrap();
         assert_eq!(WalletConfig::load_in(&dir), cfg);
-
-        assert!(cfg.remove_autofill_card(&id));
-        assert!(cfg.autofill_cards.is_empty());
-
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(dir.join("wallet.toml")).unwrap().permissions().mode() & 0o777, 0o600);
+        // El de una versión anterior, con lo que ya no existe.
+        std::fs::write(dir.join("wallet.toml"), "add_orders_to_wallet = true\n[[autofill_cards]]\nlabel = \"X\"\nlast4 = \"4242\"\n").unwrap();
+        assert_eq!(WalletConfig::load_in(&dir).autofill_cards[0].last4, "4242");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

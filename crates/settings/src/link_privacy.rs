@@ -29,7 +29,7 @@ fn link_paragraphs() -> [&'static str; 5] {
     ]
 }
 
-fn paragraph(text: &str) -> Label {
+pub(crate) fn paragraph(text: &str) -> Label {
     Label::builder()
         .label(text)
         .css_classes(["link-privacy-text"])
@@ -39,7 +39,7 @@ fn paragraph(text: &str) -> Label {
         .build()
 }
 
-fn title(text: &str) -> Label {
+pub(crate) fn title(text: &str) -> Label {
     Label::builder()
         .label(text)
         .css_classes(["link-privacy-title"])
@@ -48,7 +48,7 @@ fn title(text: &str) -> Label {
         .build()
 }
 
-fn page_box() -> GtkBox {
+pub(crate) fn page_box() -> GtkBox {
     GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(12)
@@ -87,6 +87,12 @@ fn draw_people(cr: &gtk4::cairo::Context, w: f64, h: f64) {
     };
     person(cr, 40.0, 19.0, 8.0, 0.55);
     person(cr, 25.0, 23.0, 9.5, 1.0);
+}
+
+pub(crate) fn people_icon() -> DrawingArea {
+    let icon = DrawingArea::builder().content_width(56).content_height(56).halign(Align::Start).build();
+    icon.set_draw_func(|_, cr, w, h| draw_people(cr, w as f64, h as f64));
+    icon
 }
 
 /// Chevrón dentro de un círculo; `open` lo gira hacia abajo.
@@ -173,13 +179,7 @@ fn accordion_row(heading: &str, body: &[&str]) -> GtkBox {
 
 fn data_page() -> GtkBox {
     let page = page_box();
-    let icon = DrawingArea::builder()
-        .content_width(56)
-        .content_height(56)
-        .halign(Align::Start)
-        .build();
-    icon.set_draw_func(|_, cr, w, h| draw_people(cr, w as f64, h as f64));
-    page.append(&icon);
+    page.append(&people_icon());
     page.append(&title(t("settings_general.data_privacy_title")));
     page.append(&paragraph(t("settings_general.data_privacy_intro1")));
     page.append(&paragraph(t("settings_general.data_privacy_intro2")));
@@ -223,34 +223,27 @@ fn data_page() -> GtkBox {
     page
 }
 
-pub(crate) fn show_link_privacy(parent: &ApplicationWindow) {
+/// Hoja con un texto largo: solo se desplaza el texto, que se desvanece bajo el pie. `left` va en el pie, a
+/// la izquierda de «OK».
+pub(crate) fn text_sheet(parent: &ApplicationWindow, title: &str, content: &impl IsA<gtk4::Widget>, left: Option<&Overlay>) -> ScrolledWindow {
     let dialog = gtk4::Window::builder()
         .transient_for(parent)
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
         .decorated(false)
-        .title(t("settings_general.link_privacy_title"))
+        .title(title)
         .default_width(540)
         .build();
     crate::attach_modal_scrim(&dialog, parent);
-
-    let stack = Stack::builder()
-        .transition_type(StackTransitionType::Crossfade)
-        .transition_duration(160)
-        .vhomogeneous(false)
-        .build();
-    stack.add_named(&link_page(), Some("link"));
-    stack.add_named(&data_page(), Some("data"));
 
     let scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
         .min_content_height(BODY_HEIGHT)
         .max_content_height(BODY_HEIGHT)
-        .child(&stack)
+        .child(content)
         .build();
-    // El texto se desvanece bajo el pie, como en macOS.
     let body = Overlay::builder().child(&scroll).build();
     let fade = GtkBox::builder()
         .css_classes(["link-privacy-fade"])
@@ -268,37 +261,39 @@ pub(crate) fn show_link_privacy(parent: &ApplicationWindow) {
         .margin_start(16)
         .margin_end(16)
         .build();
-    let (more_wrap, more_btn) =
-        button::pill(t("settings_general.link_privacy_more"), surface::Pill::Soft);
-    more_wrap.set_halign(Align::Start);
-    let spacer = GtkBox::builder().hexpand(true).build();
+    if let Some(left) = left {
+        left.set_halign(Align::Start);
+        footer.append(left);
+    }
     let (ok_wrap, ok_btn) = button::pill(t("settings_wifi.ok_short"), surface::Pill::Accent);
     ok_wrap.set_width_request(88);
-    footer.append(&more_wrap);
-    footer.append(&spacer);
+    footer.append(&GtkBox::builder().hexpand(true).build());
     footer.append(&ok_wrap);
-
-    {
-        let (stack, scroll, btn) = (stack.clone(), scroll.clone(), more_btn.clone());
-        more_btn.connect_clicked(move |_| {
-            let to_data = stack.visible_child_name().as_deref() != Some("data");
-            stack.set_visible_child_name(if to_data { "data" } else { "link" });
-            btn.set_label(if to_data {
-                t("common.back")
-            } else {
-                t("settings_general.link_privacy_more")
-            });
-            scroll.vadjustment().set_value(0.0);
-        });
-    }
-    {
-        let d = dialog.clone();
-        ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d));
-    }
+    let d = dialog.clone();
+    ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d));
 
     let content = GtkBox::builder().orientation(Orientation::Vertical).build();
     content.append(&body);
     content.append(&footer);
     dialog.set_child(Some(&content));
     crate::present_attached_modal(&dialog, parent);
+    scroll
+}
+
+pub(crate) fn show_link_privacy(parent: &ApplicationWindow) {
+    let stack = Stack::builder()
+        .transition_type(StackTransitionType::Crossfade)
+        .transition_duration(160)
+        .vhomogeneous(false)
+        .build();
+    stack.add_named(&link_page(), Some("link"));
+    stack.add_named(&data_page(), Some("data"));
+    let (more_wrap, more_btn) = button::pill(t("settings_general.link_privacy_more"), surface::Pill::Soft);
+    let scroll = text_sheet(parent, t("settings_general.link_privacy_title"), &stack, Some(&more_wrap));
+    more_btn.connect_clicked(move |btn| {
+        let to_data = stack.visible_child_name().as_deref() != Some("data");
+        stack.set_visible_child_name(if to_data { "data" } else { "link" });
+        btn.set_label(if to_data { t("common.back") } else { t("settings_general.link_privacy_more") });
+        scroll.vadjustment().set_value(0.0);
+    });
 }

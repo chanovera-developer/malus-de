@@ -2214,3 +2214,9 @@ label.shortcut-column { font-size: 12px; }
 .shortcut-keys { padding: 1px 6px; font-size: 13px; }
 .shortcut-keys label.shortcut-none { font-size: 11px; color: alpha(currentColor, 0.5); }
 image.shortcut-conflict { color: #f0a30a; }
+
+/* Wallet (wallet_cards.rs). */
+.wallet-lock-title { font-size: 20px; font-weight: 700; }
+.wallet-lock-body { font-size: 13px; margin-top: 4px; }
+.wallet-lock-error { font-size: 12px; color: @error_color; margin-top: 4px; }
+.wallet-sheet-title { font-size: 13px; font-weight: 700; }
