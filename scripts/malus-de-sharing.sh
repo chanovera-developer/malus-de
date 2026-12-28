@@ -4,6 +4,7 @@
 #
 # Uso: malus-de-sharing.sh ssh on|off
 #      malus-de-sharing.sh printers on|off
+#      malus-de-sharing.sh printing on|windows
 #      malus-de-sharing.sh files on USUARIO   < contraseña (1.ª línea, puede ir vacía) + carpetas
 #      malus-de-sharing.sh files off
 #      malus-de-sharing.sh hostname set NOMBRE
@@ -11,6 +12,9 @@
 # Instala el paquete que falte (dnf, apt o pacman) y abre el cortafuegos (firewalld, solo la zona
 # de la red en uso, o ufw). Lo que abre queda anotado en $STATE, y al desactivar se cierra solo eso:
 # las reglas que ya estaban no se tocan.
+#
+# printing: deja listo este equipo para imprimir (CUPS) y escanear (SANE), sin compartir nada ni tocar
+#        el cortafuegos; con windows, para usar las impresoras que comparten otros equipos (Samba).
 #
 # files: las carpetas van en /etc/samba/malus-de-shares.conf, que smb.conf incluye al final. Si la
 #        configuración nueva no es válida se deja la anterior.
@@ -125,6 +129,18 @@ ssh_off() {
     ssh=$(unit ssh.service sshd.service)
     systemctl disable --now "$ssh" >&2
     close_firewall ssh
+}
+
+printing_on() {
+    install_for cupsd cups cups cups
+    cups=$(unit cups.service)
+    systemctl enable --now "$cups" >&2
+    # Sin los escáneres se puede imprimir igual: si no se pueden instalar, se sigue.
+    (install_for scanimage sane-backends sane-utils sane) || true
+    if has dnf; then dnf install -y sane-airscan >&2 || true
+    elif has apt-get; then DEBIAN_FRONTEND=noninteractive apt-get install -y sane-airscan >&2 || true
+    elif has pacman; then pacman -S --needed --noconfirm sane-airscan >&2 || true
+    fi
 }
 
 printers_on() {
@@ -249,10 +265,12 @@ hostname_set() {
 case "${1:-} ${2:-}" in
     "ssh on") ssh_on ;;
     "ssh off") ssh_off ;;
+    "printing on") printing_on ;;
+    "printing windows") install_for smbclient samba-client smbclient smbclient ;;
     "printers on") printers_on ;;
     "printers off") printers_off ;;
     "files on") files_on "${3:?}" ;;
     "files off") files_off ;;
     "hostname set") hostname_set "${3:-}" ;;
-    *) die "uso: $0 ssh|printers|files on|off, hostname set NOMBRE" 2 ;;
+    *) die "uso: $0 ssh|printers|files on|off, printing on|windows, hostname set NOMBRE" 2 ;;
 esac

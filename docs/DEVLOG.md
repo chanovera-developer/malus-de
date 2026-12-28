@@ -4,6 +4,18 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Impresoras y escáneres, como en macOS
+
+- **El panel** ([`printers_pane.rs`](../crates/settings/src/printers_pane.rs)): impresora y papel predeterminados, la lista y una ficha por impresora con su cola, página de prueba, pausar, vaciar la cola y eliminar.
+- **La ventana «Agregar impresora»** ([`printers_add.rs`](../crates/settings/src/printers_add.rs)) tiene tres pestañas: Predeterminado (las que se anuncian en la red y las conectadas), IP (AirPrint, IPP, LPD y JetDirect, y dice si responde alguien) y Windows (impresoras compartidas por un equipo, con usuario y contraseña si los pide). «Uso» propone el controlador y deja elegir otro.
+- **CUPS y SANE se instalan desde ahí** si faltan, sin compartir nada ni abrir el cortafuegos. Con CUPS en marcha, quien administra el equipo no tiene que escribir su contraseña para agregar o quitar.
+- **Si la impresora no acepta el cifrado**, se avisa y hay que volver a pulsar «Agregar» para usarla sin cifrar.
+- **Arreglado de lo que había:** LPD y JetDirect no se podían agregar, un nombre repetido pisaba la impresora que ya existía, y «Última impresora utilizada» no se aplicaba. Pausar y vaciar la cola fallaban siempre.
+- **Vista Previa** propone el papel elegido en Ajustes y apunta la última impresora usada.
+- **Las ventanas hijas van siempre encima de la suya** ([`keep_children_above`](../crates/compositor/src/state.rs)): al pulsar Ajustes, la de agregar quedaba tapada y no se podía volver a ella. Vale para todas las aplicaciones de Wayland.
+- **Límites:** no hay fax, así que su pestaña desaparece. La contraseña de una impresora de Windows no se guarda y se pide al imprimir. Su página de prueba se queda esperándola en la cola, porque Ajustes no la pide.
+- Pruebas de `settings`, `common`, `polkit-dialog`, `ui`, `preview` y `compositor`. En una sesión aislada con CUPS, dos impresoras IPP simuladas y un Samba: agregar por red, por IP y de Windows, y todo lo de la ficha, en claro y en oscuro. **Sin probar:** una impresora de verdad, USB, escáneres, la instalación de CUPS, una impresora de Windows con contraseña y buscar equipos de Windows en la red.
+
 ## [2026-12-28] — Vista Previa se cierra a la primera
 
 - **Qué pasaba:** el botón de cerrar y `Super + Q` no hacían nada la primera vez. La ventana detenía el cierre para mirar si había cambios sin guardar y volvía a pedirlo desde el mismo aviso, y GTK no atiende una petición de cierre mientras reparte otra.

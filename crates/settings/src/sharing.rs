@@ -192,7 +192,7 @@ fn unit_active(units: &[&str]) -> bool {
     Command::new("systemctl").args(["is-active", "--quiet"]).args(units).status().is_ok_and(|s| s.success())
 }
 
-fn installed(program: &str) -> bool {
+pub(crate) fn installed(program: &str) -> bool {
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
         .chain(["/usr/sbin", "/usr/bin", "/sbin"].map(PathBuf::from))
@@ -259,7 +259,7 @@ impl Failure {
 
 pub(crate) type Outcome = Result<(), Failure>;
 
-fn pkexec(args: &[&str], stdin: &str) -> Outcome {
+pub(crate) fn pkexec(args: &[&str], stdin: &str) -> Outcome {
     let fail = |e: std::io::Error| Failure::Message(format!("pkexec: {e}"));
     let mut child = Command::new("pkexec")
         .args(args)
@@ -279,7 +279,7 @@ fn pkexec(args: &[&str], stdin: &str) -> Outcome {
     Err(Failure::from_exit(out.status.code(), &String::from_utf8_lossy(&out.stderr)))
 }
 
-fn run_script(args: &[&str], stdin: &str) -> Outcome {
+pub(crate) fn run_script(args: &[&str], stdin: &str) -> Outcome {
     let mut all = vec!["sh", "-c", SCRIPT, "malus-de-sharing"];
     all.extend(args);
     pkexec(&all, stdin)
@@ -795,6 +795,22 @@ mod tests {
         assert!(smb.starts_with(original) && smb.matches("include = ").count() == 1, "{smb}");
         assert_eq!(sandbox.read("etc/samba/malus-de-shares.conf"), conf);
         assert!(sandbox.run(&["files", "off"], "").1.contains("systemctl disable --now smb.service"));
+    }
+
+    #[test]
+    fn script_gets_ready_to_print_without_sharing_anything() {
+        let sandbox = Sandbox::new("print");
+        // Sin gestor de paquetes no se pueden instalar los escáneres, pero la impresión se activa igual.
+        for program in ["cupsd", "cupsctl", "smbclient"] {
+            sandbox.fake(program, "");
+        }
+        let (code, log) = sandbox.run(&["printing", "on"], "");
+        assert!(code == 0 && log.contains("systemctl enable --now cups.service"), "{log}");
+        sandbox.fake("dnf", "");
+        let (code, log) = sandbox.run(&["printing", "on"], "");
+        assert!(code == 0 && log.contains("dnf install -y sane-airscan"), "{log}");
+        assert!(!log.contains("cupsctl") && !log.contains("firewall"), "{log}");
+        assert_eq!(sandbox.run(&["printing", "windows"], ""), (0, String::new()));
     }
 
     #[test]

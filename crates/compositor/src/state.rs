@@ -5893,6 +5893,9 @@ impl MalusState {
                 focus = Some(sheet);
             }
         }
+        if let Some(f) = focus.as_ref() {
+            self.keep_children_above(f);
+        }
         let Some(kb) = self.seat.get_keyboard() else {
             return;
         };
@@ -5908,6 +5911,32 @@ impl MalusState {
         // no disparó `SeatHandler::focus_changed` (foco `None` o igual al foco previo).
         self.update_topbar_preserved_window(focus.as_ref());
         self.sync_window_activation(focus.as_ref());
+    }
+
+    /// Las ventanas hijas (`set_parent`) van siempre por encima de la suya, como pide el protocolo:
+    /// si no, al pulsar la de detrás la hija se queda tapada y no hay manera de volver a ella.
+    fn keep_children_above(&mut self, surface: &WlSurface) {
+        // La lista también evita dar vueltas si una aplicación declara padres en círculo.
+        let mut family = vec![surface.clone()];
+        let mut next = 0;
+        while let Some(parent) = family.get(next).cloned() {
+            next += 1;
+            let children: Vec<smithay::desktop::Window> = self
+                .space
+                .elements()
+                .filter(|w| w.toplevel().and_then(|t| t.parent()).is_some_and(|p| p == parent))
+                .cloned()
+                .collect();
+            for child in children {
+                let Some(own) = child.wl_surface().map(|s| s.into_owned()) else {
+                    continue;
+                };
+                if !family.contains(&own) {
+                    self.space.raise_element(&child, false);
+                    family.push(own);
+                }
+            }
+        }
     }
 
     /// Indica si hay un grab explícito de popup (`xdg_popup.grab`) todavía vigente.

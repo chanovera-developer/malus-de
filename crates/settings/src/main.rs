@@ -23,6 +23,7 @@ mod battery_pane;
 mod biometrics_pane;
 mod bluetooth_pane;
 mod canopy_pane;
+mod cups;
 mod displays_pane;
 mod dock_pane;
 mod focus_pane;
@@ -37,6 +38,7 @@ mod menubar_pane;
 mod mouse_pane;
 mod network_pane;
 mod notifications_pane;
+mod printers_add;
 mod printers_pane;
 mod privacy_pane;
 mod screentime_pane;
@@ -967,7 +969,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                     "keyboard" => "teclado keyboard distribucion layout lenguaje idioma language xkb repeticion repeat brillo brightness atajos shortcuts sustituciones text replacement dictado dictation microfono microphone fuentes entrada input sources",
                     "mouse" => "mouse raton puntero pointer cursor velocidad speed desplazamiento natural scrolling clic secundario secondary click zurdo diestro aceleracion acceleration avanzado advanced zoom bluetooth gestos gestures",
                     "trackpad" => "trackpad touchpad panel tactil cursor velocidad speed clic secundario secondary click presionar tap desplazamiento natural scrolling zoom girar rotate gestos gestures espacios spaces mission control expose escritorio desktop apps bluetooth",
-                    "printers" => "impresoras printers escaneres escáneres scanners imprimir print fax papel paper carta letter a4 cups sane cola queue agregar add ip ipp usb",
+                    "printers" => "impresoras printers escaneres escáneres scanners imprimir print fax papel paper carta letter a4 cups sane cola queue agregar add ip ipp usb windows samba airprint bonjour",
                     "appearance" => "aspecto appearance tema theme oscuro dark claro light cursor pointer accent color liquid glass",
                     "menubar" => "barra de menus menu bar menubar centro de control control center reloj clock bateria battery canopy bluetooth airdrop enfoque focus pantalla display sonido sound clima weather",
                     "dock" => "escritorio desktop dock organizador visual stage manager widgets navegador browser ventanas windows mosaico tiling mission control esquinas activas hot corners atajos shortcuts aladino genie",

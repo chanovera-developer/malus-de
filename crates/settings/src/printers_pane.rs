@@ -1,1569 +1,409 @@
-use malus_de_ui::{button, popover, segmented, surface};
+//! Panel «Impresoras y escáneres»: la impresora y el papel predeterminados, las impresoras y los escáneres
+//! que hay y la ficha de cada impresora. Agregar una es cosa de [`crate::printers_add`].
+
+use crate::cups::{self, Printer, Scanner, Service, Snapshot, State};
+use crate::mac_dialogs::{show_mac_alert, show_mac_confirm};
+use crate::printers_add;
+use crate::sharing::Failure;
+use crate::sharing_pane::in_background;
+use crate::sharing_sheets::{card, note, title, Sheet};
+use crate::wifi_pane::WIFI_CARD_SQUIRCLE_RADIUS;
 use gtk4::prelude::*;
+use gtk4::{Align, ApplicationWindow, Box as GtkBox, Button, Image, Label, Orientation, Popover};
+use malus_de_common::config::{PrintersConfig, LAST_USED_PRINTER, PAPER_SIZES};
 use malus_de_common::i18n::{t, tf};
-use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Image, Label, Orientation,
-    PolicyType, Popover, ScrolledWindow, Stack, StackTransitionType, StringList, Window,
-};
-use malus_de_common::config::PrintersConfig;
+use malus_de_ui::select::Select;
+use malus_de_ui::{button, list, popover, surface};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
-
 pub const PRINTERS_PANEL_ID: &str = "printers";
 
-/// Tamaños de papel estándar: `(clave_cups, etiqueta_o_clave_i18n)`.
-const PAPER_SIZES: &[(&str, &str)] = &[
-    ("Letter", "settings_printers.paper_letter"),
-    ("Legal", "settings_printers.paper_legal"),
-    ("A4", "A4"),
-    ("A5", "A5"),
-    ("Tabloid", "settings_printers.paper_tabloid"),
-    ("Executive", "settings_printers.paper_executive"),
-    ("Env10", "settings_printers.paper_env10"),
-];
-
-const IP_PROTOCOLS: &[(&str, &str)] = &[
-    ("ipp", "settings_printers.proto_ipp"),
-    ("ipps", "settings_printers.proto_ipps"),
-    ("lpd", "settings_printers.proto_lpd"),
-    ("socket", "settings_printers.proto_socket"),
-];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CupsPrinter {
-    name: String,
-    uri: String,
-    status_label: String,
-    paused: bool,
-    is_default: bool,
+struct Pane {
+    window: ApplicationWindow,
+    default: Rc<Select>,
+    paper: Rc<Select>,
+    list: GtkBox,
+    add: Button,
+    snapshot: RefCell<Snapshot>,
+    /// Se está instalando o arrancando CUPS.
+    busy: Cell<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct DiscoveredDevice {
-    kind: String,
-    uri: String,
-    display_name: String,
+/// Nombre de un papel: los que se llaman igual en todas partes van tal cual.
+fn paper_name(key: &str) -> &str {
+    match key {
+        "Letter" => t("settings_printers.paper_letter"),
+        "Legal" => "Legal",
+        "B5" => "JIS B5",
+        "ISOB5" => "B5",
+        "Env10" => t("settings_printers.paper_env10"),
+        "EnvDL" => t("settings_printers.paper_dl"),
+        "Tabloid" => t("settings_printers.paper_tabloid"),
+        "12x18" => t("settings_printers.paper_tabloid_extra"),
+        "roc16k" => "ROC 16K",
+        "EnvChou3" => t("settings_printers.paper_chou3"),
+        "SuperB" => t("settings_printers.paper_super_b"),
+        same => same,
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SaneScanner {
-    device_id: String,
-    description: String,
+fn state_name(state: State) -> &'static str {
+    t(match state {
+        State::Idle => "settings_printers.status_idle",
+        State::Printing => "settings_printers.status_printing",
+        State::Paused => "settings_printers.status_paused",
+    })
 }
 
-#[derive(Debug, Clone)]
-struct PrintersSnapshot {
-    printers: Vec<CupsPrinter>,
-    scanners: Vec<SaneScanner>,
-    system_default: Option<String>,
-}
-
-fn paper_size_to_idx(key: &str) -> u32 {
-    PAPER_SIZES
-        .iter()
-        .position(|(k, _)| k.eq_ignore_ascii_case(key))
-        .unwrap_or(0) as u32
-}
-
-fn idx_to_paper_size(idx: u32) -> &'static str {
-    PAPER_SIZES
-        .get(idx as usize)
-        .map(|(k, _)| *k)
-        .unwrap_or("Letter")
-}
-
-/// Parsea `LC_ALL=C lpstat -p -d -v` en una lista estructurada de impresoras CUPS.
-fn parse_lpstat_output(raw: &str) -> (Vec<CupsPrinter>, Option<String>) {
-    let mut printers: Vec<CupsPrinter> = Vec::new();
-    let mut uris: HashMap<String, String> = HashMap::new();
-    let mut system_default: Option<String> = None;
-
-    for line in raw.lines() {
-        let l = line.trim();
-        if let Some(rest) = l.strip_prefix("system default destination:") {
-            let name = rest.trim();
-            if !name.is_empty() {
-                system_default = Some(name.to_string());
-            }
-        } else if let Some(rest) = l.strip_prefix("device for ") {
-            if let Some((name, uri)) = rest.split_once(':') {
-                uris.insert(name.trim().to_string(), uri.trim().to_string());
-            }
-        } else if let Some(rest) = l.strip_prefix("printer ") {
-            let mut parts = rest.splitn(2, ' ');
-            let Some(name) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let state_desc = parts.next().unwrap_or("").to_lowercase();
-            let (status_label, paused) = if state_desc.contains("disabled") {
-                (t("settings_printers.status_paused").to_string(), true)
-            } else if state_desc.contains("now printing") {
-                (t("settings_printers.status_printing").to_string(), false)
-            } else {
-                (t("settings_printers.status_idle").to_string(), false)
-            };
-            if !printers.iter().any(|p| p.name == name) {
-                printers.push(CupsPrinter {
-                    name: name.to_string(),
-                    uri: String::new(),
-                    status_label,
-                    paused,
-                    is_default: false,
-                });
-            }
+/// «Inactiva · Última utilizada»: el estado y por qué destaca, si destaca.
+fn subtitle(printer: &Printer, preference: &str, snapshot: &Snapshot) -> String {
+    let state = state_name(printer.state);
+    let is = |queue: &Option<String>| queue.as_ref() == Some(&printer.queue);
+    if preference == LAST_USED_PRINTER {
+        if is(&snapshot.last_used) {
+            return format!("{state} · {}", t("settings_printers.last_used"));
         }
+    } else if is(&snapshot.default) {
+        return format!("{state} · {}", t("settings_printers.is_default"));
     }
-
-    for p in &mut printers {
-        if let Some(u) = uris.get(&p.name) {
-            p.uri = u.clone();
-        }
-        if system_default.as_deref() == Some(p.name.as_str()) {
-            p.is_default = true;
-        }
-    }
-
-    (printers, system_default)
-}
-
-/// Parsea `LC_ALL=C scanimage -L` en escáneres SANE detectados.
-fn parse_scanimage_output(raw: &str) -> Vec<SaneScanner> {
-    let mut out = Vec::new();
-    for line in raw.lines() {
-        let l = line.trim();
-        if let Some(rest) = l.strip_prefix("device `") {
-            if let Some((dev_id, desc_part)) = rest.split_once("' is a ") {
-                let id = dev_id.trim();
-                let desc = desc_part.trim();
-                if !id.is_empty() {
-                    out.push(SaneScanner {
-                        device_id: id.to_string(),
-                        description: if desc.is_empty() {
-                            id.to_string()
-                        } else {
-                            desc.to_string()
-                        },
-                    });
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Parsea `lpinfo -v` filtrando URIs reales de dispositivos (USB, IPP, DNSSD, LPD, Socket).
-fn parse_lpinfo_devices(raw: &str) -> Vec<DiscoveredDevice> {
-    let mut devices = Vec::new();
-    for line in raw.lines() {
-        let l = line.trim();
-        let mut parts = l.split_whitespace();
-        let Some(kind) = parts.next() else {
-            continue;
-        };
-        let Some(uri) = parts.next() else {
-            continue;
-        };
-        // Descartar backends genéricos sin dirección concreta (ej. "network ipp", "network http")
-        if !uri.contains("://") && !uri.starts_with("usb:") {
-            continue;
-        }
-        let kind_label = match kind {
-            "direct" => t("settings_printers.kind_usb_local"),
-            "network" => t("settings_printers.kind_network"),
-            other => other,
-        };
-        let display_name = derive_device_display_name(uri);
-        devices.push(DiscoveredDevice {
-            kind: kind_label.to_string(),
-            uri: uri.to_string(),
-            display_name,
-        });
-    }
-    devices
-}
-
-fn derive_device_display_name(uri: &str) -> String {
-    if let Some(rest) = uri.split("://").nth(1) {
-        let clean = rest
-            .split(['/', '?'])
-            .next()
-            .unwrap_or(rest)
-            .replace("%20", " ");
-        if !clean.trim().is_empty() {
-            return clean.trim().to_string();
-        }
-    }
-    uri.to_string()
-}
-
-/// Convierte un nombre legible en un nombre de cola CUPS válido (`A-Za-z0-9_-`) que nunca
-/// empiece por `-` (ADR 0024, B7).
-fn sanitize_cups_queue_name(raw: &str) -> String {
-    let mut out = String::new();
-    for ch in raw.trim().chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
-            out.push(ch);
-        } else if ch.is_whitespace() || ch == '.' {
-            out.push('_');
-        }
-    }
-    let trimmed = out.trim_matches(['_', '-']).to_string();
-    if trimmed.is_empty() {
-        "Impresora_Malus".to_string()
-    } else {
-        trimmed
-    }
-}
-
-/// Verifica que un nombre de cola o URI para CUPS no empiece por `-` ni contenga bytes de control.
-fn is_safe_cups_arg(arg: &str) -> bool {
-    !arg.is_empty()
-        && !arg.starts_with('-')
-        && !arg.bytes().any(|b| b < 0x20 || b == 0x7f)
-}
-
-fn probe_printers_snapshot() -> PrintersSnapshot {
-    let lpstat_raw = Command::new("lpstat")
-        .env("LC_ALL", "C")
-        .args(["-p", "-d", "-v"])
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    let (printers, system_default) = parse_lpstat_output(&lpstat_raw);
-
-    let scanners = Command::new("scanimage")
-        .env("LC_ALL", "C")
-        .arg("-L")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| parse_scanimage_output(&String::from_utf8_lossy(&o.stdout)))
-        .unwrap_or_default();
-
-    PrintersSnapshot {
-        printers,
-        scanners,
-        system_default,
-    }
-}
-
-fn probe_available_devices() -> Vec<DiscoveredDevice> {
-    let raw = Command::new("lpinfo")
-        .env("LC_ALL", "C")
-        .arg("-v")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    parse_lpinfo_devices(&raw)
-}
-
-fn apply_cups_default_printer(printer_name: &str) {
-    let name = printer_name.to_string();
-    std::thread::spawn(move || {
-        let _ = Command::new("lpoptions").args(["-d", &name]).status();
-    });
-}
-
-fn apply_cups_paper_size(paper_key: &str, printers: &[CupsPrinter]) {
-    let key = paper_key.to_string();
-    let names: Vec<String> = printers.iter().map(|p| p.name.clone()).collect();
-    std::thread::spawn(move || {
-        for name in names {
-            let _ = Command::new("lpoptions")
-                .args(["-p", &name, "-o", &format!("media={key}")])
-                .status();
-        }
-    });
-}
-
-fn query_printer_queue(printer_name: &str) -> String {
-    let Ok(out) = Command::new("lpq")
-        .env("LC_ALL", "C")
-        .args(["-P", printer_name])
-        .output()
-    else {
-        return t("settings_printers.queue_query_error").to_string();
-    };
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if text.is_empty() || text.to_lowercase().contains("no entries") {
-        t("settings_printers.queue_empty").to_string()
-    } else {
-        text
-    }
-}
-
-fn make_row_divider() -> GtkBox {
-    GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .css_classes(["wifi-row-separator"])
-        .hexpand(true)
-        .build()
-}
-
-fn open_printer_detail_modal(
-    parent: &ApplicationWindow,
-    printer: CupsPrinter,
-    on_changed: Rc<dyn Fn()>,
-) {
-    let dialog = Window::builder()
-        .title(&printer.name)
-        .transient_for(parent)
-        .modal(true)
-        .default_width(470)
-        .resizable(false)
-        .build();
-
-    let root = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(14)
-        .margin_top(18)
-        .margin_bottom(16)
-        .margin_start(20)
-        .margin_end(20)
-        .build();
-
-    let header = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .valign(Align::Center)
-        .build();
-    let icon = Image::builder()
-        .icon_name("printer-symbolic")
-        .pixel_size(32)
-        .build();
-    let title_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .build();
-    title_col.append(
-        &Label::builder()
-            .label(&printer.name)
-            .halign(Align::Start)
-            .css_classes(["title-3"])
-            .build(),
-    );
-    let subtitle_txt = if printer.is_default {
-        tf("settings_printers.status_with_default", &[("status", &printer.status_label)])
-    } else {
-        printer.status_label.clone()
-    };
-    title_col.append(
-        &Label::builder()
-            .label(&subtitle_txt)
-            .halign(Align::Start)
-            .css_classes(["card-section-sub"])
-            .build(),
-    );
-    header.append(&icon);
-    header.append(&title_col);
-    root.append(&header);
-
-    // Tarjeta de información y cola
-    let info_inner = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
-        .css_classes(["wifi-card-compact"])
-        .build();
-
-    let uri_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    uri_row.append(
-        &Label::builder()
-            .label(t("settings_printers.location_uri_label"))
-            .halign(Align::Start)
-            .hexpand(true)
-            .css_classes(["wifi-row-title"])
-            .build(),
-    );
-    uri_row.append(
-        &Label::builder()
-            .label(if printer.uri.is_empty() {
-                t("settings_printers.location_local")
-            } else {
-                &printer.uri
-            })
-            .halign(Align::End)
-            .ellipsize(gtk4::pango::EllipsizeMode::Middle)
-            .max_width_chars(30)
-            .css_classes(["card-section-sub"])
-            .build(),
-    );
-    info_inner.append(&uri_row);
-    info_inner.append(&make_row_divider());
-
-    let queue_row = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(4)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    queue_row.append(
-        &Label::builder()
-            .label(t("settings_printers.print_queue_label"))
-            .halign(Align::Start)
-            .css_classes(["wifi-row-title"])
-            .build(),
-    );
-    let queue_lbl = Label::builder()
-        .label(t("settings_printers.querying_queue"))
-        .halign(Align::Start)
-        .wrap(true)
-        .xalign(0.0)
-        .css_classes(["card-section-sub"])
-        .build();
-    queue_row.append(&queue_lbl);
-    info_inner.append(&queue_row);
-
-    root.append(&surface::section_card(&info_inner, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // Acciones rápidas
-    let actions_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .halign(Align::Start)
-        .build();
-
-    let (test_wrap, test_btn) = button::pill(t("settings_printers.test_page_btn"), surface::Pill::Soft);
-    let pause_title = if printer.paused { t("settings_printers.resume_btn") } else { t("settings_printers.pause_btn") };
-    let (pause_wrap, pause_btn) = button::pill(pause_title, surface::Pill::Soft);
-    let (cancel_wrap, cancel_btn) = button::pill(t("settings_printers.clear_queue_btn"), surface::Pill::Soft);
-    actions_row.append(&test_wrap);
-    actions_row.append(&pause_wrap);
-    actions_row.append(&cancel_wrap);
-    root.append(&actions_row);
-
-    let feedback_lbl = Label::builder()
-        .halign(Align::Start)
-        .wrap(true)
-        .xalign(0.0)
-        .visible(false)
-        .css_classes(["card-section-sub"])
-        .build();
-    root.append(&feedback_lbl);
-
-    let footer = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .margin_top(4)
-        .build();
-    let remove_btn = Button::builder()
-        .label(t("settings_printers.remove_printer_btn"))
-        .css_classes(["destructive-action"])
-        .build();
-    let spacer = GtkBox::builder().hexpand(true).build();
-    let done_btn = Button::builder()
-        .label(t("settings_printers.done_btn"))
-        .css_classes(["suggested-action"])
-        .build();
-    footer.append(&remove_btn);
-    footer.append(&spacer);
-    footer.append(&done_btn);
-    root.append(&footer);
-
-    dialog.set_child(Some(&root));
-
-    // Cargar estado de la cola en segundo plano
-    {
-        let pname = printer.name.clone();
-        let qlbl = queue_lbl.clone();
-        glib::MainContext::default().spawn_local(async move {
-            let Ok(text) = gtk4::gio::spawn_blocking(move || query_printer_queue(&pname)).await
-            else {
-                return;
-            };
-            qlbl.set_label(&text);
-        });
-    }
-
-    // Página de prueba
-    {
-        let pname = printer.name.clone();
-        let fb = feedback_lbl.clone();
-        let qlbl = queue_lbl.clone();
-        test_btn.connect_clicked(move |_| {
-            let pname = pname.clone();
-            let fb = fb.clone();
-            let qlbl = qlbl.clone();
-            fb.set_label(t("settings_printers.sending_test_page"));
-            fb.set_visible(true);
-            glib::MainContext::default().spawn_local(async move {
-                let pname_bg = pname.clone();
-                let Ok(ok) = gtk4::gio::spawn_blocking(move || {
-                    let test_file = "/usr/share/cups/data/testprint";
-                    if !is_safe_cups_arg(&pname_bg) {
-                        return false;
-                    }
-                    if std::path::Path::new(test_file).exists() {
-                        Command::new("lp")
-                            .args(["-d", &pname_bg, "--", test_file])
-                            .status()
-                            .map(|s| s.success())
-                            .unwrap_or(false)
-                    } else {
-                        // Enviar la página de prueba por stdin a `lp` sin crear archivos en `/tmp`
-                        // (ADR 0024, B9).
-                        use std::io::Write;
-                        use std::process::Stdio;
-                        let Ok(mut child) = Command::new("lp")
-                            .args(["-d", &pname_bg])
-                            .stdin(Stdio::piped())
-                            .stdout(Stdio::null())
-                            .stderr(Stdio::null())
-                            .spawn()
-                        else {
-                            return false;
-                        };
-                        if let Some(mut stdin) = child.stdin.take() {
-                            let _ = stdin.write_all(t("settings_printers.test_page_content").as_bytes());
-                        }
-                        child.wait().map(|s| s.success()).unwrap_or(false)
-                    }
-                })
-                .await
-                else {
-                    return;
-                };
-                if ok {
-                    fb.set_label(t("settings_printers.test_page_sent"));
-                } else {
-                    fb.set_label(t("settings_printers.test_page_error"));
-                }
-                let q = gtk4::gio::spawn_blocking(move || query_printer_queue(&pname))
-                    .await
-                    .unwrap_or_default();
-                qlbl.set_label(&q);
-            });
-        });
-    }
-
-    // Pausar / Reanudar
-    {
-        let pname = printer.name.clone();
-        let paused = printer.paused;
-        let fb = feedback_lbl.clone();
-        let on_chg = on_changed.clone();
-        let dlg_c = dialog.clone();
-        pause_btn.connect_clicked(move |_| {
-            let pname = pname.clone();
-            let fb = fb.clone();
-            let on_chg = on_chg.clone();
-            let dlg_c = dlg_c.clone();
-            glib::MainContext::default().spawn_local(async move {
-                let cmd = if paused { "cupsenable" } else { "cupsdisable" };
-                let Ok(ok) = gtk4::gio::spawn_blocking(move || {
-                    if !is_safe_cups_arg(&pname) {
-                        return false;
-                    }
-                    Command::new("pkexec")
-                        .args([cmd, "--", &pname])
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false)
-                })
-                .await
-                else {
-                    return;
-                };
-                if ok {
-                    on_chg();
-                    crate::close_attached_modal(&dlg_c);
-                } else {
-                    fb.set_label(t("settings_printers.op_cancelled_no_perms"));
-                    fb.set_visible(true);
-                }
-            });
-        });
-    }
-
-    // Vaciar cola
-    {
-        let pname = printer.name.clone();
-        let fb = feedback_lbl.clone();
-        let qlbl = queue_lbl.clone();
-        cancel_btn.connect_clicked(move |_| {
-            let pname = pname.clone();
-            let fb = fb.clone();
-            let qlbl = qlbl.clone();
-            glib::MainContext::default().spawn_local(async move {
-                let p2 = pname.clone();
-                let _ = gtk4::gio::spawn_blocking(move || {
-                    if is_safe_cups_arg(&p2) {
-                        let _ = Command::new("cancel").args(["-a", "--", &p2]).status();
-                    }
-                })
-                .await;
-                fb.set_label(t("settings_printers.jobs_cancelled"));
-                fb.set_visible(true);
-                let q = gtk4::gio::spawn_blocking(move || query_printer_queue(&pname))
-                    .await
-                    .unwrap_or_default();
-                qlbl.set_label(&q);
-            });
-        });
-    }
-
-    // Eliminar impresora
-    {
-        let pname = printer.name.clone();
-        let fb = feedback_lbl.clone();
-        let on_chg = on_changed.clone();
-        let dlg_c = dialog.clone();
-        remove_btn.connect_clicked(move |_| {
-            let pname = pname.clone();
-            let fb = fb.clone();
-            let on_chg = on_chg.clone();
-            let dlg_c = dlg_c.clone();
-            glib::MainContext::default().spawn_local(async move {
-                let Ok(ok) = gtk4::gio::spawn_blocking(move || {
-                    if !is_safe_cups_arg(&pname) {
-                        return false;
-                    }
-                    Command::new("pkexec")
-                        .args(["lpadmin", "-x", &pname])
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false)
-                })
-                .await
-                else {
-                    return;
-                };
-                if ok {
-                    on_chg();
-                    crate::close_attached_modal(&dlg_c);
-                } else {
-                    fb.set_label(t("settings_printers.remove_printer_error"));
-                    fb.set_visible(true);
-                }
-            });
-        });
-    }
-
-    let dlg_done = dialog.clone();
-    done_btn.connect_clicked(move |_| {
-        crate::close_attached_modal(&dlg_done);
-    });
-
-    crate::present_attached_modal(&dialog, parent);
-}
-
-/// Modal anclado «Agregar impresora, escáner o fax...» con pestañas Predeterminado / IP / Fax.
-fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
-    let dialog = Window::builder()
-        .title(t("settings_printers.add_modal_title"))
-        .transient_for(parent)
-        .modal(true)
-        .default_width(500)
-        .resizable(false)
-        .build();
-
-    let root = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(14)
-        .margin_top(18)
-        .margin_bottom(16)
-        .margin_start(20)
-        .margin_end(20)
-        .build();
-
-    root.append(
-        &Label::builder()
-            .label(t("settings_printers.add_modal_title"))
-            .halign(Align::Start)
-            .css_classes(["title-3"])
-            .build(),
-    );
-
-    let active_mode = Rc::new(Cell::new(0u8));
-    let selected_uri: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-
-    let modal_stack = Stack::builder()
-        .transition_type(StackTransitionType::Crossfade)
-        .transition_duration(120)
-        .vhomogeneous(false)
-        .hexpand(true)
-        .build();
-
-    // --- Pestaña 1: Predeterminado (descubrimiento real vía lpinfo -v) ---
-    let def_page = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(10)
-        .build();
-
-    let discovered_list = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
-        .css_classes(["wifi-card-compact"])
-        .build();
-    let scan_status = Label::builder()
-        .label(t("settings_printers.searching_cups"))
-        .halign(Align::Center)
-        .margin_top(16)
-        .margin_bottom(16)
-        .css_classes(["card-section-sub"])
-        .build();
-    discovered_list.append(&scan_status);
-
-    let discovered_scroll = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .vscrollbar_policy(PolicyType::Automatic)
-        .min_content_height(130)
-        .max_content_height(180)
-        .child(&discovered_list)
-        .build();
-    let discovered_card_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .css_classes(["wifi-card-compact"])
-        .build();
-    discovered_card_box.append(&discovered_scroll);
-    def_page.append(&surface::section_card(
-        &discovered_card_box,
-        WIFI_CARD_SQUIRCLE_RADIUS,
-    ));
-
-    let def_name_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .build();
-    def_name_row.append(
-        &Label::builder()
-            .label(t("settings_printers.name_colon"))
-            .width_chars(10)
-            .xalign(0.0)
-            .css_classes(["wifi-row-title"])
-            .build(),
-    );
-    let def_name_entry = Entry::builder()
-        .placeholder_text(t("settings_printers.name_placeholder"))
-        .hexpand(true)
-        .build();
-    def_name_row.append(&def_name_entry);
-    def_page.append(&def_name_row);
-
-    let def_uri_lbl = Label::builder()
-        .label(t("settings_printers.select_device_hint"))
-        .halign(Align::Start)
-        .ellipsize(gtk4::pango::EllipsizeMode::Middle)
-        .css_classes(["card-section-sub"])
-        .build();
-    def_page.append(&def_uri_lbl);
-    modal_stack.add_named(&def_page, Some("default"));
-
-    // --- Pestaña 2: IP (agregar impresora de red por dirección IPP/IPPS/LPD/Socket) ---
-    let ip_page = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
-        .css_classes(["wifi-card-compact"])
-        .build();
-
-    let ip_addr_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    ip_addr_row.append(
-        &Label::builder()
-            .label(t("settings_printers.address_label"))
-            .width_chars(12)
-            .xalign(0.0)
-            .css_classes(["wifi-row-title"])
-            .build(),
-    );
-    let ip_addr_entry = Entry::builder()
-        .placeholder_text(t("settings_printers.address_placeholder"))
-        .hexpand(true)
-        .build();
-    ip_addr_row.append(&ip_addr_entry);
-    ip_page.append(&ip_addr_row);
-    ip_page.append(&make_row_divider());
-
-    let ip_proto_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    ip_proto_row.append(
-        &Label::builder()
-            .label(t("settings_printers.protocol_label"))
-            .width_chars(12)
-            .xalign(0.0)
-            .css_classes(["wifi-row-title"])
-            .build(),
-    );
-    let proto_labels: Vec<&str> = IP_PROTOCOLS.iter().map(|(_, k)| t(k)).collect();
-    let ip_proto_dd = DropDown::builder()
-        .model(&StringList::new(&proto_labels))
-        .selected(0)
-        .css_classes(["wifi-compact-dropdown"])
-        .hexpand(true)
-        .build();
-    malus_de_ui::dropdown::style(&ip_proto_dd);
-    ip_proto_row.append(&ip_proto_dd);
-    ip_page.append(&ip_proto_row);
-    ip_page.append(&make_row_divider());
-
-    let ip_queue_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    ip_queue_row.append(
-        &Label::builder()
-            .label(t("settings_printers.queue_label"))
-            .width_chars(12)
-            .xalign(0.0)
-            .css_classes(["wifi-row-title"])
-            .build(),
-    );
-    let ip_queue_entry = Entry::builder()
-        .placeholder_text(t("settings_printers.queue_placeholder"))
-        .hexpand(true)
-        .build();
-    ip_queue_row.append(&ip_queue_entry);
-    ip_page.append(&ip_queue_row);
-    ip_page.append(&make_row_divider());
-
-    let ip_name_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    ip_name_row.append(
-        &Label::builder()
-            .label(t("settings_printers.name_label"))
-            .width_chars(12)
-            .xalign(0.0)
-            .css_classes(["wifi-row-title"])
-            .build(),
-    );
-    let ip_name_entry = Entry::builder()
-        .placeholder_text(t("settings_printers.ip_name_placeholder"))
-        .hexpand(true)
-        .build();
-    ip_name_row.append(&ip_name_entry);
-    ip_page.append(&ip_name_row);
-
-    let ip_card = surface::section_card(&ip_page, WIFI_CARD_SQUIRCLE_RADIUS);
-    modal_stack.add_named(&ip_card, Some("ip"));
-
-    // --- Pestaña 3: Fax (por implementar) ---
-    let fax_inner = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(8)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    let fax_title_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    fax_title_row.append(
-        &Label::builder()
-            .label(t("settings_printers.fax_setup_title"))
-            .halign(Align::Start)
-            .css_classes(["wifi-row-title"])
-            .build(),
-    );
-    fax_title_row.append(&make_pending_badge());
-    fax_inner.append(&fax_title_row);
-    fax_inner.append(
-        &Label::builder()
-            .label(
-                t("settings_printers.fax_unavailable"),
-            )
-            .halign(Align::Start)
-            .wrap(true)
-            .xalign(0.0)
-            .css_classes(["card-section-sub"])
-            .build(),
-    );
-    modal_stack.add_named(
-        &surface::section_card(&fax_inner, WIFI_CARD_SQUIRCLE_RADIUS),
-        Some("fax"),
-    );
-
-    modal_stack.set_visible_child_name("default");
-    root.append(&modal_stack);
-
-    let feedback_lbl = Label::builder()
-        .halign(Align::Start)
-        .wrap(true)
-        .xalign(0.0)
-        .visible(false)
-        .css_classes(["card-section-sub"])
-        .build();
-    root.append(&feedback_lbl);
-
-    // Botones inferiores
-    let btn_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .margin_top(2)
-        .build();
-    let (rescan_wrap, rescan_btn) = button::pill(t("settings_printers.refresh_btn"), surface::Pill::Soft);
-    let spacer = GtkBox::builder().hexpand(true).build();
-    let (cancel_wrap, cancel_btn) = button::pill(t("settings_printers.cancel_btn"), surface::Pill::Soft);
-    let add_btn = Button::builder()
-        .label(t("settings_printers.add_btn"))
-        .css_classes(["suggested-action"])
-        .build();
-    btn_row.append(&rescan_wrap);
-    btn_row.append(&spacer);
-    btn_row.append(&cancel_wrap);
-    btn_row.append(&add_btn);
-    root.append(&btn_row);
-
-    dialog.set_child(Some(&root));
-
-    // Pestañas del modal, bajo el título: Predeterminado | IP | Fax
-    let tabs = {
-        let stack = modal_stack.clone();
-        let mode = active_mode.clone();
-        let add = add_btn.clone();
-        let rescan = rescan_wrap.clone();
-        segmented::new(
-            &[t("settings_printers.tab_default"), "IP", t("settings_printers.tab_fax")],
-            0,
-            move |index| {
-                mode.set(index as u8);
-                stack.set_visible_child_name(["default", "ip", "fax"][index]);
-                add.set_sensitive(index != 2);
-                rescan.set_visible(index == 0);
-            },
-        )
-    };
-    root.insert_child_after(&tabs, root.first_child().as_ref());
-
-    // Descubrimiento asíncrono con lpinfo -v
-    let run_discovery = {
-        let list_c = discovered_list.clone();
-        let sel_uri = selected_uri.clone();
-        let name_entry = def_name_entry.clone();
-        let uri_lbl = def_uri_lbl.clone();
-        Rc::new(move || {
-            while let Some(child) = list_c.first_child() {
-                list_c.remove(&child);
-            }
-            list_c.append(
-                &Label::builder()
-                    .label(t("settings_printers.searching_cups"))
-                    .halign(Align::Center)
-                    .margin_top(16)
-                    .margin_bottom(16)
-                    .css_classes(["card-section-sub"])
-                    .build(),
-            );
-            let list_r = list_c.clone();
-            let sel_r = sel_uri.clone();
-            let name_r = name_entry.clone();
-            let uri_r = uri_lbl.clone();
-            glib::MainContext::default().spawn_local(async move {
-                let Ok(devices) = gtk4::gio::spawn_blocking(probe_available_devices).await else {
-                    return;
-                };
-                while let Some(child) = list_r.first_child() {
-                    list_r.remove(&child);
-                }
-                if devices.is_empty() {
-                    list_r.append(
-                        &Label::builder()
-                            .label(
-                                t("settings_printers.no_printers_detected"),
-                            )
-                            .halign(Align::Center)
-                            .wrap(true)
-                            .margin_top(16)
-                            .margin_bottom(16)
-                            .margin_start(14)
-                            .margin_end(14)
-                            .css_classes(["card-section-sub"])
-                            .build(),
-                    );
-                    return;
-                }
-                for (idx, dev) in devices.into_iter().enumerate() {
-                    if idx > 0 {
-                        list_r.append(&make_row_divider());
-                    }
-                    let row_btn = Button::builder()
-                        .has_frame(false)
-                        .css_classes(["wifi-network-row"])
-                        .build();
-                    let row_box = GtkBox::builder()
-                        .orientation(Orientation::Horizontal)
-                        .spacing(10)
-                        .css_classes(["wifi-pref-row"])
-                        .build();
-                    row_box.append(
-                        &Image::builder()
-                            .icon_name("printer-symbolic")
-                            .pixel_size(18)
-                            .build(),
-                    );
-                    let col = GtkBox::builder()
-                        .orientation(Orientation::Vertical)
-                        .spacing(1)
-                        .hexpand(true)
-                        .build();
-                    col.append(
-                        &Label::builder()
-                            .label(&dev.display_name)
-                            .halign(Align::Start)
-                            .css_classes(["wifi-row-title"])
-                            .build(),
-                    );
-                    col.append(
-                        &Label::builder()
-                            .label(&format!("{} · {}", dev.kind, dev.uri))
-                            .halign(Align::Start)
-                            .ellipsize(gtk4::pango::EllipsizeMode::Middle)
-                            .css_classes(["card-section-sub"])
-                            .build(),
-                    );
-                    row_box.append(&col);
-                    row_btn.set_child(Some(&row_box));
-
-                    let uri_val = dev.uri.clone();
-                    let disp_val = dev.display_name.clone();
-                    let sel_btn = sel_r.clone();
-                    let name_btn = name_r.clone();
-                    let uri_lbl_btn = uri_r.clone();
-                    row_btn.connect_clicked(move |_| {
-                        *sel_btn.borrow_mut() = Some(uri_val.clone());
-                        if name_btn.text().trim().is_empty() {
-                            name_btn.set_text(&sanitize_cups_queue_name(&disp_val));
-                        }
-                        uri_lbl_btn.set_label(&tf("settings_printers.selected_uri", &[("uri", &uri_val)]));
-                    });
-
-                    list_r.append(&row_btn);
-                }
-            });
-        })
-    };
-
-    run_discovery();
-    {
-        let rd = run_discovery.clone();
-        rescan_btn.connect_clicked(move |_| rd());
-    }
-
-    // Agregar impresora mediante pkexec lpadmin
-    {
-        let mode_c = active_mode.clone();
-        let sel_uri = selected_uri.clone();
-        let def_name = def_name_entry.clone();
-        let ip_addr = ip_addr_entry.clone();
-        let ip_proto = ip_proto_dd.clone();
-        let ip_queue = ip_queue_entry.clone();
-        let ip_name = ip_name_entry.clone();
-        let fb = feedback_lbl.clone();
-        let dlg_c = dialog.clone();
-        let on_add = on_added.clone();
-        add_btn.connect_clicked(move |_| {
-            let (queue_name, uri) = if mode_c.get() == 0 {
-                let Some(u) = sel_uri.borrow().clone() else {
-                    fb.set_label(t("settings_printers.select_printer_or_ip"));
-                    fb.set_visible(true);
-                    return;
-                };
-                let raw_name = def_name.text().to_string();
-                let name = if raw_name.trim().is_empty() {
-                    sanitize_cups_queue_name(&derive_device_display_name(&u))
-                } else {
-                    sanitize_cups_queue_name(&raw_name)
-                };
-                (name, u)
-            } else if mode_c.get() == 1 {
-                let addr = ip_addr.text().trim().to_string();
-                if addr.is_empty() {
-                    fb.set_label(t("settings_printers.enter_valid_ip"));
-                    fb.set_visible(true);
-                    return;
-                }
-                let scheme = IP_PROTOCOLS
-                    .get(ip_proto.selected() as usize)
-                    .map(|(s, _)| *s)
-                    .unwrap_or("ipp");
-                let queue_path = ip_queue.text().trim().trim_start_matches('/').to_string();
-                let uri = if scheme == "socket" {
-                    format!("socket://{addr}:9100")
-                } else if queue_path.is_empty() {
-                    format!("{scheme}://{addr}/ipp/print")
-                } else {
-                    format!("{scheme}://{addr}/{queue_path}")
-                };
-                let raw_name = ip_name.text().to_string();
-                let name = if raw_name.trim().is_empty() {
-                    sanitize_cups_queue_name(&format!("Impresora_{addr}"))
-                } else {
-                    sanitize_cups_queue_name(&raw_name)
-                };
-                (name, uri)
-            } else {
-                return;
-            };
-
-            fb.set_label(t("settings_printers.installing_cups"));
-            fb.set_visible(true);
-
-            let fb_r = fb.clone();
-            let dlg_r = dlg_c.clone();
-            let on_add_r = on_add.clone();
-            glib::MainContext::default().spawn_local(async move {
-                let Ok(result) = gtk4::gio::spawn_blocking(move || {
-                    if !is_safe_cups_arg(&queue_name) || !is_safe_cups_arg(&uri) {
-                        return Err(t("settings_printers.add_printer_error").to_string());
-                    }
-                    let out = Command::new("pkexec")
-                        .args(["lpadmin", "-p", &queue_name, "-E", "-v", &uri, "-m", "everywhere"])
-                        .output();
-                    match out {
-                        Ok(o) if o.status.success() => Ok(()),
-                        Ok(o) => {
-                            let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                            Err(if err.is_empty() {
-                                t("settings_printers.add_printer_error").to_string()
-                            } else {
-                                err
-                            })
-                        }
-                        Err(e) => Err(tf("settings_printers.lpadmin_exec_error", &[("err", &e.to_string())])),
-                    }
-                })
-                .await
-                else {
-                    return;
-                };
-
-                match result {
-                    Ok(()) => {
-                        on_add_r();
-                        crate::close_attached_modal(&dlg_r);
-                    }
-                    Err(msg) => {
-                        fb_r.set_label(&msg);
-                        fb_r.set_visible(true);
-                    }
-                }
-            });
-        });
-    }
-
-    let dlg_cancel = dialog.clone();
-    cancel_btn.connect_clicked(move |_| {
-        crate::close_attached_modal(&dlg_cancel);
-    });
-
-    crate::present_attached_modal(&dialog, parent);
+    state.to_string()
 }
 
 pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
-    let prefs = Rc::new(RefCell::new(PrintersConfig::load()));
-    let current_printers: Rc<RefCell<Vec<CupsPrinter>>> = Rc::new(RefCell::new(Vec::new()));
-    let default_options_keys: Rc<RefCell<Vec<String>>> =
-        Rc::new(RefCell::new(vec!["last_used".to_string()]));
-    let syncing = Rc::new(Cell::new(false));
+    let container = GtkBox::builder().orientation(Orientation::Vertical).spacing(12).css_classes(["wifi-content-pane"]).valign(Align::Start).build();
 
-    let container = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .css_classes(["wifi-content-pane"])
-        .valign(Align::Start)
-        .vexpand(false)
-        .build();
-
-    // =========================================================================
-    // Tarjeta 1: Impresora predeterminada + Tamaño del papel predeterminado
-    // =========================================================================
-    let prefs_card_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
-        .css_classes(["wifi-card-compact"])
-        .build();
-
-    let def_printer_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .valign(Align::Center)
-        .build();
-    def_printer_row.append(
-        &Label::builder()
-            .label(t("settings_printers.default_printer_label"))
-            .halign(Align::Start)
-            .hexpand(true)
-            .css_classes(["wifi-row-title"])
-            .build(),
-    );
-    let def_printer_dd = DropDown::builder()
-        .model(&StringList::new(&[t("settings_printers.last_used_printer")]))
-        .selected(0)
-        .css_classes(["wifi-compact-dropdown"])
-        .valign(Align::Center)
-        .build();
-    malus_de_ui::dropdown::style(&def_printer_dd);
-    def_printer_row.append(&def_printer_dd);
-    prefs_card_box.append(&def_printer_row);
-    prefs_card_box.append(&make_row_divider());
-
-    let paper_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .valign(Align::Center)
-        .build();
-    paper_row.append(
-        &Label::builder()
-            .label(t("settings_printers.default_paper_label"))
-            .halign(Align::Start)
-            .hexpand(true)
-            .css_classes(["wifi-row-title"])
-            .build(),
-    );
-    let paper_labels: Vec<&str> = PAPER_SIZES
-        .iter()
-        .map(|(_, l)| if l.starts_with("settings_printers.") { t(l) } else { *l })
-        .collect();
-    let paper_dd = DropDown::builder()
-        .model(&StringList::new(&paper_labels))
-        .selected(paper_size_to_idx(&prefs.borrow().default_paper_size))
-        .css_classes(["wifi-compact-dropdown"])
-        .valign(Align::Center)
-        .build();
-    malus_de_ui::dropdown::style(&paper_dd);
-    paper_row.append(&paper_dd);
-    prefs_card_box.append(&paper_row);
-
-    container.append(&surface::section_card(
-        &prefs_card_box,
+    let papers: Vec<&str> = PAPER_SIZES.iter().map(|(key, _)| paper_name(key)).collect();
+    let default = Select::new(&[t("settings_printers.last_used_printer")], 0);
+    let paper = Select::new(&papers, PrintersConfig::load().paper_index() as u32);
+    let row = |text: &str, select: &Select| list::row(text, None, select.widget());
+    container.append(&list::section(
         WIFI_CARD_SQUIRCLE_RADIUS,
+        &[row(t("settings_printers.default_printer_label"), &default), row(t("settings_printers.default_paper_label"), &paper)],
     ));
 
-    // =========================================================================
-    // Tarjeta 2: Lista de impresoras y escáneres («Sin impresoras» si está vacía)
-    // =========================================================================
-    let list_card_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
-        .css_classes(["wifi-card-compact"])
-        .build();
-    list_card_box.append(
-        &Label::builder()
-            .label(t("settings_printers.no_printers_empty"))
-            .halign(Align::Center)
-            .margin_top(10)
-            .margin_bottom(10)
-            .css_classes(["card-section-sub"])
-            .build(),
-    );
-    container.append(&surface::section_card(
-        &list_card_box,
-        WIFI_CARD_SQUIRCLE_RADIUS,
-    ));
+    let list = GtkBox::builder().orientation(Orientation::Vertical).css_classes(["wifi-card-compact"]).build();
+    container.append(&card(&list));
 
-    // =========================================================================
-    // Pie de página: «Agregar impresora, escáner o fax...» + botón «?»
-    // =========================================================================
-    let footer = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .halign(Align::End)
-        .margin_top(2)
-        .build();
-
-    let (add_wrap, add_btn) =
-        button::pill(t("settings_printers.add_printer_btn"), surface::Pill::Soft);
-    let (help_wrap, help_btn) = button::help(t("settings_printers.help_tooltip"));
-    let help_pop = Popover::new();
-    let help_lbl = Label::builder()
-        .label(
-            t("settings_printers.help_body"),
-        )
-        .wrap(true)
-        .max_width_chars(38)
-        .xalign(0.0)
-        .margin_top(8)
-        .margin_bottom(8)
-        .margin_start(10)
-        .margin_end(10)
-        .build();
-    popover::set_content(&help_pop, &help_lbl);
-    help_btn.set_popover(Some(&help_pop));
-
+    let footer = GtkBox::builder().spacing(8).halign(Align::End).margin_top(2).build();
+    let (add_wrap, add) = button::pill(t("settings_printers.add_printer_btn"), surface::Pill::Soft);
+    let (help_wrap, help) = button::help(t("settings_printers.help_tooltip"));
+    let help_text = Label::builder().label(t("settings_printers.help_body")).wrap(true).max_width_chars(38).xalign(0.0).build();
+    let globe = Popover::new();
+    popover::set_content(&globe, &help_text);
+    help.set_popover(Some(&globe));
     footer.append(&add_wrap);
     footer.append(&help_wrap);
     container.append(&footer);
 
-    // =========================================================================
-    // Señales interactivas
-    // =========================================================================
-    {
-        let prefs_c = prefs.clone();
-        let keys_c = default_options_keys.clone();
-        let sync_c = syncing.clone();
-        def_printer_dd.connect_selected_notify(move |dd| {
-            if sync_c.get() {
-                return;
+    let pane = Rc::new(Pane { window: parent.clone(), default, paper, list, add, snapshot: RefCell::default(), busy: Cell::new(false) });
+    pane.show_list(&PrintersConfig::load());
+
+    let me = Rc::downgrade(&pane);
+    pane.default.connect_changed(move |index| {
+        if let Some(pane) = me.upgrade() {
+            pane.default_chosen(index as usize);
+        }
+    });
+    let me = Rc::downgrade(&pane);
+    pane.paper.connect_changed(move |index| {
+        let (Some(pane), Some((key, _))) = (me.upgrade(), PAPER_SIZES.get(index as usize)) else { return };
+        let mut config = PrintersConfig::load();
+        config.default_paper_size = key.to_string();
+        let _ = config.save();
+        let queues: Vec<String> = pane.snapshot.borrow().printers.iter().map(|p| p.queue.clone()).collect();
+        in_background(move || cups::set_paper(key, &queues), |()| {});
+    });
+    let me = Rc::downgrade(&pane);
+    pane.add.connect_clicked(move |_| {
+        if let Some(pane) = me.upgrade() {
+            pane.add_printer();
+        }
+    });
+
+    pane.refresh();
+    (container, Rc::new(move || pane.refresh()))
+}
+
+impl Pane {
+    fn refresh(self: &Rc<Self>) {
+        let pane = Rc::downgrade(self);
+        let work = || {
+            let preference = PrintersConfig::load().default_printer;
+            let mut snapshot = cups::snapshot();
+            cups::follow_last_used(&preference, &mut snapshot);
+            snapshot
+        };
+        in_background(work, move |snapshot| {
+            let Some(pane) = pane.upgrade() else { return };
+            *pane.snapshot.borrow_mut() = snapshot;
+            let config = PrintersConfig::load();
+            pane.paper.set_selected_silent(config.paper_index() as u32);
+            pane.show_default(&config);
+            pane.show_list(&config);
+        });
+    }
+
+    fn show_default(&self, config: &PrintersConfig) {
+        let snapshot = self.snapshot.borrow();
+        let mut names = vec![t("settings_printers.last_used_printer").to_string()];
+        names.extend(snapshot.printers.iter().map(|p| p.name.clone()));
+        // Una impresora que ya no está cuenta como «la última utilizada».
+        let index = snapshot.printers.iter().position(|p| p.queue == config.default_printer).map_or(0, |i| i + 1);
+        self.default.set_items(names, index as u32);
+    }
+
+    fn default_chosen(self: &Rc<Self>, index: usize) {
+        let queue = index.checked_sub(1).and_then(|i| self.snapshot.borrow().printers.get(i).map(|p| p.queue.clone()));
+        let mut config = PrintersConfig::load();
+        config.default_printer = queue.clone().unwrap_or_else(|| LAST_USED_PRINTER.to_string());
+        let _ = config.save();
+        let pane = self.clone();
+        in_background(move || queue.iter().for_each(|queue| cups::set_default(queue)), move |()| pane.refresh());
+    }
+
+    fn show_list(self: &Rc<Self>, config: &PrintersConfig) {
+        while let Some(child) = self.list.first_child() {
+            self.list.remove(&child);
+        }
+        let snapshot = self.snapshot.borrow();
+        let mut rows: Vec<gtk4::Widget> = Vec::new();
+        for printer in &snapshot.printers {
+            rows.push(self.printer_row(printer, &subtitle(printer, &config.default_printer, &snapshot)).upcast());
+        }
+        rows.extend(snapshot.scanners.iter().map(|scanner| scanner_row(scanner).upcast()));
+        if rows.is_empty() {
+            let empty = Label::builder().label(t("settings_printers.no_printers_empty")).css_classes(["card-section-sub"]).margin_top(10).margin_bottom(10).build();
+            rows.push(empty.upcast());
+        }
+        for (index, row) in rows.iter().enumerate() {
+            if index > 0 {
+                self.list.append(&GtkBox::builder().css_classes(["wifi-row-separator"]).hexpand(true).build());
             }
-            let idx = dd.selected() as usize;
-            let key = keys_c
-                .borrow()
-                .get(idx)
-                .cloned()
-                .unwrap_or_else(|| "last_used".to_string());
-            prefs_c.borrow_mut().default_printer = key.clone();
-            let _ = prefs_c.borrow().save();
-            if key != "last_used" {
-                apply_cups_default_printer(&key);
+            self.list.append(row);
+        }
+    }
+
+    fn printer_row(self: &Rc<Self>, printer: &Printer, about: &str) -> Button {
+        let row = item_row("printer-symbolic", &printer.name, about);
+        row.append(&Image::builder().icon_name("go-next-symbolic").pixel_size(14).valign(Align::Center).build());
+        let button = Button::builder().child(&row).has_frame(false).css_classes(["wifi-network-row"]).build();
+        let (pane, printer) = (Rc::downgrade(self), printer.clone());
+        button.connect_clicked(move |_| {
+            if let Some(pane) = pane.upgrade() {
+                pane.show_printer(&printer);
+            }
+        });
+        button
+    }
+
+    // ---- Agregar ----
+
+    /// Abre la ventana de agregar. Si falta CUPS o está parado, antes hay que ponerlo en marcha.
+    fn add_printer(self: &Rc<Self>) {
+        if self.busy.get() {
+            return;
+        }
+        let pane = self.clone();
+        in_background(cups::service, move |service| {
+            let (title, body, action) = match service {
+                Service::Running => return pane.show_add(),
+                Service::Missing => ("settings_printers.install_title", "settings_printers.install_body", "settings_general.sharing_install_btn"),
+                Service::Stopped => ("settings_printers.start_title", "settings_printers.start_body", "settings_printers.start_btn"),
+            };
+            let me = pane.clone();
+            show_mac_confirm(&pane.window, t(title), t(body), t(action), surface::Pill::Accent, move || me.start_cups());
+        });
+    }
+
+    fn start_cups(self: &Rc<Self>) {
+        self.set_busy(true);
+        let pane = self.clone();
+        in_background(cups::install, move |outcome| {
+            pane.set_busy(false);
+            pane.refresh();
+            match outcome {
+                Ok(()) => pane.show_add(),
+                Err(Failure::Message(text)) => show_mac_alert(&pane.window, t("settings_printers.start_error"), &text),
+                Err(_) => {}
             }
         });
     }
 
-    {
-        let prefs_c = prefs.clone();
-        let printers_c = current_printers.clone();
-        let sync_c = syncing.clone();
-        paper_dd.connect_selected_notify(move |dd| {
-            if sync_c.get() {
-                return;
-            }
-            let paper = idx_to_paper_size(dd.selected());
-            prefs_c.borrow_mut().default_paper_size = paper.to_string();
-            let _ = prefs_c.borrow().save();
-            apply_cups_paper_size(paper, &printers_c.borrow());
-        });
+    fn set_busy(&self, busy: bool) {
+        self.busy.set(busy);
+        self.add.set_sensitive(!busy);
+        button::set_text(&self.add, t(if busy { "settings_printers.installing" } else { "settings_printers.add_printer_btn" }));
     }
 
-    // Refresher compartido (consulta lpstat + scanimage en segundo plano)
-    let refresh_holder: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let refresh: Rc<dyn Fn()> = {
-        let prefs_c = prefs.clone();
-        let printers_c = current_printers.clone();
-        let keys_c = default_options_keys.clone();
-        let sync_c = syncing.clone();
-        let def_dd = def_printer_dd.clone();
-        let pap_dd = paper_dd.clone();
-        let list_box = list_card_box.clone();
-        let parent_c = parent.clone();
-        let holder_c = refresh_holder.clone();
-        Rc::new(move || {
-            let loaded = PrintersConfig::load();
-            sync_c.set(true);
-            pap_dd.set_selected(paper_size_to_idx(&loaded.default_paper_size));
-            *prefs_c.borrow_mut() = loaded.clone();
-            sync_c.set(false);
-
-            let printers_r = printers_c.clone();
-            let keys_r = keys_c.clone();
-            let sync_r = sync_c.clone();
-            let def_dd_r = def_dd.clone();
-            let list_r = list_box.clone();
-            let parent_r = parent_c.clone();
-            let holder_r = holder_c.clone();
-            let saved_default = loaded.default_printer.clone();
-
-            glib::MainContext::default().spawn_local(async move {
-                let Ok(snap) = gtk4::gio::spawn_blocking(probe_printers_snapshot).await else {
-                    return;
-                };
-
-                // Actualizar desplegable de impresora predeterminada
-                let mut labels = vec![t("settings_printers.last_used_printer").to_string()];
-                let mut keys = vec!["last_used".to_string()];
-                for p in &snap.printers {
-                    labels.push(p.name.clone());
-                    keys.push(p.name.clone());
+    fn show_add(self: &Rc<Self>) {
+        let pane = Rc::downgrade(self);
+        printers_add::show(
+            &self.window,
+            Rc::new(move || {
+                if let Some(pane) = pane.upgrade() {
+                    pane.refresh();
                 }
-                let desired_key = if saved_default != "last_used" {
-                    saved_default
-                } else {
-                    snap.system_default
-                        .clone()
-                        .unwrap_or_else(|| "last_used".to_string())
-                };
-                let sel_idx = keys
-                    .iter()
-                    .position(|k| k == &desired_key)
-                    .unwrap_or(0) as u32;
-                let model = {
-                    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-                    StringList::new(&refs)
-                };
-                *keys_r.borrow_mut() = keys;
-                *printers_r.borrow_mut() = snap.printers.clone();
+            }),
+        );
+    }
 
-                sync_r.set(true);
-                def_dd_r.set_model(Some(&model));
-                def_dd_r.set_selected(sel_idx);
-                sync_r.set(false);
+    // ---- Ficha de una impresora ----
 
-                // Reconstruir lista de impresoras y escáneres
-                while let Some(child) = list_r.first_child() {
-                    list_r.remove(&child);
+    fn show_printer(self: &Rc<Self>, printer: &Printer) {
+        let sheet = Sheet::new(&self.window, &printer.name, 470);
+        let about = subtitle(printer, &PrintersConfig::load().default_printer, &self.snapshot.borrow());
+        let head = item_row("printer-symbolic", &printer.name, &about);
+        head.remove_css_class("wifi-pref-row");
+        sheet.body.append(&head);
+
+        let place = if printer.location.is_empty() { "—" } else { &printer.location };
+        let address = Label::builder()
+            .label(&printer.uri)
+            .tooltip_text(&printer.uri)
+            .ellipsize(gtk4::pango::EllipsizeMode::Middle)
+            .max_width_chars(36)
+            .css_classes(["mui-row-subtitle"])
+            .build();
+        let place = Label::builder().label(place).css_classes(["mui-row-subtitle"]).build();
+        let queue = GtkBox::builder().orientation(Orientation::Vertical).spacing(4).css_classes(["mui-row"]).build();
+        let jobs = note(t("settings_printers.querying_queue"));
+        jobs.set_selectable(true);
+        queue.append(&title(t("settings_printers.print_queue_label")));
+        queue.append(&jobs);
+        sheet.body.append(&list::section(
+            WIFI_CARD_SQUIRCLE_RADIUS,
+            &[
+                list::row(t("settings_printers.location"), None, &place),
+                list::row(t("settings_printers.connection"), None, &address),
+                queue,
+            ],
+        ));
+
+        let actions = GtkBox::builder().spacing(8).build();
+        let action = |key: &str| {
+            let (wrap, button) = button::pill(t(key), surface::Pill::Soft);
+            actions.append(&wrap);
+            button
+        };
+        let paused = printer.state == State::Paused;
+        let test = action("settings_printers.test_page_btn");
+        let pause = action(if paused { "settings_printers.resume_btn" } else { "settings_printers.pause_btn" });
+        let clear = action("settings_printers.clear_queue_btn");
+        sheet.body.append(&actions);
+        let answer = note("");
+        answer.set_visible(false);
+        sheet.body.append(&answer);
+
+        let read_jobs = {
+            let (queue, jobs) = (printer.queue.clone(), jobs.downgrade());
+            Rc::new(move || {
+                let (queue, jobs) = (queue.clone(), jobs.clone());
+                in_background(
+                    move || cups::jobs(&queue),
+                    move |text| {
+                        if let Some(jobs) = jobs.upgrade() {
+                            jobs.set_label(if text.is_empty() { t("settings_printers.queue_empty") } else { &text });
+                        }
+                    },
+                );
+            })
+        };
+        read_jobs();
+        let say = {
+            let answer = answer.downgrade();
+            Rc::new(move |text: &str| {
+                if let Some(answer) = answer.upgrade() {
+                    answer.set_label(text);
+                    answer.set_visible(true);
                 }
+            })
+        };
 
-                if snap.printers.is_empty() && snap.scanners.is_empty() {
-                    list_r.append(
-                        &Label::builder()
-                            .label(t("settings_printers.no_printers_empty"))
-                            .halign(Align::Center)
-                            .margin_top(10)
-                            .margin_bottom(10)
-                            .css_classes(["card-section-sub"])
-                            .build(),
-                    );
-                    return;
-                }
-
-                let mut added_rows = 0usize;
-                for printer in snap.printers {
-                    if added_rows > 0 {
-                        list_r.append(&make_row_divider());
-                    }
-                    added_rows += 1;
-
-                    let row_btn = Button::builder()
-                        .has_frame(false)
-                        .css_classes(["wifi-network-row"])
-                        .build();
-                    let row = GtkBox::builder()
-                        .orientation(Orientation::Horizontal)
-                        .spacing(12)
-                        .css_classes(["wifi-pref-row"])
-                        .valign(Align::Center)
-                        .build();
-                    row.append(
-                        &Image::builder()
-                            .icon_name("printer-symbolic")
-                            .pixel_size(20)
-                            .valign(Align::Center)
-                            .build(),
-                    );
-                    let col = GtkBox::builder()
-                        .orientation(Orientation::Vertical)
-                        .spacing(2)
-                        .hexpand(true)
-                        .build();
-                    col.append(
-                        &Label::builder()
-                            .label(&printer.name)
-                            .halign(Align::Start)
-                            .css_classes(["wifi-row-title"])
-                            .build(),
-                    );
-                    let status_sub = if printer.is_default {
-                        tf("settings_printers.status_with_default", &[("status", &printer.status_label)])
-                    } else {
-                        printer.status_label.clone()
-                    };
-                    col.append(
-                        &Label::builder()
-                            .label(&status_sub)
-                            .halign(Align::Start)
-                            .css_classes(["card-section-sub"])
-                            .build(),
-                    );
-                    row.append(&col);
-                    row.append(
-                        &Image::builder()
-                            .icon_name("go-next-symbolic")
-                            .pixel_size(14)
-                            .valign(Align::Center)
-                            .build(),
-                    );
-                    row_btn.set_child(Some(&row));
-
-                    let parent_d = parent_r.clone();
-                    let holder_d = holder_r.clone();
-                    let printer_d = printer.clone();
-                    row_btn.connect_clicked(move |_| {
-                        let cb: Rc<dyn Fn()> = {
-                            let h = holder_d.clone();
-                            Rc::new(move || {
-                                if let Some(rf) = h.borrow().as_ref() {
-                                    rf();
-                                }
-                            })
-                        };
-                        open_printer_detail_modal(&parent_d, printer_d.clone(), cb);
-                    });
-                    list_r.append(&row_btn);
-                }
-
-                for scanner in snap.scanners {
-                    if added_rows > 0 {
-                        list_r.append(&make_row_divider());
-                    }
-                    added_rows += 1;
-
-                    let row = GtkBox::builder()
-                        .orientation(Orientation::Horizontal)
-                        .spacing(12)
-                        .css_classes(["wifi-pref-row"])
-                        .valign(Align::Center)
-                        .build();
-                    row.append(
-                        &Image::builder()
-                            .icon_name("scanner-symbolic")
-                            .pixel_size(20)
-                            .valign(Align::Center)
-                            .build(),
-                    );
-                    let col = GtkBox::builder()
-                        .orientation(Orientation::Vertical)
-                        .spacing(2)
-                        .hexpand(true)
-                        .build();
-                    col.append(
-                        &Label::builder()
-                            .label(&scanner.description)
-                            .halign(Align::Start)
-                            .css_classes(["wifi-row-title"])
-                            .build(),
-                    );
-                    col.append(
-                        &Label::builder()
-                            .label(&tf("settings_printers.scanner_subtitle", &[("id", &scanner.device_id)]))
-                            .halign(Align::Start)
-                            .ellipsize(gtk4::pango::EllipsizeMode::Middle)
-                            .css_classes(["card-section-sub"])
-                            .build(),
-                    );
-                    row.append(&col);
-                    let (scan_wrap, scan_btn) = button::pill(t("settings_printers.open_scanner_btn"), surface::Pill::Soft);
-                    scan_btn.connect_clicked(|_| {
-                        let _ = Command::new("simple-scan").spawn();
-                    });
-                    row.append(&scan_wrap);
-                    list_r.append(&row);
-                }
+        for (button, work, sent, failed) in [
+            (&test, cups::print_test_page as fn(&str) -> bool, "settings_printers.test_page_sent", "settings_printers.test_page_error"),
+            (&clear, cups::cancel_jobs, "settings_printers.jobs_cancelled", "settings_printers.jobs_error"),
+        ] {
+            let (queue, say, read_jobs) = (printer.queue.clone(), say.clone(), read_jobs.clone());
+            button.connect_clicked(move |button| {
+                button.set_sensitive(false);
+                let (queue, say, read_jobs, button) = (queue.clone(), say.clone(), read_jobs.clone(), button.clone());
+                in_background(
+                    move || work(&queue),
+                    move |ok| {
+                        button.set_sensitive(true);
+                        say(t(if ok { sent } else { failed }));
+                        read_jobs();
+                    },
+                );
             });
-        })
-    };
+        }
 
-    *refresh_holder.borrow_mut() = Some(refresh.clone());
-
-    {
-        let parent_c = parent.clone();
-        let rf = refresh.clone();
-        add_btn.connect_clicked(move |_| {
-            open_add_printer_modal(&parent_c, rf.clone());
+        // Los dos cambian CUPS: si sale bien se cierra la ficha, que ya no dice la verdad.
+        let finish = {
+            let (pane, dialog, say) = (self.clone(), sheet.dialog.clone(), say.clone());
+            Rc::new(move |outcome: crate::sharing::Outcome| match outcome {
+                Ok(()) => {
+                    pane.refresh();
+                    crate::close_attached_modal(&dialog);
+                }
+                Err(Failure::Message(text)) => say(&text),
+                Err(_) => {}
+            })
+        };
+        let (queue, done) = (printer.queue.clone(), finish.clone());
+        pause.connect_clicked(move |_| {
+            let (queue, done) = (queue.clone(), done.clone());
+            in_background(move || cups::set_paused(&queue, !paused), move |outcome| done(outcome));
         });
+
+        let remove = sheet.left_button(t("settings_printers.remove_printer_btn"));
+        let (pane, queue, name) = (self.clone(), printer.queue.clone(), printer.name.clone());
+        remove.connect_clicked(move |_| {
+            let (queue, done) = (queue.clone(), finish.clone());
+            show_mac_confirm(
+                &pane.window,
+                &tf("settings_printers.remove_title", &[("name", &name)]),
+                t("settings_printers.remove_body"),
+                t("settings_printers.remove_btn"),
+                surface::Pill::Destructive,
+                move || {
+                    let (queue, done) = (queue.clone(), done.clone());
+                    in_background(move || cups::remove(&queue), move |outcome| done(outcome));
+                },
+            );
+        });
+        sheet.closing_button(t("settings_printers.done_btn"), surface::Pill::Accent);
+        sheet.present();
     }
+}
 
-    refresh();
+/// Icono, nombre y una línea debajo.
+fn item_row(icon: &str, name: &str, about: &str) -> GtkBox {
+    let row = GtkBox::builder().spacing(12).css_classes(["wifi-pref-row"]).valign(Align::Center).build();
+    row.append(&Image::builder().icon_name(icon).pixel_size(22).valign(Align::Center).build());
+    let texts = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).build();
+    for (text, class) in [(name, "wifi-row-title"), (about, "card-section-sub")] {
+        texts.append(&Label::builder().label(text).xalign(0.0).ellipsize(gtk4::pango::EllipsizeMode::End).css_classes([class]).build());
+    }
+    row.append(&texts);
+    row
+}
 
-    (container, refresh)
+fn scanner_row(scanner: &Scanner) -> GtkBox {
+    let row = item_row("scanner-symbolic", &scanner.name, &tf("settings_printers.scanner_subtitle", &[("id", &scanner.id)]));
+    // Vista Previa también importa del escáner, desde su menú Archivo.
+    let program = ["simple-scan", "malus-de-preview"].into_iter().find(|p| glib::find_program_in_path(p).is_some());
+    if let Some(program) = program {
+        let (wrap, open) = button::pill(t("settings_printers.open_scanner_btn"), surface::Pill::Soft);
+        wrap.set_valign(Align::Center);
+        open.connect_clicked(move |_| {
+            let _ = Command::new(program).spawn();
+        });
+        row.append(&wrap);
+    }
+    row
 }
 
 #[cfg(test)]
@@ -1571,49 +411,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_lpstat_extracts_printers_uris_and_default() {
+    fn the_subtitle_says_why_a_printer_stands_out() {
         malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
-        let sample = "\
-printer HP_LaserJet is idle.  enabled since Mon 24 Nov 2026
-printer Canon_Pixma disabled since Mon 24 Nov 2026 - Paused
-system default destination: HP_LaserJet
-device for HP_LaserJet: ipp://192.168.1.40/ipp/print
-device for Canon_Pixma: usb://Canon/PIXMA?serial=1234
-";
-        let (printers, def) = parse_lpstat_output(sample);
-        assert_eq!(def.as_deref(), Some("HP_LaserJet"));
-        assert_eq!(printers.len(), 2);
-        assert_eq!(printers[0].name, "HP_LaserJet");
-        assert!(printers[0].is_default);
-        assert!(!printers[0].paused);
-        assert_eq!(printers[0].uri, "ipp://192.168.1.40/ipp/print");
-        assert_eq!(printers[1].name, "Canon_Pixma");
-        assert!(printers[1].paused);
-        assert_eq!(printers[1].status_label, "En pausa");
+        let printer = |queue: &str| Printer { queue: queue.into(), name: queue.into(), location: String::new(), uri: String::new(), state: State::Idle };
+        let snapshot = Snapshot { default: Some("A".into()), last_used: Some("B".into()), ..Snapshot::default() };
+        assert_eq!(subtitle(&printer("A"), "A", &snapshot), "Inactiva · Predeterminada");
+        assert_eq!(subtitle(&printer("B"), "A", &snapshot), "Inactiva");
+        assert_eq!(subtitle(&printer("B"), LAST_USED_PRINTER, &snapshot), "Inactiva · Última utilizada");
+        assert_eq!(subtitle(&printer("A"), LAST_USED_PRINTER, &snapshot), "Inactiva");
     }
 
     #[test]
-    fn parse_scanimage_and_lpinfo_and_queue_sanitization_work() {
+    fn every_paper_has_its_own_name() {
         malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
-        let scan_sample =
-            "device `escl:http://192.168.1.40:80' is a HP LaserJet MFP flatbed scanner\n";
-        let scanners = parse_scanimage_output(scan_sample);
-        assert_eq!(scanners.len(), 1);
-        assert_eq!(scanners[0].device_id, "escl:http://192.168.1.40:80");
-        assert_eq!(scanners[0].description, "HP LaserJet MFP flatbed scanner");
-
-        let lpinfo_sample = "\
-network ipp
-direct usb://HP/LaserJet%20Pro?serial=XYZ
-network dnssd://Brother%20HL._ipp._tcp.local/
-";
-        let devices = parse_lpinfo_devices(lpinfo_sample);
-        assert_eq!(devices.len(), 2);
-        assert_eq!(devices[0].kind, "USB / Local");
-        assert_eq!(devices[1].kind, "Red");
-
-        assert_eq!(sanitize_cups_queue_name("HP LaserJet 1020"), "HP_LaserJet_1020");
-        assert_eq!(paper_size_to_idx("A4"), 2);
-        assert_eq!(idx_to_paper_size(2), "A4");
+        let mut names: Vec<&str> = PAPER_SIZES.iter().map(|(key, _)| paper_name(key)).collect();
+        assert_eq!((names[0], names[4], names[13]), ("Carta (EE.UU.)", "JIS B5", "Súper B/A3"));
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), PAPER_SIZES.len());
     }
 }

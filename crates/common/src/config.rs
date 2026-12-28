@@ -5361,26 +5361,59 @@ impl MousePrefsConfig {
     }
 }
 
+/// Tamaños de papel que se pueden elegir: su clave en `printers.toml`, que es la de los controladores de
+/// CUPS, y su nombre normalizado (PWG 5101.1), que entienden CUPS y GTK.
+pub const PAPER_SIZES: [(&str, &str); 14] = [
+    ("Letter", "na_letter_8.5x11in"),
+    ("Legal", "na_legal_8.5x14in"),
+    ("A4", "iso_a4_210x297mm"),
+    ("A5", "iso_a5_148x210mm"),
+    ("B5", "jis_b5_182x257mm"),
+    ("ISOB5", "iso_b5_176x250mm"),
+    ("Env10", "na_number-10_4.125x9.5in"),
+    ("EnvDL", "iso_dl_110x220mm"),
+    ("Tabloid", "na_ledger_11x17in"),
+    ("A3", "iso_a3_297x420mm"),
+    ("12x18", "na_arch-b_12x18in"),
+    ("roc16k", "roc_16k_7.75x10.75in"),
+    ("EnvChou3", "jpn_chou3_120x235mm"),
+    ("SuperB", "na_super-b_13x19in"),
+];
+
+/// Valor de `default_printer` para «Última impresora utilizada».
+pub const LAST_USED_PRINTER: &str = "last_used";
+
 /// Preferencias del panel «Impresoras y escáneres» (`~/.config/malus-de/printers.toml`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PrintersConfig {
     /// `"last_used"` («Última impresora utilizada») o el nombre exacto de una cola CUPS.
     pub default_printer: String,
-    /// Clave CUPS del tamaño de papel predeterminado (`"Letter"`, `"Legal"`, `"A4"`, `"A5"`, `"Tabloid"`, `"Executive"`, `"Env10"`).
+    /// Clave del tamaño de papel predeterminado ([`PAPER_SIZES`]).
     pub default_paper_size: String,
 }
 
 impl Default for PrintersConfig {
     fn default() -> Self {
         Self {
-            default_printer: "last_used".to_string(),
+            default_printer: LAST_USED_PRINTER.to_string(),
             default_paper_size: "Letter".to_string(),
         }
     }
 }
 
 impl PrintersConfig {
+    /// Posición en [`PAPER_SIZES`] del papel predeterminado; Carta si la clave no está.
+    pub fn paper_index(&self) -> usize {
+        PAPER_SIZES.iter().position(|(key, _)| key.eq_ignore_ascii_case(&self.default_paper_size)).unwrap_or(0)
+    }
+
+    /// El papel predeterminado como lo llama GTK (`iso_a4`): el nombre normalizado sin las medidas.
+    pub fn paper_name(&self) -> &'static str {
+        let (_, name) = PAPER_SIZES[self.paper_index()];
+        name.rsplit_once('_').map_or(name, |(name, _)| name)
+    }
+
     pub fn config_path() -> PathBuf {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         PathBuf::from(home).join(".config/malus-de/printers.toml")
@@ -10017,6 +10050,12 @@ apps = []
     fn printers_config_roundtrip_and_defaults_work() {
         let mut cfg = PrintersConfig::default();
         assert_eq!(cfg.default_printer, "last_used");
+        assert_eq!(cfg.paper_name(), "na_letter");
+        cfg.default_paper_size = "env10".to_string();
+        assert_eq!(cfg.paper_name(), "na_number-10");
+        cfg.default_paper_size = "Executive".to_string();
+        assert_eq!(cfg.paper_index(), 0);
+        cfg.default_paper_size = "Letter".to_string();
         assert_eq!(cfg.default_paper_size, "Letter");
 
         cfg.default_printer = "HP_LaserJet_Pro".to_string();

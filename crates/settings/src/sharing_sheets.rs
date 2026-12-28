@@ -6,7 +6,7 @@ use crate::wifi_pane::WIFI_CARD_SQUIRCLE_RADIUS;
 use gtk4::prelude::*;
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, Image, Label, ListBox, ListBoxRow,
-    Orientation, Overlay, Popover, SearchEntry, SelectionMode, Window,
+    Orientation, Overlay, Popover, ScrolledWindow, SearchEntry, SelectionMode, Window,
 };
 use malus_de_common::i18n::t;
 use malus_de_ui::select::{up_down, Menu, Select};
@@ -299,6 +299,15 @@ pub(crate) struct ListOptions<'a> {
 
 impl ListCard {
     pub(crate) fn new(options: ListOptions) -> Self {
+        Self::build(options, false)
+    }
+
+    /// Lista que se desplaza dentro de su tarjeta, con las franjas hasta el final aunque falten filas.
+    pub(crate) fn scrolling(options: ListOptions) -> Self {
+        Self::build(options, true)
+    }
+
+    fn build(options: ListOptions, scrolls: bool) -> Self {
         let column = GtkBox::builder().orientation(Orientation::Vertical).build();
         if let Some(header) = options.header {
             column.append(header);
@@ -306,12 +315,21 @@ impl ListCard {
         let list = ListBox::builder()
             .selection_mode(if options.selectable { SelectionMode::Single } else { SelectionMode::None })
             .css_classes(["mui-list", "sharing-list"])
-            .height_request(options.min_height)
+            .height_request(if scrolls { -1 } else { options.min_height })
             .build();
         if options.accent {
             list.add_css_class("sharing-list-accent");
         }
-        column.append(&list);
+        let scroller = scrolls.then(|| {
+            ScrolledWindow::builder()
+                .hscrollbar_policy(gtk4::PolicyType::Never)
+                .min_content_height(options.min_height)
+                .vexpand(true)
+                .child(&list)
+                .build()
+        });
+        let holder: gtk4::Widget = scroller.as_ref().map_or_else(|| list.clone().upcast(), |s| s.clone().upcast());
+        column.append(&holder);
 
         let tool = |icon: &str, tooltip: &str| {
             let image = Image::builder().icon_name(icon).pixel_size(11).build();
@@ -340,6 +358,7 @@ impl ListCard {
         }
 
         let area = DrawingArea::builder().can_target(false).build();
+        let place = holder.downgrade();
         let (weak, header, bar, accent) = (list.downgrade(), options.header.is_some(), options.bar.is_some(), options.accent);
         let table = options.header.is_some_and(|h| h.has_css_class(TABLE_HEAD));
         area.set_draw_func(move |area, cr, w, h| {
@@ -353,7 +372,14 @@ impl ListCard {
             let _ = cr.save();
             shape::squircle(cr, 1.0, 1.0, w - 2.0, h - 2.0, WIFI_CARD_SQUIRCLE_RADIUS - 1.0);
             cr.clip();
+            // Dónde se ven las filas: las desplazadas no pueden pintar la cabecera ni la barra.
+            let place = place.upgrade().and_then(|p| p.compute_bounds(area));
+            let (top, bottom) = place.map_or((0.0, h), |at| (at.y() as f64, (at.y() + at.height()) as f64));
+            let _ = cr.save();
+            cr.rectangle(0.0, top, w, bottom - top);
+            cr.clip();
             let mut index = 0;
+            let (mut end, mut last) = (top, 22.0);
             while let Some(row) = list.row_at_index(index) {
                 if let Some(at) = row.compute_bounds(area) {
                     let (y, height) = (at.y() as f64, at.height() as f64);
@@ -362,16 +388,22 @@ impl ListCard {
                     } else if index % 2 == 1 {
                         fill(y, height, fg.with_alpha(0.03));
                     }
+                    (end, last) = (y + height, height.max(1.0));
                 }
                 index += 1;
             }
-            if header {
-                if let Some(at) = list.compute_bounds(area) {
-                    if table {
-                        fill(0.0, at.y() as f64, fg.with_alpha(0.03));
-                    }
-                    fill(at.y() as f64 - 1.0, 1.0, fg.with_alpha(0.08));
+            while scrolls && end < bottom {
+                if index % 2 == 1 {
+                    fill(end, last, fg.with_alpha(0.03));
                 }
+                (end, index) = (end + last, index + 1);
+            }
+            let _ = cr.restore();
+            if header {
+                if table {
+                    fill(0.0, top, fg.with_alpha(0.03));
+                }
+                fill(top - 1.0, 1.0, fg.with_alpha(0.08));
             }
             if bar {
                 let y = h - BAR_HEIGHT as f64;
@@ -385,6 +417,19 @@ impl ListCard {
         content.add_overlay(&column);
         content.set_measure_overlay(&column, true);
         let root = card(&content);
+        if let Some(scroller) = scroller {
+            // La tarjeta se ajusta a su contenido; esta llena lo que haya.
+            for widget in [content.upcast_ref::<gtk4::Widget>(), root.upcast_ref()] {
+                widget.set_vexpand(true);
+                widget.set_valign(Align::Fill);
+            }
+            let redraw = area.downgrade();
+            scroller.vadjustment().connect_value_changed(move |_| {
+                if let Some(area) = redraw.upgrade() {
+                    area.queue_draw();
+                }
+            });
+        }
         let redraw = area.downgrade();
         list.connect_selected_rows_changed(move |_| {
             if let Some(area) = redraw.upgrade() {

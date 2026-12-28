@@ -2166,6 +2166,24 @@ entry.sharing-entry {
     padding: 0 9px;
     font-size: 13px;
 }
+/* ---- Agregar impresora ---- */
+window.printer-add { background-color: @window_bg_color; color: @window_fg_color; }
+window.printer-add windowhandle { background: none; box-shadow: none; }
+window.printer-add separator { background-color: alpha(@window_fg_color, 0.08); min-height: 1px; }
+label.printer-add-title { font-weight: 600; font-size: 13px; }
+button.printer-tab, button.printer-tab:hover, button.printer-tab:active, button.printer-tab:checked {
+    min-height: 0; padding: 0; border: none; background: none; box-shadow: none;
+}
+button.printer-tab label { font-size: 11.5px; font-weight: 500; }
+button.printer-tab label, button.printer-tab image { color: alpha(@window_fg_color, 0.65); }
+button.printer-tab:checked label, button.printer-tab:checked image { color: @accent_color; }
+window.printer-add:backdrop button.printer-tab:checked label,
+window.printer-add:backdrop button.printer-tab:checked image { color: alpha(@window_fg_color, 0.65); }
+button.printer-column, button.printer-column:hover, button.printer-column:active {
+    min-height: 0; padding: 0 10px; border: none; border-radius: 0; background: none; box-shadow: none;
+}
+button.printer-column label { font-size: 12px; font-weight: 600; }
+label.printer-error { color: @error_color; }
 checkbutton.sharing-check > label {
     margin-left: 3px;
 }
