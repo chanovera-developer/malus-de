@@ -6611,7 +6611,8 @@ fn resolve_physical_target_size(
         .find(|o| o.matches_monitor_identity(connector, description, model, geo_x, geo_y))
     {
         if out.width > 0 && out.height > 0 {
-            return (out.width as i32, out.height as i32);
+            let (width, height) = out.shown_size();
+            return (width as i32, height as i32);
         }
     }
     let scale = int_scale.max(1);
@@ -10005,6 +10006,7 @@ mod squircle_thumb_tests {
             brightness: 100.0,
             diagonal_inches: Some(27.0),
             modes: vec![],
+            ..Default::default()
         }];
         // GDK reporta geometría lógica 2560x1440 con scale_factor entero 2 (5120x2880),
         // pero el buffer físico real es 3840x2160.

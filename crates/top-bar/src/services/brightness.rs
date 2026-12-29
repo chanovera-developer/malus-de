@@ -65,7 +65,8 @@ impl BrightnessService {
 
     /// Enciende o apaga Night Shift; lo aplica el compositor.
     pub fn set_night_shift(enabled: bool) {
-        let cfg = NightShiftConfig { enabled, ..NightShiftConfig::load() };
+        let mut cfg = NightShiftConfig::load();
+        cfg.set_active(enabled);
         if let Err(err) = cfg.save() {
             tracing::error!("No se pudo guardar Night Shift: {err}");
         }

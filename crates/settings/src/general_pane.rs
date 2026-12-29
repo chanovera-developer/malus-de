@@ -1954,6 +1954,7 @@ fn build_airdrop_subpane(
             .xalign(0.0)
             .build(),
     );
+    let (spatial, reload_devices) = crate::link_spatial::build();
     let (my_devs_wrap, my_devs_btn) = button::pill(
         t("settings_general.graft_my_devices_btn"),
         surface::Pill::Soft,
@@ -1961,12 +1962,17 @@ fn build_airdrop_subpane(
     my_devs_wrap.set_valign(Align::Center);
     {
         let win = parent_window.clone();
-        my_devs_btn.connect_clicked(move |_| crate::link_my_devices::show_my_devices(&win));
+        let reload = reload_devices.clone();
+        my_devs_btn.connect_clicked(move |_| crate::link_my_devices::show_my_devices(&win, reload.clone()));
     }
     r_my_devs.append(&md_col);
     r_my_devs.append(&my_devs_wrap);
     c2.append(&r_my_devs);
     pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+
+    // Control Universal, pantalla y ventana en otro equipo (ADR 0025)
+    pane.append(&spatial);
+    pane.connect_map(move |_| reload_devices());
 
     // Teléfono Android (ADR 0019): Duplicación, Cámara como webcam y Continuidad KDE Connect
     pane.append(&crate::link_phone::build_android_phone_section(parent_window));

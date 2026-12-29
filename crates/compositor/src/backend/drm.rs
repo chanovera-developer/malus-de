@@ -57,7 +57,8 @@ use tracing::{error, info, warn};
 
 use crate::backend::winit::send_frames_surface_tree;
 use crate::state::MalusState;
-use malus_de_common::config::{DisplayModeConfig, DisplayOutputConfig, DisplaysConfig};
+use malus_de_common::config::{DisplayModeConfig, DisplayOutputConfig, DisplaysConfig, TvChoice};
+use malus_de_common::edid::Edid;
 use malus_de_common::ipc::{DockPopupKind, IpcMessage};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
@@ -610,7 +611,8 @@ fn is_flip_busy<E: std::error::Error + Send + Sync + 'static>(
 struct DrmOutputSurface {
     output: Output,
     connector: connector::Handle,
-    global: GlobalId,
+    /// Lo que la anuncia a las aplicaciones. Una duplicada no lo tiene: no es parte del escritorio.
+    global: Option<GlobalId>,
     /// Antes que `surface`: al soltarse retira el cursor, y eso va antes de apagar el CRTC.
     hw_cursor: Option<crate::hw_cursor::HwCursor>,
     /// El cursor lo muestra el plano de la gráfica: no se dibuja en el fotograma.
@@ -618,7 +620,11 @@ struct DrmOutputSurface {
     surface: GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, ()>,
     crtc: crtc::Handle,
     modes: Vec<smithay::reexports::drm::control::Mode>,
+    /// Lo que mide la imagen, con la pantalla ya girada.
     size: Size<i32, Physical>,
+    view: crate::output_view::OutputView,
+    /// Perfil de color, con el nombre con el que se pidió.
+    color_profile: Option<(String, malus_de_common::icc::Profile)>,
     damage_tracker: OutputDamageTracker,
     cursor_history: std::collections::VecDeque<Rectangle<i32, Physical>>,
     extra_damage_history: std::collections::VecDeque<Vec<Rectangle<i32, Physical>>>,
@@ -926,7 +932,7 @@ fn sync_hw_cursor(
     arrow: Option<&ThemedCursor>,
     theme_generation: u64,
     cursor_size: u32,
-    enlarged: bool,
+    in_frame: bool,
 ) {
     use crate::hw_cursor::{surface_cursor, surface_pixels, ImageId, Pixels, Sprite, SurfaceCursor};
 
@@ -934,6 +940,10 @@ fn sync_hw_cursor(
     let Some(hw) = s.hw_cursor.as_mut() else {
         return;
     };
+    if s.view.mirror_of.is_some() {
+        hw.hide();
+        return;
+    }
     let scale = s.output.current_scale().fractional_scale();
     let point = state.space.output_geometry(&s.output).and_then(|geo| {
         cursor_point_on_output(state, geo, scale)
@@ -954,7 +964,7 @@ fn sync_hw_cursor(
             .as_ref()
             .is_some_and(|rec| rec.matches_output(&out_name));
 
-    if state.input_cfg.hardware_cursor && !captured && !enlarged {
+    if state.input_cfg.hardware_cursor && !captured && !in_frame && !s.view.is_turned() {
         let size_px = cursor_size as f64 * scale;
         let surface = match &state.cursor_status {
             CursorImageStatus::Surface(surface) => Some((surface, surface_cursor(surface))),
@@ -1010,6 +1020,18 @@ fn sync_hw_cursor(
             hw.follow(point);
         }
     }
+}
+
+/// Posición absoluta (táctil, tableta) en una pantalla que puede estar girada: el aparato va pegado
+/// al panel, así que cuenta sin girar.
+fn turned_position<B: smithay::backend::input::InputBackend>(
+    event: &impl AbsolutePositionEvent<B>,
+    size: Size<i32, Logical>,
+    rotation: u16,
+) -> Point<f64, Logical> {
+    let at = event.position_transformed((1, 1).into());
+    let at = crate::output_view::turn_touch(at, rotation);
+    (at.x * f64::from(size.w), at.y * f64::from(size.h)).into()
 }
 
 /// Punto físico del puntero en la pantalla; `None` si está en otra o el cursor está oculto.
@@ -1225,6 +1247,7 @@ fn select_hotplug_primary_index(
     pinned_primary
         .and_then(|pin| outputs.iter().position(|output| output.connector == pin))
         .or_else(|| outputs.iter().position(|output| output.primary))
+        .or_else(|| outputs.iter().position(|output| !output.is_mirror()))
         .unwrap_or(0)
 }
 
@@ -1249,6 +1272,7 @@ fn sync_displays_config_from_connectors_with_pinned_primary(
     let matched_profile = displays_cfg.find_topology_profile(&target_key).cloned();
 
     let mut detected_outputs = Vec::with_capacity(connected_list.len());
+    let mut new_tvs = Vec::new();
     let mut detected_x = 0;
     for (idx, (_, conn_info, conn_name, _)) in connected_list.iter().enumerate() {
         let modes: Vec<DisplayModeConfig> = conn_info
@@ -1278,6 +1302,9 @@ fn sync_displays_config_from_connectors_with_pinned_primary(
             .or(from_active.as_ref())
             .or(from_remembered.as_ref());
         let layout_source = from_profile.as_ref().or(from_active.as_ref());
+        if previous.is_none() && Edid::of_connector(conn_name).is_some_and(|edid| edid.is_tv(conn_name)) {
+            new_tvs.push(idx);
+        }
 
         let selected_mode = previous
             .and_then(|output| {
@@ -1331,6 +1358,9 @@ fn sync_displays_config_from_connectors_with_pinned_primary(
                 .map(|output| output.primary)
                 .unwrap_or(idx == 0),
             brightness: previous.map(|output| output.brightness).unwrap_or(100.0),
+            rotation: previous.map_or(0, |output| output.rotation),
+            mirror_of: layout_source.and_then(|output| output.mirror_of.clone()),
+            color_profile: previous.and_then(|output| output.color_profile.clone()),
             diagonal_inches: previous
                 .and_then(|output| output.diagonal_inches)
                 .or(detected_diagonal),
@@ -1357,6 +1387,18 @@ fn sync_displays_config_from_connectors_with_pinned_primary(
         displays_cfg.master_scale = primary.scale;
     }
     displays_cfg.recalculate_layout();
+    for idx in new_tvs {
+        // `idx` es de la lista de conectores: alguno puede haberse saltado por no tener modos.
+        let connector = &connected_list[idx].2;
+        let found = displays_cfg.outputs.iter().position(|o| o.connector == *connector && !o.primary);
+        if let Some(found) = found {
+            match displays_cfg.tv_choice {
+                TvChoice::Mirror => displays_cfg.set_mirror(found, displays_cfg.outputs.iter().position(|o| o.primary)),
+                TvChoice::Ask => crate::tv_notice::ask(connector.clone()),
+                TvChoice::Extend => {}
+            }
+        }
+    }
     if let Err(err) = displays_cfg.save() {
         warn!("No se pudo guardar la detección de pantallas: {}", err);
     }
@@ -1490,8 +1532,10 @@ fn create_drm_output_surface_for_connector(
         )
     };
 
-    let logical_w = (mode_w as f64 / scale).round() as i32;
-    let logical_h = (mode_h as f64 / scale).round() as i32;
+    let view = crate::output_view::OutputView::new((mode_w as i32, mode_h as i32).into(), cfg_output);
+    let size = view.shown_size();
+    let logical_w = (size.w as f64 / scale).round() as i32;
+    let logical_h = (size.h as f64 / scale).round() as i32;
     *next_auto_x = (*next_auto_x).max(loc_x + logical_w);
 
     info!(
@@ -1518,11 +1562,9 @@ fn create_drm_output_surface_for_connector(
         },
     );
 
-    let smithay_mode = Mode {
-        size: (mode_w as i32, mode_h as i32).into(),
-        refresh: (mode.vrefresh() * 1000) as i32,
-    };
-    let global = output.create_global::<MalusState>(&state.display_handle);
+    let smithay_mode = Mode { size, refresh: (mode.vrefresh() * 1000) as i32 };
+    let extends = view.mirror_of.is_none();
+    let global = extends.then(|| output.create_global::<MalusState>(&state.display_handle));
     output.set_preferred(smithay_mode);
     output.change_current_state(
         Some(smithay_mode),
@@ -1530,8 +1572,11 @@ fn create_drm_output_surface_for_connector(
         Some(Scale::Fractional(scale)),
         Some((loc_x, loc_y).into()),
     );
-    state.space.map_output(&output, (loc_x, loc_y));
+    if extends {
+        state.space.map_output(&output, (loc_x, loc_y));
+    }
 
+    crate::output_view::remember_rotation(&output, view.rotation);
     let damage_tracker = OutputDamageTracker::from_output(&output);
     let hw_cursor = crate::hw_cursor::HwCursor::new(
         drm_device.device_fd().clone(),
@@ -1548,7 +1593,9 @@ fn create_drm_output_surface_for_connector(
         surface: gbm_surface,
         crtc,
         modes: conn_info.modes().to_vec(),
-        size: (mode_w as i32, mode_h as i32).into(),
+        size,
+        view,
+        color_profile: None,
         damage_tracker,
         cursor_history: std::collections::VecDeque::with_capacity(4),
         extra_damage_history: std::collections::VecDeque::with_capacity(4),
@@ -1604,24 +1651,13 @@ fn apply_drm_crtc_brightness_to_surface(
             .clamp(5.0, 100.0)
             / 100.0
     } * s.idle_dim;
-    let Ok(crtc_info) = drm_device.get_crtc(s.crtc) else {
-        s.hw_gamma_brightness_applied = false;
-        return false;
-    };
-    let gamma_len = crtc_info.gamma_length() as usize;
-    if gamma_len <= 1 {
-        s.hw_gamma_brightness_applied = false;
-        return false;
+    let wanted = cfg.find_for_connector(&out_name).and_then(|o| o.color_profile.clone());
+    if s.color_profile.as_ref().map(|(id, _)| id) != wanted.as_ref() {
+        s.color_profile = wanted.and_then(|id| Some((id.clone(), malus_de_common::icc::Profile::load(&id)?)));
     }
-    let [red, green, blue] =
-        crate::display_color::DisplayColor::current().gamma_ramps(gamma_len, factor);
-    if drm_device.set_gamma(s.crtc, &red, &green, &blue).is_ok() {
-        s.hw_gamma_brightness_applied = true;
-        true
-    } else {
-        s.hw_gamma_brightness_applied = false;
-        false
-    }
+    let profile = s.color_profile.as_ref().map(|(_, profile)| profile);
+    s.hw_gamma_brightness_applied = crate::display_color::write(drm_device, s.crtc, profile, factor);
+    s.hw_gamma_brightness_applied
 }
 
 /// Tras encender, lo que se espera a que un monitor vuelva a anunciarse antes de darlo por
@@ -1770,11 +1806,54 @@ fn sync_display_power(
     }
 }
 
+/// Lo que queda de las pantallas que dejan el escritorio, para cuando estén colocadas las demás.
+#[derive(Default)]
+struct Retired {
+    /// La barra y el Dock, que se llevan a la principal.
+    layers: Vec<smithay::desktop::LayerSurface>,
+    globals: Vec<GlobalId>,
+}
+
+/// Quita una pantalla del escritorio: porque se desconectó o porque pasa a duplicar a otra.
+fn take_off_desktop(output: &Output, state: &mut MalusState, others_left: bool, retired: &mut Retired) {
+    {
+        let mut lmap = smithay::desktop::layer_map_for_output(output);
+        let layers: Vec<_> = lmap.layers().cloned().collect();
+        for layer in layers {
+            smithay::wayland::compositor::with_surface_tree_downward(
+                layer.wl_surface(),
+                (),
+                |_, _, _| smithay::wayland::compositor::TraversalAction::DoChildren(()),
+                |wl_surf, _, _| {
+                    output.leave(wl_surf);
+                },
+                |_, _, _| true,
+            );
+            if crate::state::is_primary_shell_layer_namespace(layer.namespace()) && others_left {
+                lmap.unmap_layer(&layer);
+                retired.layers.push(layer);
+            } else if matches!(
+                layer.namespace(),
+                "malus-wallpaper" | "malus-desktop-icons" | crate::desktop_widgets::NAMESPACE
+            ) && others_left
+            {
+                // Evita que gtk4-layer-shell cierre la ventana y GTK4 envíe commit tras destroy,
+                // lo que dispara Error::InvalidSize en Smithay 0.7.0 y mata a malus-de-wallpaper.
+                lmap.unmap_layer(&layer);
+            } else {
+                layer.layer_surface().send_close();
+            }
+        }
+    }
+    state.space.unmap_output(output);
+}
+
 fn apply_output_config_to_surface(
     s: &mut DrmOutputSurface,
     new_cfg: &DisplaysConfig,
     state: &mut MalusState,
     auto_x: &mut i32,
+    retired: &mut Retired,
 ) -> (Point<i32, Logical>, f64) {
     let out_name = s.output.name();
     let (loc_x, loc_y, scale, requested_mode) =
@@ -1793,14 +1872,14 @@ fn apply_output_config_to_surface(
         } else {
             (*auto_x, 0, new_cfg.master_scale.clamp(0.5, 4.0), None)
         };
-    let mut mode_update = None;
+    let mut refresh = None;
     if let Some(mode) = requested_mode {
         let current_mode = s.surface.current_mode();
         if mode.size() != current_mode.size() || mode.vrefresh() != current_mode.vrefresh() {
             match s.surface.use_mode(mode) {
                 Ok(()) => {
                     let (width, height) = mode.size();
-                    s.size = (width as i32, height as i32).into();
+                    s.view.panel = (width as i32, height as i32).into();
                     s.full_damage_buffers = if ENABLE_DAMAGE_TRACKING { 3 } else { 1 };
                     s.flip_pending = None;
                     s.cursor_history.clear();
@@ -1811,10 +1890,7 @@ fn apply_output_config_to_surface(
                     s.pending_damage_buffers = 1;
                     s.background_dirty = true;
                     s.damage_tracker = OutputDamageTracker::from_output(&s.output);
-                    mode_update = Some(Mode {
-                        size: (width as i32, height as i32).into(),
-                        refresh: (mode.vrefresh() * 1000) as i32,
-                    });
+                    refresh = Some((mode.vrefresh() * 1000) as i32);
                     info!(
                         "   🖥 Resolución de {} cambiada en vivo a {}x{} @ {}Hz",
                         out_name,
@@ -1834,9 +1910,31 @@ fn apply_output_config_to_surface(
             }
         }
     }
+    s.view.set(new_cfg.find_for_connector(&out_name));
+    let shown = s.view.shown_size();
+    let turned = shown != s.size;
+    s.size = shown;
+    // Una pantalla que vuelve al escritorio se anuncia de nuevo y aún no tiene modo.
+    let returns = s.view.mirror_of.is_none() && s.global.is_none();
+    let mode_update = (refresh.is_some() || turned || returns).then(|| Mode {
+        size: shown,
+        refresh: refresh.or(s.output.current_mode().map(|m| m.refresh)).unwrap_or(60_000),
+    });
     let log_w = (s.size.w as f64 / scale).round() as i32;
     let log_h = (s.size.h as f64 / scale).round() as i32;
     *auto_x = (*auto_x).max(loc_x + log_w);
+
+    let extends = s.view.mirror_of.is_none();
+    if !extends {
+        if let Some(global) = s.global.take() {
+            take_off_desktop(&s.output, state, true, retired);
+            retired.globals.push(global);
+        }
+    } else if s.global.is_none() {
+        // Vuelve al escritorio como si se acabara de conectar.
+        s.output = Output::new(out_name.clone(), s.output.physical_properties());
+        s.global = Some(s.output.create_global::<MalusState>(&state.display_handle));
+    }
 
     if let Some(lock_surf) = state.ext_lock_surfaces.get(&out_name).cloned() {
         lock_surf.with_pending_state(|ls| {
@@ -1845,6 +1943,7 @@ fn apply_output_config_to_surface(
         lock_surf.send_configure();
     }
 
+    crate::output_view::remember_rotation(&s.output, s.view.rotation);
     s.output.change_current_state(
         mode_update,
         None,
@@ -1854,7 +1953,9 @@ fn apply_output_config_to_surface(
     if let Some(mode) = mode_update {
         s.output.set_preferred(mode);
     }
-    state.space.map_output(&s.output, (loc_x, loc_y));
+    if extends {
+        state.space.map_output(&s.output, (loc_x, loc_y));
+    }
 
     let mut lmap = smithay::desktop::layer_map_for_output(&s.output);
     lmap.arrange();
@@ -1878,6 +1979,45 @@ fn apply_output_config_to_surface(
     s.dock_redraw_buffers = if ENABLE_DAMAGE_TRACKING { 3 } else { 0 };
     s.damage_tracker = OutputDamageTracker::from_output(&s.output);
     (Point::from((loc_x, loc_y)), scale)
+}
+
+/// Los últimos fotogramas de las pantallas que otras duplican.
+fn mirror_sources(surfaces: &[DrmOutputSurface]) -> Vec<crate::output_view::Source> {
+    let wanted: Vec<&str> = surfaces.iter().filter_map(|s| s.view.mirror_of.as_deref()).collect();
+    surfaces
+        .iter()
+        .filter(|s| wanted.contains(&s.output.name().as_str()))
+        .filter_map(|s| s.view.source(s.output.name(), s.frame_shows_desktop))
+        .collect()
+}
+
+/// Enseña en una duplicada el último fotograma de la otra.
+fn show_mirror(
+    s: &mut DrmOutputSurface,
+    source: &crate::output_view::Source,
+    renderer: &mut GlesRenderer,
+    wait: bool,
+) {
+    // Si falla se espera al siguiente: reintentar el mismo no serviría de nada.
+    s.view.seen(source);
+    let mut dmabuf = match s.surface.next_buffer() {
+        Ok((dmabuf, _)) => dmabuf,
+        Err(err) => return warn!("Buffer no disponible para duplicar en {}: {err:?}", s.output.name()),
+    };
+    if let Err(err) = s.view.copy(renderer, source, &mut dmabuf, wait) {
+        warn!("No se pudo duplicar en {}: {err:?}", s.output.name());
+    }
+    match s.surface.queue_buffer(None, None, ()) {
+        Ok(()) => {
+            s.flip_pending = Some(Instant::now());
+            s.frame_shows_desktop = source.shows_desktop;
+        }
+        Err(err) => {
+            warn!("Error al encolar la duplicada de {}: {err:?}", s.output.name());
+            let _ = s.surface.frame_submitted();
+            s.flip_pending = is_flip_busy(&err).then(Instant::now);
+        }
+    }
 }
 
 fn reconcile_drm_outputs(
@@ -1940,42 +2080,10 @@ fn reconcile_drm_outputs(
         (any_added, pinned_primary)
     };
 
-    let mut preserved_shell_layers = Vec::new();
-    let mut removed_globals = Vec::with_capacity(removed_outputs.len());
+    let mut retired = Retired::default();
     for removed in removed_outputs {
         info!("🔌 Monitor físico desconectado: {}", removed.output.name());
-        {
-            let mut lmap = smithay::desktop::layer_map_for_output(&removed.output);
-            let layers: Vec<_> = lmap.layers().cloned().collect();
-            for layer in layers {
-                smithay::wayland::compositor::with_surface_tree_downward(
-                    layer.wl_surface(),
-                    (),
-                    |_, _, _| smithay::wayland::compositor::TraversalAction::DoChildren(()),
-                    |wl_surf, _, _| {
-                        removed.output.leave(wl_surf);
-                    },
-                    |_, _, _| true,
-                );
-                if crate::state::is_primary_shell_layer_namespace(layer.namespace())
-                    && !connected_list.is_empty()
-                {
-                    lmap.unmap_layer(&layer);
-                    preserved_shell_layers.push(layer);
-                } else if matches!(
-                    layer.namespace(),
-                    "malus-wallpaper" | "malus-desktop-icons" | crate::desktop_widgets::NAMESPACE
-                ) && !connected_list.is_empty()
-                {
-                    // Evita que gtk4-layer-shell cierre la ventana y GTK4 envíe commit tras destroy,
-                    // lo que dispara Error::InvalidSize en Smithay 0.7.0 y mata a malus-de-wallpaper.
-                    lmap.unmap_layer(&layer);
-                } else {
-                    layer.layer_surface().send_close();
-                }
-            }
-        }
-        state.space.unmap_output(&removed.output);
+        take_off_desktop(&removed.output, state, !connected_list.is_empty(), &mut retired);
         let DrmOutputSurface {
             global,
             surface,
@@ -1984,7 +2092,7 @@ fn reconcile_drm_outputs(
         } = removed;
         drop(hw_cursor);
         drop(surface);
-        removed_globals.push(global);
+        retired.globals.extend(global);
     }
 
     sync_displays_config_from_connectors_with_pinned_primary(
@@ -2034,18 +2142,18 @@ fn reconcile_drm_outputs(
         });
         let mut auto_x = 0;
         for s in surfs.iter_mut() {
-            apply_output_config_to_surface(s, &displays_cfg, state, &mut auto_x);
+            apply_output_config_to_surface(s, &displays_cfg, state, &mut auto_x, &mut retired);
             let _ = apply_drm_crtc_brightness_to_surface(drm_device, s, &displays_cfg);
             s.background_dirty = true;
         }
     }
 
-    state.relocate_primary_shell_layers_for_config(&displays_cfg, preserved_shell_layers);
+    state.relocate_primary_shell_layers_for_config(&displays_cfg, retired.layers);
     state.migrate_orphaned_windows_and_pointer();
     if state.auto_tiling_enabled {
         state.relayout_auto_tiling();
     }
-    for global in removed_globals {
+    for global in retired.globals {
         state.display_handle.remove_global::<MalusState>(global);
     }
     if let Ok(mut surfs) = shared_surfaces.lock() {
@@ -3747,7 +3855,7 @@ pub fn run_drm() -> Result<()> {
 
                     if let Some(output) = output {
                         let output_geo = state.space.output_geometry(&output).unwrap_or_default();
-                        let mut point = event.position_transformed(output_geo.size);
+                        let mut point = turned_position(&event, output_geo.size, crate::output_view::rotation_of(&output));
                         point.x += output_geo.loc.x as f64;
                         point.y += output_geo.loc.y as f64;
                         let point = clamp_pointer_location(state, point);
@@ -4011,7 +4119,7 @@ pub fn run_drm() -> Result<()> {
                         .or_else(|| state.space.outputs().next().cloned());
                     if let Some(output) = output {
                         let output_geo = state.space.output_geometry(&output).unwrap_or_default();
-                        let mut point = event.position_transformed(output_geo.size);
+                        let mut point = turned_position(&event, output_geo.size, crate::output_view::rotation_of(&output));
                         point.x += output_geo.loc.x as f64;
                         point.y += output_geo.loc.y as f64;
                         let point = clamp_pointer_location(state, point);
@@ -4080,7 +4188,7 @@ pub fn run_drm() -> Result<()> {
                         .or_else(|| state.space.outputs().next().cloned());
                     if let Some(output) = output {
                         let output_geo = state.space.output_geometry(&output).unwrap_or_default();
-                        let mut point = event.position_transformed(output_geo.size);
+                        let mut point = turned_position(&event, output_geo.size, crate::output_view::rotation_of(&output));
                         point.x += output_geo.loc.x as f64;
                         point.y += output_geo.loc.y as f64;
                         let point = clamp_pointer_location(state, point);
@@ -4206,6 +4314,16 @@ pub fn run_drm() -> Result<()> {
         state.check_session_lock_liveness();
         state.tick_idle(frame_start);
         state.tick_keyboard_light(frame_start);
+        if let Some(room) = state.room_light.tick(&current_displays_cfg, frame_start) {
+            state.tone.set_room(room, frame_start);
+        }
+        if state.tone.tick(frame_start) {
+            if let Ok(mut surfs) = shared_surfaces.lock() {
+                for s in surfs.iter_mut().filter(|s| !s.powered_off) {
+                    apply_drm_crtc_brightness_to_surface(&drm_device, s, &current_displays_cfg);
+                }
+            }
+        }
         if state.sleep.is_waiting() {
             // Desde otra terminal virtual las pantallas no son nuestras.
             let desktop_hidden = !session.is_active()
@@ -4357,6 +4475,8 @@ pub fn run_drm() -> Result<()> {
                             && a.y == b.y
                             && (a.scale - b.scale).abs() < 0.0005
                             && a.primary == b.primary
+                            && a.rotation == b.rotation
+                            && a.mirror_of == b.mirror_of
                     });
                 if structural_unchanged {
                     if let Ok(mut surfs) = shared_surfaces.lock() {
@@ -4387,14 +4507,17 @@ pub fn run_drm() -> Result<()> {
                     (Point<i32, Logical>, f64),
                 > = std::collections::HashMap::new();
 
+                let mut retired = Retired::default();
                 if let Ok(mut surfs) = shared_surfaces.lock() {
                     let mut auto_x = 0;
                     for s in surfs.iter_mut() {
                         let out_name = s.output.name();
                         let (loc, scale) =
-                            apply_output_config_to_surface(s, new_cfg, &mut state, &mut auto_x);
+                            apply_output_config_to_surface(s, new_cfg, &mut state, &mut auto_x, &mut retired);
                         let _ = apply_drm_crtc_brightness_to_surface(&drm_device, s, new_cfg);
-                        new_output_locs.insert(out_name.clone(), (loc, scale));
+                        if s.global.is_some() {
+                            new_output_locs.insert(out_name.clone(), (loc, scale));
+                        }
                         s.full_damage_buffers = if ENABLE_DAMAGE_TRACKING { 3 } else { 1 };
                         s.pending_damage_buffers = 1;
                         info!(
@@ -4409,7 +4532,7 @@ pub fn run_drm() -> Result<()> {
                 }
 
                 let moved_shell_layers =
-                    state.relocate_primary_shell_layers_for_config(new_cfg, Vec::new());
+                    state.relocate_primary_shell_layers_for_config(new_cfg, retired.layers);
                 if moved_shell_layers {
                     if let Ok(mut surfs) = shared_surfaces.lock() {
                         for s in surfs.iter_mut() {
@@ -4419,6 +4542,10 @@ pub fn run_drm() -> Result<()> {
                             s.pending_damage_buffers = 1;
                         }
                     }
+                }
+
+                for global in retired.globals {
+                    state.display_handle.remove_global::<MalusState>(global);
                 }
 
                 // Migrar ventanas cuyos monitores cambiaron de posición y actualizar su escala fraccionaria
@@ -4469,6 +4596,8 @@ pub fn run_drm() -> Result<()> {
                         toplevel.send_configure();
                     }
                 }
+                // Las que se quedan fuera: su pantalla ahora duplica a otra, o es más pequeña.
+                state.migrate_orphaned_windows_and_pointer();
                 if state.auto_tiling_enabled {
                     state.relayout_auto_tiling();
                 }
@@ -4533,10 +4662,14 @@ pub fn run_drm() -> Result<()> {
             || state.dock_folder_popup_closing.is_some()
             || state.shake_cursor.is_animating(Instant::now());
         let has_ready_output = if let Ok(mut surfs) = shared_surfaces.lock() {
+            let sources = mirror_sources(&surfs);
             surfs.iter_mut().any(|s| {
                 s.recover_expired_flip();
                 if s.is_flip_pending() || s.is_asleep(&state.idle) {
                     return false;
+                }
+                if s.view.mirror_of.is_some() {
+                    return s.view.mirrored(&sources).is_some_and(|source| s.view.is_behind(source));
                 }
                 let out_name = s.output.name();
                 let dock_stack_opening = s
@@ -4582,6 +4715,7 @@ pub fn run_drm() -> Result<()> {
             || state.pending_displays_reload
             || state.pending_brightness_reload
             || state.idle.is_fading(Instant::now())
+            || state.tone.is_fading()
             || state.snap_refit_pending()
             || state.sleep.is_waiting()
             || displays_waking && !state.idle.displays_off();
@@ -4665,8 +4799,11 @@ pub fn run_drm() -> Result<()> {
                     named_cursor_cache.insert(icon, loaded);
                 }
             }
+            let mirrored: HashSet<String> =
+                surfs.iter().filter_map(|s| s.view.mirror_of.clone()).collect();
             // Lo primero, para que el puntero no espere a los fotogramas de esta vuelta.
             for s in surfs.iter_mut().filter(|s| !s.is_asleep(&state.idle)) {
+                let mirrored = mirrored.contains(&s.output.name());
                 sync_hw_cursor(
                     s,
                     &state,
@@ -4674,11 +4811,12 @@ pub fn run_drm() -> Result<()> {
                     cursor_texture.as_ref(),
                     cursor_theme_generation,
                     cursor_size,
-                    shake_cursor_animating || cursor_scale_milli != 1000 || state.zoom.factor().is_some(),
+                    mirrored || shake_cursor_animating || cursor_scale_milli != 1000 || state.zoom.factor().is_some(),
                 );
             }
             let ssd_hover = state.ssd.visible_hover();
-            let output_sizes: Vec<_> = surfs.iter().map(|s| s.size).collect();
+            let output_sizes: Vec<_> =
+                surfs.iter().filter(|s| s.view.mirror_of.is_none()).map(|s| s.size).collect();
             if wallpaper_gpu.sync(
                 &mut renderer,
                 state.wallpaper_revision,
@@ -4694,7 +4832,7 @@ pub fn run_drm() -> Result<()> {
             let theme_capture_request = state.pending_theme_transition_capture.clone();
             let mut theme_capture_succeeded = theme_capture_request.is_some();
             let mut theme_capture_outputs = 0usize;
-            let expected_theme_outputs = surfs.len();
+            let expected_theme_outputs = output_sizes.len();
             let workspace_switch_pending = state.pending_workspace_switch.is_some();
             let mut ws_capture_outputs = 0usize;
             let mut ws_transition_finished = false;
@@ -4702,7 +4840,7 @@ pub fn run_drm() -> Result<()> {
             let mut ws_transition_drawn = false;
             for out_surface in surfs.iter_mut() {
                 out_surface.recover_expired_flip();
-                if out_surface.is_asleep(&state.idle) {
+                if out_surface.is_asleep(&state.idle) || out_surface.view.mirror_of.is_some() {
                     continue;
                 }
                 let scale = out_surface.output.current_scale().fractional_scale();
@@ -7337,7 +7475,15 @@ pub fn run_drm() -> Result<()> {
                 }
 
                 let mut frame_rendered = false;
-                if let Ok(mut target) = renderer.bind(&mut dmabuf) {
+                // Girada o duplicada en otra, se dibuja aparte y se copia al terminar.
+                let mirrored = mirrored.contains(&out_surface.output.name());
+                let mut scene = out_surface.view.begin(&mut renderer, mirrored);
+                let mut screen = dmabuf.clone();
+                let bound = match scene.as_mut() {
+                    Some(scene) => renderer.bind(scene),
+                    None => renderer.bind(&mut dmabuf),
+                };
+                if let Ok(mut target) = bound {
                     let screenshot_request = state
                         .pending_screenshot_requests
                         .iter()
@@ -10300,6 +10446,12 @@ pub fn run_drm() -> Result<()> {
                     }
                 }
 
+                if frame_rendered {
+                    if let Err(error) = out_surface.view.finish(&mut renderer, &mut screen, software_rendering) {
+                        warn!("No se pudo llevar el fotograma a {}: {error:?}", out_surface.output.name());
+                    }
+                }
+
                 if let Err(e) = out_surface.surface.queue_buffer(None, None, ()) {
                     // Ocupada: se espera al VBlank del anterior. Reintentar enseguida repintaría la
                     // pantalla entera una y otra vez, y con la gráfica ya saturada.
@@ -10389,6 +10541,14 @@ pub fn run_drm() -> Result<()> {
                                     .insert(root_id, (win_rect, is_active));
                             }
                         }
+                    }
+                }
+            }
+            let sources = mirror_sources(&surfs);
+            for s in surfs.iter_mut() {
+                if let Some(source) = s.view.mirrored(&sources).filter(|source| s.view.is_behind(source)) {
+                    if !s.is_flip_pending() && !s.is_asleep(&state.idle) {
+                        show_mirror(s, source, &mut renderer, software_rendering);
                     }
                 }
             }
@@ -10680,6 +10840,7 @@ mod drm_emergency_tests {
             primary,
             brightness: 100.0,
             diagonal_inches: Some(24.0),
+            ..Default::default()
         };
         // Simula el caso en que el conector nuevo (`DP-1`) aparece antes que el activo (`eDP-1`)
         // e incluso traía `primary = true` en un `monitors.toml` previo.

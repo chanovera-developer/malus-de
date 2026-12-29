@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-29] — Pantallas: igualar dos monitores a ojo, y lo que faltaba
+
+- **Igualar a ojo** ([`displays_match.rs`](../crates/settings/src/displays_match.rs)), en «Ordenar...»: una ventana atravesada entre los dos monitores. Se arrastran sus dos bordes en uno de ellos hasta que sigan en línea recta, y de ahí salen la escala y la altura. Con dos marcas basta porque son dos las incógnitas. El equipo no puede hacerlo solo: el EDID dice cuánto mide un panel, no a qué altura está en la mesa ni a qué distancia. También corrige la diagonal, para que el enlace 1:1 use lo medido.
+- **Ordenar pantallas** ([`displays_arrange.rs`](../crates/settings/src/displays_arrange.rs), [`display_layout.rs`](../crates/common/src/display_layout.rs)): se colocan en cualquier lado, también una encima de otra, y se pegan al borde más cercano. Arrastrar la barra de menús cambia la principal. Con `Control`, soltar una sobre otra la duplica: no es `Alt`, como en macOS, porque aquí esa tecla mueve la ventana.
+- **Duplicar y girar** ([`output_view.rs`](../crates/compositor/src/output_view.rs)): el fotograma se dibuja aparte y luego se copia girado o a la medida de la otra pantalla. Una duplicada deja de existir para las apps, y sus ventanas pasan a la que copia. Girar o cambiar de resolución vuelve atrás a los 15 segundos si nadie lo confirma.
+- **Perfiles de color** ([`icc.rs`](../crates/common/src/icc.rs), [`displays_color.rs`](../crates/settings/src/displays_color.rs)): se elige uno instalado, se importa o se crea con un asistente que mide a ojo la respuesta y el punto blanco. La gráfica lo aplica con su matriz y su curva, junto con el brillo y Night Shift.
+- **Night Shift** ([`displays_night.rs`](../crates/settings/src/displays_night.rs), [`sun.rs`](../crates/common/src/sun.rs)): de una hora a otra, o del anochecer al amanecer, que se calculan en el equipo.
+- **Al conectar una TV** se pregunta si duplicar o extender, o se hace siempre lo mismo.
+- **Brillo automático y True Tone** ([`room_light.rs`](../crates/compositor/src/room_light.rs)): sus filas solo salen si el equipo tiene un sensor que lo permita. El alto rango dinámico sigue por implementar, y solo sale con un monitor que lo admita.
+- **Centro de Control:** «Duplicar pantalla» ya duplica; antes solo cambiaba la principal.
+- **La sección, como la de macOS** ([`displays_pane.rs`](../crates/settings/src/displays_pane.rs)): la cabecera con los monitores se queda quieta y una muesca señala el elegido ([`displays_stage.rs`](../crates/settings/src/displays_stage.rs)). El tamaño se elige con miniaturas de una ventana con texto, no con porcentajes ([`displays_scale.rs`](../crates/settings/src/displays_scale.rs)). El brillo ocupa una sola fila. La escala exacta y el enlace 1:1 pasan a «Avanzado...» ([`displays_advanced.rs`](../crates/settings/src/displays_advanced.rs)).
+- **Graft se va a Continuidad** ([`link_spatial.rs`](../crates/settings/src/link_spatial.rs)): Control Universal y las pantallas y ventanas en otros equipos están ahora en Ajustes > General > PollenDrop y continuidad, junto a «Mis equipos». Los interruptores y los bordes guardaban copias distintas de la misma configuración, y al cambiar unos se perdían los otros. Emparejar un equipo actualiza los selectores al momento.
+- **Más rápido:** la sección volvía a decodificar el fondo de pantalla entero con cada ajuste, casi medio segundo cada vez.
+- El botón «Escritorio (y=519)» se quita de Ajustes: era la medida de una mesa concreta. Sigue en `malus-de-ctl` como `desk`.
+- Pruebas de los crates tocados, con una de dibujo real para el sentido del giro. En una sesión aislada con dos pantallas: igualar con el ratón y con el teclado, apilar, duplicar, girar y dejar que vuelva atrás, calibrar, elegir una miniatura, escribir una escala, la lista de resoluciones y los menús. **Sin probar en monitores de verdad:** el giro, la copia y la corrección de color, que dependen de la gráfica; tampoco una TV, los sensores de luz ni dos equipos emparejados.
+
 ## [2026-12-29] — Canopy: un asistente, con el servicio que elija cada uno
 
 - **En Canopy** ([`canopy_assistant.rs`](../crates/compositor/src/canopy_assistant.rs)): un resultado más, «Preguntar a …», detrás de lo que hay en el equipo y antes de internet. `Super + Intro` pregunta sin buscarlo en la lista. La respuesta sale según llega y se puede seguir preguntando; `Super + C` la copia y `Escape` la detiene. La conversación no se guarda.

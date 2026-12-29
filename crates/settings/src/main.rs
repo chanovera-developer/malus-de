@@ -33,7 +33,14 @@ mod canopy_assistant;
 mod canopy_pane;
 mod canopy_sheets;
 mod cups;
+mod displays_advanced;
+mod displays_arrange;
+mod displays_color;
+mod displays_match;
+mod displays_night;
 mod displays_pane;
+mod displays_scale;
+mod displays_stage;
 mod dock_pane;
 mod focus_pane;
 mod focus_schedule;
@@ -89,6 +96,7 @@ mod link_contacts;
 mod link_my_devices;
 mod link_phone;
 mod link_privacy;
+mod link_spatial;
 mod mac_dialogs;
 mod storage_info;
 mod vpn_cisco;
@@ -1008,7 +1016,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                     "users" => "usuarios users grupos groups cuentas accounts administracion admin estandar standard invitado guest inicio sesion login automatico automatic gdm red network agregar add",
                     "accounts" => "cuentas internet online accounts google gmail icloud nextcloud owncloud microsoft 365 office outlook exchange yahoo aol fastmail correo mail imap caldav carddav calendario calendar contactos contacts goa nube cloud",
                     "wallet" => "wallet cartera pagos tarjeta card credito credit debito debit autorrelleno autofill domicilio address envio shipping correo email telefono phone navegador browser",
-                    "about" => "general acerca about sistema system procesador processor cpu ram memory version informacion info actualizacion update software almacenamiento storage pollendrop pollen malus link airdrop continuidad continuity graft handoff compartir sharing disco arranque startup disk inicio login items extensiones extensions fecha hora date time idioma language region locale time machine",
+                    "about" => "general acerca about sistema system procesador processor cpu ram memory version informacion info actualizacion update software almacenamiento storage pollendrop pollen malus link airdrop continuidad continuity graft handoff control universal pantalla virtual mis equipos compartir sharing disco arranque startup disk inicio login items extensiones extensions fecha hora date time idioma language region locale time machine",
                     "accessibility" => "accesibilidad accessibility vision voiceover orca zoom pantalla display contraste contrast movimiento motion voz speech teclado keyboard puntero pointer subtitulos captions audio",
                     _ => "",
                 }.contains(&query);
@@ -1468,6 +1476,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         let btns = all_btns.clone();
         let stack_c = stack.clone();
         let header_tb_c = header_toolbar.clone();
+        let content_frosted_c = content_frosted.downgrade();
         let title_lbl = active_pane_title.clone();
         let sub_row_c = header_sub_row.clone();
         let ensure_c = ensure_panel.clone();
@@ -1521,6 +1530,10 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                 }
             }
             sub_row_c.set_visible(target == "battery");
+            // En Pantallas la cabecera de los monitores no se desplaza: la barra no lleva filete.
+            if let Some(frosted) = content_frosted_c.upgrade() {
+                frosted.set_hairlines(target != "displays");
+            }
             if target == "displays" {
                 header_tb_c.add_css_class("disp-header-toolbar");
             } else {

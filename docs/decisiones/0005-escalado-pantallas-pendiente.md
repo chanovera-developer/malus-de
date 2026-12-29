@@ -1,7 +1,7 @@
 # ADR 0005: Pendiente — Consecuencias y problemas por resolver del escalado de pantallas
 
 ## Estado
-Parcialmente resuelto el `2026-11-11`: **Problema 4 (heurística de diagonal/PPI y tamaño físico `mm`) corregido**. El punto 6 (grabar con escalas distintas) también está hecho; los puntos 2–5 y 7 siguen pendientes.
+Parcialmente resuelto el `2026-11-11`: **Problema 4 (heurística de diagonal/PPI y tamaño físico `mm`) corregido**. El punto 6 (grabar con escalas distintas) y el 5 (disposición forzada, resuelto el `2026-12-29`) también están hechos; los puntos 2–4 y 7 siguen pendientes.
 
 ## Resuelto
 
@@ -33,7 +33,8 @@ Parcialmente resuelto el `2026-11-11`: **Problema 4 (heurística de diagonal/PPI
 - **Problema:** `logical_size()` redondea `(width / scale).round() as i32` y los presets/cálculos 1:1 producen factores de 4 decimales (`1.333333`, `1.525`, `1.71`, `1.6875`) que no dividen exactamente la resolución física, produciendo discrepancias de ±1 px en bordes, líneas finas o regiones y un costo extra de reescalado en GPU.
 - **Acciones sugeridas:** Ajustar los factores permitidos o alinear el cálculo a divisores exactos/múltiplos de 1/120 (protocolo `wp_fractional_scale_v1`) cuando sea posible, minimizando errores de redondeo lógico ↔ físico.
 
-### 5. Layout forzado al recargar o cambiar escala (`recalculate_layout`) *(Problema 5)*
+### 5. Layout forzado al recargar o cambiar escala (`recalculate_layout`) *(Problema 5 — Resuelto el `2026-12-29`)*
+- **Solución aplicada:** [`display_layout.rs`](../../crates/common/src/display_layout.rs) conserva en qué lado está cada pantalla, también arriba y abajo, y solo las junta para que no queden huecos ni solapamientos. Al cambiar la escala, la resolución o el giro se usa `resize_outputs`. La esquina superior izquierda del conjunto sigue en el origen: nunca hay coordenadas negativas. Lo que sigue es el problema original.
 - **Dónde ocurre:** [`crates/common/src/config.rs`](../../crates/common/src/config.rs) (`DisplaysConfig::load`, `recalculate_layout`).
 - **Problema:** `recalculate_layout()` se invoca incluso al cargar `monitors.toml`, forzando los monitores de izquierda a derecha desde `x = 0` sin huecos y normalizando `y >= 0`. Esto impide disposiciones verticales puras o coordenadas negativas respecto al primario.
 - **Acciones sugeridas:** Preservar arreglos verticales/personalizados y recalcular solo colisiones o deltas de ancho/alto al cambiar la escala de un monitor ya posicionado.

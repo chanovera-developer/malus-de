@@ -179,11 +179,23 @@ pub(crate) struct TimeField {
     pub root: Overlay,
     entry: Entry,
     at: Rc<Cell<u16>>,
+    changed: Rc<RefCell<Option<Box<dyn Fn(u16)>>>>,
 }
 
 impl TimeField {
     pub(crate) fn new(minute: u16) -> Self {
         let at = Rc::new(Cell::new(minute));
+        let changed: Rc<RefCell<Option<Box<dyn Fn(u16)>>>> = Rc::default();
+        let told = {
+            let (at, changed) = (at.clone(), changed.clone());
+            move |to: u16| {
+                if at.replace(to) != to {
+                    if let Some(changed) = changed.borrow().as_ref() {
+                        changed(to);
+                    }
+                }
+            }
+        };
         let entry = Entry::builder().text(clock(minute)).has_frame(false).css_classes(["flat", "users-field"]).width_chars(8).max_width_chars(8).xalign(1.0).build();
         let row = GtkBox::builder().spacing(4).margin_start(8).margin_end(3).build();
         row.append(&entry);
@@ -191,9 +203,9 @@ impl TimeField {
         for (icon, up, tip) in [("pan-up-symbolic", true, "settings_screentime.later"), ("pan-down-symbolic", false, "settings_screentime.earlier")] {
             let image = Image::builder().icon_name(icon).pixel_size(9).build();
             let arrow = Button::builder().child(&image).has_frame(false).focusable(false).tooltip_text(t(tip)).css_classes(["screentime-arrow-button"]).build();
-            let (at, entry) = (at.clone(), entry.clone());
+            let (at, entry, told) = (at.clone(), entry.clone(), told.clone());
             arrow.connect_clicked(move |_| {
-                at.set(step_time(read(&entry, &at), up));
+                told(step_time(read(&entry, &at), up));
                 entry.set_text(&clock(at.get()));
             });
             arrows.append(&arrow);
@@ -202,7 +214,7 @@ impl TimeField {
         let settle = {
             let at = at.clone();
             move |entry: &Entry| {
-                at.set(read(entry, &at));
+                told(read(entry, &at));
                 entry.set_text(&clock(at.get()));
             }
         };
@@ -217,7 +229,12 @@ impl TimeField {
         entry.add_controller(focus);
         let root = surface::backdrop(&row, radius::BUTTON, |area| paint::foreground(area).with_alpha(0.08)).0;
         root.set_valign(Align::Center);
-        Self { root, entry, at }
+        Self { root, entry, at, changed }
+    }
+
+    /// Avisa cada vez que cambia la hora.
+    pub(crate) fn connect_changed(&self, f: impl Fn(u16) + 'static) {
+        *self.changed.borrow_mut() = Some(Box::new(f));
     }
 
     pub(crate) fn minute(&self) -> u16 {

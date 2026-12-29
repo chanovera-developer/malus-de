@@ -159,6 +159,12 @@ disabled = "Desactivado"
 language = "Idioma"
 input_source = "Fuente de entrada"
 
+[compositor.tv]
+title = "Se conectó «{name}»"
+body = "¿Qué quieres ver en la televisión?"
+mirror = "Duplicar"
+extend = "Ampliar escritorio"
+
 [compositor.recording]
 notif_completed_title = "Grabación de pantalla completada"
 notif_saved_body = "Guardada en {path}"

@@ -5747,6 +5747,14 @@ pub struct DisplaysConfig {
     /// Radio de curvatura squircle de las ventanas (en puntos lógicos, ej. 32.0). 0.0 desactiva el recorte.
     #[serde(default = "default_window_corner_radius")]
     pub window_corner_radius: f64,
+    #[serde(default)]
+    pub tv_choice: TvChoice,
+    /// Seguir la luz de la sala con el brillo de la pantalla integrada (hace falta el sensor).
+    #[serde(default)]
+    pub auto_brightness: bool,
+    /// Seguir el tono de la luz de la sala (hace falta un sensor de color).
+    #[serde(default)]
+    pub true_tone: bool,
     /// Lista de pantallas activas actualmente conectadas
     pub outputs: Vec<DisplayOutputConfig>,
     /// Historial de perfiles por combinación de monitores conectados (recuerda disposición, escala y altura al reconectar)
@@ -5761,7 +5769,7 @@ fn default_output_brightness() -> f64 {
     100.0
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DisplayOutputConfig {
     pub connector: String,
     pub name: String,
@@ -5780,6 +5788,30 @@ pub struct DisplayOutputConfig {
     /// Diagonal física real del panel en pulgadas (permite corregir datos genéricos de EDID)
     #[serde(default)]
     pub diagonal_inches: Option<f64>,
+    /// Cuánto se gira la imagen en el sentido de las agujas del reloj: 0, 90, 180 o 270 grados.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotation: u16,
+    /// Conector de la pantalla que duplica. Una duplicada no forma parte del escritorio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror_of: Option<String>,
+    /// Perfil de color (`icc::Profile::id`); sin él, los colores van a la pantalla tal cual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_profile: Option<String>,
+}
+
+fn is_zero(value: &u16) -> bool {
+    *value == 0
+}
+
+/// Qué mostrar en una televisión la primera vez que se conecta.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TvChoice {
+    /// Ampliar el escritorio y preguntar con un aviso.
+    #[default]
+    Ask,
+    Mirror,
+    Extend,
 }
 
 /// Indica si un conector físico corresponde a un panel integrado.
@@ -6101,11 +6133,32 @@ impl DisplayOutputConfig {
 
     /// Resolución lógica en el espacio virtual del compositor
     pub fn logical_size(&self) -> (i32, i32) {
+        let (w, h) = self.shown_size();
+        self.logical_size_at(w, h)
+    }
+
+    fn logical_size_at(&self, w: u32, h: u32) -> (i32, i32) {
         let s = if self.scale > 0.0 { self.scale } else { 1.0 };
-        (
-            (self.width as f64 / s).round() as i32,
-            (self.height as f64 / s).round() as i32,
-        )
+        ((w as f64 / s).round() as i32, (h as f64 / s).round() as i32)
+    }
+
+    /// Está girada un cuarto de vuelta: el ancho de la imagen es el alto del panel.
+    pub fn is_sideways(&self) -> bool {
+        self.rotation == 90 || self.rotation == 270
+    }
+
+    /// Resolución de la imagen, con la pantalla ya girada.
+    pub fn shown_size(&self) -> (u32, u32) {
+        if self.is_sideways() { (self.height, self.width) } else { (self.width, self.height) }
+    }
+
+    pub fn is_mirror(&self) -> bool {
+        self.mirror_of.is_some()
+    }
+
+    pub fn rect(&self) -> crate::display_layout::Rect {
+        let (w, h) = self.logical_size();
+        crate::display_layout::Rect { x: self.x, y: self.y, w, h }
     }
 }
 
@@ -6118,6 +6171,9 @@ impl Default for DisplaysConfig {
             show_resolutions_as_list: false,
             screen_corner_radius: 32.0,
             window_corner_radius: 32.0,
+            tv_choice: TvChoice::default(),
+            auto_brightness: false,
+            true_tone: false,
             outputs: Vec::new(),
             saved_profiles: Vec::new(),
             remembered_outputs: Vec::new(),
@@ -6227,36 +6283,160 @@ impl DisplaysConfig {
         Self::default()
     }
 
-    /// Recalcula las coordenadas lógicas X e Y de las pantallas para mantenerlas adyacentes
-    /// sin huecos muertos ni solapamientos cuando cambia la escala o el orden horizontal.
+    /// Puestos en `outputs` de las pantallas que forman el escritorio: todas menos las duplicadas.
+    pub fn desktop_outputs(&self) -> Vec<usize> {
+        (0..self.outputs.len()).filter(|&i| !self.outputs[i].is_mirror()).collect()
+    }
+
+    /// Deja las pantallas pegadas, sin huecos ni solapamientos, tal como están ordenadas. Al cambiar
+    /// la escala, la resolución o el giro de una, usar [`Self::resize_outputs`].
     pub fn recalculate_layout(&mut self) {
-        if self.outputs.is_empty() {
+        let before = self.outputs.iter().map(DisplayOutputConfig::rect).collect::<Vec<_>>();
+        self.arrange_from(&before);
+    }
+
+    /// Aplica un cambio de tamaño a las pantallas sin que cambie en qué lado está cada una.
+    pub fn resize_outputs(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = self.outputs.iter().map(DisplayOutputConfig::rect).collect::<Vec<_>>();
+        change(self);
+        self.arrange_from(&before);
+    }
+
+    fn arrange_from(&mut self, before: &[crate::display_layout::Rect]) {
+        if self.outputs.is_empty() || before.len() != self.outputs.len() {
             return;
         }
-
-        let primary_idx = self.outputs.iter().position(|o| o.primary).unwrap_or(0);
+        self.drop_broken_mirrors();
+        let desktop = self.desktop_outputs();
+        let primary_idx = desktop.iter().copied().find(|&i| self.outputs[i].primary).unwrap_or(desktop[0]);
         for (idx, output) in self.outputs.iter_mut().enumerate() {
             output.primary = idx == primary_idx;
         }
         self.master_scale = self.outputs[primary_idx].scale;
 
-        // Ordenar índices de izquierda a derecha según su coordenada X actual
-        let mut order: Vec<usize> = (0..self.outputs.len()).collect();
-        order.sort_by_key(|&idx| (self.outputs[idx].x, !self.outputs[idx].primary));
-
-        let mut cursor_x: i32 = 0;
-        for idx in order {
-            self.outputs[idx].x = cursor_x;
-            let (lw, _) = self.outputs[idx].logical_size();
-            cursor_x += lw.max(100);
+        let sizes: Vec<_> = desktop.iter().map(|&i| self.outputs[i].logical_size()).collect();
+        let before: Vec<_> = desktop.iter().map(|&i| before[i]).collect();
+        let root = desktop.iter().position(|&i| i == primary_idx).unwrap_or(0);
+        let spots = crate::display_layout::arrange(&before, &sizes, root);
+        for (&i, (x, y)) in desktop.iter().zip(spots) {
+            (self.outputs[i].x, self.outputs[i].y) = (x, y);
         }
+    }
 
-        // Normalizar coordenadas verticales Y para que al menos un monitor toque el borde superior (y = 0)
-        if let Some(min_y) = self.outputs.iter().map(|o| o.y).min() {
-            for o in &mut self.outputs {
-                o.y = (o.y - min_y).max(0);
+    /// Una duplicada vuelve a ser una pantalla más si la que copiaba ya no está, o si ella misma
+    /// copia a otra; siempre queda al menos una en el escritorio.
+    fn drop_broken_mirrors(&mut self) {
+        let sources: Vec<String> = self
+            .outputs
+            .iter()
+            .filter(|o| !o.is_mirror())
+            .map(|o| Self::normalize_connector_name(&o.connector).to_string())
+            .collect();
+        for output in &mut self.outputs {
+            let found = output.mirror_of.as_deref().is_none_or(|of| {
+                sources.iter().any(|s| s.eq_ignore_ascii_case(Self::normalize_connector_name(of)))
+            });
+            if !found {
+                output.mirror_of = None;
             }
         }
+    }
+
+    /// Hace que `output_idx` duplique a `source_idx`, o que vuelva al escritorio con `None`.
+    pub fn set_mirror(&mut self, output_idx: usize, source_idx: Option<usize>) {
+        if output_idx >= self.outputs.len() || source_idx == Some(output_idx) {
+            return;
+        }
+        let Some(source) = source_idx.and_then(|i| self.outputs.get(i)).map(|o| o.connector.clone()) else {
+            if self.outputs[output_idx].mirror_of.take().is_some() {
+                // Donde estaba puede haber ahora otra: vuelve a la derecha del todo.
+                let right = self.outputs.iter().map(|o| o.x + o.logical_size().0).max().unwrap_or(0);
+                (self.outputs[output_idx].x, self.outputs[output_idx].y) = (right, 0);
+            }
+            self.recalculate_layout();
+            return;
+        };
+        if self.outputs.iter().any(|o| o.connector == source && o.is_mirror()) {
+            return;
+        }
+        let own = self.outputs[output_idx].connector.clone();
+        // Las que la duplicaban a ella pasan a duplicar a la misma.
+        for output in &mut self.outputs {
+            if output.mirror_of.as_deref() == Some(&own) {
+                output.mirror_of = Some(source.clone());
+            }
+        }
+        self.outputs[output_idx].mirror_of = Some(source.clone());
+        if self.outputs[output_idx].primary {
+            for output in &mut self.outputs {
+                output.primary = output.connector == source;
+            }
+        }
+        self.recalculate_layout();
+    }
+
+    /// Gira la imagen de una pantalla.
+    pub fn set_rotation(&mut self, output_idx: usize, degrees: u16) {
+        if output_idx < self.outputs.len() && matches!(degrees, 0 | 90 | 180 | 270) {
+            self.resize_outputs(|cfg| cfg.outputs[output_idx].rotation = degrees);
+        }
+    }
+
+    /// Suelta una pantalla en un sitio: queda pegada a la más cercana, por el lado donde cayó.
+    pub fn move_output(&mut self, output_idx: usize, x: i32, y: i32) {
+        if output_idx < self.outputs.len() {
+            (self.outputs[output_idx].x, self.outputs[output_idx].y) = (x, y);
+            self.recalculate_layout();
+        }
+    }
+
+    /// La pantalla del escritorio que comparte borde con `output_idx`, y en qué lado de esa otra está
+    /// `output_idx`.
+    pub fn neighbour_of(&self, output_idx: usize) -> Option<(usize, crate::display_layout::Side)> {
+        let own = self.outputs.get(output_idx).filter(|o| !o.is_mirror())?.rect();
+        self.desktop_outputs()
+            .into_iter()
+            .filter(|&i| i != output_idx)
+            .min_by_key(|&i| {
+                let other = self.outputs[i].rect();
+                let touching = |a: i32, aw: i32, b: i32, bw: i32| (b - (a + aw)).max(a - (b + bw)).max(0);
+                let gap = touching(own.x, own.w, other.x, other.w).max(touching(own.y, own.h, other.y, other.h));
+                (gap, !self.outputs[i].primary)
+            })
+            .map(|i| (i, self.outputs[i].rect().side_of(&own)))
+    }
+
+    /// Iguala una pantalla con otra a partir de dos marcas alineadas a ojo: le pone la escala y la
+    /// altura (o el desplazamiento, si están una encima de otra) con las que una ventana atravesada
+    /// se ve de una pieza. También corrige su diagonal, para que el enlace 1:1 use lo medido y no lo
+    /// que diga el monitor. Devuelve `false`, sin tocar nada, si la medida no sirve.
+    pub fn match_by_eye(&mut self, reference: usize, adjusted: usize, seen: crate::display_layout::EyeMatch) -> bool {
+        let (Some(a), Some(b)) = (self.outputs.get(reference), self.outputs.get(adjusted)) else {
+            return false;
+        };
+        let side = a.rect().side_of(&b.rect());
+        let Some((scale, offset)) = seen.solve(a.scale).filter(|_| reference != adjusted) else {
+            return false;
+        };
+        let origin = (a.x, a.y);
+        let diagonal = a.ppi().map(|ppi| {
+            let pixels = (b.width as f64).hypot(b.height as f64);
+            (pixels / (ppi * scale / a.scale) * 100.0).round() / 100.0
+        });
+        self.resize_outputs(|cfg| {
+            let output = &mut cfg.outputs[adjusted];
+            output.scale = scale;
+            output.diagonal_inches = diagonal.or(output.diagonal_inches);
+        });
+        let moved = (self.outputs[reference].x - origin.0, self.outputs[reference].y - origin.1);
+        let output = &mut self.outputs[adjusted];
+        if side.is_beside() {
+            output.y = origin.1 + moved.1 + offset;
+        } else {
+            output.x = origin.0 + moved.0 + offset;
+        }
+        self.recalculate_layout();
+        true
     }
 
     /// Devuelve el preset enlazado activo (Some(1), Some(2), o None)
@@ -6309,9 +6489,10 @@ impl DisplaysConfig {
             .iter()
             .position(|output| output.primary)
             .unwrap_or(0);
-        self.outputs[primary_idx].scale = scale;
-        self.sync_linked_scales_from(primary_idx);
-        self.recalculate_layout();
+        self.resize_outputs(|cfg| {
+            cfg.outputs[primary_idx].scale = scale;
+            cfg.sync_linked_scales_from(primary_idx);
+        });
     }
 
     /// Aplica el enlace físico 1:1 sincronizando la escala de todos los monitores
@@ -6331,9 +6512,10 @@ impl DisplaysConfig {
         let primary_idx = self.outputs.iter().position(|o| o.primary).unwrap_or(0);
         let primary_scale = self.master_scale.clamp(0.75, 3.0);
         self.master_scale = (primary_scale * 10000.0).round() / 10000.0;
-        self.outputs[primary_idx].scale = self.master_scale;
-        self.sync_linked_scales_from(primary_idx);
-        self.recalculate_layout();
+        self.resize_outputs(|cfg| {
+            cfg.outputs[primary_idx].scale = cfg.master_scale;
+            cfg.sync_linked_scales_from(primary_idx);
+        });
     }
 
     /// Actualiza la escala maestra unificada y recalcula ambas pantallas 1:1
@@ -6343,10 +6525,11 @@ impl DisplaysConfig {
         if self.linked_physical_1to1 {
             self.apply_1to1_link();
         } else {
-            if let Some(p) = self.outputs.iter_mut().find(|o| o.primary) {
-                p.scale = clamped;
-            }
-            self.recalculate_layout();
+            self.resize_outputs(|cfg| {
+                if let Some(p) = cfg.outputs.iter_mut().find(|o| o.primary) {
+                    p.scale = clamped;
+                }
+            });
         }
     }
 
@@ -6357,17 +6540,12 @@ impl DisplaysConfig {
             return;
         }
         let clamped = (new_scale.clamp(0.75, 3.0) * 10000.0).round() / 10000.0;
-        self.outputs[output_idx].scale = clamped;
-
-        if self.linked_physical_1to1 {
-            self.sync_linked_scales_from(output_idx);
-            let primary_idx = self.outputs.iter().position(|o| o.primary).unwrap_or(0);
-            self.master_scale = self.outputs[primary_idx].scale;
-        } else if self.outputs[output_idx].primary {
-            self.master_scale = clamped;
-        }
-
-        self.recalculate_layout();
+        self.resize_outputs(|cfg| {
+            cfg.outputs[output_idx].scale = clamped;
+            if cfg.linked_physical_1to1 {
+                cfg.sync_linked_scales_from(output_idx);
+            }
+        });
     }
 
     /// Ajusta una pantalla sin modificar la escala de las demás.
@@ -6379,63 +6557,47 @@ impl DisplaysConfig {
         self.set_output_scale(output_idx, new_scale);
     }
 
-    /// Intercambia el orden horizontal (Izquierda <-> Derecha) de los monitores
+    /// Da la vuelta al orden de las pantallas: la de la izquierda pasa a la derecha y la de arriba, abajo.
     pub fn swap_horizontal_order(&mut self) {
-        if self.outputs.len() < 2 {
-            return;
+        let stacked = self.is_stacked();
+        for output in &mut self.outputs {
+            let (w, h) = output.logical_size();
+            if stacked {
+                output.y = -(output.y + h);
+            } else {
+                output.x = -(output.x + w);
+            }
         }
-        let mut order: Vec<usize> = (0..self.outputs.len()).collect();
-        order.sort_by_key(|&idx| (self.outputs[idx].x, !self.outputs[idx].primary));
-        order.reverse();
-
-        let mut cursor_x = 0;
-        for idx in order {
-            self.outputs[idx].x = cursor_x;
-            let (lw, _) = self.outputs[idx].logical_size();
-            cursor_x += lw.max(100);
-        }
+        self.recalculate_layout();
     }
 
-    /// Aplica un modo de alineación vertical entre las pantallas ("top", "center", "bottom", "desk")
-    pub fn set_vertical_alignment(&mut self, mode: &str) {
-        if self.outputs.is_empty() {
-            return;
-        }
-        let max_h = self
-            .outputs
-            .iter()
-            .map(|o| o.logical_size().1)
-            .max()
-            .unwrap_or(1080);
+    /// Las pantallas están una encima de otra: lo que se alinea es la posición horizontal.
+    pub fn is_stacked(&self) -> bool {
+        let desktop = self.desktop_outputs();
+        desktop.len() > 1
+            && desktop.iter().all(|&i| self.neighbour_of(i).is_some_and(|(_, side)| !side.is_beside()))
+    }
 
-        match mode {
-            "top" => {
-                for o in &mut self.outputs {
-                    o.y = 0;
-                }
+    /// Alinea las pantallas entre sí por arriba, por el centro o por abajo ("top", "center",
+    /// "bottom", "desk"); si están una encima de otra, por la izquierda, el centro o la derecha.
+    pub fn set_vertical_alignment(&mut self, mode: &str) {
+        let stacked = self.is_stacked();
+        let along = |o: &DisplayOutputConfig| if stacked { o.logical_size().0 } else { o.logical_size().1 };
+        let longest = self.desktop_outputs().iter().map(|&i| along(&self.outputs[i])).max().unwrap_or(0);
+        for (i, o) in self.outputs.iter_mut().enumerate() {
+            let at = match mode {
+                "top" => 0,
+                "center" => (longest - along(o)) / 2,
+                "bottom" => longest - along(o),
+                "desk" if o.primary || i == 0 => 519,
+                "desk" => 0,
+                _ => return,
+            };
+            if stacked {
+                o.x = at;
+            } else {
+                o.y = at;
             }
-            "center" => {
-                for o in &mut self.outputs {
-                    let (_, lh) = o.logical_size();
-                    o.y = ((max_h - lh) / 2).max(0);
-                }
-            }
-            "bottom" => {
-                for o in &mut self.outputs {
-                    let (_, lh) = o.logical_size();
-                    o.y = (max_h - lh).max(0);
-                }
-            }
-            "desk" => {
-                for (i, o) in self.outputs.iter_mut().enumerate() {
-                    if o.primary || i == 0 {
-                        o.y = 519;
-                    } else {
-                        o.y = 0;
-                    }
-                }
-            }
-            _ => {}
         }
         self.recalculate_layout();
     }
@@ -6644,6 +6806,7 @@ impl DisplaysConfig {
                 primary,
                 brightness: 100.0,
                 diagonal_inches,
+                ..Default::default()
             });
         }
 
@@ -6658,8 +6821,7 @@ impl DisplaysConfig {
                 screen_corner_radius: 32.0,
                 window_corner_radius: 32.0,
                 outputs,
-                saved_profiles: Vec::new(),
-                remembered_outputs: Vec::new(),
+                ..Default::default()
             };
             cfg.apply_1to1_link();
             Some(cfg)
@@ -7814,6 +7976,7 @@ mod tests {
             primary: true,
             brightness: 100.0,
             diagonal_inches: Some(24.0),
+            ..Default::default()
         };
         let hdmi = DisplayOutputConfig {
             connector: "HDMI-A-1".to_string(),
@@ -7828,6 +7991,7 @@ mod tests {
             primary: false,
             brightness: 100.0,
             diagonal_inches: Some(27.0),
+            ..Default::default()
         };
 
         // Even at (0, 0), HDMI-A-1 must never match DP-1 by stale coordinates when connector is present.
@@ -8350,6 +8514,7 @@ mod tests {
                 primary: true,
                 brightness: 100.0,
                 diagonal_inches: Some(27.0),
+                ..Default::default()
             },
             DisplayOutputConfig {
                 connector: "HDMI-A-1".to_string(),
@@ -8364,6 +8529,7 @@ mod tests {
                 primary: false,
                 brightness: 100.0,
                 diagonal_inches: Some(24.0),
+                ..Default::default()
             },
         ];
         cfg.outputs[0].diagonal_inches = Some(27.0);
@@ -8387,6 +8553,96 @@ mod tests {
         assert!(!cfg.linked_physical_1to1);
         assert!((cfg.outputs[1].scale - 2.0).abs() < 0.001);
         assert!((cfg.outputs[0].scale - 1.5).abs() < 0.001);
+    }
+
+    fn two_screens() -> DisplaysConfig {
+        let screen = |connector: &str, x, y, scale, primary| DisplayOutputConfig {
+            connector: connector.to_string(),
+            width: 3840,
+            height: 2160,
+            x,
+            y,
+            scale,
+            primary,
+            diagonal_inches: Some(27.0),
+            ..Default::default()
+        };
+        DisplaysConfig {
+            outputs: vec![screen("DP-1", 0, 420, 1.75, true), screen("HDMI-A-1", 2194, 0, 1.5, false)],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn turning_a_screen_swaps_its_sides_and_keeps_its_place() {
+        let mut cfg = two_screens();
+        cfg.set_rotation(0, 90);
+        assert_eq!(cfg.outputs[0].logical_size(), (1234, 2194));
+        assert_eq!((cfg.outputs[0].x, cfg.outputs[1].x), (0, 1234));
+        cfg.set_rotation(0, 45);
+        assert_eq!(cfg.outputs[0].rotation, 90);
+        cfg.set_rotation(0, 0);
+        assert_eq!((cfg.outputs[0].x, cfg.outputs[1].x), (0, 2194));
+        // Lo que no se usa no se escribe en el archivo.
+        let text = toml::to_string_pretty(&cfg).unwrap();
+        assert!(!text.contains("rotation") && !text.contains("mirror_of"));
+    }
+
+    #[test]
+    fn a_mirror_leaves_the_desktop_and_comes_back() {
+        let mut cfg = two_screens();
+        cfg.set_mirror(0, Some(1));
+        assert_eq!(cfg.outputs[0].mirror_of.as_deref(), Some("HDMI-A-1"));
+        assert!(cfg.outputs[1].primary && !cfg.outputs[0].primary);
+        assert_eq!((cfg.outputs[1].x, cfg.outputs[1].y), (0, 0));
+        assert_eq!(cfg.desktop_outputs(), [1]);
+        // No se puede duplicar una duplicada: no quedaría ninguna.
+        cfg.set_mirror(1, Some(0));
+        assert_eq!(cfg.desktop_outputs(), [1]);
+        cfg.set_mirror(0, None);
+        assert_eq!(cfg.desktop_outputs(), [0, 1]);
+        assert_eq!((cfg.outputs[0].x, cfg.outputs[1].x), (2560, 0));
+
+        cfg.set_mirror(0, Some(1));
+        cfg.outputs.remove(1);
+        cfg.recalculate_layout();
+        assert!(!cfg.outputs[0].is_mirror() && cfg.outputs[0].primary);
+    }
+
+    #[test]
+    fn matching_by_eye_sets_scale_height_and_real_size() {
+        let mut cfg = two_screens();
+        cfg.set_vertical_alignment("top");
+        // La ventana va de 500 a 1500 px en la de referencia y se ve igual de 700 a 1500 en la otra.
+        let seen = crate::display_layout::EyeMatch { reference: (500.0, 1500.0), adjusted: (700.0, 1500.0) };
+        assert!(cfg.match_by_eye(0, 1, seen));
+        assert_eq!(cfg.outputs[1].scale, 1.4);
+        let global = |cfg: &DisplaysConfig, i: usize, px: f64| cfg.outputs[i].y as f64 + px / cfg.outputs[i].scale;
+        for (a, b) in [(500.0, 700.0), (1500.0, 1500.0)] {
+            assert!((global(&cfg, 0, a) - global(&cfg, 1, b)).abs() < 1.5);
+        }
+        // Al enlazar 1:1 ya no se mueve nada: la diagonal es la medida.
+        cfg.linked_physical_1to1 = true;
+        cfg.apply_1to1_link();
+        assert!((cfg.outputs[1].scale - 1.4).abs() < 0.002);
+        let before = cfg.outputs[1].scale;
+        let wrong = crate::display_layout::EyeMatch { reference: (500.0, 1500.0), adjusted: (700.0, 710.0) };
+        assert!(!cfg.match_by_eye(0, 1, wrong));
+        assert_eq!(cfg.outputs[1].scale, before);
+    }
+
+    #[test]
+    fn stacked_screens_stay_stacked() {
+        let mut cfg = two_screens();
+        cfg.move_output(1, 100, -1300);
+        assert!(cfg.is_stacked());
+        assert_eq!(cfg.neighbour_of(1).map(|n| n.1), Some(crate::display_layout::Side::Above));
+        cfg.set_output_scale_independent(1, 2.0);
+        assert_eq!((cfg.outputs[0].y, cfg.outputs[1].y), (1080, 0));
+        cfg.set_vertical_alignment("center");
+        assert_eq!((cfg.outputs[0].x, cfg.outputs[1].x), (0, 137));
+        cfg.swap_horizontal_order();
+        assert_eq!((cfg.outputs[0].y, cfg.outputs[1].y), (0, 1234));
     }
 
     #[test]
@@ -8441,6 +8697,7 @@ mod tests {
             primary: true,
             brightness: 100.0,
             diagonal_inches: None,
+            ..Default::default()
         });
         assert!(cfg.find_for_connector("card0-DP-1").is_some());
         assert!(cfg.find_for_connector("DP-2").is_none());
@@ -8463,6 +8720,7 @@ mod tests {
                 primary: true,
                 brightness: 100.0,
                 diagonal_inches: Some(27.0),
+                ..Default::default()
             },
             DisplayOutputConfig {
                 connector: "eDP-1".to_string(),
@@ -8477,6 +8735,7 @@ mod tests {
                 primary: false,
                 brightness: 100.0,
                 diagonal_inches: None,
+                ..Default::default()
             },
         ];
 
@@ -9779,6 +10038,7 @@ apps = []
             primary: true,
             brightness: 85.0,
             diagonal_inches: Some(27.0),
+            ..Default::default()
         };
         let hdmi1 = DisplayOutputConfig {
             connector: "HDMI-A-1".to_string(),
@@ -9793,6 +10053,7 @@ apps = []
             primary: false,
             brightness: 92.0,
             diagonal_inches: Some(24.0),
+            ..Default::default()
         };
 
         let mut cfg = DisplaysConfig {

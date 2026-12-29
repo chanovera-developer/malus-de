@@ -3,7 +3,7 @@
 
 use crate::state::MalusState;
 use malus_de_common::config::{read_keyboard_backlight_pct, set_keyboard_backlight_pct, KeyboardPrefsConfig};
-use std::path::PathBuf;
+use malus_de_common::light_sensor::LightSensor;
 use std::time::{Duration, Instant};
 
 const SAMPLE_EVERY: Duration = Duration::from_secs(3);
@@ -15,7 +15,7 @@ const BRIGHT_LUX: f64 = 60.0;
 pub struct KeyboardLight {
     /// `None` hasta la primera comprobación.
     present: Option<bool>,
-    sensor: Option<PathBuf>,
+    sensor: Option<LightSensor>,
     sampled_at: Option<Instant>,
     /// Nivel que tenía antes de apagarla por inactividad.
     before_idle: Option<f64>,
@@ -31,7 +31,7 @@ impl KeyboardLight {
     fn is_present(&mut self) -> bool {
         if self.present.is_none() {
             self.present = Some(read_keyboard_backlight_pct().is_some());
-            self.sensor = light_sensor();
+            self.sensor = LightSensor::find();
         }
         self.present == Some(true)
     }
@@ -62,7 +62,7 @@ impl KeyboardLight {
         if !prefs.adjust_backlight_low_light || self.before_idle.is_some() || !due {
             return;
         }
-        let Some(lux) = self.sensor.as_ref().and_then(read_lux) else { return };
+        let Some(lux) = self.sensor.as_ref().and_then(LightSensor::lux) else { return };
         self.sampled_at = Some(now);
         let dark = is_dark(lux, self.dark);
         if self.dark != Some(dark) {
@@ -74,20 +74,6 @@ impl KeyboardLight {
 
 fn is_dark(lux: f64, was_dark: Option<bool>) -> bool {
     lux < if was_dark == Some(true) { BRIGHT_LUX } else { DARK_LUX }
-}
-
-fn light_sensor() -> Option<PathBuf> {
-    std::fs::read_dir("/sys/bus/iio/devices")
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|dir| dir.join("in_illuminance_raw").exists() || dir.join("in_illuminance_input").exists())
-}
-
-fn read_lux(dir: &PathBuf) -> Option<f64> {
-    let number = |name: &str| std::fs::read_to_string(dir.join(name)).ok()?.trim().parse::<f64>().ok();
-    number("in_illuminance_input")
-        .or_else(|| Some(number("in_illuminance_raw")? * number("in_illuminance_scale").unwrap_or(1.0)))
 }
 
 impl MalusState {

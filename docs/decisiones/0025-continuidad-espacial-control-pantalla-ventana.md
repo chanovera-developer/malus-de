@@ -41,6 +41,7 @@ Con **Graft** ([ADR 0018](0018-graft-continuidad-entre-equipos-sin-cuenta.md)) y
 ### 5. Integración en Ajustes y CLI
 - **Ajustes › Pantallas (`displays_pane.rs`):**
   - Se activan los 3 interruptores de Control Universal en *Avanzado…* (retirando «por implementar»).
+  - *Actualización (2026-12-29):* todo ello está en **Ajustes > General > PollenDrop y continuidad**, junto a «Mis equipos» (`crates/settings/src/link_spatial.rs`). Pantallas solo trata las de este equipo.
   - Nueva tarjeta *Continuidad entre equipos*: asignación de **Borde izquierdo** y **Borde derecho** a equipos de «Mis equipos», y control de **Pantalla externa virtual** (equipo, resolución, lado y Conectar/Desconectar).
   - Botón `+ Añadir pantalla` en el escenario superior de monitores y soporte generalizado para arrastrar N monitores en *Organizar*.
 - **CLI (`malus-de-ctl spatial ...`):** `status`, `control`, `extend`, `disconnect-display`, `send-window` y `stop-window`.

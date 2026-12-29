@@ -19,6 +19,8 @@ malus-de-dialogs.workspace = true
 # El cliente del llavero, para las tarjetas de Wallet.
 malus-de-passwords = { path = "../passwords" }
 gtk4 = { workspace = true }
+# La ventana que atraviesa dos pantallas para igualarlas.
+gtk4-layer-shell = { workspace = true }
 libadwaita = { workspace = true }
 glib = { workspace = true }
 gio = { workspace = true }

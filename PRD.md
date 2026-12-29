@@ -124,9 +124,9 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Efectos:** esquinas squircle, sombras procedurales, desenfoque Dual-Kawase con refracción en los bordes, esquinas redondeadas de la pantalla, transición animada entre claro y oscuro.
 - **Animaciones:** Genie o escala al minimizar, Hoyo Negro al cerrar, gelatina opcional al mover, encajar y maximizar ventanas y al mover widgets del escritorio, y apertura y cierre comunes para los modales ([ADR 0021](docs/decisiones/0021-animacion-modales.md)).
 - **Decoraciones:** semáforo a la izquierda (cerrar, minimizar, maximizar) o a la derecha (minimizar, maximizar, cerrar) para las ventanas que no dibujan su propia barra.
-- **Pantallas:** escala fraccionaria por pantalla, conexión en caliente, disposición en vivo y enlace *TrueSize* 1:1 según la densidad física de cada panel.
+- **Pantallas:** escala fraccionaria por pantalla, conexión en caliente, disposición libre (también una encima de otra), giro, duplicación, perfiles de color, Night Shift con horario y enlace *TrueSize* 1:1 según la densidad física de cada panel. «Igualar a ojo» calcula la altura y la escala de un monitor con una ventana atravesada entre los dos.
 - **Fondo:** imagen, par claro/oscuro, degradado o color sólido. Lo dibuja el propio compositor.
-- **Pendiente:** compartir pantalla (M20), Night Shift con horario, VRR y color (M19), métodos de entrada y protocolos para juegos (M21), y los puntos 2–5 y 7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
+- **Pendiente:** compartir pantalla (M20), VRR y alto rango dinámico (M19), métodos de entrada y protocolos para juegos (M21), y los puntos 2–4 y 7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
 
 ### 3.2. Ventanas y espacios (`crates/compositor`)
 
@@ -324,7 +324,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M16** | Teclas multimedia y OSD | ✅ | |
 | **M17** | Gestos y esquinas activas | ✅ | |
 | **M18** | Energía e inactividad | 🟡 | Hay batería, perfiles, inactividad (atenuar, apagar la pantalla y bloquear) y bloqueo al suspender; faltan la tapa y suspender solo tras un tiempo. |
-| **M19** | Night Shift y pantalla | 🟡 | Hay brillo por pantalla y Night Shift manual con temperatura; faltan el horario, VRR y el color. |
+| **M19** | Night Shift y pantalla | 🟡 | Hay brillo por pantalla, Night Shift con horario, perfiles de color (con asistente para calibrar), giro y duplicación; faltan VRR y el alto rango dinámico. |
 | **M20** | Compartir pantalla | 📋 | Sin empezar. |
 | **M21** | Métodos de entrada, emojis y juegos | 📋 | Sin empezar. |
 | **M22** | Concentración y avisos | ✅ | |
@@ -442,7 +442,7 @@ La lista sale de buscar qué preferencias no lee ningún componente. Puede falta
 | **Componentes de interfaz (M30)** | El control deslizante del Centro de Control, como variante del común. Los botones y el reloj de la barra se quedan en cápsula (decidido el 2026-12-27). | [ADR 0022](docs/decisiones/0022-framework-ui-malus.md) |
 | **Panel Abrir/Guardar (M31)** | Aplicaciones X11 (`x11:<xid>`), casillas y desplegables del portal (`choices`), animación de cierre y un fallo: los cambios de la carpeta no siempre se ven al momento. | [ADR 0016](docs/decisiones/0016-file-chooser-pendiente.md) |
 | **Dock (M2)** | Porcentaje de descarga de Brave y Chromium. | [ADR 0013](docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md), [0014](docs/decisiones/0014-dock-beta-pendiente.md) |
-| **Escalado (M8)** | Apps X11 y clientes sin escala fraccionaria, desvíos de ±1 px, y las disposiciones de pantallas en vertical. | [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) |
+| **Escalado (M8)** | Apps X11 y clientes sin escala fraccionaria, y desvíos de ±1 px. | [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) |
 | **Batería (M18)** | Registrar el uso con Ajustes cerrado y aplicar las opciones de energía avanzadas. | [ADR 0010](docs/decisiones/0010-bateria-pendiente.md) |
 | **Branches (M11)** | Resaltar el código en Quick Look y buscar en el índice de Canopy. | [ADR 0006](docs/decisiones/0006-branches-pendiente.md) |
 | **Seguridad (M32)** | Aislar `ffplay`, la extracción de archivos y el fondo, y quitar al greeter los grupos `video` e `input`. | [ADR 0024](docs/decisiones/0024-auditoria-seguridad.md) |

@@ -769,6 +769,9 @@ pub struct MalusState {
     pub key_remap: crate::key_remap::KeyRemap,
     pub text_inputs: crate::text_input::TextInputs,
     pub keyboard_light: crate::keyboard_light::KeyboardLight,
+    /// Tono de las pantallas: Night Shift y su horario.
+    pub tone: crate::display_color::Tone,
+    pub room_light: crate::room_light::RoomLight,
     /// Texto por escribir en la ventana activa cuando recupere el foco (emojis).
     pub pending_text: Option<(String, Instant)>,
     pub window_restore_geometries: HashMap<WlSurface, (Point<i32, Logical>, Size<i32, Logical>)>,
@@ -2536,6 +2539,8 @@ impl MalusState {
             key_remap: Default::default(),
             text_inputs: Default::default(),
             keyboard_light: Default::default(),
+            tone: Default::default(),
+            room_light: Default::default(),
             pending_text: None,
             window_restore_geometries: HashMap::new(),
             centered_transient_windows: HashMap::new(),
@@ -4208,7 +4213,7 @@ impl MalusState {
                         .broadcast(&IpcMessage::ReloadDisplaysConfig);
                 }
                 IpcMessage::ReloadDisplayBrightness => {
-                    crate::display_color::DisplayColor::reload();
+                    self.tone.reload();
                     self.pending_brightness_reload = true;
                 }
                 IpcMessage::ThemeTransitionPrepared { .. } => {}
@@ -15947,6 +15952,7 @@ mod tests {
                 primary: false,
                 brightness: 100.0,
                 diagonal_inches: None,
+                ..Default::default()
             },
             DisplayOutputConfig {
                 connector: "DP-2".to_string(),
@@ -15961,6 +15967,7 @@ mod tests {
                 primary: true,
                 brightness: 100.0,
                 diagonal_inches: None,
+                ..Default::default()
             },
         ];
 

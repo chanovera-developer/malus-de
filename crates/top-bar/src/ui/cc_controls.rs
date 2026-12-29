@@ -240,7 +240,7 @@ pub fn state(kind: ControlWidgetKind) -> State {
             state.detail = on.then(|| t("control_center.voice_note_recording").to_string());
             on
         }
-        NightShift => NightShiftConfig::load().enabled,
+        NightShift => NightShiftConfig::load().is_active(),
         DockAutoHide => DockConfig::load_or_create_default().auto_hide,
         BackgroundSounds => accessibility().background_sounds,
         IncreaseContrast => accessibility().increase_contrast,
@@ -415,7 +415,7 @@ pub fn run(kind: ControlWidgetKind) {
             }
         }
         VoiceNote => voice_note::toggle(),
-        NightShift => BrightnessService::set_night_shift(!NightShiftConfig::load().enabled),
+        NightShift => BrightnessService::set_night_shift(!NightShiftConfig::load().is_active()),
         Calculator => {
             if let Some(path) = calculator() {
                 open_app(&path);

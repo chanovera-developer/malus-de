@@ -546,7 +546,6 @@ button.disp-stepper-right {
 .disp-inline-val {
     font-size: 13px;
     font-weight: 400;
-    color: alpha(@window_fg_color, 0.85);
 }
 
 .res-thumb-btn {
@@ -842,22 +841,57 @@ viewport {
     border-radius: 7px;
 }
 
-.disp-content-pane {
-    background-color: transparent;
-    padding: 0px 0px 18px 0px;
+/* Pantallas: miniaturas de tamaño y lista de resoluciones */
+.disp-sizes {
+    padding: 16px 6px 6px 6px;
 }
 
-.disp-stage-banner {
-    background-color: alpha(@window_fg_color, 0.046);
-    border-bottom: 1px solid alpha(@borders, 0.42);
-    padding: 4px 22px 12px 22px;
-}
-
-.disp-res-list-row-active {
-    background-color: alpha(@window_fg_color, 0.08);
+button.disp-size-btn {
+    background: none;
     border: none;
     box-shadow: none;
-    border-radius: 0px;
+    outline: none;
+    padding: 0;
+    margin: 0;
+}
+
+.disp-size-name {
+    font-size: 11.5px;
+    font-weight: 400;
+}
+
+.disp-size-chosen {
+    font-weight: 700;
+}
+
+.disp-size-points {
+    font-size: 10.5px;
+    font-weight: 400;
+    color: alpha(@window_fg_color, 0.55);
+}
+
+.disp-res-list {
+    padding: 6px 12px 4px 12px;
+}
+
+button.disp-res-row {
+    background: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 0;
+    border-bottom: 1px solid alpha(@window_fg_color, 0.07);
+    min-height: 23px;
+    padding: 0 6px;
+    margin: 0;
+    font-weight: 400;
+}
+
+button.disp-res-row:hover {
+    background-color: alpha(@window_fg_color, 0.04);
+}
+
+button.disp-res-row.disp-res-row-active {
+    background-color: alpha(@window_fg_color, 0.13);
 }
 
 /* ==========================================
@@ -1415,29 +1449,6 @@ button.dock-radius-expand-btn.expanded image.dock-radius-chevron {
     color: alpha(@window_fg_color, 0.62);
 }
 
-scale.disp-bright-slider {
-    padding: 6px 4px 4px 4px;
-}
-
-scale.disp-bright-slider marks {
-    margin-top: 6px;
-    padding-top: 2px;
-    font-size: 10.5px;
-    color: alpha(@window_fg_color, 0.62);
-}
-
-scale.disp-bright-slider marks indicator {
-    min-height: 5px;
-    color: alpha(@window_fg_color, 0.28);
-}
-
-button.disp-bright-preset-btn {
-    padding: 0px 8px;
-    min-height: 22px;
-    font-size: 11.5px;
-    font-weight: 500;
-}
-
 /* Panel General y subvistas estilo macOS Tahoe */
 .gen-hero-card {
     padding: 18px 20px 16px 20px;
@@ -1910,6 +1921,12 @@ entry.wifi-details-entry.bt-details-name-entry {
 }
 
 entry.wifi-details-entry.bt-details-name-entry:focus-within {
+    color: @window_fg_color;
+}
+
+/* La ventana atravesada entre dos pantallas (displays_match.rs) */
+window.display-match {
+    background: transparent;
     color: @window_fg_color;
 }
 

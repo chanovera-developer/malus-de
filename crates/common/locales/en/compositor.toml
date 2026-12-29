@@ -159,6 +159,12 @@ disabled = "Disabled"
 language = "Language"
 input_source = "Input source"
 
+[compositor.tv]
+title = "“{name}” connected"
+body = "What do you want to see on the TV?"
+mirror = "Mirror"
+extend = "Extend Desktop"
+
 [compositor.recording]
 notif_completed_title = "Screen recording completed"
 notif_saved_body = "Saved to {path}"

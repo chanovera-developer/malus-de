@@ -221,7 +221,8 @@ fn device_row(list: &GtkBox, dev: &MyDevice) -> GtkBox {
     row
 }
 
-pub(crate) fn show_my_devices(parent: &ApplicationWindow) {
+/// `on_close` se llama al cerrarla, por si se añadió o se quitó algún equipo.
+pub(crate) fn show_my_devices(parent: &ApplicationWindow, on_close: Rc<dyn Fn()>) {
     let dialog = gtk4::Window::builder()
         .transient_for(parent)
         .destroy_with_parent(true)
@@ -270,6 +271,7 @@ pub(crate) fn show_my_devices(parent: &ApplicationWindow) {
             .build(),
     );
     refresh(&list, fetch_my_devices);
+    list.connect_unmap(move |_| on_close());
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)

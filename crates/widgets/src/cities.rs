@@ -99,7 +99,7 @@ pub fn here() -> Option<City> {
     thread_local! {
         static HERE: RefCell<Option<(String, Option<City>)>> = const { RefCell::new(None) };
     }
-    let zone = local_zone()?;
+    let zone = malus_de_common::sun::local_zone()?;
     HERE.with_borrow_mut(|known| {
         if known.as_ref().is_none_or(|(z, _)| *z != zone) {
             let table = std::fs::read_to_string("/usr/share/zoneinfo/zone.tab").unwrap_or_default();
@@ -114,15 +114,6 @@ pub fn of(item: &WidgetItem) -> Option<City> {
     item.cities.first().cloned().or_else(here)
 }
 
-fn local_zone() -> Option<String> {
-    let name = |text: &str| text.split_once("zoneinfo/").map_or(text, |(_, z)| z).to_string();
-    if let Some(tz) = std::env::var("TZ").ok().filter(|z| z.contains('/')) {
-        return Some(name(tz.trim_start_matches(':')));
-    }
-    let link = std::fs::read_link("/etc/localtime").ok()?;
-    link.to_str().filter(|l| l.contains("zoneinfo/")).map(name)
-}
-
 /// La ciudad que da nombre a `zone`; `table` es el `zone.tab` del sistema, con las coordenadas de todas.
 fn city_of_zone(zone: &str, table: &str) -> Option<City> {
     let own = zone.rsplit('/').next()?.replace('_', " ");
@@ -130,25 +121,8 @@ fn city_of_zone(zone: &str, table: &str) -> Option<City> {
     if let Some(row) = CITIES.iter().filter(|c| c.2 == zone).find(is_own) {
         return Some(city(row));
     }
-    let row = table.lines().find_map(|l| {
-        let mut cols = l.split('\t').skip(1);
-        let place = cols.next()?;
-        (cols.next()? == zone).then_some(place)
-    });
-    let (lat, lon) = coordinates(row?)?;
+    let (lat, lon) = malus_de_common::sun::zone_coordinates(zone, table)?;
     Some(City { name: own, zone: zone.into(), lat, lon })
-}
-
-/// «+1924-09909» o «+404251-0740023» (ISO 6709: grados, minutos y quizá segundos).
-fn coordinates(text: &str) -> Option<(f64, f64)> {
-    let at = text.char_indices().skip(1).find(|(_, c)| matches!(c, '+' | '-'))?.0;
-    let part = |s: &str, degrees: usize| -> Option<f64> {
-        let (sign, digits) = (if s.starts_with('-') { -1.0 } else { 1.0 }, s.get(1..)?);
-        let field = |from: usize, to: usize| digits.get(from..to).map_or(Some(0.0), |d| d.parse::<f64>().ok());
-        let whole: f64 = digits.get(..degrees)?.parse().ok()?;
-        Some(sign * (whole + field(degrees, degrees + 2)? / 60.0 + field(degrees + 2, degrees + 4)? / 3600.0))
-    };
-    Some((part(&text[..at], 2)?, part(&text[at..], 3)?))
 }
 
 /// En minúsculas y sin tildes, para buscar y ordenar.
@@ -324,9 +298,6 @@ mod tests {
         assert_eq!(johns.name, "St Johns");
         assert!((johns.lat - 47.566).abs() < 0.01 && (johns.lon + 52.716).abs() < 0.01, "{johns:?}");
         assert_eq!(at("Etc/UTC"), None);
-        let (lat, lon) = coordinates("+404251-0740023").unwrap();
-        assert!((lat - 40.714).abs() < 0.001 && (lon + 74.006).abs() < 0.001);
-        assert_eq!(coordinates("nada"), None);
     }
 
     #[test]

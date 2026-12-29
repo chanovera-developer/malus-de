@@ -7,9 +7,10 @@ use gtk4::{
     Window,
 };
 use malus_de_common::app_audio::{AudioEvent, AudioWatcher};
-use malus_de_common::config::DisplaysConfig;
+use malus_de_common::config::{DisplayOutputConfig, DisplaysConfig};
+use malus_de_common::edid::Edid;
 use malus_de_common::focus::{next_local_hour_unix, FocusConfig};
-use malus_de_common::i18n::t;
+use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{IpcClient, IpcMessage};
 use malus_de_common::night_shift::NightShiftConfig;
 use malus_de_ui::range_bar::RangeBar;
@@ -724,7 +725,7 @@ pub fn display(popover: &Window, brightness: &Scale, dark_btn: &Button) -> Subvi
         let (dark, night, truesize) = (dark.clone(), night.clone(), truesize.clone());
         Rc::new(move || {
             dark.set(malus_de_common::config::is_dark_mode_active());
-            night.set(NightShiftConfig::load().enabled);
+            night.set(NightShiftConfig::load().is_active());
             let cfg = DisplaysConfig::load();
             // Enlaza la escala de dos monitores: con uno no pinta nada.
             truesize.root.set_visible(cfg.outputs.len() > 1);
@@ -742,7 +743,7 @@ pub fn display(popover: &Window, brightness: &Scale, dark_btn: &Button) -> Subvi
     {
         let q = night.clone();
         night.button.connect_clicked(move |_| {
-            let on = !NightShiftConfig::load().enabled;
+            let on = !NightShiftConfig::load().is_active();
             BrightnessService::set_night_shift(on);
             q.set(on);
             crate::ui::cc_controls::refresh();
@@ -773,7 +774,16 @@ fn save_displays(cfg: &DisplaysConfig) {
     let _ = IpcClient::send_command(IpcMessage::ReloadDisplaysConfig);
 }
 
-/// «Duplicar pantalla». Con varios monitores deja elegir cuál es el principal.
+/// El nombre de una pantalla; si no le han puesto ninguno, el que da el propio monitor.
+fn display_name(out: &DisplayOutputConfig) -> String {
+    let name = out.name.trim();
+    if !name.is_empty() && name != out.connector {
+        return name.to_string();
+    }
+    Edid::of_connector(&out.connector).and_then(|edid| edid.name).unwrap_or_else(|| out.connector.clone())
+}
+
+/// «Duplicar pantalla». Con varios monitores, qué muestra cada uno y cuál es el principal.
 pub fn mirror(popover: &Window) -> Subview {
     let mut panel = Panel::new(t("control_center.panel_mirror"));
     let list = vbox();
@@ -795,25 +805,47 @@ pub fn mirror(popover: &Window) -> Subview {
         if cfg.outputs.len() < 2 {
             return;
         }
-        list.append(&separator());
-        let rows = list_box();
-        rows.append(&section_label(t("control_center.panel_main_display")));
-        for (i, out) in cfg.outputs.iter().enumerate() {
-            let name = if out.name.trim().is_empty() { &out.connector } else { &out.name };
-            let r = row(ListIcon::Glyph(Glyph::Display), name, out.primary);
+        let choice = |rows: &GtkBox, glyph: Glyph, name: &str, on: bool, index: usize, change: Rc<dyn Fn(&mut DisplaysConfig)>| {
+            let r = row(ListIcon::Glyph(glyph), name, on);
             let reload = reload.clone();
             r.button.connect_clicked(move |_| {
                 let mut cfg = DisplaysConfig::load();
-                if i < cfg.outputs.len() {
-                    cfg.set_primary_output(i);
+                if !on && index < cfg.outputs.len() {
+                    change(&mut cfg);
                     save_displays(&cfg);
                 }
                 let reload = reload.clone();
                 glib::idle_add_local_once(move || reload());
             });
             rows.append(&r.button);
+        };
+        let names: Vec<String> = cfg.outputs.iter().map(display_name).collect();
+        let desktop = cfg.desktop_outputs();
+        for (i, out) in cfg.outputs.iter().enumerate().filter(|(_, out)| !out.primary) {
+            list.append(&separator());
+            let rows = list_box();
+            rows.append(&section_label(&names[i]));
+            choice(&rows, Glyph::Display, t("control_center.panel_extend"), !out.is_mirror(), i, Rc::new(move |cfg| cfg.set_mirror(i, None)));
+            for &source in desktop.iter().filter(|&&source| source != i) {
+                let on = out.mirror_of.as_deref() == Some(cfg.outputs[source].connector.as_str());
+                let label = tf("control_center.panel_mirror_of", &[("name", &names[source])]);
+                choice(&rows, Glyph::Display, &label, on, i, Rc::new(move |cfg| {
+                    if source < cfg.outputs.len() {
+                        cfg.set_mirror(i, Some(source));
+                    }
+                }));
+            }
+            list.append(&rows);
         }
-        list.append(&rows);
+        if desktop.len() > 1 {
+            list.append(&separator());
+            let rows = list_box();
+            rows.append(&section_label(t("control_center.panel_main_display")));
+            for &i in &desktop {
+                choice(&rows, Glyph::Display, &names[i], cfg.outputs[i].primary, i, Rc::new(move |cfg| cfg.set_primary_output(i)));
+            }
+            list.append(&rows);
+        }
     }));
     refresh();
     Subview { panel, refresh }

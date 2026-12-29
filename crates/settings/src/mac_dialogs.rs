@@ -6,7 +6,7 @@ use malus_de_ui::{button, list, surface};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{ApplicationWindow, Box as GtkBox, Entry, Label, Orientation};
+use gtk4::{glib, ApplicationWindow, Box as GtkBox, Entry, Label, Orientation};
 use malus_de_common::i18n::t;
 
 use crate::vpn_pane::attach_scrim;
@@ -124,6 +124,65 @@ pub(crate) fn show_mac_confirm(
     } else {
         ok_btn.grab_focus();
     }
+}
+
+/// Aviso con cuenta atrás: si nadie pulsa `keep` en `seconds`, o se cierra, se llama a `on_revert`.
+pub(crate) fn show_mac_countdown(
+    parent: &ApplicationWindow,
+    title: &str,
+    body: impl Fn(u32) -> String + 'static,
+    (keep, revert): (&str, &str),
+    seconds: u32,
+    on_revert: impl Fn() + 'static,
+) {
+    let dialog = alert_window(parent, title, 320);
+    let vbox = alert_body_box();
+    let texts = alert_texts(title, &body(seconds));
+    let text = texts.last_child().and_downcast::<Label>();
+    vbox.append(&texts);
+    let buttons = GtkBox::builder().spacing(8).homogeneous(true).halign(gtk4::Align::End).build();
+    let (revert_wrap, revert_btn) = button::pill(revert, surface::Pill::Soft);
+    let (keep_wrap, keep_btn) = button::pill(keep, surface::Pill::Accent);
+    buttons.append(&revert_wrap);
+    buttons.append(&keep_wrap);
+    vbox.append(&buttons);
+    let decided = Rc::new(std::cell::Cell::new(false));
+    let on_revert = Rc::new(on_revert);
+    for (button, keeps) in [(&keep_btn, true), (&revert_btn, false)] {
+        let (dialog, decided, on_revert) = (dialog.clone(), decided.clone(), on_revert.clone());
+        button.connect_clicked(move |_| {
+            if !decided.replace(true) && !keeps {
+                on_revert();
+            }
+            crate::close_attached_modal(&dialog);
+        });
+    }
+    let left = std::cell::Cell::new(seconds);
+    let (weak, over, back) = (dialog.downgrade(), decided.clone(), on_revert.clone());
+    glib::timeout_add_seconds_local(1, move || {
+        let Some(dialog) = weak.upgrade().filter(|_| !over.get()) else { return glib::ControlFlow::Break };
+        left.set(left.get().saturating_sub(1));
+        if left.get() > 0 {
+            if let Some(text) = &text {
+                text.set_label(&body(left.get()));
+            }
+            return glib::ControlFlow::Continue;
+        }
+        if !over.replace(true) {
+            back();
+        }
+        crate::close_attached_modal(&dialog);
+        glib::ControlFlow::Break
+    });
+    dialog.connect_destroy(move |_| {
+        if !decided.replace(true) {
+            on_revert();
+        }
+    });
+    dialog.set_child(Some(&vbox));
+    crate::present_attached_modal(&dialog, parent);
+    // Si la pantalla se ha quedado en negro, Intro no debe aceptarla sin querer.
+    revert_btn.grab_focus();
 }
 
 /// Pide un nombre: tarjeta con `prompt` y la fila «Nombre», y «Cancelar» / «OK». «OK» se
