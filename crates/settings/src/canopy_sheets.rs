@@ -312,7 +312,7 @@ fn about(window: &ApplicationWindow) {
     let sheet = Sheet::new(window, t("settings_canopy.about_title"), 490);
     let column = GtkBox::builder().orientation(Orientation::Vertical).spacing(12).build();
     column.append(&Label::builder().label(t("settings_canopy.about_title")).css_classes(["card-section-title"]).xalign(0.0).build());
-    for part in ["local", "files", "web", "rates", "memory", "clipboard", "collect"] {
+    for part in ["local", "files", "web", "assistant", "rates", "memory", "clipboard", "collect"] {
         let texts = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).build();
         let title = tf(&format!("settings_canopy.about_{part}_title"), &[]);
         texts.append(&crate::sharing_sheets::title(&title));

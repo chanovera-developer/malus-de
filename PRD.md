@@ -91,7 +91,7 @@ Un workspace de Cargo con **28 crates**:
 | Grupo | Crates |
 | :--- | :--- |
 | Núcleo | `compositor`, `common` (configuración, IPC, traducciones, tema), `ctl` (línea de comandos) |
-| Shell | `shell` (binario), `top-bar`, `dock`, `notifications`, `wallpaper` (escritorio), `canopy` (lanza el Canopy del compositor) |
+| Shell | `shell` (binario), `top-bar`, `dock`, `notifications`, `wallpaper` (escritorio), `canopy` (lanza el Canopy del compositor), `assistant` (claves y red del asistente de Canopy) |
 | Interfaz | `ui` (componentes), `ui-gallery` (muestra), `widgets` (dibujo y datos de los widgets), `dialogs` |
 | Servicios | `clipboard`, `clipboard-ui`, `polkit-agent`, `polkit-dialog`, `portal`, `session-lock`, `link`, `spatial-viewer`, `screenshot` |
 | Aplicaciones | `branches`, `settings`, `terminal`, `passwords`, `preview`, `store` |
@@ -165,6 +165,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - Busca archivos y carpetas por su nombre en toda la carpeta personal, y elementos en los menús de la aplicación activa. En Ajustes se elige qué tipos salen y en qué ubicaciones no se busca. La lista de archivos se rehace al abrirlo y no se guarda en el disco; la de aplicaciones se actualiza sola al instalarlas.
 - **Teclas rápidas** (`Super + K` sobre un resultado) y un **historial** local: `↑` recupera las búsquedas, y lo que más se elige sale primero.
 - Puede buscar en internet con el navegador. No se envía nada hasta que se elige ese resultado.
+- **Asistente** (`crates/assistant`), apagado de fábrica: pregunta a un servicio de inteligencia artificial y enseña la respuesta ahí mismo, y se puede seguir preguntando. Cada uno elige el servicio en Ajustes: Claude o ChatGPT con su plan, Claude o Gemini con una clave de API, Ollama en el equipo, o abrir la pregunta en el navegador con una cuenta gratuita. Solo contesta: no ve la pantalla ni los archivos, ni hace nada en el equipo.
 - **Pendiente:** ver [5.7](#57-canopy-dock-y-escritorio).
 
 ### 3.6. Escritorio (`crates/wallpaper`)

@@ -6769,6 +6769,14 @@ pub struct CanopyConfig {
     /// Ubicaciones en las que no se busca.
     #[serde(default)]
     pub excluded_folders: Vec<PathBuf>,
+    /// Ofrecer preguntarle al asistente lo que se ha escrito.
+    #[serde(default)]
+    pub ask_assistant: bool,
+    #[serde(default)]
+    pub assistant: crate::assistant::Service,
+    /// Modelo elegido en cada servicio, por su nombre en el archivo. Sin él, el de siempre.
+    #[serde(default)]
+    pub assistant_models: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for CanopyConfig {
@@ -6786,11 +6794,19 @@ impl Default for CanopyConfig {
             hidden_kinds: Vec::new(),
             hidden_extensions: Vec::new(),
             excluded_folders: Vec::new(),
+            ask_assistant: false,
+            assistant: crate::assistant::Service::default(),
+            assistant_models: Default::default(),
         }
     }
 }
 
 impl CanopyConfig {
+    /// El modelo elegido para `service`, o vacío si vale el de siempre.
+    pub fn model_for(&self, service: crate::assistant::Service) -> &str {
+        self.assistant_models.get(service.id()).map_or("", String::as_str)
+    }
+
     pub fn config_path() -> PathBuf {
         if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
             let p = PathBuf::from(&xdg);
@@ -7731,6 +7747,8 @@ mod tests {
             clipboard_retention_minutes: 30,
             web_engine: crate::canopy::WebEngine::Brave,
             hidden_kinds: vec![crate::canopy::FileKind::Developer],
+            assistant: crate::assistant::Service::ChatgptWeb,
+            assistant_models: [("gemini".to_string(), "gemini-pro".to_string())].into(),
             hidden_extensions: vec!["log".into()],
             ..CanopyConfig::default()
         })
@@ -7741,6 +7759,9 @@ mod tests {
         assert!(!parsed.show_clipboard);
         assert_eq!(parsed.clipboard_retention_minutes, 30);
         assert_eq!(parsed.web_engine, crate::canopy::WebEngine::Brave);
+        assert_eq!(parsed.assistant, crate::assistant::Service::ChatgptWeb);
+        assert_eq!(parsed.model_for(crate::assistant::Service::Gemini), "gemini-pro");
+        assert_eq!(parsed.model_for(crate::assistant::Service::Claude), "");
         assert_eq!(parsed.hidden_kinds, [crate::canopy::FileKind::Developer]);
         assert_eq!(parsed.hidden_extensions, ["log"]);
         // El archivo de antes, sin lo nuevo.

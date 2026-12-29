@@ -29,6 +29,7 @@ mod biometrics_pane;
 mod fingerprint_art;
 mod bluetooth_pane;
 mod camera;
+mod canopy_assistant;
 mod canopy_pane;
 mod canopy_sheets;
 mod cups;
@@ -996,7 +997,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                     "menubar" => "barra de menus menu bar menubar centro de control control center reloj clock bateria battery canopy bluetooth airdrop enfoque focus pantalla display sonido sound clima weather",
                     "dock" => "escritorio desktop dock organizador visual stage manager widgets navegador browser ventanas windows mosaico tiling mission control esquinas activas hot corners atajos shortcuts aladino genie",
                     "siri" => "pip siri asistente assistant voz voice inteligencia intelligence chatgpt extension consulta visual visual lookup sugerencias suggestions idioma language respuestas responses",
-                    "canopy" => "canopy busqueda search spotlight aplicaciones apps archivos files carpetas folders portapapeles clipboard privacidad privacy internet web historial history teclas rapidas quick keys menus",
+                    "canopy" => "canopy busqueda search spotlight aplicaciones apps archivos files carpetas folders portapapeles clipboard privacidad privacy internet web historial history teclas rapidas quick keys menus asistente assistant inteligencia artificial ia ai claude chatgpt gemini ollama",
                     "notifications" => "notificaciones notifications avisos alerts tiras banners sonidos sounds previsualizar previews centro center apps",
                     "sound" => "sonido sound volumen volume audio alerta alert salida output entrada input microfono microphone bocinas speakers balance silencio mute efectos effects",
                     "focus" => "enfoque focus no molestar do not disturb dnd silencio quiet concentracion interrupciones interruptions horario schedule",

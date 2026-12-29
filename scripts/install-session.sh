@@ -50,6 +50,7 @@ BINARIES=(
     "malus-de-compositor"
     "malus-de-shell"
     "malus-de-canopy"
+    "malus-de-assistant"
     "malus-de-screenshot"
     "malus-de-clipboard"
     "malus-de-clipboard-ui"

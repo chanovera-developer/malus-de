@@ -5,7 +5,7 @@
 use crate::mac_dialogs::{show_mac_alert, show_mac_confirm};
 use crate::notifications_pane::{row, scrolled_pane, select, switch_row};
 use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
-use crate::{canopy_sheets, sharing_sheets as sheets};
+use crate::{canopy_assistant, canopy_sheets, sharing_sheets as sheets};
 use gtk4::prelude::*;
 use gtk4::{Align, ApplicationWindow, Box as GtkBox, Label, Orientation, ScrolledWindow};
 use malus_de_common::canopy::{History, QuickKeys, WebEngine};
@@ -51,7 +51,7 @@ fn card() -> GtkBox {
     GtkBox::builder().orientation(Orientation::Vertical).build()
 }
 
-fn separator() -> GtkBox {
+pub(crate) fn separator() -> GtkBox {
     GtkBox::builder().css_classes(["wifi-hairline-sep"]).build()
 }
 
@@ -60,7 +60,7 @@ fn note(text: &str) -> Label {
 }
 
 /// Título y explicación; lo que se elige va detrás.
-fn row_with_note(title: &str, text: Option<&str>) -> GtkBox {
+pub(crate) fn row_with_note(title: &str, text: Option<&str>) -> GtkBox {
     let texts = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).valign(Align::Center).build();
     texts.append(&Label::builder().label(title).css_classes(["wifi-row-title"]).xalign(0.0).build());
     if let Some(text) = text {
@@ -130,6 +130,9 @@ pub fn create_canopy_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
         engine.set_sensitive(on);
         glib::Propagation::Proceed
     });
+
+    let assistant = canopy_assistant::Card::new(window, &cfg);
+    add_card(&assistant.root);
 
     // Teclas rápidas e historial
     let memory = card();
@@ -213,6 +216,7 @@ pub fn create_canopy_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
         web_switch.set_active(loaded.search_web);
         engine_button.set_sensitive(loaded.search_web);
         set_engine(engine_at(loaded.web_engine));
+        assistant.reload();
         apps.set_active(loaded.show_apps);
         files.set_active(loaded.show_files);
         folders.set_active(loaded.show_folders);

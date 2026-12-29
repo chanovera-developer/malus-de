@@ -46,6 +46,7 @@ pub mod sleep;
 pub mod snap_layouts;
 pub mod snap_refit;
 pub mod spatial;
+mod canopy_assistant;
 mod canopy_files;
 mod canopy_loader;
 pub mod canopy_motion;

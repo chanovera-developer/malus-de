@@ -545,11 +545,11 @@ fn font(ctx: &Cairo, weight: FontWeight, size: f64) {
     ctx.set_font_size(size);
 }
 
-fn set(ctx: &Cairo, [r, g, b]: [f64; 3], alpha: f64) {
+pub(crate) fn set(ctx: &Cairo, [r, g, b]: [f64; 3], alpha: f64) {
     ctx.set_source_rgba(r, g, b, alpha);
 }
 
-fn advance(ctx: &Cairo, text: &str) -> f64 {
+pub(crate) fn advance(ctx: &Cairo, text: &str) -> f64 {
     ctx.text_extents(text).map_or(0.0, |ext| ext.x_advance())
 }
 

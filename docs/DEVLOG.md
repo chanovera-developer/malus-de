@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-29] — Canopy: un asistente, con el servicio que elija cada uno
+
+- **En Canopy** ([`canopy_assistant.rs`](../crates/compositor/src/canopy_assistant.rs)): un resultado más, «Preguntar a …», detrás de lo que hay en el equipo y antes de internet. `Super + Intro` pregunta sin buscarlo en la lista. La respuesta sale según llega y se puede seguir preguntando; `Super + C` la copia y `Escape` la detiene. La conversación no se guarda.
+- **Apagado de fábrica, y nada se envía hasta elegirlo.** Con cada pregunta va lo ya hablado en esa conversación (hasta seis respuestas) y nada más: ni la pantalla, ni los archivos, ni el portapapeles.
+- **Un programa aparte** ([`crates/assistant`](../crates/assistant/src/main.rs)) guarda las claves en el llavero y sale a internet. Ni el compositor ni Ajustes tienen las claves. Canopy lo inicia con cada pregunta y lo para, con todo lo que haya abierto, al cancelar.
+- **Los servicios**, en Ajustes > Canopy ([`canopy_assistant.rs`](../crates/settings/src/canopy_assistant.rs)):
+  - *Claude, con tu plan:* ejecuta el Claude Code que tenga instalado cada uno, sin herramientas ni personalizaciones y sin guardar la sesión. Malus no ve su cuenta: iniciar sesión lo hace ese programa. Necesita un plan de pago. Se quita `ANTHROPIC_API_KEY` del entorno, porque tendría preferencia y se cobraría aparte.
+  - *Claude, con clave de API:* con la [biblioteca oficial](https://crates.io/crates/anthropic), que solo se enlaza en este programa.
+  - *ChatGPT, con tu plan:* [«Sign in with ChatGPT»](https://developers.openai.com/siwc/token-sharing-open-source/) para aplicaciones locales de código abierto (OAuth con PKCE y vuelta a `127.0.0.1`). Los permisos se renuevan de uno en uno, porque cada renovación sirve una sola vez.
+  - *Gemini, con clave de API,* y *Ollama,* en el propio equipo. Con `curl`; las claves le llegan por la entrada estándar, no en los argumentos.
+  - *Claude o ChatGPT en el navegador:* abre la pregunta en su web. Es lo que sirve con una cuenta gratuita.
+- **Los problemas se dicen con lo que hay que hacer:** sin sesión, clave mala, límite del plan, sin conexión, modelo que ya no está. Una clave se prueba antes de guardarla.
+- **Texto pegado:** se quitan los caracteres de control. Uno nulo habría cerrado el compositor al dibujarlo.
+- Pruebas de los crates tocados. En una sesión aislada, con un Claude Code simulado: preguntar, seguir la conversación, copiar, detener, el aviso de límite, iniciar sesión, y guardar una clave en el llavero. Fuera de ella: una pregunta real con un plan de Claude, Ollama simulado, y las respuestas de Google y de Anthropic a una clave falsa. **Sin probar:** iniciar sesión y preguntar con una cuenta de ChatGPT, y preguntar con claves de verdad de Gemini y de Claude.
+
 ## [2026-12-29] — Canopy: todo lo de Ajustes, y que funcione
 
 - **La sección** ([`canopy_pane.rs`](../crates/settings/src/canopy_pane.rs), [`canopy_sheets.rs`](../crates/settings/src/canopy_sheets.rs)) sigue la de Spotlight y ya no tiene nada «por implementar»: tipos de archivo visibles, extensiones ocultas, ubicaciones en las que no se busca, teclas rápidas, historial, menús y portapapeles. Borrar algo pregunta antes.

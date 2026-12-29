@@ -1,0 +1,21 @@
+[package]
+name = "malus-de-assistant"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "El asistente de Canopy: pregunta al servicio elegido y devuelve la respuesta según llega"
+
+[dependencies]
+malus-de-common.workspace = true
+# Solo por el llavero (`passwords_core::keyring`).
+malus-de-passwords = { path = "../passwords" }
+# La biblioteca oficial, para Claude con clave de API. Los demás servicios van con `curl`.
+anthropic = { version = "0.5", default-features = false, features = ["rustls"] }
+tokio = { version = "1", features = ["rt", "macros"] }
+base64 = "0.22"
+getrandom = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"

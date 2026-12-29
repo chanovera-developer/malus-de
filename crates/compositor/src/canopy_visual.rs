@@ -39,6 +39,7 @@ use tracing::{info, warn};
 use crate::canopy_files::{CanopyFiles, FileEntry, Question};
 use crate::canopy_loader::{CanopyLoader, Icon, IconPixels, Settings};
 use crate::canopy_motion::{self, BubblePose, Bubbles, Spring};
+use crate::canopy_assistant::{Assistant, Click};
 use crate::canopy_notepad::{self, Calculator, Ink, Notepad, Task};
 use crate::cc_glass::{CanopyGlass, CanopyLook, CanopyShape, Glass};
 
@@ -236,6 +237,8 @@ pub enum CanopyMode {
     /// Bloc de cálculo. No tiene botón propio: se llega con `Super + 5`, desde una cuenta o desde las
     /// acciones.
     Notepad,
+    /// La conversación con el asistente. Se llega al preguntarle algo.
+    Assistant,
 }
 
 impl CanopyMode {
@@ -251,7 +254,7 @@ impl CanopyMode {
 
     pub fn button_index(self) -> Option<usize> {
         match self {
-            Self::Search | Self::Notepad => None,
+            Self::Search | Self::Notepad | Self::Assistant => None,
             Self::Applications => Some(0),
             Self::Files => Some(1),
             Self::Actions => Some(2),
@@ -267,6 +270,7 @@ impl CanopyMode {
             Self::Actions => t("compositor.canopy.mode_actions_title"),
             Self::Clipboard => t("compositor.canopy.mode_clipboard_title"),
             Self::Notepad => t("compositor.canopy.mode_notepad_title"),
+            Self::Assistant => t("assistant.title"),
         }
     }
 
@@ -278,12 +282,13 @@ impl CanopyMode {
             Self::Actions => t("compositor.canopy.placeholder_actions"),
             Self::Clipboard => t("compositor.canopy.placeholder_clipboard"),
             Self::Notepad => t("compositor.canopy.calc_hint"),
+            Self::Assistant => t("assistant.another"),
         }
     }
 
     pub fn shortcut_badge(self) -> &'static str {
         match self {
-            Self::Search => "",
+            Self::Search | Self::Assistant => "",
             Self::Applications => "⌘1",
             Self::Files => "⌘2",
             Self::Actions => "⌘3",
@@ -325,7 +330,7 @@ impl CanopyMode {
                 t("compositor.canopy.chip_text"),
                 t("compositor.canopy.chip_links"),
             ],
-            Self::Notepad => Vec::new(),
+            Self::Notepad | Self::Assistant => Vec::new(),
         }
     }
 }
@@ -395,6 +400,8 @@ pub enum ResultExecuteAction {
     /// Un elemento de la lista de menús que mandó la barra.
     RunMenuItem { list: u64, index: usize },
     OpenNotepad,
+    /// Preguntárselo al asistente: hasta aquí no se ha enviado nada.
+    Ask,
     ToggleTheme,
     SystemLogout,
     SystemReboot,
@@ -422,6 +429,7 @@ pub enum RowIconKind {
     Action,
     Menu,
     Web,
+    Assistant,
     Clipboard,
 }
 
@@ -601,6 +609,7 @@ pub struct CanopyState {
     loader: CanopyLoader,
     calculator: Calculator,
     notepad: Notepad,
+    assistant: Assistant,
     /// Dónde se ha pedido pegar: lo del portapapeles llega un poco después.
     pasting: Option<CanopyMode>,
     /// Tecla que sigue pulsada, y cuándo y cada cuánto se repite.
@@ -670,6 +679,7 @@ impl CanopyState {
             loader: CanopyLoader::new(),
             calculator: Calculator::new(),
             notepad: Notepad::default(),
+            assistant: Assistant::default(),
             pasting: None,
             held_key: None,
             pending_drag: None,
@@ -895,6 +905,7 @@ impl CanopyState {
         if let Some(text) = self.calculator.poll() {
             self.paste(&text);
         }
+        self.assistant.poll();
         if let Some(settings) = self.loader.poll() {
             self.apply_settings(settings);
             changed = true;
@@ -988,6 +999,7 @@ impl CanopyState {
         self.enter_waits = false;
         self.files.ask(None);
         self.notepad.hover(None);
+        self.assistant.clear();
         self.closing = Some(Closing {
             started_at: now,
             output_name: self.active_output_name.take(),
@@ -1116,6 +1128,8 @@ impl CanopyState {
             CAPSULE_H
         } else if self.mode == CanopyMode::Notepad {
             self.notepad.height()
+        } else if self.mode == CanopyMode::Assistant {
+            self.assistant.height()
         } else if self.is_only_sum() {
             CAPSULE_H + SUM_FOOTER_H
         } else if self.mode == CanopyMode::Applications {
@@ -1207,6 +1221,9 @@ impl CanopyState {
         } else if self.mode == CanopyMode::Notepad {
             self.hovered_button = None;
             self.notepad.hover(Some((lx - cap_x, ly - cap_y)));
+        } else if self.mode == CanopyMode::Assistant {
+            self.hovered_button = None;
+            self.assistant.hover(Some((lx - cap_x, ly - cap_y)));
         } else {
             self.hovered_button = None;
             (self.hovered_filter, self.hovered_row) = self.card_hit(lx, ly, &pose);
@@ -1341,6 +1358,17 @@ impl CanopyState {
             let task = self.notepad.click(lx - cap_x, ly - cap_y, &self.calculator);
             self.run_task(task);
             self.sync_transitions(now);
+            return true;
+        }
+        if self.mode == CanopyMode::Assistant {
+            match self.assistant.click(lx - cap_x, ly - cap_y) {
+                Click::None => {}
+                Click::Copy(text) => copy_to_clipboard(&text),
+                Click::Open(page) => {
+                    open_with_default(page.as_ref());
+                    self.close();
+                }
+            }
             return true;
         }
 
@@ -1507,6 +1535,10 @@ impl CanopyState {
             self.notepad.scroll_by(vertical_delta * 28.0);
             return true;
         }
+        if self.mode == CanopyMode::Assistant {
+            self.assistant.scroll_by(vertical_delta * 28.0);
+            return true;
+        }
         let max_scroll = if self.mode == CanopyMode::Applications {
             let rows = self.filtered_apps().len().div_ceil(5);
             ((rows as f64) * 98.0 - 290.0).max(0.0)
@@ -1519,6 +1551,9 @@ impl CanopyState {
     }
 
     pub fn set_mode(&mut self, mode: CanopyMode, now: Instant) {
+        if mode != CanopyMode::Assistant {
+            self.assistant.clear();
+        }
         self.mode = mode;
         self.active_filter = 0;
         self.selected_index = 0;
@@ -1534,6 +1569,7 @@ impl CanopyState {
     }
 
     pub fn reset_to_compact_search(&mut self, now: Instant) {
+        self.assistant.clear();
         self.apps_only = false;
         self.query.clear();
         self.mode = CanopyMode::Search;
@@ -1560,7 +1596,10 @@ impl CanopyState {
 
         // Escape progresivo: si hay plantilla, modo o texto activo, vuelve a la cápsula compacta; si ya está compacta, cierra Canopy
         if raw == keysyms::KEY_Escape {
-            if self.active_template.is_some() {
+            // Antes de irse, dejar de esperar la respuesta.
+            if self.assistant.stop() {
+                self.sync_transitions(now);
+            } else if self.active_template.is_some() {
                 self.active_template = None;
                 self.sync_transitions(now);
             } else if self.apps_only && self.mode == CanopyMode::Applications {
@@ -1613,6 +1652,15 @@ impl CanopyState {
                     }
                     return true;
                 }
+                // Preguntar sin buscarlo en la lista.
+                keysyms::KEY_Return | keysyms::KEY_KP_Enter if self.mode == CanopyMode::Search && self.can_ask() => {
+                    self.ask_assistant(now);
+                    return true;
+                }
+                keysyms::KEY_c | keysyms::KEY_C if self.mode == CanopyMode::Assistant => {
+                    self.copy_answer();
+                    return true;
+                }
                 keysyms::KEY_k | keysyms::KEY_K => {
                     self.edit_quick_keys();
                     return true;
@@ -1645,12 +1693,36 @@ impl CanopyState {
             return true;
         }
 
+        if self.mode == CanopyMode::Assistant {
+            match raw {
+                keysyms::KEY_Return | keysyms::KEY_KP_Enter => {
+                    if !self.assistant.is_running() {
+                        self.ask_assistant(now);
+                    }
+                    return true;
+                }
+                keysyms::KEY_c | keysyms::KEY_C if modifiers.ctrl => {
+                    self.copy_answer();
+                    return true;
+                }
+                keysyms::KEY_Up => self.assistant.scroll_by(-28.0),
+                keysyms::KEY_Down => self.assistant.scroll_by(28.0),
+                keysyms::KEY_Page_Up => self.assistant.page(-1.0),
+                keysyms::KEY_Page_Down => self.assistant.page(1.0),
+                // Con el campo vacío no se sale: se perdería la conversación por un toque de más.
+                keysyms::KEY_BackSpace if self.query.is_empty() => {}
+                keysyms::KEY_Tab | keysyms::KEY_ISO_Left_Tab => {}
+                _ => return self.type_text(sym, modifiers, now),
+            }
+            return true;
+        }
+
         // Enter / Return -> activar elemento o ejecutar plantilla inline
         if raw == keysyms::KEY_Return || raw == keysyms::KEY_KP_Enter {
             // Nadie ha elegido buscar en internet: es lo único que hay mientras llegan los archivos.
             let early = self.files.pending()
                 && self.selected_index == 0
-                && self.current_rows().first().is_none_or(|row| matches!(row.icon_kind, RowIconKind::Web));
+                && self.current_rows().first().is_none_or(|row| matches!(row.icon_kind, RowIconKind::Web | RowIconKind::Assistant));
             if early && self.active_template.is_none() && !self.enter_waits {
                 self.enter_waits = true;
             } else {
@@ -1743,7 +1815,15 @@ impl CanopyState {
             return true;
         }
 
-        // Entrada de texto Unicode desde Keysym
+        self.type_text(sym, modifiers, now)
+    }
+
+    /// Entrada de texto Unicode desde Keysym, y el borrado mientras se le escribe al asistente.
+    fn type_text(&mut self, sym: Keysym, modifiers: ModifiersState, now: Instant) -> bool {
+        if sym.raw() == keysyms::KEY_BackSpace {
+            self.query.pop();
+            return true;
+        }
         if !modifiers.ctrl && !modifiers.alt && !modifiers.logo {
             if let Some(ch) = keysym_to_char(sym) {
                 if let Some(ref mut tpl) = self.active_template {
@@ -1763,6 +1843,32 @@ impl CanopyState {
         }
 
         true
+    }
+
+    /// Si lo que se ha escrito se le puede preguntar al asistente.
+    fn can_ask(&self) -> bool {
+        self.canopy_cfg.ask_assistant && self.active_template.is_none() && self.query.trim().chars().count() > 1
+    }
+
+    /// Le pregunta lo escrito: aquí, o en el navegador si el servicio elegido es de los de allí.
+    fn ask_assistant(&mut self, now: Instant) {
+        let question = std::mem::take(&mut self.query);
+        let service = self.canopy_cfg.assistant;
+        if let Some(url) = service.web_url(question.trim()) {
+            open_with_default(url.as_ref());
+            return self.close();
+        }
+        if self.mode != CanopyMode::Assistant {
+            self.set_mode(CanopyMode::Assistant, now);
+        }
+        self.assistant.ask(service, self.canopy_cfg.model_for(service), &question);
+        self.sync_transitions(now);
+    }
+
+    fn copy_answer(&mut self) {
+        if let Some(answer) = self.assistant.copy() {
+            copy_to_clipboard(&answer);
+        }
     }
 
     /// La tecla sigue pulsada: se repite hasta [`Self::release_key`], como en cualquier ventana. `rate`
@@ -1814,7 +1920,10 @@ impl CanopyState {
         if self.mode == CanopyMode::Notepad {
             self.notepad.insert(text);
         } else {
-            let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+            // Una pregunta puede llevar pegado un párrafo entero.
+            let most = if self.canopy_cfg.ask_assistant { malus_de_common::assistant::MAX_QUESTION } else { 200 };
+            let words = text.split(|ch: char| ch.is_whitespace() || ch.is_control()).filter(|word| !word.is_empty());
+            let line: String = words.collect::<Vec<_>>().join(" ").chars().take(most).collect();
             let field = match self.active_template.as_mut() {
                 Some(tpl) if tpl.active_field == 0 => &mut tpl.field1_value,
                 Some(tpl) => &mut tpl.field2_value,
@@ -2057,6 +2166,7 @@ impl CanopyState {
                 copy_to_clipboard(&text);
                 self.close();
             }
+            ResultExecuteAction::Ask => self.ask_assistant(now),
             ResultExecuteAction::OpenNotepad => {
                 self.query.clear();
                 self.set_mode(CanopyMode::Notepad, now);
@@ -2109,7 +2219,7 @@ impl CanopyState {
         let written = self.query.to_lowercase();
         let length = self.query.chars().count();
         let row = self.current_rows().into_iter().next()?;
-        let completes = length >= 2 && !matches!(row.icon_kind, RowIconKind::Web | RowIconKind::Calculator);
+        let completes = length >= 2 && !matches!(row.icon_kind, RowIconKind::Web | RowIconKind::Assistant | RowIconKind::Calculator);
         let rest: String = row.title.chars().skip(length).collect();
         (completes && !rest.is_empty() && row.title.to_lowercase().starts_with(&written)).then_some(rest)
     }
@@ -2226,11 +2336,22 @@ impl CanopyState {
 
         let sum = self.sum();
         let written = self.query.trim();
-        let web = self.canopy_cfg.search_web
-            && sum.is_none()
+        let is_text = sum.is_none()
             && written.chars().count() > 1
             && !(self.canopy_cfg.show_calculations && malus_de_common::calc::looks_like_one(&self.query));
-        if web {
+        if is_text && self.can_ask() {
+            let service = self.canopy_cfg.assistant;
+            let here = service.web_url("").is_none();
+            rows.push(CanopyRowItem {
+                title: tf("assistant.ask_title", &[("service", service.name()), ("query", written)]),
+                subtitle: t(if here { "assistant.ask_subtitle" } else { "assistant.ask_web_subtitle" }).to_string(),
+                badge: t("assistant.badge").to_string(),
+                icon_kind: RowIconKind::Assistant,
+                action: ResultExecuteAction::Ask,
+                target: None,
+            });
+        }
+        if is_text && self.canopy_cfg.search_web {
             let engine = self.canopy_cfg.web_engine;
             rows.push(CanopyRowItem {
                 title: tf("compositor.canopy.web_title", &[("query", written)]),
@@ -2262,7 +2383,7 @@ impl CanopyState {
     pub fn current_rows(&self) -> Vec<CanopyRowItem> {
         let query = fold(self.query.trim());
         match self.mode {
-            CanopyMode::Applications | CanopyMode::Notepad => Vec::new(),
+            CanopyMode::Applications | CanopyMode::Notepad | CanopyMode::Assistant => Vec::new(),
             CanopyMode::Files => self.files.found.iter().map(file_row).collect(),
             CanopyMode::Actions => builtin_actions()
                 .into_iter()
@@ -2423,6 +2544,7 @@ impl CanopyState {
         mix(&mut sig, self.loader.version());
         mix(&mut sig, self.calculator.version());
         mix(&mut sig, self.notepad.signature());
+        mix(&mut sig, self.assistant.signature());
         mix(&mut sig, u64::from(is_dark_theme));
         mix(&mut sig, u64::from(gpu_glass));
         mix(&mut sig, current_language() as u64);
@@ -2894,9 +3016,19 @@ impl CanopyState {
             self.draw_search_bar_contents(&vis_ctx, cap_x, cap_y, cap_w, expand_t, fg_main, fg_muted, is_dark);
         }
 
+        if self.mode == CanopyMode::Assistant {
+            let ink = Ink { main: fg_main, muted: fg_muted, dark: is_dark, alpha: expand_t.clamp(0.0, 1.0) };
+            vis_ctx.save().ok();
+            path_card_shape(&vis_ctx, cap_x, cap_y, cap_w, cap_h, cap_r, expand_t);
+            vis_ctx.clip();
+            vis_ctx.translate(cap_x, cap_y);
+            self.assistant.draw(&vis_ctx, cap_w, cap_h, ink);
+            vis_ctx.restore().ok();
+        }
+
         // 2.6. Si está expandido (expand_t > 0.05), dibujar chips de filtro y el cuerpo de resultados / cuadrícula de apps.
         // Al volver a la barra ya no hay nada que listar, y saldría «sin resultados» mientras se pliega.
-        if expand_t > 0.05 && self.is_expanded() && self.mode != CanopyMode::Notepad {
+        if expand_t > 0.05 && self.is_expanded() && !matches!(self.mode, CanopyMode::Notepad | CanopyMode::Assistant) {
             self.draw_expanded_contents(
                 &vis_ctx, cap_x, cap_y, cap_w, cap_h, cap_r, expand_t, fg_main, fg_muted, is_dark,
             );
@@ -2967,7 +3099,9 @@ impl CanopyState {
         let icon_cx = cap_x + 27.0;
         let ink = Ink { main: fg_main, muted: fg_muted, dark: is_dark, alpha: 1.0 };
         let sum = self.sum();
-        if sum.is_some() {
+        if self.mode == CanopyMode::Assistant {
+            draw_mode_button_icon(ctx, ICON_SPARKLE, icon_cx, center_y, fg_muted, 1.0);
+        } else if sum.is_some() {
             canopy_notepad::draw_equals(ctx, icon_cx, center_y, ink);
         } else {
             draw_magnifying_glass(ctx, icon_cx, center_y, fg_muted, 0.92);
@@ -3059,7 +3193,7 @@ impl CanopyState {
             let _ = ctx.show_text(placeholder);
         } else {
             // Lo escrito llega hasta la respuesta; si no cabe, se ve el final, que es donde se escribe.
-            let mut right = cap_x + cap_w - if self.mode == CanopyMode::Search { 24.0 } else { 60.0 };
+            let mut right = cap_x + cap_w - if self.mode.button_index().is_none() { 24.0 } else { 60.0 };
             if let Some(answer) = sum.as_ref() {
                 right = canopy_notepad::draw_answer(ctx, right, center_y, answer, None, false, ink) - 20.0;
                 ctx.select_font_face("Inter", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
@@ -3342,6 +3476,10 @@ impl CanopyState {
                         RowIconKind::Web => {
                             draw_badge_circle(ctx, icon_cx, icon_cy, 17.0, [0.22, 0.60, 0.72], alpha);
                             draw_mode_button_icon(ctx, ICON_GLOBE, icon_cx, icon_cy, [1.0; 3], alpha);
+                        }
+                        RowIconKind::Assistant => {
+                            draw_badge_circle(ctx, icon_cx, icon_cy, 17.0, [0.52, 0.42, 0.72], alpha);
+                            draw_mode_button_icon(ctx, ICON_SPARKLE, icon_cx, icon_cy, [1.0; 3], alpha);
                         }
                         RowIconKind::Clipboard => {
                             draw_badge_circle(
@@ -3684,6 +3822,7 @@ fn draw_magnifying_glass(ctx: &Context, cx: f64, cy: f64, col: [f64; 3], alpha: 
 const ICON_DOCUMENT: usize = 10;
 const ICON_GLOBE: usize = 11;
 const ICON_MENU: usize = 12;
+const ICON_SPARKLE: usize = 13;
 
 fn draw_mode_button_icon(ctx: &Context, index: usize, cx: f64, cy: f64, col: [f64; 3], alpha: f64) {
     ctx.save().ok();
@@ -3748,6 +3887,19 @@ fn draw_mode_button_icon(ctx: &Context, index: usize, cx: f64, cy: f64, col: [f6
             ctx.curve_to(cx + 4.6, cy - 4.0, cx + 4.6, cy + 4.0, cx, cy + 7.6);
             ctx.curve_to(cx - 4.6, cy + 4.0, cx - 4.6, cy - 4.0, cx, cy - 7.6);
             let _ = ctx.stroke();
+        }
+        ICON_SPARKLE => {
+            // Destello de cuatro puntas, con otro pequeño al lado
+            for (x, y, r) in [(cx - 1.4, cy + 1.2, 6.8), (cx + 6.0, cy - 5.6, 2.8)] {
+                let near = r * 0.16;
+                ctx.move_to(x, y - r);
+                ctx.curve_to(x + near, y - near, x + near, y - near, x + r, y);
+                ctx.curve_to(x + near, y + near, x + near, y + near, x, y + r);
+                ctx.curve_to(x - near, y + near, x - near, y + near, x - r, y);
+                ctx.curve_to(x - near, y - near, x - near, y - near, x, y - r);
+                ctx.close_path();
+            }
+            let _ = ctx.fill();
         }
         ICON_MENU => {
             // Menú desplegado, con el primer elemento elegido
@@ -5374,6 +5526,39 @@ mod tests {
         assert_eq!(titles(&mut canopy, "2+2").len(), 1);
         canopy.canopy_cfg.search_web = false;
         assert!(titles(&mut canopy, "xyzw").is_empty());
+    }
+
+    #[test]
+    fn the_assistant_is_offered_only_if_wanted_and_asked_only_if_chosen() {
+        let mut canopy = with_apps();
+        let offered = |canopy: &CanopyState| canopy.current_rows().iter().position(|row| matches!(row.action, ResultExecuteAction::Ask));
+        titles(&mut canopy, "capital de Islandia");
+        assert_eq!(offered(&canopy), None, "de fábrica, no");
+        canopy.canopy_cfg.ask_assistant = true;
+        assert_eq!(offered(&canopy), Some(0), "antes que internet");
+        assert_eq!(canopy.current_rows().len(), 2);
+        assert!(!canopy.assistant.is_running() && canopy.inline_autocomplete().is_none());
+        titles(&mut canopy, "nota");
+        assert!(offered(&canopy) > Some(1), "detrás de lo que hay en el equipo");
+        titles(&mut canopy, "12 USD a MXN");
+        assert_eq!(offered(&canopy), None, "una cuenta no se pregunta");
+    }
+
+    #[test]
+    fn the_conversation_goes_on_until_it_is_left() {
+        let mut canopy = with_apps();
+        canopy.canopy_cfg.ask_assistant = true;
+        canopy.set_mode(CanopyMode::Assistant, Instant::now());
+        let none = ModifiersState::default();
+        for key in [keysyms::KEY_a, keysyms::KEY_b, keysyms::KEY_BackSpace] {
+            press(&mut canopy, key, none);
+        }
+        assert_eq!((canopy.query.as_str(), canopy.mode), ("a", CanopyMode::Assistant));
+        press(&mut canopy, keysyms::KEY_BackSpace, none);
+        press(&mut canopy, keysyms::KEY_BackSpace, none);
+        assert_eq!(canopy.mode, CanopyMode::Assistant, "borrar de más no la cierra");
+        press(&mut canopy, keysyms::KEY_Escape, none);
+        assert!(canopy.is_open() && canopy.mode == CanopyMode::Search);
     }
 
     #[test]
