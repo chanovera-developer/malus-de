@@ -18,6 +18,7 @@ use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, Image, Label, ListBox, ListBoxRow,
     Orientation, ScrolledWindow, SelectionMode, Stack,
 };
+use malus_de_common::alert_sound::{play_effect, Effect};
 use malus_de_common::i18n::{t, tf};
 
 use crate::general_pane::{format_bytes_human, make_pending_badge};
@@ -2002,6 +2003,9 @@ fn show_list(cat: Category, parent: &ApplicationWindow, on_changed: Rc<dyn Fn()>
                             (table_c.clone(), title_c.clone(), changed.clone(), parent_e.clone());
                         glib::spawn_future_local(async move {
                             let result = rx.recv().await.unwrap_or_else(|e| Err(e.to_string()));
+                            if result.is_ok() {
+                                play_effect(Effect::EmptyTrash);
+                            }
                             let remaining = collect_trash();
                             let total = remaining.iter().map(|i| i.size).sum();
                             table.set_items(remaining);

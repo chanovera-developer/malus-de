@@ -6,6 +6,7 @@ use gtk4::{
     Align, Box as GtkBox, Button, Label, Orientation, PolicyType, Scale, ScrolledWindow, Stack,
     Window,
 };
+use malus_de_common::app_audio::{AudioEvent, AudioWatcher};
 use malus_de_common::config::DisplaysConfig;
 use malus_de_common::focus::{next_local_hour_unix, FocusConfig};
 use malus_de_common::i18n::t;
@@ -15,10 +16,10 @@ use malus_de_ui::range_bar::RangeBar;
 use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tracing::info;
 
-use crate::services::audio::{AudioService, PactlEventKind, PactlWatcher};
+use crate::services::audio::AudioService;
 use crate::services::bluetooth::{BluetoothService, BtDeviceInfo};
 use crate::services::brightness::BrightnessService;
 use crate::services::network::{NetworkService, WifiApInfo};
@@ -29,7 +30,8 @@ use crate::ui::cc_panel::{
 };
 use crate::ui::cc_tiles::{slider, slider_bar, slider_icon};
 use crate::ui::clipboard_tray;
-use crate::ui::control_center::{build_per_app_mixer_row, unix_now};
+use crate::ui::app_mixer::{AppMixer, Look};
+use crate::ui::control_center::unix_now;
 use crate::ui::link_panel;
 
 pub type Action = Rc<dyn Fn()>;
@@ -823,8 +825,7 @@ pub fn mirror(popover: &Window) -> Subview {
 
 struct SoundPanel {
     list: GtkBox,
-    apps_open: Cell<bool>,
-    last_write: Rc<RefCell<Instant>>,
+    mixer: Rc<AppMixer>,
     /// Pone al día el volumen (tarjeta y panel).
     on_volume: Action,
 }
@@ -883,33 +884,7 @@ impl SoundPanel {
             }
             this.list.append(&rows);
 
-            // Mezclador por aplicación: solo si algo suena, plegado.
-            if !streams.is_empty() {
-                this.list.append(&separator());
-                let apps = GtkBox::builder()
-                    .orientation(Orientation::Vertical)
-                    .spacing(6)
-                    .margin_start(14)
-                    .margin_end(14)
-                    .margin_bottom(8)
-                    .build();
-                for stream in &streams {
-                    let this_r = this.clone();
-                    apps.append(&build_per_app_mixer_row(
-                        stream,
-                        &devices,
-                        &this.last_write,
-                        Rc::new(move || this_r.reload()),
-                    ));
-                }
-                let this_t = this.clone();
-                this.list.append(&disclosure(
-                    t("control_center.panel_apps"),
-                    &scrolling(&apps, 220),
-                    this.apps_open.get(),
-                    move |open| this_t.apps_open.set(open),
-                ));
-            }
+            this.mixer.show(streams, devices);
         });
     }
 }
@@ -934,15 +909,23 @@ pub fn sound(stack: &Stack, popover: &Window, volume: &Scale, on_volume: Action)
     panel.body.append(&separator());
     let state = Rc::new(SoundPanel {
         list: vbox(),
-        apps_open: Cell::new(false),
-        last_write: Rc::new(RefCell::new(Instant::now() - Duration::from_secs(5))),
+        mixer: AppMixer::new(Look::Glass),
         on_volume,
     });
     panel.body.append(&state.list);
+    panel.body.append(&separator());
+    let title = section_label(t("control_center.panel_apps"));
+    title.set_margin_top(5);
+    panel.body.append(&title);
+    let mixer = state.mixer.scrolling(300);
+    mixer.set_margin_start(14);
+    mixer.set_margin_end(14);
+    mixer.set_margin_bottom(8);
+    panel.body.append(&mixer);
     panel.settings_footer(t("control_center.panel_sound_settings"), popover, "sound");
 
     // Cambios de PipeWire en vivo (`pactl subscribe`), solo con el panel a la vista.
-    let watcher: Rc<RefCell<Option<PactlWatcher>>> = Rc::new(RefCell::new(None));
+    let watcher: Rc<RefCell<Option<AudioWatcher>>> = Rc::new(RefCell::new(None));
     {
         let (watcher, state) = (watcher.clone(), state.clone());
         let (pop_w, st_w) = (popover.downgrade(), stack.downgrade());
@@ -954,14 +937,13 @@ pub fn sound(stack: &Stack, popover: &Window, volume: &Scale, on_volume: Action)
             if watcher.borrow().is_some() {
                 return;
             }
-            let (tx, rx) = async_channel::bounded::<PactlEventKind>(32);
-            *watcher.borrow_mut() = Some(PactlWatcher::start(tx));
+            let (tx, rx) = async_channel::bounded::<AudioEvent>(32);
+            *watcher.borrow_mut() = Some(AudioWatcher::start(move |event| tx.send_blocking(event).is_ok()));
             let (state, pop_w, st_w) = (state.clone(), pop_w.clone(), st_w.clone());
             let pending = Rc::new(Cell::new(false));
             glib::MainContext::default().spawn_local(async move {
                 while let Ok(kind) = rx.recv().await {
-                    let own_write = matches!(kind, PactlEventKind::Change)
-                        && state.last_write.borrow().elapsed() < Duration::from_millis(500);
+                    let own_write = kind == AudioEvent::Change && state.mixer.is_own_change();
                     if own_write || pending.get() || !is_showing(&pop_w, &st_w, "sound") {
                         continue;
                     }

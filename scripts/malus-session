@@ -793,12 +793,17 @@ play_malus_startup_sound() {
     done
     [ -n "$chime" ] || return 0
     (
-        sleep 0.6
-        if command -v pw-play >/dev/null 2>&1; then
-            pw-play --volume 0.55 "$chime" >/dev/null 2>&1 || true
-        elif command -v paplay >/dev/null 2>&1; then
-            paplay --volume 36000 "$chime" >/dev/null 2>&1 || true
-        fi
+        # PipeWire puede tardar en estar listo: se reintenta durante unos segundos.
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+            sleep 0.6
+            if command -v pw-play >/dev/null 2>&1; then
+                pw-play --volume 0.55 "$chime" >/dev/null 2>&1 && break
+            elif command -v paplay >/dev/null 2>&1; then
+                paplay --volume 36000 "$chime" >/dev/null 2>&1 && break
+            else
+                break
+            fi
+        done
     ) &
 }
 play_malus_startup_sound

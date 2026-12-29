@@ -6,6 +6,7 @@
 pub mod accessibility;
 pub mod accounts;
 pub mod alert_sound;
+pub mod app_audio;
 pub mod apps;
 pub mod archive;
 pub mod audio;

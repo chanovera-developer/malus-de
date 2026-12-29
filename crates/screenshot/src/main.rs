@@ -5,6 +5,7 @@ use gtk4::{
     Align, CssProvider, DrawingArea, EventControllerKey, GestureDrag, Label, Overlay,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use malus_de_common::alert_sound::{play_effect, Effect};
 use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{send_ipc_message, IpcMessage};
 use malus_de_common::logging::init_logging;
@@ -162,11 +163,10 @@ fn main() -> Result<()> {
     }
 
     if let Some(recording_path) = args.show_recording {
-        let shutter = play_capture_sound();
+        play_effect(Effect::Screenshot);
         if config.floating_thumbnail {
             show_capture_ui(PreviewKind::Video, Some(recording_path));
         }
-        let _ = shutter.join();
         return Ok(());
     }
 
@@ -230,7 +230,7 @@ fn main() -> Result<()> {
                             recorder::run_countdown(options.timer_seconds)?;
                         }
                         let video_path = recorder::start_screen_recording(rect, &options)?;
-                        play_capture_sound();
+                        play_effect(Effect::Screenshot);
                         send_capture_notification(
                             t("screenshot.notif_recording_saved_title"),
                             &tf(
@@ -337,12 +337,8 @@ fn capture_window(args: &Args) -> Result<PathBuf> {
 }
 
 fn finish_capture(source: PathBuf, target: &Target, config: &ScreenshotConfig) -> Result<()> {
-    // Alerta auditiva inmediata al momento del disparo de captura
-    let shutter = play_capture_sound();
-    let result = deliver_capture(source, target, config);
-    // Sin miniatura el proceso acaba enseguida: que no corte el sonido.
-    let _ = shutter.join();
-    result
+    play_effect(Effect::Screenshot);
+    deliver_capture(source, target, config)
 }
 
 fn deliver_capture(source: PathBuf, target: &Target, config: &ScreenshotConfig) -> Result<()> {
@@ -424,44 +420,6 @@ fn send_capture_notification(summary: &str, body: &str) {
     if let Err(error) = result {
         tracing::warn!("No se pudo mostrar el aviso de captura: {error}");
     }
-}
-
-fn play_capture_sound() -> std::thread::JoinHandle<()> {
-    std::thread::spawn(|| {
-        let sound_file = ["screen-capture", "camera-shutter"].iter().find_map(|name| {
-            malus_de_common::paths::system_data_file(&format!("sounds/freedesktop/stereo/{name}.oga"))
-        });
-
-        // 1. pw-play (PipeWire nativo - latencia casi cero)
-        if let Some(file) = &sound_file {
-            if let Ok(status) = Command::new("pw-play").arg(file).status() {
-                if status.success() {
-                    return;
-                }
-            }
-        }
-
-        // 2. canberra-gtk-play (libcanberra - integración con temas de sonido de escritorio)
-        for id in ["screen-capture", "camera-shutter"] {
-            if let Ok(status) = Command::new("canberra-gtk-play")
-                .args(["--id", id])
-                .status()
-            {
-                if status.success() {
-                    return;
-                }
-            }
-        }
-
-        // 3. paplay (PulseAudio / PipeWire Pulse)
-        if let Some(file) = &sound_file {
-            if let Ok(status) = Command::new("paplay").arg(file).status() {
-                if status.success() {
-                    return;
-                }
-            }
-        }
-    })
 }
 
 fn request_compositor_window_capture(
@@ -637,7 +595,7 @@ fn copy_text_of_image(cropped: PathBuf) -> Result<()> {
     }
 
     let extracted = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    play_capture_sound();
+    play_effect(Effect::Screenshot);
 
     if extracted.is_empty() {
         send_capture_notification(

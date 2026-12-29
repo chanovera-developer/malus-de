@@ -1,6 +1,7 @@
-//! Sonido de alerta elegido en Ajustes → Sonido (`sound.toml`).
+//! Los sonidos del escritorio, según lo elegido en Ajustes → Sonido (`sound.toml`): la alerta, los
+//! efectos de la interfaz y el toque al cambiar el volumen.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -37,7 +38,7 @@ fn resolve(alert_name: &str) -> Option<PathBuf> {
     .find_map(|file| crate::paths::system_data_file(file))
 }
 
-/// Reproduce la alerta en otro hilo. Devuelve `false` si el sistema no tiene los sonidos.
+/// Reproduce la alerta sin esperar. Devuelve `false` si el sistema no tiene los sonidos.
 pub fn play(cfg: &SoundConfig) -> bool {
     start(cfg, || {})
 }
@@ -61,35 +62,84 @@ fn start(cfg: &SoundConfig, done: impl FnOnce() + Send + 'static) -> bool {
     let Some(path) = resolve(&cfg.alert_sound) else {
         return false;
     };
-    let volume = cfg.alert_volume.clamp(0.0, 100.0) / 100.0;
-    let device = cfg.effects_device.trim().to_string();
-    std::thread::spawn(move || {
-        if volume > 0.0 {
-            run_player(&path, volume, &device);
-        }
-        done();
-    });
+    play_file(path, cfg.alert_volume / 100.0, &cfg.effects_device, done);
     true
 }
 
-/// Con un dispositivo que ya no está, los dos reproductores usan la salida predeterminada.
-fn run_player(path: &Path, volume: f64, device: &str) {
-    let mut paplay = Command::new("paplay");
-    paplay.arg(format!("--volume={}", (volume * 65536.0).round() as u32));
-    if !device.is_empty() {
-        paplay.arg(format!("--device={device}"));
+/// Lo que suena al usar el escritorio, si está activado «Reproducir efectos de sonido de la interfaz».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    MoveToTrash,
+    EmptyTrash,
+    /// Ha terminado de copiarse o moverse algo.
+    TransferDone,
+    RemoveFromDock,
+    Screenshot,
+}
+
+impl Effect {
+    /// Archivos del tema de sonidos, por orden de preferencia.
+    fn files(self) -> &'static [&'static str] {
+        match self {
+            Effect::MoveToTrash | Effect::EmptyTrash => &["trash-empty.oga"],
+            Effect::TransferDone => &["complete.oga"],
+            Effect::RemoveFromDock => &["audio-volume-change.oga"],
+            Effect::Screenshot => &["screen-capture.oga", "camera-shutter.oga"],
+        }
     }
-    if paplay.arg(path).status().is_ok_and(|status| status.success()) {
+}
+
+/// Suena aunque el proceso termine enseguida.
+pub fn play_effect(effect: Effect) {
+    let cfg = SoundConfig::load();
+    if !cfg.play_ui_sound_effects {
         return;
     }
+    if let Some(path) = effect.files().iter().find_map(|file| theme_file(file)) {
+        play_file(path, cfg.alert_volume / 100.0, &cfg.effects_device, || {});
+    }
+}
+
+/// El toque al cambiar el volumen, si está activado. Va por la salida que se está cambiando, no por la
+/// de los efectos, y se oye aunque el volumen de alerta esté muy bajo.
+pub fn play_volume_feedback() {
+    let cfg = SoundConfig::load();
+    if !cfg.volume_change_feedback {
+        return;
+    }
+    if let Some(path) = theme_file("audio-volume-change.oga") {
+        play_file(path, (cfg.alert_volume / 100.0).max(0.25), "", || {});
+    }
+}
+
+fn theme_file(file: &str) -> Option<PathBuf> {
+    crate::paths::system_data_file(&format!("sounds/freedesktop/stereo/{file}"))
+}
+
+/// Con un dispositivo que ya no está, los dos reproductores usan la salida predeterminada.
+fn play_file(path: PathBuf, volume: f64, device: &str, done: impl FnOnce() + Send + 'static) {
+    let volume = volume.clamp(0.0, 1.0);
+    if volume <= 0.0 {
+        return done();
+    }
+    let mut paplay = Command::new("paplay");
+    paplay.arg(format!("--volume={}", (volume * 65536.0).round() as u32));
     let mut pw_play = Command::new("pw-play");
     pw_play.arg(format!("--volume={volume:.2}"));
     if !device.is_empty() {
+        paplay.arg(format!("--device={device}"));
         pw_play.arg("--target").arg(device);
     }
-    if let Err(err) = pw_play.arg(path).status() {
-        tracing::warn!("No se pudo reproducir el sonido de alerta: {err}");
-    }
+    // Se lanza aquí y no en el hilo: si el proceso acaba ahora, el sonido sigue.
+    let playing = paplay.arg(&path).spawn();
+    std::thread::spawn(move || {
+        if !playing.and_then(|mut child| child.wait()).is_ok_and(|status| status.success()) {
+            if let Err(err) = pw_play.arg(&path).status() {
+                tracing::warn!("No se pudo reproducir {}: {err}", path.display());
+            }
+        }
+        done();
+    });
 }
 
 #[cfg(test)]

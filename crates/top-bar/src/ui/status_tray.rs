@@ -4,6 +4,7 @@ use gtk4::{
     Align, Box as GtkBox, Button, DropTarget, GestureClick, Image, Label, MenuButton, Orientation,
     PolicyType, Popover, Scale, ScrolledWindow, Separator, Spinner,
 };
+use malus_de_common::app_audio::{AudioEvent, AudioWatcher};
 use malus_de_common::config::ControlWidgetKind;
 use malus_de_common::i18n::t;
 use malus_de_ui::switch::MacSwitch as Switch;
@@ -16,6 +17,7 @@ use tracing::info;
 use crate::services::audio::AudioService;
 use crate::services::bluetooth::{BluetoothService, BtDeviceInfo};
 use crate::services::network::{NetworkService, WifiApInfo, WifiStatus};
+use crate::ui::app_mixer::{AppMixer, Look};
 use crate::ui::cc_dnd::{attach_drag_source, pin_widget_to_tray, DragPayload};
 
 thread_local! {
@@ -1788,12 +1790,8 @@ fn create_volume_tray_button() -> MenuButton {
     output_section.append(&devices_box);
     popover_box.append(&output_section);
 
-    // Sección "Aplicaciones" (Mezclador por aplicación PipeWire, visible solo cuando hay flujos activos)
-    let apps_section = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(5)
-        .visible(false)
-        .build();
+    // Sección «Aplicaciones»: el mezclador, siempre a la vista
+    let apps_section = GtkBox::builder().orientation(Orientation::Vertical).spacing(5).build();
     let apps_sep = Separator::builder()
         .orientation(Orientation::Horizontal)
         .css_classes(["sound-menu-sep"])
@@ -1807,15 +1805,14 @@ fn create_volume_tray_button() -> MenuButton {
         .margin_start(6)
         .margin_end(6)
         .build();
-    let apps_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(4)
-        .margin_start(6)
-        .margin_end(6)
-        .build();
+    let mixer = AppMixer::new(Look::Menu);
+    // Con muchas apps se desplaza, para que el menú no se salga de la pantalla.
+    let apps_scroll = mixer.scrolling(300);
+    apps_scroll.set_margin_start(6);
+    apps_scroll.set_margin_end(6);
     apps_section.append(&apps_sep);
     apps_section.append(&apps_lbl);
-    apps_section.append(&apps_box);
+    apps_section.append(&apps_scroll);
     popover_box.append(&apps_section);
 
     let sep_bottom = Separator::builder()
@@ -1898,7 +1895,7 @@ fn create_volume_tray_button() -> MenuButton {
             >= std::time::Duration::from_millis(180)
         {
             *last_tray_vol_feedback.borrow_mut() = now;
-            AudioService::play_volume_feedback_if_enabled();
+            malus_de_common::alert_sound::play_volume_feedback();
         }
     });
 
@@ -1929,30 +1926,20 @@ fn create_volume_tray_button() -> MenuButton {
         });
     }
 
-    let last_tray_mixer_write = Rc::new(RefCell::new(
-        std::time::Instant::now() - std::time::Duration::from_secs(5),
-    ));
-    let refresh_holder: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let refresh_devices_and_vol: Rc<dyn Fn()> = {
         let sc = volume_scale.clone();
         let li = vol_low_icon.clone();
         let ti = icon.clone();
         let lk = is_updating_vol.clone();
         let dev_box = devices_box.clone();
-        let app_sec = apps_section.clone();
-        let app_box = apps_box.clone();
-        let lw = last_tray_mixer_write.clone();
-        let rf_h = refresh_holder.clone();
+        let mixer = mixer.clone();
         Rc::new(move || {
             let sc_c = sc.clone();
             let li_c = li.clone();
             let ti_c = ti.clone();
             let lk_c = lk.clone();
             let dev_box_c = dev_box.clone();
-            let app_sec_c = app_sec.clone();
-            let app_box_c = app_box.clone();
-            let lw_c = lw.clone();
-            let rf_c = rf_h.clone();
+            let mixer = mixer.clone();
             glib::MainContext::default().spawn_local(async move {
                 refresh_volume_tray_ui(&sc_c, &li_c, &ti_c, &lk_c).await;
                 let devices = AudioService::list_output_devices().await;
@@ -1966,54 +1953,29 @@ fn create_volume_tray_button() -> MenuButton {
                     &ti_c,
                     &lk_c,
                 );
-                let streams = AudioService::list_app_streams().await;
-                while let Some(child) = app_box_c.first_child() {
-                    app_box_c.remove(&child);
-                }
-                if streams.is_empty() {
-                    app_sec_c.set_visible(false);
-                } else {
-                    let on_routed: Rc<dyn Fn()> = {
-                        let rf_inner = rf_c.clone();
-                        Rc::new(move || {
-                            if let Some(rf) = rf_inner.borrow().as_ref() {
-                                rf();
-                            }
-                        })
-                    };
-                    for stream in &streams {
-                        app_box_c.append(&super::control_center::build_per_app_mixer_row(
-                            stream,
-                            &devices,
-                            &lw_c,
-                            on_routed.clone(),
-                        ));
-                    }
-                    app_sec_c.set_visible(true);
-                }
+                mixer.show(AudioService::list_app_streams().await, devices);
             });
         })
     };
-    *refresh_holder.borrow_mut() = Some(refresh_devices_and_vol.clone());
 
     // Actualizar al abrir Popover + suscripción reactiva en vivo (`pactl subscribe`) mientras permanezca abierto
-    let tray_sound_watcher: Rc<RefCell<Option<crate::services::audio::PactlWatcher>>> =
+    let tray_sound_watcher: Rc<RefCell<Option<AudioWatcher>>> =
         Rc::new(RefCell::new(None));
     {
         let rf = refresh_devices_and_vol.clone();
         let sw_c = tray_sound_watcher.clone();
-        let lw_c = last_tray_mixer_write.clone();
+        let mixer = mixer.clone();
         let pop_weak = popover.downgrade();
         popover.connect_show(move |_| {
             rf();
             if sw_c.borrow().is_some() {
                 return;
             }
-            let (tx, rx) = async_channel::bounded::<crate::services::audio::PactlEventKind>(32);
-            let watcher = crate::services::audio::PactlWatcher::start(tx);
+            let (tx, rx) = async_channel::bounded::<AudioEvent>(32);
+            let watcher = AudioWatcher::start(move |event| tx.send_blocking(event).is_ok());
             *sw_c.borrow_mut() = Some(watcher);
             let rf_loop = rf.clone();
-            let lw_loop = lw_c.clone();
+            let mixer = mixer.clone();
             let pop_w = pop_weak.clone();
             let pending_debounce = Rc::new(RefCell::new(false));
             glib::MainContext::default().spawn_local(async move {
@@ -2021,10 +1983,7 @@ fn create_volume_tray_button() -> MenuButton {
                     if !pop_w.upgrade().is_some_and(|p| p.is_visible()) {
                         continue;
                     }
-                    if matches!(kind, crate::services::audio::PactlEventKind::Change)
-                        && std::time::Instant::now().duration_since(*lw_loop.borrow())
-                            < std::time::Duration::from_millis(500)
-                    {
+                    if kind == AudioEvent::Change && mixer.is_own_change() {
                         continue;
                     }
                     if *pending_debounce.borrow() {

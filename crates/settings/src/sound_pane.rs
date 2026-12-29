@@ -4,18 +4,19 @@ use gtk4::{
     Align, Box as GtkBox, Button, CheckButton, Image, Label, Orientation, PolicyType,
     Popover, PositionType, Scale, ScrolledWindow,
 };
+use malus_de_common::app_audio::{self, AppStream, AudioEvent, AudioWatcher};
 use malus_de_common::config::SoundConfig;
 use malus_de_common::i18n::t;
 use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::screentime_pane::app_image;
+use crate::wifi_pane::WIFI_CARD_SQUIRCLE_RADIUS;
 
 pub const SOUND_PANEL_ID: &str = "sound";
 
@@ -53,139 +54,12 @@ pub struct AudioCardInfo {
     pub profiles: Vec<AudioCardProfile>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct AppAudioStreamInfo {
-    pub index: u32,
-    pub sink_index: Option<u32>,
-    pub app_name: String,
-    pub media_name: Option<String>,
-    pub icon_name: String,
-    pub volume_pct: f64,
-    pub muted: bool,
-    pub channels: Vec<(String, f64)>,
-}
-
-pub fn format_channel_label(raw: &str) -> String {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "front-left" | "left" => t("settings_sound.channel_left").to_string(),
-        "front-right" | "right" => t("settings_sound.channel_right").to_string(),
-        "front-center" | "center" => t("settings_sound.channel_center").to_string(),
-        "mono" => t("settings_sound.channel_mono").to_string(),
-        "lfe" | "subwoofer" => t("settings_sound.channel_subwoofer").to_string(),
-        "rear-left" => t("settings_sound.channel_rear_left").to_string(),
-        "rear-right" => t("settings_sound.channel_rear_right").to_string(),
-        "rear-center" => t("settings_sound.channel_rear_center").to_string(),
-        "side-left" => t("settings_sound.channel_side_left").to_string(),
-        "side-right" => t("settings_sound.channel_side_right").to_string(),
-        other => other.replace('-', " "),
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PactlEventKind {
-    Structural,
-    Change,
-}
-
-fn classify_pactl_event(line: &str) -> Option<PactlEventKind> {
-    let low = line.to_ascii_lowercase();
-    let relevant = low.contains(" on sink-input ")
-        || low.contains(" on sink ")
-        || low.contains(" on source ")
-        || low.contains(" on card ")
-        || low.contains(" on server ");
-    if !relevant {
-        return None;
-    }
-    if low.contains("'new'") || low.contains("'remove'") || low.contains(" on server ") {
-        Some(PactlEventKind::Structural)
-    } else if low.contains("'change'") {
-        Some(PactlEventKind::Change)
-    } else {
-        None
-    }
-}
-
-struct SettingsPactlWatcher {
-    stop: Arc<AtomicBool>,
-    child_pid: Arc<Mutex<Option<u32>>>,
-}
-
-impl SettingsPactlWatcher {
-    fn start(on_event: async_channel::Sender<PactlEventKind>) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
-        let child_pid: Arc<Mutex<Option<u32>>> = Arc::new(Mutex::new(None));
-        let stop_bg = stop.clone();
-        let pid_bg = child_pid.clone();
-
-        std::thread::spawn(move || {
-            let Ok(mut child) = Command::new("pactl")
-                .arg("subscribe")
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-            else {
-                return;
-            };
-            let pid = child.id();
-            if let Ok(mut guard) = pid_bg.lock() {
-                *guard = Some(pid);
-            }
-            if stop_bg.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                let _ = child.wait();
-                return;
-            }
-            if let Some(stdout) = child.stdout.take() {
-                let reader = BufReader::new(stdout);
-                for line in reader.lines() {
-                    if stop_bg.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let Ok(text) = line else { break };
-                    if let Some(kind) = classify_pactl_event(&text) {
-                        if on_event.send_blocking(kind).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-            if let Ok(mut guard) = pid_bg.lock() {
-                *guard = None;
-            }
-        });
-
-        Self { stop, child_pid }
-    }
-
-    fn stop(&self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Ok(mut guard) = self.child_pid.lock() {
-            if let Some(pid) = guard.take() {
-                let _ = Command::new("kill")
-                    .args(["-TERM", &pid.to_string()])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
-        }
-    }
-}
-
-impl Drop for SettingsPactlWatcher {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
 #[derive(Debug, Clone, Default)]
 struct SoundSystemSnapshot {
     outputs: Vec<AudioDeviceInfo>,
     inputs: Vec<AudioDeviceInfo>,
     cards: Vec<AudioCardInfo>,
-    app_streams: Vec<AppAudioStreamInfo>,
+    app_streams: Vec<AppStream>,
     linked_bt_audio: Vec<malus_de_common::bluetooth::BtDeviceInfo>,
 }
 
@@ -595,170 +469,6 @@ pub fn parse_pactl_cards_json(raw_json: &str) -> Vec<AudioCardInfo> {
     cards
 }
 
-fn infer_app_stream_icon(raw_icon: &str, app_name: &str) -> String {
-    let trimmed = raw_icon.trim();
-    if !trimmed.is_empty() {
-        return trimmed.to_string();
-    }
-    let low = app_name.to_ascii_lowercase();
-    if low.contains("firefox")
-        || low.contains("chrome")
-        || low.contains("chromium")
-        || low.contains("brave")
-        || low.contains("zen")
-    {
-        "web-browser-symbolic".to_string()
-    } else if low.contains("spotify")
-        || low.contains("vlc")
-        || low.contains("mpv")
-        || low.contains("rhythmbox")
-    {
-        "audio-x-generic-symbolic".to_string()
-    } else if low.contains("discord")
-        || low.contains("telegram")
-        || low.contains("slack")
-        || low.contains("zoom")
-    {
-        "chat-symbolic".to_string()
-    } else if low.contains("steam") || low.contains("wine") || low.contains("proton") {
-        "input-gaming-symbolic".to_string()
-    } else {
-        "multimedia-volume-control-symbolic".to_string()
-    }
-}
-
-/// Parsea `pactl --format=json list sink-inputs` para el mezclador por aplicación.
-pub fn parse_pactl_sink_inputs_json(raw_json: &str) -> Vec<AppAudioStreamInfo> {
-    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(raw_json)
-    else {
-        return Vec::new();
-    };
-    let mut streams = Vec::new();
-    for item in items {
-        let Some(index) = item.get("index").and_then(|v| v.as_u64()).map(|n| n as u32) else {
-            continue;
-        };
-        let props = item.get("properties");
-        let str_prop = |k: &str| {
-            props
-                .and_then(|p| p.get(k))
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim().to_string())
-                .filter(|s| !is_null_placeholder(s))
-        };
-        if str_prop("node.virtual").as_deref() == Some("true") {
-            continue;
-        }
-        let driver = item
-            .get("driver")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default();
-        if !driver.trim().is_empty() && is_null_audio_name(driver) {
-            continue;
-        }
-        let role = str_prop("media.role")
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if role == "event" || role == "test" {
-            continue;
-        }
-        let binary = str_prop("application.process.binary")
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if matches!(binary.as_str(), "pw-play" | "paplay" | "pw-cat") {
-            continue;
-        }
-        if let Some(node_name) = str_prop("node.name") {
-            let nl = node_name.to_ascii_lowercase();
-            if is_null_audio_name(&nl)
-                || nl.starts_with("loopback")
-                || nl.starts_with("easyeffects_")
-            {
-                continue;
-            }
-        }
-
-        let Some(app_name) = str_prop("application.name")
-            .or_else(|| str_prop("node.name"))
-            .or_else(|| str_prop("media.name"))
-        else {
-            continue;
-        };
-        if is_null_audio_name(&app_name) {
-            continue;
-        }
-        let media_name = str_prop("media.name")
-            .filter(|m| !m.eq_ignore_ascii_case(&app_name) && !is_null_audio_name(m));
-        let raw_icon = str_prop("application.icon_name")
-            .or_else(|| str_prop("media.icon_name"))
-            .unwrap_or_default();
-        let icon_name = infer_app_stream_icon(&raw_icon, &app_name);
-        let muted = item.get("mute").and_then(|v| v.as_bool()).unwrap_or(false);
-        let sink_index = item.get("sink").and_then(|v| v.as_u64()).map(|n| n as u32);
-
-        let mut channels: Vec<(String, f64)> = Vec::new();
-        if let Some(vol_map) = item.get("volume").and_then(|v| v.as_object()) {
-            let ordered_keys: Vec<String> = item
-                .get("channel_map")
-                .and_then(|v| v.as_str())
-                .map(|cm| {
-                    cm.split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                })
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| vol_map.keys().cloned().collect());
-
-            for key in ordered_keys {
-                if let Some(pct) = vol_map
-                    .get(&key)
-                    .and_then(|ch| ch.get("value_percent"))
-                    .and_then(|v| v.as_str())
-                    .and_then(parse_percent_str)
-                {
-                    channels.push((key, pct.clamp(0.0, 150.0)));
-                }
-            }
-            if channels.is_empty() {
-                for (key, ch) in vol_map {
-                    if let Some(pct) = ch
-                        .get("value_percent")
-                        .and_then(|v| v.as_str())
-                        .and_then(parse_percent_str)
-                    {
-                        channels.push((key.clone(), pct.clamp(0.0, 150.0)));
-                    }
-                }
-            }
-        }
-        let volume_pct = if channels.is_empty() {
-            100.0
-        } else {
-            (channels.iter().map(|(_, v)| *v).sum::<f64>() / channels.len() as f64)
-                .clamp(0.0, 150.0)
-        };
-
-        streams.push(AppAudioStreamInfo {
-            index,
-            sink_index,
-            app_name,
-            media_name,
-            icon_name,
-            volume_pct,
-            muted,
-            channels,
-        });
-    }
-    streams.sort_by(|a, b| {
-        a.app_name
-            .to_ascii_lowercase()
-            .cmp(&b.app_name.to_ascii_lowercase())
-            .then_with(|| a.index.cmp(&b.index))
-    });
-    streams
-}
-
 /// Calcula el nivel normalizado `[0.0 ..= 1.0]` desde muestras PCM `s16le` para el medidor de micrófono.
 pub fn rms_level_from_pcm_s16le(bytes: &[u8]) -> f64 {
     let sample_count = bytes.len() / 2;
@@ -837,72 +547,18 @@ fn query_sound_system_snapshot() -> SoundSystemSnapshot {
         })
         .unwrap_or_default();
 
-    let app_streams = malus_de_common::audio::pactl_command()
-        .args(["--format=json", "list", "sink-inputs"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            let raw = String::from_utf8_lossy(&o.stdout);
-            parse_pactl_sink_inputs_json(&raw)
-        })
-        .unwrap_or_default();
-
     SoundSystemSnapshot {
         outputs,
         inputs,
         cards,
-        app_streams,
+        app_streams: app_audio::streams(),
         linked_bt_audio: Vec::new(),
     }
 }
 
-fn apply_app_stream_volume(index: u32, pct: f64) {
-    let clamped = pct.round().clamp(0.0, 150.0) as u32;
-    std::thread::spawn(move || {
-        let _ = Command::new("pactl")
-            .args([
-                "set-sink-input-volume",
-                &index.to_string(),
-                &format!("{clamped}%"),
-            ])
-            .status();
-    });
-}
-
-fn apply_app_stream_channel_volumes(index: u32, channel_pcts: Vec<f64>) {
-    if channel_pcts.is_empty() {
-        return;
-    }
-    let args_pct: Vec<String> = channel_pcts
-        .into_iter()
-        .map(|v| format!("{}%", v.round().clamp(0.0, 150.0) as u32))
-        .collect();
-    std::thread::spawn(move || {
-        let mut cmd = Command::new("pactl");
-        cmd.arg("set-sink-input-volume").arg(index.to_string());
-        for pct in &args_pct {
-            cmd.arg(pct);
-        }
-        let _ = cmd.status();
-    });
-}
-
-fn apply_app_stream_mute(index: u32, muted: bool) {
-    std::thread::spawn(move || {
-        let _ = Command::new("pactl")
-            .args([
-                "set-sink-input-mute",
-                &index.to_string(),
-                if muted { "1" } else { "0" },
-            ])
-            .status();
-    });
-}
-
 fn apply_sink_volume_and_balance(sink_name: String, master_pct: f64, balance: f64) {
     let (left, right) = channel_volumes_for_balance(master_pct, balance);
-    std::thread::spawn(move || {
+    app_audio::run_latest("sink".into(), move || {
         let target = if sink_name.is_empty() || sink_name.starts_with('@') {
             "@DEFAULT_SINK@".to_string()
         } else {
@@ -949,7 +605,7 @@ fn apply_sink_mute(sink_name: String, muted: bool) {
 
 fn apply_source_volume(source_name: String, pct: f64) {
     let pct_u = pct.clamp(0.0, 100.0).round() as u32;
-    std::thread::spawn(move || {
+    app_audio::run_latest("source".into(), move || {
         let target = if source_name.is_empty() || source_name.starts_with('@') {
             "@DEFAULT_SOURCE@".to_string()
         } else {
@@ -993,6 +649,30 @@ fn play_alert_preview(cfg: &SoundConfig) {
     }
 }
 
+/// Hace algo cuando una barra lleva un momento quieta.
+struct Settled {
+    action: Rc<dyn Fn()>,
+    waiting: Rc<Cell<Option<glib::SourceId>>>,
+}
+
+impl Settled {
+    fn new(action: impl Fn() + 'static) -> Self {
+        Self { action: Rc::new(action), waiting: Rc::default() }
+    }
+
+    /// La barra se ha movido.
+    fn poke(&self) {
+        if let Some(waiting) = self.waiting.take() {
+            waiting.remove();
+        }
+        let (action, slot) = (self.action.clone(), self.waiting.clone());
+        self.waiting.set(Some(glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+            slot.set(None);
+            action();
+        })));
+    }
+}
+
 /// Construye el panel «Sonido» estilo macOS Tahoe y devuelve `(widget, refresher)`.
 pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     let scrolled = ScrolledWindow::builder()
@@ -1015,6 +695,10 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     let snapshot = Rc::new(RefCell::new(SoundSystemSnapshot::default()));
     let active_tab = Rc::new(Cell::new(IoTab::Output));
     let syncing_ui = Rc::new(Cell::new(false));
+    // Lo último que se ha cambiado desde aquí: PipeWire avisa también de eso y no hay que releerlo.
+    let last_local_write = Rc::new(RefCell::new(
+        std::time::Instant::now() - std::time::Duration::from_secs(5),
+    ));
 
     // =========================================================================
     // SECCIÓN 1: Efectos de sonido
@@ -1047,7 +731,8 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     );
     let sounds: Vec<&str> = malus_de_common::alert_sound::ALERT_SOUNDS.iter().map(|(name, _)| *name).collect();
     let current = sounds.iter().position(|name| name.eq_ignore_ascii_case(&cfg.borrow().alert_sound)).unwrap_or(0);
-    let (alert_menu, _) = crate::select_row::compact(&sounds, current, {
+    let labels: Vec<&str> = sounds.iter().map(|name| t(&format!("settings_sound.alert_{}", name.to_lowercase()))).collect();
+    let (alert_menu, _) = crate::select_row::compact(&labels, current, {
         let c = cfg.clone();
         let sounds = sounds.clone();
         move |i| {
@@ -1151,10 +836,15 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     malus_de_ui::range::style(&alert_vol_slider);
     {
         let c = cfg.clone();
+        // Al dejar de moverla suena, para oír cómo queda.
+        let preview = Settled::new({
+            let c = cfg.clone();
+            move || play_alert_preview(&c.borrow())
+        });
         alert_vol_slider.connect_value_changed(move |s| {
-            let val = s.value().clamp(0.0, 100.0);
-            c.borrow_mut().alert_volume = val;
+            c.borrow_mut().alert_volume = s.value().clamp(0.0, 100.0);
             let _ = c.borrow().save();
+            preview.poke();
         });
     }
     alert_slider_box.append(&alert_vol_slider);
@@ -1183,8 +873,8 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     ));
     effects_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
-    // 1.5 Reproducir los sonidos de la interfaz de usuario (Por implementar)
-    effects_card.append(&make_sound_pending_switch_row(
+    // 1.5 Reproducir los sonidos de la interfaz de usuario (`alert_sound::Effect`)
+    effects_card.append(&make_sound_switch_row(
         t("settings_sound.play_ui_sound_effects"),
         cfg.borrow().play_ui_sound_effects,
         {
@@ -1583,10 +1273,13 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         let snap_c = snapshot.clone();
         let sync_c = syncing_ui.clone();
         let bal_c = balance_slider.clone();
+        let feedback = Settled::new(malus_de_common::alert_sound::play_volume_feedback);
+        let lw = last_local_write.clone();
         out_vol_slider.connect_value_changed(move |s| {
             if sync_c.get() {
                 return;
             }
+            *lw.borrow_mut() = std::time::Instant::now();
             let vol = s.value().clamp(0.0, 100.0);
             let bal = bal_c.value().clamp(-1.0, 1.0);
             let sink_name = {
@@ -1600,6 +1293,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                 }
             };
             apply_sink_volume_and_balance(sink_name, vol, bal);
+            feedback.poke();
         });
     }
 
@@ -1607,10 +1301,12 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         let snap_c = snapshot.clone();
         let sync_c = syncing_ui.clone();
         let vol_c = out_vol_slider.clone();
+        let lw = last_local_write.clone();
         balance_slider.connect_value_changed(move |s| {
             if sync_c.get() {
                 return;
             }
+            *lw.borrow_mut() = std::time::Instant::now();
             let bal = if s.value().abs() < 0.04 {
                 0.0
             } else {
@@ -1655,10 +1351,12 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     {
         let snap_c = snapshot.clone();
         let sync_c = syncing_ui.clone();
+        let lw = last_local_write.clone();
         in_vol_slider.connect_value_changed(move |s| {
             if sync_c.get() {
                 return;
             }
+            *lw.borrow_mut() = std::time::Instant::now();
             let vol = s.value().clamp(0.0, 100.0);
             let source_name = {
                 let mut guard = snap_c.borrow_mut();
@@ -1811,9 +1509,6 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
 
     // Reconstrucción reactiva de tabla de dispositivos + controles + perfiles + mezclador
     let refresh_trigger: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let last_local_mixer_write = Rc::new(RefCell::new(
-        std::time::Instant::now() - std::time::Duration::from_secs(5),
-    ));
 
     let render_ui: Rc<dyn Fn()> = {
         let snap_c = snapshot.clone();
@@ -1838,7 +1533,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         let prof_pop_c = profile_popover.clone();
         let mixer_card_c = mixer_card.clone();
         let refresh_ref = refresh_trigger.clone();
-        let last_write_c = last_local_mixer_write.clone();
+        let last_write_c = last_local_write.clone();
 
         Rc::new(move || {
             let tab = tab_c.get();
@@ -2155,12 +1850,9 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                         .spacing(10)
                         .build();
 
-                    let icon = Image::builder()
-                        .icon_name(&stream.icon_name)
-                        .pixel_size(18)
-                        .css_classes(["sound-mixer-app-icon"])
-                        .valign(Align::Center)
-                        .build();
+                    let icon = app_image(&stream.icon, 24);
+                    icon.add_css_class("sound-mixer-app-icon");
+                    icon.set_valign(Align::Center);
                     row.append(&icon);
 
                     let title_col = GtkBox::builder()
@@ -2171,13 +1863,13 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                         .build();
                     title_col.append(
                         &Label::builder()
-                            .label(&stream.app_name)
+                            .label(&stream.name)
                             .css_classes(["wifi-row-title"])
                             .xalign(0.0)
                             .ellipsize(gtk4::pango::EllipsizeMode::End)
                             .build(),
                     );
-                    if let Some(ref media) = stream.media_name {
+                    if let Some(ref media) = stream.media {
                         title_col.append(
                             &Label::builder()
                                 .label(media)
@@ -2209,7 +1901,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                     let app_slider = Scale::with_range(Orientation::Horizontal, 0.0, 100.0, 1.0);
                     app_slider.set_draw_value(false);
                     app_slider.set_width_request(156);
-                    app_slider.set_value(stream.volume_pct.clamp(0.0, 100.0));
+                    app_slider.set_value(stream.volume().clamp(0.0, 100.0));
                     app_slider.set_css_classes(&["bat-limit-slider"]);
                     malus_de_ui::range::style(&app_slider);
 
@@ -2217,7 +1909,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                         .label(if stream.muted {
                             t("settings_sound.mute").to_string()
                         } else {
-                            format!("{}%", stream.volume_pct.round() as i32)
+                            format!("{}%", stream.volume().round() as i32)
                         })
                         .css_classes(["sound-mixer-pct-label"])
                         .xalign(1.0)
@@ -2229,18 +1921,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                     row.append(&pct_lbl);
 
                     let has_multi_channels = stream.channels.len() >= 2;
-                    let channels_unbalanced = has_multi_channels
-                        && (stream
-                            .channels
-                            .iter()
-                            .map(|(_, v)| *v)
-                            .fold(f64::NEG_INFINITY, f64::max)
-                            - stream
-                                .channels
-                                .iter()
-                                .map(|(_, v)| *v)
-                                .fold(f64::INFINITY, f64::min))
-                            >= 2.0;
+                    let channels_unbalanced = stream.is_uneven();
 
                     let channels_box = GtkBox::builder()
                         .orientation(Orientation::Vertical)
@@ -2303,7 +1984,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                                 .build();
                             ch_row.append(
                                 &Label::builder()
-                                    .label(&format_channel_label(ch_name))
+                                    .label(&app_audio::channel_label(ch_name))
                                     .css_classes(["card-section-sub"])
                                     .xalign(0.0)
                                     .hexpand(true)
@@ -2352,7 +2033,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                                 };
                                 if mc.get() && val > 0.5 {
                                     mc.set(false);
-                                    apply_app_stream_mute(stream_id, false);
+                                    app_audio::set_muted(stream_id, false);
                                 }
                                 let avg = if updated.is_empty() {
                                     val
@@ -2368,7 +2049,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                                 } else {
                                     "audio-volume-medium-symbolic"
                                 }));
-                                apply_app_stream_channel_volumes(stream_id, updated);
+                                app_audio::set_volume(stream_id, &updated);
                             });
                         }
                         app_container.append(&channels_box);
@@ -2391,7 +2072,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                                 .build(),
                         );
                         let current_out_label = stream
-                            .sink_index
+                            .sink
                             .and_then(|s_idx| snap.outputs.iter().find(|d| d.index == Some(s_idx)))
                             .or_else(|| snap.outputs.iter().find(|d| d.is_default))
                             .map(|d| d.description.as_str())
@@ -2413,7 +2094,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                         popover::style(&route_popover);
                         for dev in &snap.outputs {
                             let is_sel = stream
-                                .sink_index
+                                .sink
                                 .is_some_and(|s_idx| dev.index == Some(s_idx));
                             let item_btn = button::check_row(&dev.description, is_sel);
                             let sink_target = dev.name.clone();
@@ -2426,9 +2107,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                                 let s_bg = sink_target.clone();
                                 let (tx, rx) = async_channel::bounded::<()>(1);
                                 std::thread::spawn(move || {
-                                    let _ = Command::new("pactl")
-                                        .args(["move-sink-input", &stream_id.to_string(), &s_bg])
-                                        .status();
+                                    app_audio::move_to(stream_id, &s_bg);
                                     let _ = tx.send_blocking(());
                                 });
                                 let rf_c = rf_h.clone();
@@ -2462,7 +2141,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                             *lw.borrow_mut() = std::time::Instant::now();
                             if mc.get() && val > 0.5 {
                                 mc.set(false);
-                                apply_app_stream_mute(stream_id, false);
+                                app_audio::set_muted(stream_id, false);
                             }
                             pct_c.set_label(&format!("{}%", val.round() as i32));
                             ico_c.set_icon_name(Some(if val < 1.0 {
@@ -2479,7 +2158,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                                 ch_p.set_label(&format!("{}%", val.round() as i32));
                             }
                             sync_c.set(false);
-                            apply_app_stream_volume(stream_id, val);
+                            app_audio::set_volume(stream_id, &[val]);
                         });
                     }
                     {
@@ -2492,7 +2171,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                             *lw.borrow_mut() = std::time::Instant::now();
                             let next = !mc.get();
                             mc.set(next);
-                            apply_app_stream_mute(stream_id, next);
+                            app_audio::set_muted(stream_id, next);
                             ico_c.set_icon_name(Some(if next {
                                 "audio-volume-muted-symbolic"
                             } else {
@@ -2533,7 +2212,11 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             },
         )
     };
-    pane.insert_child_after(&io_tabs, Some(&io_title));
+    io_tabs.set_margin_top(10);
+    io_tabs.set_margin_bottom(10);
+    io_tabs.set_margin_start(12);
+    io_tabs.set_margin_end(12);
+    devices_card.prepend(&io_tabs);
 
     // Refresco asíncrono sin bloquear el hilo GTK
     let refresher: Rc<dyn Fn()> = {
@@ -2582,18 +2265,18 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     }
 
     // Suscripción reactiva en vivo (`pactl subscribe`) mientras el panel Sonido esté visible
-    let pactl_watcher: Rc<RefCell<Option<SettingsPactlWatcher>>> = Rc::new(RefCell::new(None));
+    let pactl_watcher: Rc<RefCell<Option<AudioWatcher>>> = Rc::new(RefCell::new(None));
     {
         let pw_c = pactl_watcher.clone();
         let rf_c = refresher.clone();
-        let lw_c = last_local_mixer_write.clone();
+        let lw_c = last_local_write.clone();
         let sc_weak = scrolled.downgrade();
         scrolled.connect_map(move |_| {
             if pw_c.borrow().is_some() {
                 return;
             }
-            let (tx, rx) = async_channel::bounded::<PactlEventKind>(32);
-            let watcher = SettingsPactlWatcher::start(tx);
+            let (tx, rx) = async_channel::bounded::<AudioEvent>(32);
+            let watcher = AudioWatcher::start(move |event| tx.send_blocking(event).is_ok());
             *pw_c.borrow_mut() = Some(watcher);
             let rf_loop = rf_c.clone();
             let lw_loop = lw_c.clone();
@@ -2604,7 +2287,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                     if !sc_w.upgrade().is_some_and(|w| w.is_mapped()) {
                         continue;
                     }
-                    if matches!(kind, PactlEventKind::Change)
+                    if matches!(kind, AudioEvent::Change)
                         && std::time::Instant::now().duration_since(*lw_loop.borrow())
                             < std::time::Duration::from_millis(500)
                     {
@@ -2659,43 +2342,6 @@ fn make_sound_switch_row(
             .hexpand(true)
             .build(),
     );
-
-    let sw = Switch::new(initial);
-    sw.widget().set_valign(Align::Center);
-    sw.connect_state_set(move |_, active| {
-        on_toggle(active);
-        glib::Propagation::Proceed
-    });
-    row.append(sw.widget());
-    row
-}
-
-fn make_sound_pending_switch_row(
-    title: &str,
-    initial: bool,
-    on_toggle: impl Fn(bool) + 'static,
-) -> GtkBox {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .build();
-
-    let left = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-    left.append(
-        &Label::builder()
-            .label(title)
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    left.append(&make_pending_badge());
-    row.append(&left);
 
     let sw = Switch::new(initial);
     sw.widget().set_valign(Align::Center);
@@ -2820,50 +2466,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_pactl_sink_inputs_and_pcm_rms_work() {
-        let sample = r#"[
-            {
-                "index": 99,
-                "sink": 52,
-                "mute": false,
-                "channel_map": "front-left,front-right",
-                "volume": {
-                    "front-left": { "value_percent": "60%" },
-                    "front-right": { "value_percent": "68%" }
-                },
-                "properties": {
-                    "application.name": "Discord",
-                    "media.name": "Voice"
-                }
-            },
-            {
-                "index": 100,
-                "mute": false,
-                "volume": { "mono": { "value_percent": "100%" } },
-                "properties": {
-                    "application.name": "(null)",
-                    "media.name": "null"
-                }
-            }
-        ]"#;
-        let streams = parse_pactl_sink_inputs_json(sample);
-        assert_eq!(streams.len(), 1);
-        assert_eq!(streams[0].app_name, "Discord");
-        assert_eq!(streams[0].sink_index, Some(52));
-        assert_eq!(streams[0].icon_name, "chat-symbolic");
-        assert!((streams[0].volume_pct - 64.0).abs() < 0.01);
-        assert_eq!(streams[0].channels.len(), 2);
-        assert_eq!(streams[0].channels[0].0, "front-left");
-        assert!((streams[0].channels[0].1 - 60.0).abs() < 0.01);
-        assert_eq!(streams[0].channels[1].0, "front-right");
-        assert!((streams[0].channels[1].1 - 68.0).abs() < 0.01);
-        assert_eq!(format_channel_label("front-left"), "Izquierdo");
-        assert_eq!(format_channel_label("front-right"), "Derecho");
-        assert_eq!(
-            classify_pactl_event("Event 'remove' on sink-input #99"),
-            Some(PactlEventKind::Structural)
-        );
-
+    fn silence_has_no_level() {
         assert_eq!(rms_level_from_pcm_s16le(&[0, 0, 0, 0]), 0.0);
         let loud: Vec<u8> = [8000i16; 16]
             .iter()

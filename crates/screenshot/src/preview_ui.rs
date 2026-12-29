@@ -9,6 +9,7 @@ use gtk4::{
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use libadwaita as adw;
+use malus_de_common::alert_sound::{play_effect, Effect};
 use malus_de_common::i18n::{t, tf};
 use std::cell::{Cell, RefCell};
 use std::fs::{self, OpenOptions};
@@ -1198,6 +1199,7 @@ fn open_preview_editor_window(
             let p = cur_path.borrow().clone();
             match move_file_to_trash(&p) {
                 Ok(()) => {
+                    play_effect(Effect::MoveToTrash);
                     info!("🗑️ Captura enviada al basurero: {}", p.display());
                     close_fn();
                 }

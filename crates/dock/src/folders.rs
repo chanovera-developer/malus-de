@@ -7,6 +7,7 @@ use gtk4::{
     GestureClick, GestureDrag, Image, Label, Orientation, Overlay, PolicyType, Popover,
     ScrolledWindow, SelectionMode,
 };
+use malus_de_common::alert_sound::{play_effect, Effect};
 use malus_de_common::config::{
     DockConfig, DockFolderConfig, DockFolderDisplayAs, DockFolderSortBy, DockFolderViewAs,
     DockPosition,
@@ -3657,6 +3658,7 @@ fn build_folder_context_menu(
             if cfg.unpin_folder(&path_c) {
                 let _ = cfg.save();
                 drop(cfg);
+                play_effect(Effect::RemoveFromDock);
                 rf();
             }
         });
@@ -4627,6 +4629,7 @@ pub(crate) fn setup_dock_folders_drag_controller(
                     let _ = cfg.save();
                     info!("📁 Carpeta eliminada del Dock por arrastre: {}", st.folder_path);
                     drop(cfg);
+                    play_effect(Effect::RemoveFromDock);
                     rf();
                 }
             } else if st.order_changed {

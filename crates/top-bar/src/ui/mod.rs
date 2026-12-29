@@ -1,4 +1,5 @@
 pub mod about_this_computer;
+pub mod app_mixer;
 pub mod auto_tiling;
 pub mod bar_registry;
 pub mod branches_menu;

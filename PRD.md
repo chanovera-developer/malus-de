@@ -393,7 +393,8 @@ No queda ninguna conocida sin aviso. Las que faltan llevan la etiqueta «por imp
 - **Teclado:** dictado, corrección ortográfica, texto predictivo y respuestas sugeridas. Las sustituciones, las mayúsculas iniciales, las comillas y los guiones no llegan a las aplicaciones que no usan `text-input-v3`: las de X11, y las de Chromium y Electron sin `--enable-wayland-ime`.
 - **Trackpad:** firmeza del clic, clic silencioso, clic fuerte y «Consultar», que piden un trackpad con sensor de presión y un diccionario. Probar los gestos en un equipo que tenga trackpad.
 - **Ratón táctil:** probar los gestos y la batería con un Magic Mouse.
-- **Fondo y sonido:** mostrar el fondo en todos los espacios y los sonidos de la interfaz.
+- **Fondo:** mostrar el fondo en todos los espacios.
+- **Barra de menús:** «Mostrar cuando se haya activado» en Sonido.
 
 En la línea de comandos, `malus-ctl pip` y `malus-ctl ocr` solo escriben un mensaje. El compositor ya atiende la orden de reconocer texto (`TriggerOcrCapture`), así que a `ocr` solo le falta enviarla.
 

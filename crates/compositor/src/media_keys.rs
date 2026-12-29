@@ -727,24 +727,7 @@ impl MediaKeysState {
             ipc_broadcaster.broadcast(&malus_de_common::ipc::IpcMessage::ReloadMenuBarConfig);
 
             if should_play_feedback {
-                let snd_cfg = malus_de_common::config::SoundConfig::load();
-                if snd_cfg.volume_change_feedback {
-                    let sound = malus_de_common::paths::system_data_file(
-                        "sounds/freedesktop/stereo/audio-volume-change.oga",
-                    );
-                    if let Some(path) = sound.as_deref().and_then(std::path::Path::to_str) {
-                        let alert_vol = (snd_cfg.alert_volume.clamp(0.0, 100.0) / 100.0).max(0.25);
-                        let pa_vol = (65536.0 * alert_vol).round() as u32;
-                        let st = Command::new("paplay")
-                            .args(["--volume", &pa_vol.to_string(), path])
-                            .status();
-                        if st.map(|s| !s.success()).unwrap_or(true) {
-                            let _ = Command::new("pw-play")
-                                .args(["--volume", &format!("{alert_vol:.2}"), path])
-                                .status();
-                        }
-                    }
-                }
+                malus_de_common::alert_sound::play_volume_feedback();
             }
         });
     }

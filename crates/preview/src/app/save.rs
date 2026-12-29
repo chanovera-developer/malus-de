@@ -6,6 +6,7 @@
 use super::window::Win;
 use super::{dialogs, widgets, work};
 use gtk4::prelude::*;
+use malus_de_common::alert_sound::{play_effect, Effect};
 use malus_de_common::file_chooser::ChooserRequest;
 use malus_de_common::i18n::{t, tf};
 use preview_core::document::{DocKind, Document, Page, PdfSource, Renderer, Source, Values};
@@ -403,7 +404,10 @@ impl Win {
         let (id, w) = (self.doc_id(), self.clone());
         dialogs::confirm(self, &tf("preview.trash_title", &[("name", &super::file_name(&path))]), t("preview.trash_body"), t("preview.menu_trash"), true, move || {
             match gtk4::gio::File::for_path(&path).trash(gtk4::gio::Cancellable::NONE) {
-                Ok(()) => w.drop_document(id),
+                Ok(()) => {
+                    play_effect(Effect::MoveToTrash);
+                    w.drop_document(id);
+                }
                 Err(e) => dialogs::alert(Some(&w), &w.app, t("preview.trash_failed"), e.message()),
             }
         });

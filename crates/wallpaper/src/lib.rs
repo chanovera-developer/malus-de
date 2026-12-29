@@ -8,6 +8,7 @@ use gtk4::{
     Picture, Popover,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use malus_de_common::alert_sound::{play_effect, Effect};
 use malus_de_common::{
     config::{DesktopIconsConfig, DisplaysConfig, WallpaperConfig},
     i18n::{t, tf},
@@ -2024,18 +2025,24 @@ fn paste_desktop_payload_into(
     pasted
 }
 
+fn paste_payload(payload: &DesktopClipboardPayload, dest_dir: &Path) -> Vec<PathBuf> {
+    let pasted = paste_desktop_payload_into(payload, dest_dir);
+    if !pasted.is_empty() {
+        if payload.action == DesktopClipboardAction::Cut {
+            clear_desktop_clipboard();
+        }
+        play_effect(Effect::TransferDone);
+    }
+    pasted
+}
+
 fn paste_from_desktop_clipboard_async<F: Fn(Vec<PathBuf>) + 'static>(
     dest_dir: PathBuf,
     on_done: F,
 ) {
     let Some(display) = gtk4::gdk::Display::default() else {
         if let Some(payload) = DESKTOP_FILE_CLIPBOARD.with(|slot| slot.borrow().clone()) {
-            let is_cut = payload.action == DesktopClipboardAction::Cut;
-            let pasted = paste_desktop_payload_into(&payload, &dest_dir);
-            if is_cut && !pasted.is_empty() {
-                clear_desktop_clipboard();
-            }
-            on_done(pasted);
+            on_done(paste_payload(&payload, &dest_dir));
         } else {
             on_done(Vec::new());
         }
@@ -2053,12 +2060,7 @@ fn paste_from_desktop_clipboard_async<F: Fn(Vec<PathBuf>) + 'static>(
 
     if clipboard.is_local() {
         if let Some(payload) = DESKTOP_FILE_CLIPBOARD.with(|slot| slot.borrow().clone()) {
-            let is_cut = payload.action == DesktopClipboardAction::Cut;
-            let pasted = paste_desktop_payload_into(&payload, &dest_dir);
-            if is_cut && !pasted.is_empty() {
-                clear_desktop_clipboard();
-            }
-            on_done(pasted);
+            on_done(paste_payload(&payload, &dest_dir));
             return;
         }
     }
@@ -2095,22 +2097,23 @@ fn paste_from_desktop_clipboard_async<F: Fn(Vec<PathBuf>) + 'static>(
         };
 
         if let Some(payload) = payload {
-            let is_cut = payload.action == DesktopClipboardAction::Cut;
-            let pasted = paste_desktop_payload_into(&payload, &dest_dir);
-            if is_cut && !pasted.is_empty() {
-                clear_desktop_clipboard();
-            }
-            on_done(pasted);
+            on_done(paste_payload(&payload, &dest_dir));
         } else {
             on_done(Vec::new());
         }
     });
 }
 
-fn trash_file(path: &Path) {
-    let file = gio::File::for_path(path);
-    if let Err(err) = file.trash(gio::Cancellable::NONE) {
-        warn!("Error al enviar archivo a la papelera {:?}: {}", path, err);
+fn trash_files(paths: &[PathBuf]) {
+    let mut trashed = false;
+    for path in paths {
+        match gio::File::for_path(path).trash(gio::Cancellable::NONE) {
+            Ok(()) => trashed = true,
+            Err(err) => warn!("Error al enviar archivo a la papelera {:?}: {}", path, err),
+        }
+    }
+    if trashed {
+        play_effect(Effect::MoveToTrash);
     }
 }
 
@@ -5137,7 +5140,7 @@ impl DesktopIconContextMenu {
             let pop_w = popover.downgrade();
             trash_button.connect_clicked(move |_| {
                 if let Some((path, _)) = target_c.borrow().as_ref() {
-                    trash_file(path);
+                    trash_files(std::slice::from_ref(path));
                 }
                 if let Some(pop) = pop_w.upgrade() {
                     popdown_desktop_popover_lifo(&pop);
@@ -7461,10 +7464,8 @@ fn populate_wallpaper_role(
                     }
                 }
                 Key::Delete | Key::BackSpace => {
-                    let sel = sel_paths_key.borrow().clone();
-                    for path in sel {
-                        trash_file(&path);
-                    }
+                    let selected: Vec<PathBuf> = sel_paths_key.borrow().iter().cloned().collect();
+                    trash_files(&selected);
                     return glib::Propagation::Stop;
                 }
                 _ => {

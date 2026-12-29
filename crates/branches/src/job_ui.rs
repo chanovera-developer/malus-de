@@ -11,6 +11,7 @@ struct ActiveJob {
     rx: mpsc::Receiver<WorkerEvent>,
     row: Rc<JobRow>,
     done_text: String,
+    sound: Option<malus_de_common::alert_sound::Effect>,
 }
 
 /// Operaciones de una ventana de Branches y su «Deshacer». Lo que se ve de ellas está en la ventana
@@ -113,9 +114,10 @@ impl JobUiController {
     pub fn start_job(self: &Rc<Self>, request: JobRequest, clear_cut_clipboard: bool) {
         let es = malus_de_common::is_spanish_locale();
         let done_text = request.done_text(es);
+        let sound = request.sound();
         let (handle, rx) = spawn_job(request.clone(), clear_cut_clipboard);
         let row = progress_window::add(&request, handle.cancel_flag.clone());
-        self.active_jobs.borrow_mut().insert(handle.id, ActiveJob { handle, rx, row, done_text });
+        self.active_jobs.borrow_mut().insert(handle.id, ActiveJob { handle, rx, row, done_text, sound });
         publish_jobs_state();
         self.ensure_polling();
     }
@@ -178,6 +180,9 @@ impl JobUiController {
                 (self.on_error)(err);
             } else if unseen && comp.changed && !comp.cancelled {
                 notify(t("branches.jobs.finished"), &job.done_text);
+            }
+            if let Some(sound) = job.sound.filter(|_| comp.changed && !comp.cancelled) {
+                malus_de_common::alert_sound::play_effect(sound);
             }
             // Lo último: puede cerrar la aplicación.
             job.row.finish();

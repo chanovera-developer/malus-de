@@ -1,4 +1,5 @@
 use gio::prelude::FileExt;
+use malus_de_common::alert_sound::Effect;
 use malus_de_common::i18n::{t, t_for, tf, tf_for, Language};
 use std::fs;
 use std::io::{Read, Write};
@@ -125,6 +126,15 @@ impl JobRequest {
             JobRequest::Extract { .. } => "extracted",
         };
         self.describe(key, es)
+    }
+
+    /// Lo que suena al terminar.
+    pub fn sound(&self) -> Option<Effect> {
+        match self {
+            JobRequest::Copy { .. } | JobRequest::Move { .. } | JobRequest::Duplicate { .. } => Some(Effect::TransferDone),
+            JobRequest::Trash { .. } => Some(Effect::MoveToTrash),
+            JobRequest::Compress { .. } | JobRequest::Extract { .. } => None,
+        }
     }
 
     /// Con un solo elemento se da su nombre; con varios, cuántos son.

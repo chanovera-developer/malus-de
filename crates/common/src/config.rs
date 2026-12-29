@@ -7440,13 +7440,13 @@ pub struct SoundConfig {
     /// Volumen de reproducción de alertas (0.0 ..= 100.0).
     #[serde(default = "default_alert_volume")]
     pub alert_volume: f64,
-    /// Reproducir sonido de arranque (reservado / por implementar en sesión).
+    /// Suena algo al iniciar la sesión (lo lee `scripts/malus-session`).
     #[serde(default = "default_true")]
     pub play_startup_sound: bool,
-    /// Reproducir efectos sonoros de la interfaz (reservado / por implementar).
+    /// Suena algo al usar el escritorio: ver `alert_sound::Effect`.
     #[serde(default = "default_true")]
     pub play_ui_sound_effects: bool,
-    /// Emitir sonido al cambiar el volumen con teclas de hardware (reservado / por implementar).
+    /// Suena algo al cambiar el volumen.
     #[serde(default)]
     pub volume_change_feedback: bool,
 }
@@ -7492,6 +7492,10 @@ impl SoundConfig {
                 parsed.alert_volume = parsed.alert_volume.clamp(0.0, 100.0);
                 if parsed.alert_sound.trim().is_empty() {
                     parsed.alert_sound = default_alert_sound();
+                }
+                // Alias como `@DEFAULT_AUDIO_SINK@`: es la salida elegida.
+                if parsed.effects_device.starts_with('@') {
+                    parsed.effects_device.clear();
                 }
                 return parsed;
             }

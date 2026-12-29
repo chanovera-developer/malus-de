@@ -302,7 +302,7 @@ pub fn row(icon: ListIcon<'_>, text: &str, active: bool) -> Row {
 }
 
 /// Botón sin marco con un resalte squircle al pasar el ratón.
-fn highlight_button(child: &impl IsA<gtk4::Widget>, height: i32, radius: f64) -> Button {
+pub fn highlight_button(child: &impl IsA<gtk4::Widget>, height: i32, radius: f64) -> Button {
     let button = Button::builder()
         .css_classes(["cct-plain"])
         .has_frame(false)

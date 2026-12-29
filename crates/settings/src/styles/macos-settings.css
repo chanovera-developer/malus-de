@@ -1530,7 +1530,8 @@ button.sound-play-btn:active {
 }
 
 .sound-table-header {
-    padding: 7px 14px 5px 14px;
+    padding: 5px 14px;
+    background-color: alpha(@window_fg_color, 0.035);
 }
 
 .sound-table-header-lbl {
@@ -1540,16 +1541,16 @@ button.sound-play-btn:active {
 }
 
 .sound-devices-list {
-    padding: 4px 6px 6px 6px;
+    padding: 0 0 8px 0;
 }
 
 button.sound-device-row {
     background: transparent;
     border: none;
     box-shadow: none;
-    border-radius: 7px;
-    padding: 6px 8px;
-    min-height: 28px;
+    border-radius: 0;
+    padding: 4px 14px;
+    min-height: 24px;
 }
 
 button.sound-device-row:hover {
@@ -1567,12 +1568,9 @@ button.sound-device-row-active:hover {
     color: @window_fg_color;
 }
 
-.sound-device-row-active .sound-device-name {
-    font-weight: 500;
-}
-
 .sound-device-type {
-    font-size: 12.5px;
+    font-size: 13px;
+    font-weight: 400;
     color: alpha(@window_fg_color, 0.78);
 }
 

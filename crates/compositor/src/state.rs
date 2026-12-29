@@ -13655,11 +13655,15 @@ impl WlrLayerShellHandler for MalusState {
         }
 
         if let Some(pointer) = self.seat.get_pointer() {
-            // El escritorio vacío se oculta solo: no debe cortar un gesto hecho en otra ventana.
-            let foreign_grab = was_desktop
-                && pointer
-                    .grab_start_data()
-                    .is_some_and(|d| d.focus.is_none_or(|(s, _)| s != destroyed_wl));
+            // Un gesto hecho en otra superficie sigue: si no, al cerrarse sola la miniatura de una
+            // captura se perdía lo que se estuviera arrastrando, sin que su app supiera que se soltó.
+            let foreign_grab = pointer.grab_start_data().is_some_and(|start| match start.focus {
+                Some((focus, _)) => {
+                    let root = self.popups.find_popup(&focus).and_then(|popup| find_popup_root_surface(&popup).ok());
+                    focus.alive() && focus != destroyed_wl && root.as_ref() != Some(&destroyed_wl)
+                }
+                None => was_desktop,
+            });
             if pointer.is_grabbed() && !foreign_grab {
                 pointer.unset_grab(self, serial, 0);
             }

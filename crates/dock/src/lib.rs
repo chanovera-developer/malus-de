@@ -8,6 +8,7 @@ use gtk4::{
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use libadwaita as adw;
+use malus_de_common::alert_sound::{play_effect, Effect};
 use malus_de_common::autostart::{self, Autostart};
 use malus_de_common::config::{DockAppConfig, DockConfig, DockIconAppearance, DockPosition};
 use malus_de_common::i18n::t;
@@ -6760,6 +6761,7 @@ fn attach_dock_drop_target(
             }
             let trashed = trash_dropped_paths(&paths);
             if trashed > 0 {
+                play_effect(Effect::MoveToTrash);
                 trash_img_drop.set_icon_name(Some(if check_trash_full() {
                     "user-trash-full"
                 } else {
@@ -7402,6 +7404,7 @@ fn setup_dock_apps_drag_controller(
             if cfg.unpin_app(&state.app_name) {
                 let _ = cfg.save();
                 drop(cfg);
+                play_effect(Effect::RemoveFromDock);
                 on_rf_end();
             } else {
                 state.widget.set_visible(true);
@@ -10720,6 +10723,7 @@ fn populate_dock_app_menu_box(
             if cfg.unpin_app_entry(&name_unpin, &cmd_unpin) {
                 let _ = cfg.save();
                 drop(cfg);
+                play_effect(Effect::RemoveFromDock);
                 on_rf_unpin();
             }
         });

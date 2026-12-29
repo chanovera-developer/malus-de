@@ -6151,11 +6151,9 @@ impl BranchesWindow {
         }
         let bw = self.clone_ref();
         malus_de_dialogs::empty_trash::confirm(Some(self.window.upcast_ref()), move || {
-            if let Err(err) = crate::operations::empty_trash() {
-                gtk4::AlertDialog::builder()
-                    .message(err)
-                    .build()
-                    .show(Some(&bw.window));
+            match crate::operations::empty_trash() {
+                Ok(_) => malus_de_common::alert_sound::play_effect(malus_de_common::alert_sound::Effect::EmptyTrash),
+                Err(err) => gtk4::AlertDialog::builder().message(err).build().show(Some(&bw.window)),
             }
             bw.reload_all_panes();
         });

@@ -7,6 +7,7 @@
 use gtk4::prelude::*;
 use crate::alert::{self, Alert};
 use gtk4::{gio, glib, Application, ApplicationWindow, Window};
+use malus_de_common::alert_sound::{play_effect, Effect};
 use malus_de_common::i18n::t;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -66,8 +67,9 @@ pub fn ask_and_empty(done: impl FnOnce() + 'static) {
     }
     confirm(None, move || {
         glib::spawn_future_local(async move {
-            if gio::spawn_blocking(empty).await.is_err() {
-                tracing::warn!("No se pudo vaciar el basurero");
+            match gio::spawn_blocking(empty).await {
+                Ok(()) => play_effect(Effect::EmptyTrash),
+                Err(_) => tracing::warn!("No se pudo vaciar el basurero"),
             }
             done();
         });
