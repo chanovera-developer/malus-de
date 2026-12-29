@@ -435,6 +435,7 @@ system_results_desc = "Permite que los elementos y su contenido se muestren en C
 item_apps = "Apps"
 item_files = "Archivos"
 item_folders = "Carpetas"
+item_calculations = "Cálculos y conversiones"
 item_menu_items = "Elementos de menú"
 clipboard_results_title = "Resultados del portapapeles"
 clipboard_results_desc = "Permite que Canopy busque y muestre los elementos copiados en el portapapeles. Es posible que se muestren resultados de búsquedas con información personal o confidencial."

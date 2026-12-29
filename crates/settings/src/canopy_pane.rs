@@ -202,7 +202,19 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     sys_card.append(&folders_row);
     sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
-    // 5.4 Elementos de menú (por implementar)
+    // 5.4 Cálculos y conversiones (real)
+    let (calc_row, _) =
+        make_working_switch_row(t("settings_canopy.item_calculations"), cfg.borrow().show_calculations, {
+            let c = cfg.clone();
+            move |active| {
+                c.borrow_mut().show_calculations = active;
+                let _ = c.borrow().save();
+            }
+        });
+    sys_card.append(&calc_row);
+    sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+
+    // 5.5 Elementos de menú (por implementar)
     sys_card.append(&make_pending_switch_row(t("settings_canopy.item_menu_items")));
     pane.append(&surface::section_card(&sys_card, WIFI_CARD_SQUIRCLE_RADIUS));
 

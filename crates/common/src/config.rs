@@ -6745,6 +6745,9 @@ pub struct CanopyConfig {
     pub show_files: bool,
     #[serde(default = "default_true")]
     pub show_folders: bool,
+    /// Responder a las cuentas y conversiones que se escriben en la búsqueda.
+    #[serde(default = "default_true")]
+    pub show_calculations: bool,
     #[serde(default = "default_true")]
     pub show_clipboard: bool,
     /// Tiempo que el historial del portapapeles permanece disponible en Canopy (minutos: 30, 480 o 10080).
@@ -6758,6 +6761,7 @@ impl Default for CanopyConfig {
             show_apps: true,
             show_files: true,
             show_folders: true,
+            show_calculations: true,
             show_clipboard: true,
             clipboard_retention_minutes: default_canopy_clipboard_minutes(),
         }
@@ -7634,12 +7638,14 @@ mod tests {
             show_apps: true,
             show_files: false,
             show_folders: true,
+            show_calculations: false,
             show_clipboard: false,
             clipboard_retention_minutes: 30,
         })
         .unwrap();
         let parsed: CanopyConfig = toml::from_str(&serialized).unwrap();
         assert!(!parsed.show_files);
+        assert!(!parsed.show_calculations);
         assert!(!parsed.show_clipboard);
         assert_eq!(parsed.clipboard_retention_minutes, 30);
     }

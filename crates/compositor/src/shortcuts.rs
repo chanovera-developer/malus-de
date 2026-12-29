@@ -5,7 +5,7 @@ use smithay::backend::input::KeyState;
 use smithay::input::keyboard::{keysyms, KeyboardHandle, Keycode, Keysym, ModifiersState};
 use smithay::utils::{Serial, SERIAL_COUNTER};
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tracing::info;
 
 /// Keycode XKB (`evdev + 8`) de `Control_L` (evdev 29 -> XKB 37).
@@ -564,6 +564,9 @@ pub fn dispatch_keyboard_input<FVt, FExit>(
                 // 12. Canopy abierto recibe todas las teclas directamente
                 if state.canopy.is_open() {
                     state.canopy.handle_key_press(sym, *modifiers);
+                    let delay = state.input_cfg.keyboard_repeat_delay_ms.clamp(150, 1500) as u64;
+                    let rate = state.input_cfg.keyboard_repeat_rate.clamp(0, 100) as u32;
+                    state.canopy.hold_key(key, sym, *modifiers, Duration::from_millis(delay), rate);
                     return KeyDecision::Intercept;
                 }
 
@@ -642,6 +645,7 @@ pub fn dispatch_keyboard_input<FVt, FExit>(
             } else {
                 // KeyState::Released
                 state.media_keys.handle_key_release(key);
+                state.canopy.release_key(key);
                 state.finish_modifier_tap(key);
                 if state.release_was_replaced(keycode) {
                     return KeyDecision::Intercept;

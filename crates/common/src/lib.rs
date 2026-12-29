@@ -11,6 +11,7 @@ pub mod apps;
 pub mod archive;
 pub mod audio;
 pub mod autostart;
+pub mod calc;
 pub mod clipboard;
 #[cfg(feature = "dbus")]
 pub mod bluetooth;

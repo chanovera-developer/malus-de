@@ -10827,17 +10827,17 @@ impl MalusState {
             }
             MediaKeyAction::Calculator => {
                 tracing::info!("🧮 [MEDIA KEY] Lanzando Calculadora / Canopy");
-                let socket = self.socket_name.clone();
-                std::thread::spawn(move || {
-                    for bin in ["gnome-calculator", "qalculate-gtk", "kcalc", "galculator"] {
-                        let mut cmd = std::process::Command::new(bin);
-                        cmd.env("WAYLAND_DISPLAY", &socket);
-                        malus_de_common::config::set_cursor_environment(&mut cmd);
-                        if cmd.spawn().is_ok() {
-                            return;
-                        }
+                for bin in ["gnome-calculator", "qalculate-gtk", "kcalc", "galculator"] {
+                    let mut cmd = std::process::Command::new(bin);
+                    cmd.env("WAYLAND_DISPLAY", &self.socket_name);
+                    malus_de_common::config::set_cursor_environment(&mut cmd);
+                    if let Ok(mut child) = cmd.spawn() {
+                        std::thread::spawn(move || child.wait());
+                        return;
                     }
-                });
+                }
+                let output_name = self.output_for_canopy();
+                self.canopy.toggle_notepad_on_output(output_name);
             }
             MediaKeyAction::Explorer => {
                 tracing::info!("📁 [MEDIA KEY] Lanzando gestor de archivos Branches");

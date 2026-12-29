@@ -4,6 +4,18 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-29] — Canopy: cuentas y conversiones al vuelo
+
+- **En la búsqueda:** la respuesta sale a la derecha de lo que se escribe. Con solo una cuenta, la tarjeta se queda en una línea y su pie; `Intro` copia el resultado y `Tab` sigue en el bloc.
+- **Bloc de cálculo** ([`canopy_notepad.rs`](../crates/compositor/src/canopy_notepad.rs)): varias líneas, cada una con su resultado. Se abre con `Super + 5` dentro de Canopy, desde la acción «Bloc de cálculo» o con la tecla de calculadora si no hay ninguna instalada. `Super + C` o un clic copian el resultado. Lo escrito dura lo que la sesión y no se guarda en el disco.
+- **Lo que entiende** ([`common/calc`](../crates/common/src/calc/mod.rs)), en español y en inglés: operaciones, porcentajes («240 + 16%»), unidades, monedas, horas de una zona a otra, tiempo entre dos horas y cantidades a un ritmo («320 MB a 50 Mbps», «100 km a 80 km/h»). Una cantidad sola pasa a la moneda o a la medida de aquí. Los decimales siguen el formato del país.
+- **Zonas horarias:** las ciudades siguen su horario de verano; las siglas ya dicen el suyo, así que «CET» es siempre UTC+1 y en verano hay que escribir «CEST». Debajo se ve la diferencia usada.
+- **Tipos de cambio** ([`money.rs`](../crates/common/src/calc/money.rs)): los de referencia que reúne [Frankfurter](https://frankfurter.dev) de los bancos centrales, sin clave. Se descarga la tabla entera la primera vez que se convierte una moneda y, después, como mucho cada seis horas: lo que se escribe no sale del equipo. Sin conexión valen los últimos guardados, siempre con su día.
+- **Ajustes > Canopy > Cálculos y conversiones** los quita de la búsqueda.
+- **También en Canopy:** mantener pulsada una tecla la repite, y `Super + V` pega.
+- Fuera la calculadora anterior, que estaba dos veces y solo sabía sumar, restar, multiplicar y dividir.
+- Pruebas de los crates tocados. En una sesión aislada, con tipos de cambio simulados: la búsqueda y el bloc, en claro y en oscuro, copiar, pegar, la descarga y la falta de conexión. La respuesta real de Frankfurter tiene el formato que espera el lector. **Sin probar:** la descarga desde la sesión real.
+
 ## [2026-12-29] — Sonido: el mezclador en la barra y los sonidos de la interfaz
 
 - **Mezclador por aplicación** ([`app_mixer.rs`](../crates/top-bar/src/ui/app_mixer.rs)): es el mismo en el menú de sonido de la barra y en el panel Sonido del Centro de Control, y siempre está a la vista. Cada app sale con su icono, lo que suena, su silencio y su volumen; al desplegarla, los canales y la salida. Antes, en el Centro de Control salía plegado y con texto oscuro sobre el cristal. En Ajustes sigue como estaba.

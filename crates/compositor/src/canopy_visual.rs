@@ -35,6 +35,7 @@ use tracing::{info, warn};
 
 use crate::canopy_loader::{CanopyLoader, Icon, IconPixels, Settings};
 use crate::canopy_motion::{self, BubblePose, Bubbles, Spring};
+use crate::canopy_notepad::{self, Calculator, Ink, Notepad, Task};
 use crate::cc_glass::{CanopyGlass, CanopyLook, CanopyShape, Glass};
 
 const WIDTH: i32 = 626;
@@ -61,6 +62,8 @@ const CHIPS_TOP: f64 = 64.0;
 const CHIP_H: f64 = 26.0;
 const CHIP_GAP: f64 = 8.0;
 const RESULTS_TOP: f64 = 102.0;
+/// Alto del pie de la tarjeta cuando solo hay una cuenta.
+const SUM_FOOTER_H: f64 = 36.0;
 /// Radio con que dobla la lente las esquinas de la tarjeta desplegada, el de los menús.
 const GLASS_LENS_RADIUS: f64 = 24.0;
 /// Alcance de la fusión de los botones al recogerse, en radios: con ella los huecos entre ellos se
@@ -217,6 +220,9 @@ pub enum CanopyMode {
     Files,
     Actions,
     Clipboard,
+    /// Bloc de cálculo. No tiene botón propio: se llega con `Super + 5`, desde una cuenta o desde las
+    /// acciones.
+    Notepad,
 }
 
 impl CanopyMode {
@@ -232,7 +238,7 @@ impl CanopyMode {
 
     pub fn button_index(self) -> Option<usize> {
         match self {
-            Self::Search => None,
+            Self::Search | Self::Notepad => None,
             Self::Applications => Some(0),
             Self::Files => Some(1),
             Self::Actions => Some(2),
@@ -247,6 +253,7 @@ impl CanopyMode {
             Self::Files => t("compositor.canopy.mode_files_title"),
             Self::Actions => t("compositor.canopy.mode_actions_title"),
             Self::Clipboard => t("compositor.canopy.mode_clipboard_title"),
+            Self::Notepad => t("compositor.canopy.mode_notepad_title"),
         }
     }
 
@@ -257,6 +264,7 @@ impl CanopyMode {
             Self::Files => t("compositor.canopy.placeholder_files"),
             Self::Actions => t("compositor.canopy.placeholder_actions"),
             Self::Clipboard => t("compositor.canopy.placeholder_clipboard"),
+            Self::Notepad => t("compositor.canopy.calc_hint"),
         }
     }
 
@@ -267,6 +275,7 @@ impl CanopyMode {
             Self::Files => "⌘2",
             Self::Actions => "⌘3",
             Self::Clipboard => "⌘4",
+            Self::Notepad => "⌘5",
         }
     }
 
@@ -303,6 +312,7 @@ impl CanopyMode {
                 t("compositor.canopy.chip_text"),
                 t("compositor.canopy.chip_links"),
             ],
+            Self::Notepad => Vec::new(),
         }
     }
 }
@@ -356,6 +366,7 @@ pub enum ResultExecuteAction {
         field2_placeholder: &'static str,
     },
     CopyText(String),
+    OpenNotepad,
     ToggleTheme,
     SystemLogout,
     SystemReboot,
@@ -514,6 +525,14 @@ struct Closing {
     grow: f64,
 }
 
+struct HeldKey {
+    keycode: u32,
+    sym: Keysym,
+    modifiers: ModifiersState,
+    next: Instant,
+    every: Duration,
+}
+
 pub struct CanopyState {
     is_open: bool,
     closing: Option<Closing>,
@@ -546,6 +565,12 @@ pub struct CanopyState {
     /// Cuándo se cerró la lista de aplicaciones por un clic fuera.
     apps_clicked_away_at: Option<Instant>,
     loader: CanopyLoader,
+    calculator: Calculator,
+    notepad: Notepad,
+    /// Dónde se ha pedido pegar: lo del portapapeles llega un poco después.
+    pasting: Option<CanopyMode>,
+    /// Tecla que sigue pulsada, y cuándo y cada cuánto se repite.
+    held_key: Option<HeldKey>,
     pending_drag: Option<PendingCanopyDrag>,
     last_dock_gap_preview: Option<i32>,
     dock_drag: Option<ActiveDockIconDrag>,
@@ -606,6 +631,10 @@ impl CanopyState {
             apps_only: false,
             apps_clicked_away_at: None,
             loader: CanopyLoader::new(),
+            calculator: Calculator::new(),
+            notepad: Notepad::default(),
+            pasting: None,
+            held_key: None,
             pending_drag: None,
             last_dock_gap_preview: None,
             dock_drag: None,
@@ -775,6 +804,7 @@ impl CanopyState {
         self.pending_drag = None;
         self.last_dock_gap_preview = None;
         self.request_settings();
+        self.calculator.prepare();
         // Volver a intentar los que fallaron y releer los SVG `dev.malus.*`, que cambian al actualizar.
         self.loader
             .mark_stale(|name, icon| matches!(icon, Icon::Missing) || name.starts_with("dev.malus."));
@@ -799,6 +829,9 @@ impl CanopyState {
     /// compositor.
     pub fn poll_reactive_updates(&mut self) -> bool {
         let mut changed = false;
+        if let Some(text) = self.calculator.poll() {
+            self.paste(&text);
+        }
         if let Some(settings) = self.loader.poll() {
             self.apply_settings(settings);
             changed = true;
@@ -862,6 +895,18 @@ impl CanopyState {
         self.set_mode(CanopyMode::Applications, now);
     }
 
+    /// Abre el bloc de cálculo, o lo cierra si ya se ve.
+    pub fn toggle_notepad_on_output(&mut self, output_name: Option<String>) {
+        if self.is_open && self.mode == CanopyMode::Notepad {
+            return self.close();
+        }
+        if !self.is_open {
+            self.open_on_output(output_name);
+        }
+        self.query.clear();
+        self.set_mode(CanopyMode::Notepad, Instant::now());
+    }
+
     /// Reindexa nombres/comentarios localizados de `.desktop` e invalida la caché visual tras cambiar de idioma.
     pub fn reload_for_language_change(&mut self) {
         self.apps = index_applications();
@@ -875,6 +920,9 @@ impl CanopyState {
         }
         let now = Instant::now();
         self.is_open = false;
+        self.held_key = None;
+        self.pasting = None;
+        self.notepad.hover(None);
         self.closing = Some(Closing {
             started_at: now,
             output_name: self.active_output_name.take(),
@@ -1001,6 +1049,10 @@ impl CanopyState {
 
         let target_h = if !expanded {
             CAPSULE_H
+        } else if self.mode == CanopyMode::Notepad {
+            self.notepad.height()
+        } else if self.is_only_sum() {
+            CAPSULE_H + SUM_FOOTER_H
         } else if self.mode == CanopyMode::Applications {
             let apps = self.filtered_apps();
             let rows = apps.len().div_ceil(5).clamp(1, 3);
@@ -1084,6 +1136,9 @@ impl CanopyState {
             self.hovered_button = hit_btn;
             self.hovered_row = None;
             self.hovered_filter = None;
+        } else if self.mode == CanopyMode::Notepad {
+            self.hovered_button = None;
+            self.notepad.hover(Some((lx - cap_x, ly - cap_y)));
         } else {
             self.hovered_button = None;
             (self.hovered_filter, self.hovered_row) = self.card_hit(lx, ly, &pose);
@@ -1112,6 +1167,9 @@ impl CanopyState {
     /// Botón de categoría y resultado que hay en un punto de la tarjeta.
     fn card_hit(&self, lx: f64, ly: f64, pose: &Pose) -> (Option<usize>, Option<usize>) {
         let (cap_x, cap_y, cap_w, cap_h, _) = self.capsule_rect_at(pose);
+        if self.is_only_sum() {
+            return (None, None);
+        }
         // La separación se reparte entre los vecinos: al recorrerlos no hay huecos muertos.
         let slack = CHIP_GAP * 0.5;
         let chip = self.chips_at(cap_x, cap_y).into_iter().position(|(_, x, y, w)| {
@@ -1208,6 +1266,13 @@ impl CanopyState {
         }
 
         if button_code != 0x110 {
+            return true;
+        }
+
+        if self.mode == CanopyMode::Notepad {
+            let task = self.notepad.click(lx - cap_x, ly - cap_y, &self.calculator);
+            self.run_task(task);
+            self.sync_transitions(now);
             return true;
         }
 
@@ -1361,6 +1426,10 @@ impl CanopyState {
         if !self.is_open || !self.is_expanded() {
             return false;
         }
+        if self.mode == CanopyMode::Notepad {
+            self.notepad.scroll_by(vertical_delta * 28.0);
+            return true;
+        }
         let max_scroll = if self.mode == CanopyMode::Applications {
             let rows = self.filtered_apps().len().div_ceil(5);
             ((rows as f64) * 98.0 - 290.0).max(0.0)
@@ -1454,6 +1523,18 @@ impl CanopyState {
                     }
                     return true;
                 }
+                keysyms::KEY_5 => {
+                    if self.mode == CanopyMode::Notepad {
+                        self.reset_to_compact_search(now);
+                    } else {
+                        self.set_mode(CanopyMode::Notepad, now);
+                    }
+                    return true;
+                }
+                keysyms::KEY_v | keysyms::KEY_V => {
+                    self.run_task(Task::Paste);
+                    return true;
+                }
                 keysyms::KEY_4 => {
                     if self.mode == CanopyMode::Clipboard {
                         self.reset_to_compact_search(now);
@@ -1466,6 +1547,18 @@ impl CanopyState {
             }
         }
 
+        if self.mode == CanopyMode::Notepad {
+            let written = keysym_to_char(sym).filter(|_| !modifiers.ctrl && !modifiers.alt && !modifiers.logo);
+            if let Some(ch) = written {
+                self.notepad.insert(ch.encode_utf8(&mut [0; 4]));
+            } else {
+                let task = self.notepad.key(raw, modifiers, &self.calculator);
+                self.run_task(task);
+            }
+            self.sync_transitions(now);
+            return true;
+        }
+
         // Enter / Return -> activar elemento o ejecutar plantilla inline
         if raw == keysyms::KEY_Return || raw == keysyms::KEY_KP_Enter {
             self.activate_selected(now);
@@ -1476,6 +1569,13 @@ impl CanopyState {
         if raw == keysyms::KEY_Tab || raw == keysyms::KEY_ISO_Left_Tab {
             if let Some(ref mut tpl) = self.active_template {
                 tpl.active_field = (tpl.active_field + 1) % 2;
+                return true;
+            }
+            // Una cuenta sigue en el bloc.
+            if self.sum().is_some() {
+                self.notepad.append(self.query.trim());
+                self.query.clear();
+                self.set_mode(CanopyMode::Notepad, now);
                 return true;
             }
             if let Some(completion) = self.inline_autocomplete() {
@@ -1566,6 +1666,85 @@ impl CanopyState {
         }
 
         true
+    }
+
+    /// La tecla sigue pulsada: se repite hasta [`Self::release_key`], como en cualquier ventana. `rate`
+    /// son repeticiones por segundo.
+    pub fn hold_key(&mut self, keycode: u32, sym: Keysym, modifiers: ModifiersState, delay: Duration, rate: u32) {
+        let repeats = matches!(
+            sym.raw(),
+            keysyms::KEY_BackSpace | keysyms::KEY_Delete | keysyms::KEY_Up | keysyms::KEY_Down | keysyms::KEY_Left
+                | keysyms::KEY_Right
+        ) || keysym_to_char(sym).is_some() && !modifiers.ctrl && !modifiers.alt && !modifiers.logo;
+        self.held_key = (self.is_open && repeats && rate > 0).then(|| HeldKey {
+            keycode,
+            sym,
+            modifiers,
+            next: Instant::now() + delay,
+            every: Duration::from_secs(1) / rate,
+        });
+    }
+
+    pub fn release_key(&mut self, keycode: u32) {
+        if self.held_key.as_ref().is_some_and(|held| held.keycode == keycode) {
+            self.held_key = None;
+        }
+    }
+
+    fn repeat_key(&mut self, now: Instant) {
+        let Some(held) = self.held_key.as_mut().filter(|held| now >= held.next) else { return };
+        // Desde ahora: tras un parón no llegan todas juntas.
+        held.next = now + held.every;
+        let (sym, modifiers) = (held.sym, held.modifiers);
+        self.handle_key_press(sym, modifiers);
+    }
+
+    fn run_task(&mut self, task: Task) {
+        match task {
+            Task::None => {}
+            Task::Copy(text) => copy_to_clipboard(&text),
+            Task::Paste => {
+                self.pasting = Some(self.mode);
+                self.calculator.paste();
+            }
+        }
+    }
+
+    fn paste(&mut self, text: &str) {
+        if self.pasting.take() != Some(self.mode) {
+            return;
+        }
+        if self.mode == CanopyMode::Notepad {
+            self.notepad.insert(text);
+        } else {
+            let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+            let field = match self.active_template.as_mut() {
+                Some(tpl) if tpl.active_field == 0 => &mut tpl.field1_value,
+                Some(tpl) => &mut tpl.field2_value,
+                None => &mut self.query,
+            };
+            field.push_str(&line);
+            self.selected_index = 0;
+            self.scroll_offset = 0.0;
+        }
+        self.sync_transitions(Instant::now());
+    }
+
+    /// La respuesta a la cuenta que se ha escrito en la búsqueda.
+    fn sum(&self) -> Option<malus_de_common::calc::Answer> {
+        let asked = self.mode == CanopyMode::Search
+            && self.active_template.is_none()
+            && self.canopy_cfg.show_calculations;
+        asked.then(|| self.calculator.answer(self.query.trim())).flatten()
+    }
+
+    /// Solo hay una cuenta, o el principio de una: no hacen falta ni categorías ni lista.
+    fn is_only_sum(&self) -> bool {
+        self.mode == CanopyMode::Search
+            && self.active_template.is_none()
+            && self.canopy_cfg.show_calculations
+            && (self.sum().is_some() || malus_de_common::calc::looks_like_one(&self.query))
+            && self.current_rows().iter().all(|row| matches!(row.icon_kind, RowIconKind::Calculator))
     }
 
     fn move_selection(&mut self, delta: isize) {
@@ -1661,9 +1840,15 @@ impl CanopyState {
                 self.query.clear();
                 self.sync_transitions(now);
             }
+            // Todavía no hay respuesta que copiar.
+            ResultExecuteAction::CopyText(text) if text.is_empty() => {}
             ResultExecuteAction::CopyText(text) => {
                 copy_to_clipboard(&text);
                 self.close();
+            }
+            ResultExecuteAction::OpenNotepad => {
+                self.query.clear();
+                self.set_mode(CanopyMode::Notepad, now);
             }
             ResultExecuteAction::ToggleTheme => {
                 toggle_desktop_theme();
@@ -1776,7 +1961,7 @@ impl CanopyState {
         let q = self.query.trim().to_lowercase();
 
         match self.mode {
-            CanopyMode::Applications => Vec::new(),
+            CanopyMode::Applications | CanopyMode::Notepad => Vec::new(),
             CanopyMode::Files => self
                 .files
                 .iter()
@@ -1880,16 +2065,17 @@ impl CanopyState {
                 }
 
                 if self.active_filter == 0 {
-                    if let Some(calc) = try_calculate(&self.query) {
+                    if let Some(answer) = self.sum() {
                         items.push(CanopyRowItem {
-                            title: format!("= {calc}"),
-                            subtitle: tf(
-                                "compositor.canopy.calc_subtitle",
-                                &[("expr", self.query.trim())],
-                            ),
+                            title: if answer.text.is_empty() { "…".into() } else { format!("= {}", answer.text) },
+                            subtitle: if answer.detail.is_empty() {
+                                tf("compositor.canopy.calc_subtitle", &[("expr", self.query.trim())])
+                            } else {
+                                answer.detail
+                            },
                             badge: t("compositor.canopy.badge_copy").to_string(),
                             icon_kind: RowIconKind::Calculator,
-                            action: ResultExecuteAction::CopyText(calc),
+                            action: ResultExecuteAction::CopyText(answer.copy),
                         });
                     }
                 }
@@ -2060,6 +2246,7 @@ impl CanopyState {
         }
 
         self.poll_reactive_updates();
+        self.repeat_key(now);
         self.sync_transitions(now);
 
         let pose = self.pose_at(now);
@@ -2092,6 +2279,8 @@ impl CanopyState {
         mix(&mut sig, self.applied_apps_version);
         mix(&mut sig, self.applied_files_version);
         mix(&mut sig, self.loader.version());
+        mix(&mut sig, self.calculator.version());
+        mix(&mut sig, self.notepad.signature());
         mix(&mut sig, u64::from(is_dark_theme));
         mix(&mut sig, u64::from(gpu_glass));
         mix(&mut sig, current_language() as u64);
@@ -2551,11 +2740,21 @@ impl CanopyState {
         }
 
         // 2.5. Dibujar el contenido de la barra de búsqueda superior (lupa, texto/placeholder/plantilla, autocompletado, badge)
-        self.draw_search_bar_contents(&vis_ctx, cap_x, cap_y, cap_w, expand_t, fg_main, fg_muted, is_dark);
+        if self.mode == CanopyMode::Notepad {
+            let ink = Ink { main: fg_main, muted: fg_muted, dark: is_dark, alpha: expand_t.clamp(0.0, 1.0) };
+            vis_ctx.save().ok();
+            path_card_shape(&vis_ctx, cap_x, cap_y, cap_w, cap_h, cap_r, expand_t);
+            vis_ctx.clip();
+            vis_ctx.translate(cap_x, cap_y);
+            self.notepad.draw(&vis_ctx, cap_w, cap_h, &self.calculator, ink);
+            vis_ctx.restore().ok();
+        } else {
+            self.draw_search_bar_contents(&vis_ctx, cap_x, cap_y, cap_w, expand_t, fg_main, fg_muted, is_dark);
+        }
 
         // 2.6. Si está expandido (expand_t > 0.05), dibujar chips de filtro y el cuerpo de resultados / cuadrícula de apps.
         // Al volver a la barra ya no hay nada que listar, y saldría «sin resultados» mientras se pliega.
-        if expand_t > 0.05 && self.is_expanded() {
+        if expand_t > 0.05 && self.is_expanded() && self.mode != CanopyMode::Notepad {
             self.draw_expanded_contents(
                 &vis_ctx, cap_x, cap_y, cap_w, cap_h, cap_r, expand_t, fg_main, fg_muted, is_dark,
             );
@@ -2624,7 +2823,13 @@ impl CanopyState {
     ) {
         let center_y = cap_y + CAPSULE_H * 0.5;
         let icon_cx = cap_x + 27.0;
-        draw_magnifying_glass(ctx, icon_cx, center_y, fg_muted, 0.92);
+        let ink = Ink { main: fg_main, muted: fg_muted, dark: is_dark, alpha: 1.0 };
+        let sum = self.sum();
+        if sum.is_some() {
+            canopy_notepad::draw_equals(ctx, icon_cx, center_y, ink);
+        } else {
+            draw_magnifying_glass(ctx, icon_cx, center_y, fg_muted, 0.92);
+        }
 
         ctx.select_font_face("Inter", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
         ctx.set_font_size(17.5);
@@ -2711,14 +2916,23 @@ impl CanopyState {
             ctx.move_to(text_x, text_y);
             let _ = ctx.show_text(placeholder);
         } else {
-            ctx.set_source_rgba(fg_main[0], fg_main[1], fg_main[2], 0.96);
-            ctx.move_to(text_x, text_y);
-            let _ = ctx.show_text(&self.query);
-
+            // Lo escrito llega hasta la respuesta; si no cabe, se ve el final, que es donde se escribe.
+            let mut right = cap_x + cap_w - if self.mode == CanopyMode::Search { 24.0 } else { 60.0 };
+            if let Some(answer) = sum.as_ref() {
+                right = canopy_notepad::draw_answer(ctx, right, center_y, answer, None, false, ink) - 20.0;
+                ctx.select_font_face("Inter", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+            }
             let query_adv = ctx
                 .text_extents(&self.query)
                 .map(|e| e.x_advance())
                 .unwrap_or(0.0);
+            let text_x = text_x - (query_adv + 6.0 - (right - text_x)).max(0.0);
+            ctx.save().ok();
+            ctx.rectangle(cap_x + 46.0, cap_y, (right - cap_x - 46.0).max(0.0), CAPSULE_H);
+            ctx.clip();
+            ctx.set_source_rgba(fg_main[0], fg_main[1], fg_main[2], 0.96);
+            ctx.move_to(text_x, text_y);
+            let _ = ctx.show_text(&self.query);
 
             // Sugerencia de autocompletado inline en gris claro
             if let Some(completion) = self.inline_autocomplete() {
@@ -2735,6 +2949,7 @@ impl CanopyState {
             ctx.move_to(caret_x, center_y - 10.0);
             ctx.line_to(caret_x, center_y + 10.0);
             let _ = ctx.stroke();
+            ctx.restore().ok();
         }
 
         // Si estamos en un modo específico, mostrar el botón de modo activo a la derecha del encabezado.
@@ -2783,6 +2998,27 @@ impl CanopyState {
         ctx.move_to(cap_x + 18.0, sep_y);
         ctx.line_to(cap_x + cap_w - 18.0, sep_y);
         let _ = ctx.stroke();
+
+        if self.is_only_sum() {
+            let ink = Ink { main: fg_main, muted: fg_muted, dark: is_dark, alpha };
+            let cy = cap_y + CAPSULE_H + SUM_FOOTER_H * 0.5;
+            let mut right = cap_x + cap_w - 24.0;
+            let answer = self.sum();
+            if answer.as_ref().is_some_and(|answer| !answer.text.is_empty()) {
+                let keys = t("compositor.canopy.calc_hint_search");
+                ctx.select_font_face("Inter", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+                ctx.set_font_size(12.0);
+                let left = right - ctx.text_extents(keys).map_or(0.0, |ext| ext.x_advance());
+                canopy_notepad::draw_note(ctx, keys, left, cy, right + 2.0, ink);
+                right = left - 16.0;
+            }
+            let searching = self.query.split(|c: char| !c.is_alphabetic()).any(|word| word.chars().count() > 4);
+            let hint = if searching { "compositor.canopy.no_results" } else { "compositor.canopy.calc_hint" };
+            let note = answer.map_or_else(|| t(hint).to_string(), |answer| answer.detail);
+            canopy_notepad::draw_note(ctx, &note, cap_x + 48.0, cy, right, ink);
+            ctx.restore().ok();
+            return;
+        }
 
         // Barra de chips de filtro y título de modo
         ctx.set_font_size(12.5);
@@ -3689,6 +3925,16 @@ fn builtin_actions() -> Vec<(
                 "system",
             ],
             ResultExecuteAction::RunCommand("malus-de-settings".to_string()),
+        ),
+        (
+            t("compositor.canopy.action_notepad_title"),
+            t("compositor.canopy.action_notepad_subtitle"),
+            "quick_note",
+            &[
+                "calc", "calculadora", "calculator", "cuentas", "conversor", "convertir", "converter", "divisas",
+                "currency", "notepad",
+            ],
+            ResultExecuteAction::OpenNotepad,
         ),
         (
             t("compositor.canopy.action_screenshot_title"),
@@ -4625,105 +4871,6 @@ pub(crate) fn load_clipboard_items(cfg: &malus_de_common::config::CanopyConfig) 
         .collect()
 }
 
-pub fn try_calculate(input: &str) -> Option<String> {
-    let clean = input.trim();
-    if clean.is_empty() || !clean.chars().any(|c| "+-*/".contains(c)) {
-        return None;
-    }
-    if !clean
-        .chars()
-        .all(|c| c.is_ascii_digit() || "+-*/. ()".contains(c))
-    {
-        return None;
-    }
-    eval_expression(clean).map(|res| {
-        if res.fract().abs() < 1e-9 {
-            format!("{}", res as i64)
-        } else {
-            format!("{:.4}", res)
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_string()
-        }
-    })
-}
-
-fn eval_expression(expr: &str) -> Option<f64> {
-    let expr = expr.trim();
-    if expr.starts_with('(') && expr.ends_with(')') && is_wrapped_in_parens(expr) {
-        return eval_expression(&expr[1..expr.len() - 1]);
-    }
-    if let Some(idx) = find_outer_op(expr, '+') {
-        let (l, r) = expr.split_at(idx);
-        return Some(eval_expression(l)? + eval_expression(&r[1..])?);
-    }
-    if let Some(idx) = find_outer_sub(expr) {
-        let (l, r) = expr.split_at(idx);
-        return Some(eval_expression(l)? - eval_expression(&r[1..])?);
-    }
-    if let Some(idx) = find_outer_op(expr, '*') {
-        let (l, r) = expr.split_at(idx);
-        return Some(eval_expression(l)? * eval_expression(&r[1..])?);
-    }
-    if let Some(idx) = find_outer_op(expr, '/') {
-        let (l, r) = expr.split_at(idx);
-        let d = eval_expression(&r[1..])?;
-        if d.abs() < f64::EPSILON {
-            return None;
-        }
-        return Some(eval_expression(l)? / d);
-    }
-    expr.parse::<f64>().ok()
-}
-
-fn is_wrapped_in_parens(s: &str) -> bool {
-    let mut depth = 0i32;
-    for (i, c) in s.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 && i + 1 < s.len() {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-    }
-    depth == 0
-}
-
-fn find_outer_op(s: &str, target: char) -> Option<usize> {
-    let mut depth = 0i32;
-    for (i, c) in s.char_indices().rev() {
-        match c {
-            ')' => depth += 1,
-            '(' => depth -= 1,
-            _ if depth == 0 && c == target => return Some(i),
-            _ => {}
-        }
-    }
-    None
-}
-
-fn find_outer_sub(s: &str) -> Option<usize> {
-    let mut depth = 0i32;
-    for (i, c) in s.char_indices().rev() {
-        match c {
-            ')' => depth += 1,
-            '(' => depth -= 1,
-            '-' if depth == 0 && i > 0 => {
-                let prev = s[..i].trim_end();
-                if !prev.ends_with(['+', '-', '*', '/']) {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 fn keysym_to_char(sym: Keysym) -> Option<char> {
     if let Some(ch) = sym.key_char() {
         if !ch.is_control() {
@@ -5035,6 +5182,86 @@ mod tests {
                 assert_eq!(canopy.active_filter, idx, "{mode:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_sum_is_answered_while_typing_and_goes_on_in_the_notepad() {
+        let mut canopy = CanopyState::new();
+        canopy.apps.clear();
+        canopy.files.clear();
+        canopy.open();
+        let write = |canopy: &mut CanopyState, text: &str| {
+            for ch in text.chars() {
+                canopy.handle_key_press(Keysym::from_char(ch), ModifiersState::default());
+            }
+        };
+        write(&mut canopy, "12");
+        // A medio escribir tampoco sale «sin resultados».
+        assert!(canopy.is_only_sum() && canopy.sum().is_none());
+        write(&mut canopy, "80 * 0.85");
+        assert_eq!(canopy.sum().unwrap().copy, "1088");
+        assert_eq!(canopy.height.target(), CAPSULE_H + SUM_FOOTER_H);
+        let rows = canopy.current_rows();
+        assert!(matches!(&rows[0].action, ResultExecuteAction::CopyText(text) if text == "1088"));
+
+        canopy.handle_key_press(Keysym::from(keysyms::KEY_Tab), ModifiersState::default());
+        assert!(canopy.mode == CanopyMode::Notepad && canopy.query.is_empty());
+        assert_eq!(canopy.height.target(), canopy.notepad.height());
+        // Al cerrar y volver, sigue ahí.
+        let written = canopy.notepad.signature();
+        canopy.close();
+        canopy.toggle_notepad_on_output(None);
+        assert_eq!(canopy.notepad.signature(), written);
+        canopy.toggle_notepad_on_output(None);
+        assert!(!canopy.is_open());
+
+        canopy.open();
+        canopy.canopy_cfg.show_calculations = false;
+        write(&mut canopy, "2+2");
+        assert!(canopy.sum().is_none() && !canopy.is_only_sum());
+    }
+
+    #[test]
+    fn a_late_paste_does_not_land_elsewhere() {
+        let mut canopy = CanopyState::new();
+        canopy.open();
+        canopy.pasting = Some(CanopyMode::Search);
+        canopy.paste("2 +\n 3");
+        assert_eq!(canopy.query, "2 + 3");
+        canopy.paste("nadie lo ha pedido");
+        canopy.pasting = Some(CanopyMode::Notepad);
+        canopy.paste("se pidió en el bloc");
+        assert_eq!(canopy.query, "2 + 3");
+        canopy.pasting = Some(CanopyMode::Search);
+        canopy.close();
+        canopy.open();
+        canopy.paste("se pidió antes de cerrar");
+        assert!(canopy.query.is_empty());
+    }
+
+    #[test]
+    fn a_held_key_repeats_until_it_is_released() {
+        let mut canopy = CanopyState::new();
+        canopy.open();
+        canopy.query = "abcdef".into();
+        let key = Keysym::from(keysyms::KEY_BackSpace);
+        let none = ModifiersState::default();
+        canopy.hold_key(14, key, none, Duration::from_millis(300), 20);
+        let start = Instant::now();
+        canopy.repeat_key(start);
+        assert_eq!(canopy.query, "abcdef");
+        canopy.repeat_key(start + Duration::from_millis(400));
+        canopy.repeat_key(start + Duration::from_millis(410));
+        canopy.repeat_key(start + Duration::from_millis(460));
+        assert_eq!(canopy.query, "abcd");
+        canopy.release_key(15);
+        assert!(canopy.held_key.is_some());
+        canopy.release_key(14);
+        assert!(canopy.held_key.is_none());
+        // Las órdenes no se repiten.
+        let command = ModifiersState { logo: true, ..Default::default() };
+        canopy.hold_key(46, Keysym::from(keysyms::KEY_c), command, Duration::ZERO, 20);
+        assert!(canopy.held_key.is_none());
     }
 
     #[test]

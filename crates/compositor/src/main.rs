@@ -48,6 +48,7 @@ pub mod snap_refit;
 pub mod spatial;
 mod canopy_loader;
 pub mod canopy_motion;
+mod canopy_notepad;
 pub mod canopy_visual;
 pub mod client_trust;
 pub mod gtk_shell;

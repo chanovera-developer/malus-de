@@ -159,7 +159,9 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 
 - Buscador universal en el centro de la pantalla, con cuatro modos: aplicaciones (`Super + 1`), archivos (`Super + 2`), acciones (`Super + 3`) y portapapeles (`Super + 4`).
 - Lanzador «Aplicaciones» (`dev.malus.Apps`) para el Dock: abre directamente la lista de aplicaciones, y la cierra si ya se ve. También con `malus-de-ctl canopy --apps`.
-- Calcula operaciones aritméticas mientras se escribe.
+- Responde a cuentas y conversiones mientras se escribe, con el resultado a la derecha: operaciones, porcentajes, unidades, monedas, zonas horarias y cantidades a un ritmo («320 MB a 50 Mbps»).
+- Bloc de cálculo (`Super + 5`): varias líneas, cada una con su resultado. No se guarda en el disco.
+- Los tipos de cambio son de Frankfurter, y solo se descargan al convertir una moneda.
 - El índice se actualiza solo al instalar aplicaciones o cambiar archivos.
 - **Pendiente:** ver [5.7](#57-canopy-dock-y-escritorio).
 
@@ -413,7 +415,7 @@ La lista sale de buscar qué preferencias no lee ningún componente. Puede falta
 
 ### 5.7. Canopy, Dock y escritorio
 
-- **Canopy:** convertir unidades y divisas, buscar dentro de los documentos y ejecutar comandos con `>`.
+- **Canopy:** buscar dentro de los documentos y ejecutar comandos con `>`.
 - **Dock:** ocultarse solo si una ventana lo tapa, y pasar a la pantalla en la que se insiste con el cursor.
 - **Widgets que faltan:** Bolsa y Casa, que necesitan un proveedor, y Recordatorios, Contactos y Atajos, que necesitan su aplicación. También, los calendarios de Cuentas de Internet: ya se agregan, pero el calendario de la barra y sus widgets no los leen.
 - **Temas:** hojas de estilo propias en `~/.config/malus-de/themes/` con recarga en vivo. Las rutas están definidas, pero nadie las lee.

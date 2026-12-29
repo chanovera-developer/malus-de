@@ -2,7 +2,6 @@ use malus_de_common::ipc::{IpcClient, IpcMessage};
 use malus_de_common::logging::init_logging;
 use tracing::info;
 
-pub mod calculator;
 pub mod indexer;
 
 fn main() {
