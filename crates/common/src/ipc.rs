@@ -378,6 +378,9 @@ pub enum IpcMessage {
     HideControlCenter,
     /// Notificación de bloqueo / desbloqueo de sesión (`ext-session-lock-v1`)
     SessionLockChanged { locked: bool },
+    /// Compositor → shell: el equipo lleva sin usarse lo elegido en Privacidad > Avanzado. Con la sesión
+    /// bloqueada se cierra ya; si no, con la cuenta atrás de siempre.
+    IdleLogout { locked: bool },
     /// Solicita al compositor guardar (o limpiar) la instantánea de ventanas abiertas antes de salir/reiniciar
     PrepareSessionExit {
         request_id: String,

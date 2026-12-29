@@ -510,27 +510,7 @@ pub fn create_system_menu() -> MenuButton {
         show_power_action_dialog(
             malus_de_dialogs::PowerDialogKind::Logout,
             parent.as_ref(),
-            |reopen_windows| {
-                info!(
-                    "Cerrando sesión de Malus DE (reopen_windows={})...",
-                    reopen_windows
-                );
-                malus_de_common::crash::mark_clean_session_exit();
-                std::thread::spawn(move || {
-                    if malus_de_common::ipc::IpcClient::prepare_session_exit(reopen_windows)
-                        .is_err()
-                        && !reopen_windows
-                    {
-                        malus_de_common::session_restore::clear_session_state();
-                    }
-                    let _ = std::process::Command::new("pkill")
-                        .args(["-TERM", "-f", "malus-de-compositor"])
-                        .status();
-                    let _ = std::process::Command::new("killall")
-                        .args(["-TERM", "malus-de-compositor"])
-                        .spawn();
-                });
-            },
+            leave_session,
         );
     });
     content_box.append(&item_logout);
@@ -764,6 +744,31 @@ fn create_divider() -> Separator {
     let sep = Separator::new(Orientation::Horizontal);
     sep.add_css_class("menu-separator");
     sep
+}
+
+/// Cierra la sesión.
+fn leave_session(reopen_windows: bool) {
+    info!("Cerrando sesión de Malus DE (reopen_windows={reopen_windows})...");
+    malus_de_common::crash::mark_clean_session_exit();
+    std::thread::spawn(move || {
+        if malus_de_common::ipc::IpcClient::prepare_session_exit(reopen_windows).is_err() && !reopen_windows {
+            malus_de_common::session_restore::clear_session_state();
+        }
+        let _ = std::process::Command::new("pkill").args(["-TERM", "-f", "malus-de-compositor"]).status();
+        let _ = std::process::Command::new("killall").args(["-TERM", "malus-de-compositor"]).spawn();
+    });
+}
+
+/// «Cerrar sesión tras inactividad» (Ajustes > Privacidad y seguridad): con la cuenta atrás de siempre,
+/// por si hay alguien delante. Bloqueada no se vería, así que se cierra ya.
+pub fn log_out_after_idle(locked: bool) {
+    let app = gtk4::gio::Application::default().and_then(|app| app.downcast::<gtk4::Application>().ok());
+    match app {
+        Some(app) if !locked => {
+            malus_de_dialogs::show_power_dialog(&app, None, malus_de_dialogs::PowerDialogKind::Logout, leave_session, || {});
+        }
+        _ => leave_session(malus_de_dialogs::load_reopen_windows_pref()),
+    }
 }
 
 fn show_power_action_dialog(

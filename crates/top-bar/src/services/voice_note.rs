@@ -42,6 +42,8 @@ fn start() -> std::io::Result<()> {
     let name = malus_de_common::screenshot::dated_file_name(t("config_ui.widget_voice_note"));
     let child = Command::new("pw-record")
         .args(["--rate", "48000", "--channels", "1"])
+        // Con su nombre, el aviso de privacidad dice quién graba y no se le puede quitar el micrófono.
+        .args(["--properties", r#"{ "application.name": "Malus DE" }"#])
         .arg(dir.join(format!("{name}.wav")))
         .spawn()?;
     RECORDING.with_borrow_mut(|slot| *slot = Some(child));

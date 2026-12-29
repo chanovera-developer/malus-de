@@ -274,6 +274,7 @@ fn malus_script(script: &str, rest: &[&str]) -> Option<Deed> {
         ["malus-de-sharing", "files", "on", _] => deed("share_files_on"),
         ["malus-de-sharing", "files", "off"] => deed("share_files_off"),
         ["malus-de-users", rest @ ..] => users(rest),
+        ["malus-de-privacy", rest @ ..] => privacy(rest),
         ["malus-de-sharing", "hostname", "set", name] => Some(deed("hostname_set")?.with("name", name)),
         _ => None,
     }
@@ -302,6 +303,22 @@ fn users(args: &[&str]) -> Option<Deed> {
         ["guest", "off"] => deed("guest_off"),
         ["servers", "install"] => Some(deed("servers_install")?.button("confirm_install")),
         ["emoji", "install"] => Some(deed("emoji_install")?.button("confirm_install")),
+        _ => None,
+    }
+}
+
+/// Ajustes > Privacidad y seguridad.
+fn privacy(args: &[&str]) -> Option<Deed> {
+    match args {
+        ["camera", "on"] => deed("camera_on"),
+        ["camera", "off"] => deed("camera_off"),
+        ["admin", "on"] => deed("admin_required_on"),
+        ["admin", "off"] => deed("admin_required_off"),
+        ["usb", "on"] => deed("accessories_on"),
+        ["usb", "off"] => deed("accessories_off"),
+        ["updates", "on"] => deed("security_updates_on"),
+        ["updates", "off"] => deed("security_updates_off"),
+        ["recovery-key", device] => Some(deed("recovery_key")?.with("name", device)),
         _ => None,
     }
 }
@@ -438,6 +455,15 @@ mod tests {
             &["sh", "-c", "x", "malus-de-users", "guest", "off"],
             &["sh", "-c", "x", "malus-de-users", "servers", "install"],
             &["sh", "-c", "x", "malus-de-users", "emoji", "install"],
+            &["sh", "-c", "x", "malus-de-privacy", "camera", "on"],
+            &["sh", "-c", "x", "malus-de-privacy", "camera", "off"],
+            &["sh", "-c", "x", "malus-de-privacy", "admin", "on"],
+            &["sh", "-c", "x", "malus-de-privacy", "admin", "off"],
+            &["sh", "-c", "x", "malus-de-privacy", "usb", "on"],
+            &["sh", "-c", "x", "malus-de-privacy", "usb", "off"],
+            &["sh", "-c", "x", "malus-de-privacy", "updates", "on"],
+            &["sh", "-c", "x", "malus-de-privacy", "updates", "off"],
+            &["sh", "-c", "x", "malus-de-privacy", "recovery-key", "/dev/nvme0n1p3"],
             &["sh", "-c", "x", "malus-de-sharing", "ssh", "on"],
             &["sh", "-c", "x", "malus-de-sharing", "ssh", "off"],
             &["sh", "-c", "x", "malus-de-sharing", "printing", "on"],

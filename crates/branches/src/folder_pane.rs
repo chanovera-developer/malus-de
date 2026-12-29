@@ -2225,7 +2225,9 @@ impl FolderPane {
             home.join("Vídeos"),
             home.join("Videos"),
         ];
-        let mut items = crate::fs_backend::load_recent_files(&home, &search_dirs, 60);
+        // Ajustes > Privacidad y seguridad > Análisis y mejoras.
+        let remembers = gtk4::Settings::default().is_none_or(|settings| settings.is_gtk_recent_files_enabled());
+        let mut items = if remembers { crate::fs_backend::load_recent_files(&home, &search_dirs, 60) } else { Vec::new() };
         if !query.is_empty() {
             items.retain(|item| item.name.to_lowercase().contains(&query));
         }

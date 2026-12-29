@@ -9,6 +9,7 @@ pub mod keyboard_light;
 pub mod network;
 pub mod privacy;
 pub mod status_notifier;
+pub mod usb_guard;
 pub mod voice_note;
 pub mod vpn_proxy;
 

@@ -50,7 +50,7 @@ fn finish(window: &ApplicationWindow, sheet: &gtk4::Window, go: &Button, error: 
 }
 
 /// Fila «título — campo». El campo no se resalta al elegirlo: como en macOS, solo aparece el cursor.
-fn field_row(name: &str, placeholder: &str, text: &str, secret: bool) -> (GtkBox, Entry) {
+pub(crate) fn field_row(name: &str, placeholder: &str, text: &str, secret: bool) -> (GtkBox, Entry) {
     let (row, entry) = crate::vpn_l2tp::field_row(name, placeholder, text, secret);
     // El estilo de los campos del sistema deja fuera los que llevan «flat».
     entry.remove_css_class("malus-field-quiet");

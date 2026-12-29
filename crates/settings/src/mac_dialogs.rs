@@ -80,6 +80,8 @@ pub(crate) fn show_mac_alert(parent: &ApplicationWindow, title: &str, body: &str
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d));
     dialog.set_child(Some(&vbox));
     crate::present_attached_modal(&dialog, parent);
+    // Sin esto el teclado seguiría en el control de detrás del aviso.
+    ok_btn.grab_focus();
 }
 
 /// Confirmación con «Cancelar» y el botón de la acción (`confirm_label`), a la derecha.
@@ -116,6 +118,12 @@ pub(crate) fn show_mac_confirm(
     });
     dialog.set_child(Some(&vbox));
     crate::present_attached_modal(&dialog, parent);
+    // Intro acepta, salvo en lo que borra algo, donde cancela.
+    if matches!(look, surface::Pill::Destructive) {
+        cancel_btn.grab_focus();
+    } else {
+        ok_btn.grab_focus();
+    }
 }
 
 /// Pide un nombre: tarjeta con `prompt` y la fila «Nombre», y «Cancelar» / «OK». «OK» se

@@ -181,6 +181,7 @@ let
         ../data/polkit
         ../scripts/malus-de-auto-updates.sh
         ../scripts/malus-de-link-firewall.sh
+        ../scripts/malus-de-privacy.sh
         ../scripts/malus-de-sharing.sh
         ../scripts/malus-de-users.sh
         ../shaders

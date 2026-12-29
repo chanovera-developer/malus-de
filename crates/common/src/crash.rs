@@ -394,6 +394,29 @@ struct CrashReporterConfig {
     endpoint: Option<String>,
 }
 
+/// Si tras un fallo se ofrece enviar el informe (Ajustes > Privacidad > Análisis y mejoras). Nunca se
+/// envía sin pulsar el botón.
+pub fn offers_reports() -> bool {
+    !offers_off_marker().exists()
+}
+
+pub fn set_offers_reports(on: bool) -> std::io::Result<()> {
+    let marker = offers_off_marker();
+    if on {
+        return match fs::remove_file(marker) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    fs::create_dir_all(marker.parent().unwrap_or(Path::new(".")))?;
+    fs::write(marker, "")
+}
+
+fn offers_off_marker() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    home.join(".config/malus-de/crash-reporter-off")
+}
+
 fn read_configured_endpoint() -> Option<String> {
     let mut candidates = Vec::new();
     if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {

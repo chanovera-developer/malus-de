@@ -157,7 +157,7 @@ impl AirDropEngine {
     pub fn refresh_expiration_if_needed(&mut self) -> bool {
         if self.mode == AirDropMode::Everyone {
             if let Some(until) = self.everyone_until {
-                if Instant::now() >= until {
+                if Instant::now() >= until || malus_de_common::privacy::lockdown() {
                     info!("⏳ [AirDrop] Visibilidad temporal 'Todos' (10 min) expirada; desactivando radio AWDL y restaurando Wi-Fi.");
                     self.stop_processes_locked();
                     self.mode = AirDropMode::Off;
@@ -272,6 +272,7 @@ impl Drop for AirDropEngine {
 }
 
 pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -> bool {
+    let mode = if malus_de_common::privacy::lockdown() { AirDropMode::Off } else { mode };
     let (generation, was_active, device_name, downloads_dir, radio_mode) = {
         let mut st = engine.lock().unwrap();
         let prev_active = st.mode == AirDropMode::Everyone

@@ -225,7 +225,11 @@ struct LocalSendShared {
 
 impl LocalSendShared {
     /// Devuelve el modo activo aplicando la caducidad de 10 minutos de `Everyone` (ADR 0024, A7).
+    /// En modo hermético no se recibe nada, sin cambiar lo que eligió el usuario.
     fn effective_mode(&mut self) -> AirDropMode {
+        if malus_de_common::privacy::lockdown() {
+            return AirDropMode::Off;
+        }
         if self.mode == AirDropMode::Everyone {
             if let Some(until) = self.everyone_until {
                 if Instant::now() >= until {

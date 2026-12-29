@@ -2294,3 +2294,17 @@ entry.bio-entry, entry.bio-entry:focus-within {
 }
 label.bio-enroll-title { font-size: 13px; font-weight: 700; }
 label.bio-enroll-body { font-size: 13px; }
+
+/* Privacidad y seguridad (privacy_pane.rs, privacy_permissions.rs y privacy_security.rs). */
+label.privacy-about { font-size: 13px; color: alpha(@window_fg_color, 0.6); }
+label.privacy-empty { font-size: 13px; color: alpha(@window_fg_color, 0.55); }
+label.privacy-link link { color: @accent_color; text-decoration: none; }
+label.privacy-sheet-title { font-size: 20px; font-weight: 800; }
+label.privacy-recovery-key { font-family: monospace; font-size: 13px; }
+button.privacy-nav-row, button.privacy-nav-row:hover, button.privacy-nav-row:active {
+    padding: 0 10px; border: none; border-radius: 0; background: none; box-shadow: none; outline: none; font-weight: 400;
+}
+button.privacy-nav-row.short { min-height: 36px; }
+button.privacy-nav-row.tall { min-height: 45px; }
+button.privacy-nav-row:active { background: alpha(@window_fg_color, 0.05); }
+button.privacy-nav-row:focus-visible { background: alpha(@accent_color, 0.12); }

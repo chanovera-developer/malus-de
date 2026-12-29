@@ -275,6 +275,8 @@ pub fn build_ffmpeg_args(
             "1024".to_string(),
             "-f".to_string(),
             "pulse".to_string(),
+            "-name".to_string(),
+            malus_de_common::privacy::OWN_NAME.to_string(),
             "-i".to_string(),
             "default".to_string(),
         ]);

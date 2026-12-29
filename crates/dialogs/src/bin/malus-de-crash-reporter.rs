@@ -41,6 +41,10 @@ fn main() {
     let Some((report_path, report_text, extra_count)) = resolve_target_report() else {
         return;
     };
+    // Queda guardado como los demás; solo no se pregunta.
+    if !malus_de_common::crash::offers_reports() {
+        return;
+    }
 
     let app = Application::builder()
         .application_id("dev.malus.CrashReporter")

@@ -7759,32 +7759,55 @@ impl LockScreenConfig {
     }
 }
 
-/// Configuración persistente de «Privacidad y seguridad» (`~/.config/malus-de/privacy.toml`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PrivacyConfig {
-    /// 0 = App Store, 1 = App Store y desarrolladores conocidos, 2 = Cualquier fuente.
-    pub allow_apps_from: u8,
-    /// Advertencia de contenido íntimo.
-    pub sensitive_content_warning: bool,
-    /// Reporte de Apple Intelligence / IA.
-    pub intelligence_report: bool,
-    /// Modo hermético.
-    pub lockdown_mode: bool,
-    /// Requerir contraseña de administrador para ajustes de todo el sistema.
-    pub require_admin_for_system_prefs: bool,
+/// Cuándo puede conectarse un accesorio por cable. Lo hace cumplir USBGuard; sin él, siempre.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AccessoryPolicy {
+    AskAlways,
+    #[default]
+    AskNew,
+    /// Sin preguntar, pero no con la sesión bloqueada.
+    WhenUnlocked,
+    Always,
 }
 
-impl Default for PrivacyConfig {
-    fn default() -> Self {
-        Self {
-            allow_apps_from: 1,
-            sensitive_content_warning: true,
-            intelligence_report: true,
-            lockdown_mode: false,
-            require_admin_for_system_prefs: false,
-        }
+/// Qué apps pueden usar algo que Malus controla por sí mismo. Se guarda la clave de
+/// [`crate::privacy::app_key`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppAccess {
+    pub allowed: Vec<String>,
+    pub blocked: Vec<String>,
+}
+
+impl AppAccess {
+    /// Las que no se han decidido pueden, salvo en modo hermético.
+    pub fn allows(&self, key: &str, lockdown: bool) -> bool {
+        let has = |list: &[String]| list.iter().any(|k| k == key);
+        !has(&self.blocked) && (!lockdown || has(&self.allowed))
     }
+
+    pub fn set(&mut self, key: &str, allow: bool) {
+        self.allowed.retain(|k| k != key);
+        self.blocked.retain(|k| k != key);
+        if allow { &mut self.allowed } else { &mut self.blocked }.push(key.to_string());
+    }
+}
+
+/// Configuración persistente de «Privacidad y seguridad» (`~/.config/malus-de/privacy.toml`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrivacyConfig {
+    /// Los lanzadores sueltos (`.desktop` fuera de las carpetas de aplicaciones) no se abren;
+    /// si no, se pregunta la primera vez.
+    pub installed_apps_only: bool,
+    pub lockdown_mode: bool,
+    pub accessories: AccessoryPolicy,
+    /// Cerrar la sesión tras estos minutos sin usar el equipo; 0, nunca.
+    pub logout_after_idle_mins: u32,
+    pub microphone: AppAccess,
+    /// Grabar lo que suena en el equipo.
+    pub system_audio: AppAccess,
 }
 
 impl PrivacyConfig {
@@ -9838,16 +9861,14 @@ apps = []
     #[test]
     fn privacy_config_defaults_and_roundtrip_work() {
         let mut cfg = PrivacyConfig::default();
-        assert_eq!(cfg.allow_apps_from, 1);
-        assert!(cfg.sensitive_content_warning);
-        assert!(cfg.intelligence_report);
-        assert!(!cfg.lockdown_mode);
-        assert!(!cfg.require_admin_for_system_prefs);
+        assert!(!cfg.installed_apps_only && !cfg.lockdown_mode && cfg.logout_after_idle_mins == 0);
+        assert_eq!(cfg.accessories, AccessoryPolicy::AskNew);
 
-        cfg.allow_apps_from = 2;
-        cfg.sensitive_content_warning = false;
+        cfg.installed_apps_only = true;
         cfg.lockdown_mode = true;
-        cfg.require_admin_for_system_prefs = true;
+        cfg.accessories = AccessoryPolicy::WhenUnlocked;
+        cfg.logout_after_idle_mins = 30;
+        cfg.microphone.set("org.demo.app", false);
 
         let dir = std::env::temp_dir().join(format!(
             "malus-privacy-cfg-test-{}-{}",
@@ -9857,6 +9878,9 @@ apps = []
         std::fs::create_dir_all(&dir).unwrap();
         cfg.save_in(&dir).unwrap();
         assert_eq!(PrivacyConfig::load_in(&dir), cfg);
+        // El archivo de versiones anteriores tenía otras opciones, que no hacían nada.
+        std::fs::write(dir.join("privacy.toml"), "allow_apps_from = 2\nintelligence_report = true\nlockdown_mode = true\n").unwrap();
+        assert_eq!(PrivacyConfig::load_in(&dir), PrivacyConfig { lockdown_mode: true, ..Default::default() });
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -568,6 +568,12 @@ fn build_ui(app: &Application) {
                 malus_de_common::ipc::IpcMessage::ActivateMenuItem { title } => {
                     ui::global_menu::activate_menu_item(&handles_clone, &title);
                 }
+                malus_de_common::ipc::IpcMessage::IdleLogout { locked } => {
+                    ui::system_menu::log_out_after_idle(locked);
+                }
+                malus_de_common::ipc::IpcMessage::SessionLockChanged { locked } => {
+                    services::usb_guard::set_locked(locked);
+                }
                 malus_de_common::ipc::IpcMessage::ScreenRecordingStatus {
                     is_recording,
                     elapsed_secs,
@@ -663,6 +669,7 @@ fn build_ui(app: &Application) {
     });
 
     ui::privacy_indicator::start();
+    services::usb_guard::start();
 
     let primary_monitor = gtk4::gdk::Display::default().and_then(|display| {
         find_primary_gdk_monitor(&display, &malus_de_common::config::DisplaysConfig::load())

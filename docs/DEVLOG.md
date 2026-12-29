@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Privacidad y seguridad, con permisos que se cumplen
+
+- **El panel** ([`privacy_pane.rs`](../crates/settings/src/privacy_pane.rs)) sigue el de macOS: localización, los permisos por app, análisis y seguridad. Lo que es solo de Apple no está. Cada página dice a qué apps alcanza.
+- **Permisos de las apps Flatpak** ([`privacy_flatpak.rs`](../crates/settings/src/privacy_flatpak.rs)): disco, carpetas, calendarios, contactos, llavero, fotos, música, automatización, Bluetooth, cámara, control del equipo, herramientas de desarrollo, entrada (X11) y red. Se escriben en los archivos de excepciones del propio Flatpak, sin tocar lo que ya hubiera en ellos, y dar de nuevo un permiso quitado no deja rastro. La localización y la cámara que piden las apps al portal se cambian en su almacén de permisos.
+- **Micrófono y sonido del equipo, con cualquier app** ([`services/privacy.rs`](../crates/top-bar/src/services/privacy.rs)): la barra silencia en PipeWire la grabación de quien no tiene permiso. La app sigue abierta y solo graba silencio. Malus solo devuelve el sonido a lo que él silenció.
+- **Cámara:** el interruptor general la cierra para todas las apps con una regla de `udev`.
+- **Accesorios USB** ([`usb_guard.rs`](../crates/top-bar/src/services/usb_guard.rs)): con USBGuard, un accesorio nuevo se queda sin datos hasta que se permite en un aviso. Con la sesión bloqueada, espera a que se desbloquee. Los que están conectados al activarlo se dan por conocidos; si el equipo solo tiene teclados USB, el primero que se conecte vale, para no dejar a nadie fuera.
+- **Cifrado del disco:** se ve si el sistema está cifrado y se puede crear una clave de recuperación con `systemd-cryptenroll`. Malus no la guarda.
+- **Modo hermético** ([`common/privacy.rs`](../crates/common/src/privacy.rs)): no se abren lanzadores sueltos, ninguna app vigila el portapapeles, el micrófono pide permiso expreso, PollenDrop no recibe y no se enlazan dispositivos nuevos.
+- **Avanzado:** pedir un administrador para los ajustes de todo el equipo, que antes se guardaba sin hacer nada, y cerrar la sesión tras un tiempo sin uso.
+- **También:** las actualizaciones de seguridad se instalan solas cada día, en Fedora y Debian; el informe de fallos y los archivos recientes se pueden apagar.
+- **Lo que cambia el sistema** va en un solo guion ([`malus-de-privacy.sh`](../scripts/malus-de-privacy.sh)), y el diálogo de autorización explica cada acción.
+- **Fallo encontrado:** al salir una confirmación de Ajustes, el teclado seguía en el control de detrás, e Intro volvía a abrirlo. Ahora Intro acepta, o cancela si la acción borra algo.
+- **Límites:** las apps que no son Flatpak no están aisladas; con ellas solo valen el micrófono, el sonido del equipo y la cámara entera. Una app puede dar otro nombre al grabar. Una cámara ya abierta sigue hasta que la app la suelte. Los permisos de Flatpak valen al volver a abrir la app. En Arch, NixOS y los sistemas con ostree no hay actualizaciones solo de seguridad.
+- Pruebas de los crates tocados; en Branches, sin contar dos que ya fallaban. En contenedores, con los programas de verdad: Flatpak respeta las excepciones, PipeWire entrega silencio, la clave de recuperación abre un disco LUKS2, y las reglas de `udev` y `polkit` funcionan. En una sesión aislada, con USBGuard, el disco y las apps de mentira: el panel en claro y en oscuro, agregar y quitar un permiso, crear la clave, activar el modo hermético y el aviso de un accesorio nuevo. **Sin probar:** USBGuard con accesorios de verdad, la cámara con una app abierta, una app Flatpak de uso diario, el cierre de sesión por inactividad en la sesión real y todo lo anterior en Debian.
+
 ## [2026-12-28] — Biometría y contraseña, con lector de huellas
 
 - **El panel** ([`biometrics_pane.rs`](../crates/settings/src/biometrics_pane.rs)) sigue «Touch ID y contraseña» de macOS: la tira de huellas, a las que se les puede cambiar el nombre, y para qué se usa cada una. Los cinco interruptores hacen algo; antes cuatro estaban «por implementar».

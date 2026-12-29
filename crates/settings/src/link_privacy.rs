@@ -280,6 +280,11 @@ pub(crate) fn text_sheet(parent: &ApplicationWindow, title: &str, content: &impl
     scroll
 }
 
+/// «Datos y la privacidad», sola.
+pub(crate) fn show_data_privacy(parent: &ApplicationWindow) {
+    text_sheet(parent, t("settings_general.data_privacy_title"), &data_page(), None);
+}
+
 pub(crate) fn show_link_privacy(parent: &ApplicationWindow) {
     let stack = Stack::builder()
         .transition_type(StackTransitionType::Crossfade)

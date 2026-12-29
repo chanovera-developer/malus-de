@@ -1,9 +1,12 @@
-//! Qué aplicaciones usan ahora la cámara o el micrófono.
+//! Qué aplicaciones usan ahora la cámara o el micrófono, y silenciar a las que no tienen permiso
+//! (Ajustes > Privacidad y seguridad). Lo que cada una usó se apunta para esa pantalla.
 //!
 //! Sin sondeos: el micrófono avisa por `pactl subscribe` y la cámara, por inotify al abrirse o
 //! cerrarse un `/dev/video*`. Aquí no se abre ninguno de los dos.
 
 use malus_de_common::apps::{application_for_window, DesktopAppEntry};
+use malus_de_common::config::PrivacyConfig;
+use malus_de_common::privacy::{app_key, now as unix_now, Sensor, Usage, OWN_NAME};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::ffi::CString;
@@ -30,7 +33,11 @@ pub struct AppInUse {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kick {
     Microphone,
+    /// Alguien empieza a grabar: si no tiene permiso, no se espera para silenciarlo.
+    NewStream,
     Camera,
+    /// Han cambiado los permisos.
+    Config,
 }
 
 /// Al buscar cámaras, las apps las abren un instante: solo cuenta la que sigue abierta.
@@ -51,9 +58,10 @@ fn device_dir() -> PathBuf {
 /// Avisa por `tx` de la lista completa cada vez que cambia. Vive lo que la barra.
 pub fn watch(tx: async_channel::Sender<Vec<AppInUse>>) {
     let (kick, kicks) = mpsc::channel();
-    let mic_kick = kick.clone();
+    let (mic_kick, config_kick) = (kick.clone(), kick.clone());
     let spawned = [
         thread("privacy-mic", move || watch_microphone(&mic_kick)),
+        thread("privacy-config", move || watch_config(&config_kick)),
         thread("privacy-cam", move || watch_cameras(&device_dir(), &kick)),
         thread("privacy", move || collect(&kicks, &tx)),
     ];
@@ -70,6 +78,7 @@ fn thread(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> 
 fn collect(kicks: &mpsc::Receiver<Kick>, tx: &async_channel::Sender<Vec<AppInUse>>) {
     let (mut mic, mut cam) = (Vec::new(), Vec::new());
     let mut last = Vec::new();
+    let mut rules = Rules::load();
     let mut link_checked = false;
     let (mut mic_due, mut cam_due): (Option<Instant>, Option<Instant>) = (None, None);
     loop {
@@ -89,6 +98,12 @@ fn collect(kicks: &mpsc::Receiver<Kick>, tx: &async_channel::Sender<Vec<AppInUse
             Some(Kick::Microphone) => {
                 mic_due.get_or_insert(now + MICROPHONE_SETTLE);
             }
+            Some(kick @ (Kick::NewStream | Kick::Config)) => {
+                if kick == Kick::Config {
+                    rules.config = PrivacyConfig::load();
+                }
+                mic_due = Some(now);
+            }
             Some(Kick::Camera) => {
                 cam_due.get_or_insert(now + CAMERA_SETTLE);
                 link_checked = false;
@@ -97,11 +112,12 @@ fn collect(kicks: &mpsc::Receiver<Kick>, tx: &async_channel::Sender<Vec<AppInUse
         }
         if mic_due.is_some_and(|due| due <= now) {
             mic_due = None;
-            mic = microphone_apps();
+            mic = rules.enforce(audio_streams());
         }
         if cam_due.is_some_and(|due| due <= now) {
             let (apps, unlinked) = camera_apps(&device_dir());
             cam = apps;
+            rules.note(cam.iter().map(|app| (app, Sensor::Camera)));
             // Una vez más, por si aún no estaba enlazada; no en bucle.
             cam_due = (unlinked && !link_checked).then(|| now + PIPEWIRE_LINK);
             link_checked = unlinked;
@@ -143,6 +159,8 @@ fn merge(mic: &[App], cam: &[App]) -> Vec<AppInUse> {
 struct App {
     name: String,
     icon: String,
+    /// Con la que se guarda su permiso ([`app_key`]).
+    key: String,
 }
 
 /// La primera aplicación instalada que responda a una de las `candidates`; si no hay, `fallback`.
@@ -152,8 +170,11 @@ fn resolve_app(candidates: &[String], fallback: &str) -> App {
         .iter()
         .filter(|c| !c.is_empty() && seen.insert(c.to_lowercase()))
         .find_map(|c| application_for_window(c))
-        .map(|DesktopAppEntry { name, icon, .. }| App { name, icon })
-        .unwrap_or_else(|| App { name: fallback.to_string(), icon: String::new() })
+        .map(|DesktopAppEntry { name, icon, desktop_file, .. }| {
+            let key = app_key(Some(&desktop_file), &name);
+            App { name, icon, key }
+        })
+        .unwrap_or_else(|| App { name: fallback.to_string(), icon: String::new(), key: app_key(None, fallback) })
 }
 
 /// Nombres con los que buscar la aplicación de un proceso, del más fiable al menos.
@@ -192,10 +213,148 @@ fn process_name(pid: u32) -> String {
     std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().to_string()
 }
 
+// ---------------------------------------------------------------- Permisos
+
+/// Una app grabando sonido.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stream {
+    index: u64,
+    app: App,
+    /// El micrófono, o lo que suena en el equipo.
+    sensor: Sensor,
+    paused: bool,
+    muted: bool,
+}
+
+struct Rules {
+    config: PrivacyConfig,
+    usage: Usage,
+}
+
+impl Rules {
+    fn load() -> Self {
+        Self { config: PrivacyConfig::load(), usage: Usage::load() }
+    }
+
+    fn allows(&self, stream: &Stream) -> bool {
+        let access = match stream.sensor {
+            Sensor::SystemAudio => &self.config.system_audio,
+            _ => &self.config.microphone,
+        };
+        stream.app.name == OWN_NAME || access.allows(&stream.app.key, self.config.lockdown_mode)
+    }
+
+    /// Los flujos que hay que silenciar o volver a oír. Los que silenció otro no se tocan.
+    fn changes(&self, streams: &[Stream]) -> Vec<(u64, bool)> {
+        let ours = |s: &Stream| self.usage.0.get(&s.app.key).is_some_and(|u| u.muted);
+        streams
+            .iter()
+            .filter_map(|s| match self.allows(s) {
+                false => (!s.muted).then_some((s.index, true)),
+                true => (s.muted && ours(s)).then_some((s.index, false)),
+            })
+            .collect()
+    }
+
+    /// Hace cumplir los permisos y devuelve quién usa el micrófono de verdad.
+    fn enforce(&mut self, streams: Vec<Stream>) -> Vec<App> {
+        let changes = self.changes(&streams);
+        self.note(streams.iter().filter(|s| !s.paused).map(|s| (&s.app, s.sensor)));
+        let mut marks = Vec::new();
+        for (index, mute) in changes {
+            let (index_arg, mute_arg) = (index.to_string(), if mute { "1" } else { "0" });
+            let done = run(malus_de_common::audio::pactl_command().args(["set-source-output-mute", &index_arg, mute_arg]));
+            // Puede haber terminado ya.
+            if done.is_none() {
+                continue;
+            }
+            if let Some(stream) = streams.iter().find(|s| s.index == index) {
+                debug!("{}: grabación {}", stream.app.name, if mute { "silenciada" } else { "permitida" });
+                marks.push((stream.app.clone(), stream.sensor));
+            }
+        }
+        if !marks.is_empty() {
+            for (app, sensor) in &marks {
+                let muted = streams.iter().any(|s| s.app.key == app.key && !self.allows(s));
+                self.entry(app, *sensor).muted = muted;
+            }
+            self.save();
+        }
+        let using = |s: &Stream| s.sensor == Sensor::Microphone && !s.paused && self.allows(s);
+        streams.iter().filter(|s| using(s)).map(|s| s.app.clone()).collect()
+    }
+
+    fn entry(&mut self, app: &App, sensor: Sensor) -> &mut malus_de_common::privacy::AppUse {
+        let entry = self.usage.0.entry(app.key.clone()).or_default();
+        entry.name.clone_from(&app.name);
+        entry.icon.clone_from(&app.icon);
+        if entry.last(sensor) == 0 {
+            entry.used(sensor, unix_now());
+        }
+        entry
+    }
+
+    /// Apunta que lo están usando (o que lo han intentado).
+    fn note<'a>(&mut self, using: impl Iterator<Item = (&'a App, Sensor)>) {
+        let now = unix_now();
+        let mut noted = false;
+        for (app, sensor) in using.filter(|(app, _)| app.name != OWN_NAME) {
+            self.entry(app, sensor).used(sensor, now);
+            noted = true;
+        }
+        if noted {
+            self.save();
+        }
+    }
+
+    fn save(&self) {
+        if let Err(err) = self.usage.save() {
+            warn!("No se puede apuntar el uso del micrófono y la cámara: {err}");
+        }
+    }
+}
+
+/// Avisa cuando se guarda `privacy.toml`, que se escribe aparte y se cambia por el anterior.
+fn watch_config(kick: &mpsc::Sender<Kick>) {
+    let path = PrivacyConfig::config_path();
+    let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else { return };
+    let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+    if raw < 0 {
+        return;
+    }
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    let Ok(watched) = CString::new(dir.as_os_str().as_bytes()) else { return };
+    let mask = libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_DELETE;
+    if unsafe { libc::inotify_add_watch(fd.as_raw_fd(), watched.as_ptr(), mask) } < 0 {
+        warn!("No se puede vigilar {}: {}", dir.display(), std::io::Error::last_os_error());
+        return;
+    }
+    let mut buf = [0u8; 4096];
+    while let Some(n) = read_events(&fd, &mut buf) {
+        if inotify_events(&buf[..n]).iter().any(|(_, name)| *name == file.as_bytes())
+            && kick.send(Kick::Config).is_err()
+        {
+            return;
+        }
+    }
+}
+
+/// Espera avisos de inotify y dice cuántos bytes ocupan. `None` si ya no va a haber más.
+fn read_events(fd: &OwnedFd, buf: &mut [u8]) -> Option<usize> {
+    loop {
+        let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
+        return usize::try_from(n).ok().filter(|n| *n > 0);
+    }
+}
+
 // ---------------------------------------------------------------- Micrófono
 
-fn is_microphone_event(line: &str) -> bool {
+fn stream_event(line: &str) -> Option<Kick> {
     line.contains(" on source-output ")
+        .then(|| if line.contains("'new'") { Kick::NewStream } else { Kick::Microphone })
 }
 
 /// Sigue los avisos del servidor de sonido y se vuelve a conectar si se reinicia.
@@ -221,7 +380,7 @@ fn watch_microphone(kick: &mpsc::Sender<Kick>) {
                 }
                 if let Some(out) = child.stdout.take() {
                     for line in BufReader::new(out).lines().map_while(Result::ok) {
-                        if is_microphone_event(&line) && kick.send(Kick::Microphone).is_err() {
+                        if stream_event(&line).is_some_and(|event| kick.send(event).is_err()) {
                             break;
                         }
                     }
@@ -251,7 +410,7 @@ fn run(cmd: &mut Command) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
-fn microphone_apps() -> Vec<App> {
+fn audio_streams() -> Vec<Stream> {
     let pactl = malus_de_common::audio::pactl_command;
     let Some(outputs) = run(pactl().args(["-f", "json", "list", "source-outputs"])) else {
         return Vec::new();
@@ -262,7 +421,18 @@ fn microphone_apps() -> Vec<App> {
     }
     let sources = run(pactl().args(["list", "sources", "short"])).unwrap_or_default();
     let monitors = monitor_sources(&String::from_utf8_lossy(&sources));
-    outputs.iter().filter(|o| records_microphone(o, &monitors)).map(stream_app).collect()
+    outputs
+        .iter()
+        .filter_map(|output| {
+            Some(Stream {
+                index: output["index"].as_u64()?,
+                sensor: recorded(output, &monitors)?,
+                app: stream_app(output),
+                paused: output["corked"].as_bool().unwrap_or(false),
+                muted: output["mute"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect()
 }
 
 /// Fuentes que son lo que suena por una salida, no un micrófono.
@@ -281,18 +451,22 @@ fn prop<'a>(props: &'a Value, key: &str) -> &'a str {
     props.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn records_microphone(output: &Value, monitors: &HashSet<u64>) -> bool {
+/// Qué graba un flujo; `None` si no es de una app.
+fn recorded(output: &Value, monitors: &HashSet<u64>) -> Option<Sensor> {
     let props = &output["properties"];
     let node = prop(props, "node.name");
-    !(output["corked"].as_bool().unwrap_or(false)
-        || output["source"].as_u64().is_none_or(|s| monitors.contains(&s))
-        || prop(props, "stream.capture.sink") == "true"
-        // Filtros del sistema (cancelación de eco, EasyEffects): cuenta la app que los usa.
-        || prop(props, "node.virtual") == "true"
+    let source = output["source"].as_u64()?;
+    let of_the_system = // Filtros (cancelación de eco, EasyEffects): cuenta la app que los usa.
+        prop(props, "node.virtual") == "true"
         || node.starts_with("loopback")
         || node.starts_with("easyeffects_")
         // Medidores de nivel de los mezcladores: no guardan nada.
-        || prop(props, "media.name") == "Peak detect")
+        || prop(props, "media.name") == "Peak detect";
+    if of_the_system {
+        return None;
+    }
+    let plays = monitors.contains(&source) || prop(props, "stream.capture.sink") == "true";
+    Some(if plays { Sensor::SystemAudio } else { Sensor::Microphone })
 }
 
 fn stream_app(output: &Value) -> App {
@@ -358,16 +532,9 @@ fn watch_cameras(dir: &Path, kick: &mpsc::Sender<Kick>) {
     }
 
     let mut buf = [0u8; 4096];
-    loop {
-        let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
-        if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-            continue;
-        }
-        if n <= 0 {
-            return;
-        }
+    while let Some(n) = read_events(&fd, &mut buf) {
         let mut relevant = false;
-        for (mask, name) in inotify_events(&buf[..n as usize]) {
+        for (mask, name) in inotify_events(&buf[..n]) {
             if name.is_empty() {
                 relevant |= mask & libc::IN_IGNORED == 0;
             } else if is_video_device(name) {
@@ -490,37 +657,56 @@ mod tests {
     }
 
     #[test]
-    fn only_streams_that_record_a_microphone_count() {
+    fn streams_are_told_apart_by_what_they_record() {
         let monitors = monitor_sources(
             "68\tsalida.monitor\tPipeWire\tfloat32le 2ch 48000Hz\tRUNNING\n75\tmicro\tPipeWire\tfloat32le 1ch 48000Hz\tRUNNING\n",
         );
         assert_eq!(monitors, HashSet::from([68]));
-        let records = |o: &Value| records_microphone(o, &monitors);
+        let records = |o: Value| recorded(&o, &monitors);
 
-        assert!(records(&output(75, json!({ "application.name": "parec" }))));
+        assert_eq!(records(output(75, json!({ "application.name": "parec" }))), Some(Sensor::Microphone));
         // Lo que suena por los altavoces no es el micrófono.
-        assert!(!records(&output(68, json!({ "application.name": "OBS" }))));
-        assert!(!records(&output(75, json!({ "stream.capture.sink": "true" }))));
-        assert!(!records(&output(75, json!({ "node.name": "echo-cancel-capture", "node.virtual": "true" }))));
-        assert!(!records(&output(75, json!({ "node.name": "easyeffects_source" }))));
-        assert!(!records(&output(75, json!({ "media.name": "Peak detect" }))));
-        let mut paused = output(75, json!({}));
-        paused["corked"] = json!(true);
-        assert!(!records(&paused));
+        assert_eq!(records(output(68, json!({ "application.name": "OBS" }))), Some(Sensor::SystemAudio));
+        assert_eq!(records(output(75, json!({ "stream.capture.sink": "true" }))), Some(Sensor::SystemAudio));
+        assert_eq!(records(output(75, json!({ "node.name": "echo-cancel-capture", "node.virtual": "true" }))), None);
+        assert_eq!(records(output(75, json!({ "node.name": "easyeffects_source" }))), None);
+        assert_eq!(records(output(75, json!({ "media.name": "Peak detect" }))), None);
     }
 
     #[test]
-    fn microphone_events_are_told_apart() {
-        assert!(is_microphone_event("Event 'new' on source-output #83"));
-        assert!(!is_microphone_event("Event 'change' on source #75"));
-        assert!(!is_microphone_event("Event 'new' on sink-input #12"));
-        assert!(!is_microphone_event("Event 'new' on client #80"));
+    fn only_what_malus_muted_is_heard_again() {
+        let app = |name: &str| App { name: name.into(), icon: String::new(), key: app_key(None, name) };
+        let stream = |index, name: &str, sensor, muted| Stream { index, app: app(name), sensor, paused: false, muted };
+        let mut rules = Rules { config: PrivacyConfig::default(), usage: Usage::default() };
+        rules.config.microphone.set("zoom", false);
+        let zoom = |muted| stream(1, "Zoom", Sensor::Microphone, muted);
+        assert_eq!(rules.changes(&[zoom(false), stream(2, "OBS", Sensor::Microphone, false)]), [(1, true)]);
+        // Ya lo está; y su permiso para el micrófono no dice nada del sonido del equipo.
+        assert_eq!(rules.changes(&[zoom(true), stream(3, "Zoom", Sensor::SystemAudio, false)]), []);
+
+        rules.config.microphone.set("zoom", true);
+        assert_eq!(rules.changes(&[zoom(true)]), [], "la silenció otro");
+        rules.usage.0.entry("zoom".into()).or_default().muted = true;
+        assert_eq!(rules.changes(&[zoom(true)]), [(1, false)]);
+
+        rules.config.lockdown_mode = true;
+        let own = stream(4, OWN_NAME, Sensor::Microphone, false);
+        assert_eq!(rules.changes(&[zoom(false), stream(2, "OBS", Sensor::Microphone, false), own]), [(2, true)]);
+    }
+
+    #[test]
+    fn stream_events_are_told_apart() {
+        assert_eq!(stream_event("Event 'new' on source-output #83"), Some(Kick::NewStream));
+        assert_eq!(stream_event("Event 'change' on source-output #83"), Some(Kick::Microphone));
+        assert_eq!(stream_event("Event 'change' on source #75"), None);
+        assert_eq!(stream_event("Event 'new' on sink-input #12"), None);
+        assert_eq!(stream_event("Event 'new' on client #80"), None);
     }
 
     #[test]
     fn unknown_apps_keep_the_name_they_give() {
         let app = stream_app(&output(1, json!({ "application.name": "Inventada input", "application.process.binary": "inventada" })));
-        assert_eq!(app, App { name: "Inventada".into(), icon: String::new() });
+        assert_eq!(app, App { name: "Inventada".into(), icon: String::new(), key: "inventada".into() });
         // Un número de proceso que no es suyo no le pone el nombre de otra.
         let app = stream_app(&output(1, json!({
             "application.name": "Inventada",
@@ -541,7 +727,7 @@ mod tests {
 
     #[test]
     fn one_row_per_app() {
-        let app = |n: &str| App { name: n.into(), icon: "x".into() };
+        let app = |n: &str| App { name: n.into(), icon: "x".into(), key: n.to_lowercase() };
         let rows = merge(&[app("Zoom"), app("zoom"), app("Audacity")], &[app("Zoom")]);
         let brief: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.microphone, r.camera)).collect();
         assert_eq!(brief, [("Audacity", true, false), ("Zoom", true, true)]);

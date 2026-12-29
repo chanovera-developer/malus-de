@@ -405,6 +405,11 @@ fn show_add_device_modal(
         let initial_count = initial_device_count.clone();
         Rc::new(move || {
             code_lbl.set_label("··· ···");
+            if malus_de_common::privacy::lockdown() {
+                pairing_active.set(false);
+                countdown_lbl.set_label(t("link.err_lockdown"));
+                return;
+            }
             let (tx, rx) = async_channel::bounded::<(Option<(String, u32)>, usize)>(1);
             std::thread::spawn(move || {
                 let count = fetch_my_devices().map(|v| v.len()).unwrap_or(0);

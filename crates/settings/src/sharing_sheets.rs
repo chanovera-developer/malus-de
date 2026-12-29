@@ -293,6 +293,8 @@ pub(crate) fn plain_header(state: &str) -> GtkBox {
 // ---- Listas ------------------------------------------------------------------------------
 
 const BAR_HEIGHT: i32 = 24;
+/// Donde empieza el nombre de una [`list_row`] con icono de 20 px.
+pub(crate) const LINE_START: f64 = 39.0;
 /// Clase de una cabecera con los nombres de las columnas: va sobre una franja gris, como la barra.
 pub(crate) const TABLE_HEAD: &str = "list-table-head";
 
@@ -321,15 +323,20 @@ pub(crate) struct ListOptions<'a> {
 
 impl ListCard {
     pub(crate) fn new(options: ListOptions) -> Self {
-        Self::build(options, false)
+        Self::build(options, false, false)
+    }
+
+    /// Con una línea entre las filas en vez de franjas, como las listas de permisos.
+    pub(crate) fn lined(options: ListOptions) -> Self {
+        Self::build(options, false, true)
     }
 
     /// Lista que se desplaza dentro de su tarjeta, con las franjas hasta el final aunque falten filas.
     pub(crate) fn scrolling(options: ListOptions) -> Self {
-        Self::build(options, true)
+        Self::build(options, true, false)
     }
 
-    fn build(options: ListOptions, scrolls: bool) -> Self {
+    fn build(options: ListOptions, scrolls: bool, lined: bool) -> Self {
         let column = GtkBox::builder().orientation(Orientation::Vertical).build();
         if let Some(header) = options.header {
             column.append(header);
@@ -407,8 +414,13 @@ impl ListCard {
                     let (y, height) = (at.y() as f64, at.height() as f64);
                     if row.is_selected() {
                         fill(y, height, if accent { paint::theme_accent(area) } else { fg.with_alpha(0.09) });
-                    } else if index % 2 == 1 {
+                    } else if index % 2 == 1 && !lined {
                         fill(y, height, fg.with_alpha(0.03));
+                    }
+                    if lined && index > 0 {
+                        // A la altura del nombre: el icono queda fuera.
+                        cr.rectangle(LINE_START, y, w - LINE_START - INSET as f64, 1.0);
+                        shape::fill(cr, fg.with_alpha(0.08));
                     }
                     (end, last) = (y + height, height.max(1.0));
                 }

@@ -1,3 +1,4 @@
+pub mod alert;
 pub mod empty_trash;
 pub mod wifi;
 
@@ -501,6 +502,21 @@ pub fn open_desktop_launcher(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let privacy = malus_de_common::config::PrivacyConfig::load();
+    if privacy.installed_apps_only || privacy.lockdown_mode {
+        let why = if privacy.lockdown_mode { "dialogs.blocked_launcher_lockdown" } else { "dialogs.blocked_launcher_body" };
+        let heading = tf("dialogs.blocked_launcher_heading", &[("name", &name)]);
+        let alert = alert::Alert {
+            title: t("dialogs.alert_title"),
+            icon: "dialog-warning",
+            heading: &heading,
+            body: t(why),
+            confirm: "",
+            cancel: None,
+        };
+        alert::tell(&app, parent.as_ref(), alert);
+        return true;
+    }
     let exec = malus_de_common::apps::parse_desktop_file_any(path)
         .map(|entry| entry.exec)
         .unwrap_or_default();

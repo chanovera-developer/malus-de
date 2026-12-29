@@ -38,6 +38,7 @@ pub mod shelf;
 pub mod shortcuts;
 pub mod screenshot;
 pub mod popup_arrow;
+pub mod privacy;
 pub mod session_restore;
 pub mod software_rendering;
 pub mod speech;

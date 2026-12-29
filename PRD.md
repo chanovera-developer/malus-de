@@ -226,6 +226,7 @@ Explorador de archivos, inspirado en Finder. Es el predeterminado del sistema y 
 
 - Sustituye a GNOME Control Center, con la estructura de Ajustes del Sistema de macOS.
 - **Paneles:** Wi-Fi, Bluetooth, red y firewall, VPN, batería, General, accesibilidad, Aspecto, Canopy, barra de menús, Escritorio y Dock, fondo, pantallas, sonido, notificaciones, Concentración, tiempo de uso, pantalla bloqueada, privacidad, biometría, usuarios, cuentas, Wallet, teclado, ratón, trackpad e impresoras.
+- **Privacidad y seguridad:** los permisos de cada app Flatpak, el micrófono y el sonido del equipo de cualquier app, la cámara entera, los accesorios USB (USBGuard), la clave de recuperación del disco, las actualizaciones de seguridad y el modo hermético. Las apps que no son Flatpak no están aisladas, y el panel lo dice.
 - **Pendiente:** algunos paneles muestran opciones con la etiqueta «por implementar» ([ADR 0010](docs/decisiones/0010-bateria-pendiente.md), [0011](docs/decisiones/0011-general-pendiente.md), [0012](docs/decisiones/0012-accesibilidad-pendiente.md)). Otras se guardan sin tener efecto: ver [5.5](#55-ajustes-que-se-guardan-pero-no-hacen-nada).
 
 ### 3.13. Terminal (`crates/terminal`)
@@ -317,7 +318,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M20** | Compartir pantalla | 📋 | Sin empezar. |
 | **M21** | Métodos de entrada, emojis y juegos | 📋 | Sin empezar. |
 | **M22** | Concentración y avisos | ✅ | |
-| **M23** | Ajustes completos y privacidad | 🟡 | Hechos los paneles, polkit propio, huella y los avisos de cámara y micrófono en uso; falta el de pantalla compartida, que depende de M20. |
+| **M23** | Ajustes completos y privacidad | 🟡 | Hechos los paneles, polkit propio, huella, permisos por app, modo hermético y los avisos de cámara y micrófono en uso; falta el de pantalla compartida, que depende de M20. |
 | **M24** | Accesibilidad | 🟡 | Hechos mezclador, lector de pantalla y reducir transparencia; reducir movimiento es parcial y falta el zoom. |
 | **M25** | Navegador | 📋 | Sin empezar ([Anexo A](#anexo-a-plan-del-navegador-m25)). |
 | **M26** | Graft y continuidad entre equipos | 🟡 | Implementado para dos equipos; falta probarlo en equipos reales y admitir un tercero ([ADR 0018](docs/decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md), [0025](docs/decisiones/0025-continuidad-espacial-control-pantalla-ventana.md)). |
@@ -385,7 +386,6 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 **Sin ningún aviso.** El usuario las cambia y no pasa nada. Hay que conectarlas o ponerles la etiqueta «por implementar»:
 
 - **Concentración:** atenuar la pantalla bloqueada.
-- **Privacidad:** pedir un administrador para los ajustes del sistema.
 
 **Con la etiqueta «por implementar».** Ya avisan; falta hacerlas:
 
@@ -486,6 +486,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Modales:** en apps GTK 3, Qt, Electron y X11, y con «Reducir movimiento».
 - [ ] **Menú global:** en GIMP y en otras apps GTK y Qt.
 - [ ] **Permisos:** abrir un `.desktop` descargado.
+- [ ] **Privacidad y seguridad:** quitar y dar permisos a una app Flatpak de uso diario, desactivar la cámara, negar el micrófono en una videollamada, activar los accesorios y conectar una memoria USB con la sesión abierta y bloqueada, crear la clave de recuperación, y cerrar la sesión por inactividad.
 - [ ] **Huella, con un lector de verdad:** registrar un dedo, desbloquear la sesión, volver de una suspensión, abrir Contraseñas y Wallet, y autorizar la instalación de una app.
 - [ ] **Bloqueo:** la espera tras varios intentos fallidos y el acceso con varios usuarios.
 - [ ] **Almacenamiento:** desinstalar una aplicación.

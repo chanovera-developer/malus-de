@@ -1133,7 +1133,7 @@ fn is_system_action_confirmation_surface(surface: &WlSurface) -> bool {
         title.as_deref(),
         Some("Confirmación de acción del sistema" | "System Action Confirmation")
     ) || is_power_or_session_modal(app_id.as_deref(), title.as_deref())
-        || is_empty_trash_dialog(title.as_deref())
+        || is_alert_dialog(title.as_deref())
 }
 
 /// Normaliza el identificador de aplicación para consistencia en la persistencia
@@ -1458,7 +1458,7 @@ fn is_modal_props(has_parent: bool, x11_modal: bool, app_id: &str, title: &str) 
         || x11_modal
         || is_modal_app_id(app_id)
         || is_power_or_session_modal(Some(app_id), Some(title))
-        || is_empty_trash_dialog(Some(title))
+        || is_alert_dialog(Some(title))
 }
 
 /// Ventana que aparece con el zoom desde su centro (panel Abrir/Guardar y sus diálogos).
@@ -1535,10 +1535,13 @@ fn is_confirmation_title(lower: &str) -> bool {
     lower == "confirmación de acción del sistema" || lower == "system action confirmation"
 }
 
-/// Aviso de vaciar el basurero (`malus_de_dialogs::empty_trash`), por su título
-/// (`dialogs.empty_trash_title`).
-fn is_empty_trash_dialog(title: Option<&str>) -> bool {
-    matches!(title, Some("Confirmación de vaciado del basurero" | "Empty Trash Confirmation"))
+/// Avisos de `malus_de_dialogs::alert`, por su título (`dialogs.empty_trash_title` y
+/// `dialogs.alert_title`).
+fn is_alert_dialog(title: Option<&str>) -> bool {
+    matches!(
+        title,
+        Some("Confirmación de vaciado del basurero" | "Empty Trash Confirmation" | "Aviso de Malus DE" | "Malus DE Alert")
+    )
 }
 
 /// Ventanas de cristal enteras, sin barra lateral: Quick Look, la Terminal, los avisos de confirmación,
@@ -1547,14 +1550,14 @@ fn is_full_glass(app_id: Option<&str>, title: Option<&str>) -> bool {
     app_id.map(str::to_lowercase).is_some_and(|lower| {
         is_quicklook_identifier(&lower) || is_malus_terminal_identifier(&lower)
     }) || title.is_some_and(|t| is_confirmation_title(&t.trim().to_lowercase()))
-        || is_empty_trash_dialog(title)
+        || is_alert_dialog(title)
         || is_power_or_session_modal(app_id, title)
 }
 
-/// El aviso de vaciar el basurero, que imita la alerta de macOS: entra con rebote, se va de golpe y se
+/// Los que imitan la alerta de macOS, como el de vaciar el basurero: entra con rebote, se va de golpe y se
 /// coloca más arriba del centro.
-fn is_empty_trash_window(window: &smithay::desktop::Window) -> bool {
-    window.toplevel().is_some_and(|t| is_empty_trash_dialog(toplevel_info(t.wl_surface()).1.as_deref()))
+fn is_alert_window(window: &smithay::desktop::Window) -> bool {
+    window.toplevel().is_some_and(|t| is_alert_dialog(toplevel_info(t.wl_surface()).1.as_deref()))
 }
 
 /// Identifica si una ventana es de cristal entera, sin barra lateral.
@@ -2440,7 +2443,7 @@ impl MalusState {
         let data_device_state = DataDeviceState::new::<Self>(&dh);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         let data_control_state = DataControlState::new::<Self, _>(&dh, None, |client| {
-            !crate::client_trust::is_sandboxed(client)
+            crate::client_trust::may_watch_clipboard(client, malus_de_common::privacy::lockdown())
         });
         smithay::wayland::idle_inhibit::IdleInhibitManagerState::new::<Self>(&dh);
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
@@ -4970,7 +4973,7 @@ impl MalusState {
             .unwrap_or_default();
         let geo = win.geometry();
         // Las alertas de macOS desaparecen de golpe.
-        let visible = !is_empty_trash_window(win) && from.1 > 0.001 && !self.expose.active && !self.minimized_windows.contains_key(surf);
+        let visible = !is_alert_window(win) && from.1 > 0.001 && !self.expose.active && !self.minimized_windows.contains_key(surf);
         if let (true, Some(loc)) = (visible, self.space.element_location(win)) {
             let flags = WindowRenderFlags::from_window(win, surf);
             self.pending_black_holes.push(crate::black_hole::PendingBlackHoleClose {
@@ -8631,7 +8634,7 @@ impl MalusState {
                 let quick_look = is_quicklook_window(w);
                 let profile = if quick_look || is_file_chooser_window(w) {
                     ZoomProfile::QuickLook
-                } else if is_empty_trash_window(w) {
+                } else if is_alert_window(w) {
                     ZoomProfile::Alert
                 } else if Self::is_modal_window(w) {
                     ZoomProfile::Modal
@@ -11934,7 +11937,7 @@ impl CompositorHandler for MalusState {
                                             pr.loc.x + (pr.size.w - geometry.size.w) / 2,
                                             pr.loc.y + (pr.size.h - geometry.size.h) / 2,
                                         ))
-                                    } else if is_empty_trash_window(&window) {
+                                    } else if is_alert_window(&window) {
                                         alert_location(usable, geometry.size)
                                     } else {
                                         Point::<i32, Logical>::from((

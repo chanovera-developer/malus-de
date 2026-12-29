@@ -5,19 +5,12 @@
 //! reconoce la ventana por su título (`dialogs.empty_trash_title`).
 
 use gtk4::prelude::*;
-use gtk4::{gio, glib, Align, Application, ApplicationWindow, Box as GtkBox, Image, Label, Orientation, Window};
+use crate::alert::{self, Alert};
+use gtk4::{gio, glib, Application, ApplicationWindow, Window};
 use malus_de_common::i18n::t;
-use malus_de_ui::surface::Pill;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-/// Ancho del aviso.
-const WIDTH: i32 = 304;
-/// De los bordes a los botones; los textos y el icono van `TEXT_INDENT` más adentro.
-const PADDING: i32 = 16;
-const TEXT_INDENT: i32 = 4;
-const ICON_SIZE: i32 = 64;
 
 thread_local! {
     /// El aviso abierto: pedirlo otra vez lo trae al frente.
@@ -50,85 +43,19 @@ pub fn confirm(parent: Option<&Window>, on_confirm: impl FnOnce() + 'static) {
 }
 
 fn build(app: &Application, on_confirm: impl FnOnce() + 'static) -> ApplicationWindow {
-    crate::ensure_dialog_css_loaded();
-    let dialog = ApplicationWindow::builder()
-        .application(app)
-        .title(t("dialogs.empty_trash_title"))
-        .css_classes(["malus-confirmation-window"])
-        .modal(true)
-        .decorated(false)
-        .resizable(false)
-        .build();
-
-    let icon = Image::from_icon_name("user-trash-full");
-    icon.set_pixel_size(ICON_SIZE);
-    icon.set_halign(Align::Start);
-    icon.set_margin_start(TEXT_INDENT);
-    icon.set_margin_bottom(16);
-
-    let label = |text: &str, class: &str, below: i32| {
-        Label::builder()
-            .label(text)
-            .xalign(0.0)
-            .wrap(true)
-            // El ancho lo pone la tarjeta; sin esto, el texto la ensancharía.
-            .max_width_chars(1)
-            .hexpand(true)
-            .margin_start(TEXT_INDENT)
-            .margin_end(TEXT_INDENT)
-            .margin_bottom(below)
-            .css_classes([class])
-            .build()
+    let alert = Alert {
+        title: t("dialogs.empty_trash_title"),
+        icon: "user-trash-full",
+        heading: t("dialogs.empty_trash_heading"),
+        body: t("dialogs.empty_trash_body"),
+        confirm: t("dialogs.empty_trash_confirm"),
+        cancel: Some(t("common.cancel")),
     };
-
-    let buttons = GtkBox::builder().orientation(Orientation::Horizontal).spacing(8).homogeneous(true).build();
-    let (cancel_pill, cancel) = crate::dialog_button(t("common.cancel"), Pill::Soft);
-    let (empty_pill, empty) = crate::dialog_button(t("dialogs.empty_trash_confirm"), Pill::Accent);
-    for (pill, button) in [(&cancel_pill, &cancel), (&empty_pill, &empty)] {
-        pill.set_halign(Align::Fill);
-        button.set_halign(Align::Fill);
-        buttons.append(pill);
-    }
-
-    let card = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .width_request(WIDTH)
-        .css_classes(["malus-empty-trash-card"])
-        .build();
-    let content = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .margin_top(PADDING + TEXT_INDENT)
-        .margin_bottom(PADDING)
-        .margin_start(PADDING)
-        .margin_end(PADDING)
-        .build();
-    content.append(&icon);
-    content.append(&label(t("dialogs.empty_trash_heading"), "malus-empty-trash-heading", 10));
-    content.append(&label(t("dialogs.empty_trash_body"), "malus-empty-trash-body", 16));
-    content.append(&buttons);
-    card.append(&content);
-    dialog.set_child(Some(&card));
-
-    let d = dialog.downgrade();
-    cancel.connect_clicked(move |_| {
-        if let Some(d) = d.upgrade() {
-            d.close();
+    alert::build(app, alert, |yes| {
+        if yes {
+            on_confirm();
         }
-    });
-    let d = dialog.downgrade();
-    let on_confirm = RefCell::new(Some(on_confirm));
-    empty.connect_clicked(move |_| {
-        if let Some(d) = d.upgrade() {
-            d.close();
-        }
-        if let Some(f) = on_confirm.borrow_mut().take() {
-            f();
-        }
-    });
-    // Esc cancela; Intro vacía, salvo con el foco en «Cancelar».
-    malus_de_ui::modal::keys(&dialog, Some(&empty));
-    gtk4::prelude::GtkWindowExt::set_focus(&dialog, Some(&empty));
-    dialog
+    })
 }
 
 /// Lo que hacen el Dock y la barra superior: si hay algo en el basurero, pregunta, lo vacía en otro

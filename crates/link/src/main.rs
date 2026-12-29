@@ -60,6 +60,11 @@ impl LinkServer {
     }
 }
 
+/// En modo hermético no se añade ningún dispositivo; los que ya estaban siguen.
+fn pairing_refused() -> Option<String> {
+    malus_de_common::privacy::lockdown().then(|| t("link.err_lockdown").to_string())
+}
+
 #[interface(name = "org.malus_de.Link")]
 impl LinkServer {
     #[zbus(name = "GetAirDropMode")]
@@ -406,6 +411,9 @@ impl LinkServer {
 
     #[zbus(name = "StartPairing")]
     async fn start_pairing(&self) -> (String, u32) {
+        if malus_de_common::privacy::lockdown() {
+            return (String::new(), 0);
+        }
         self.localsend.start_pairing()
     }
 
@@ -416,6 +424,9 @@ impl LinkServer {
 
     #[zbus(name = "JoinPairing")]
     async fn join_pairing(&self, target: String, code: String) -> (bool, String) {
+        if let Some(refusal) = pairing_refused() {
+            return (false, refusal);
+        }
         let ls = Arc::clone(&self.localsend);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
@@ -628,6 +639,9 @@ impl LinkServer {
 
     #[zbus(name = "StartWirelessQrPairing")]
     async fn start_wireless_qr_pairing(&self) -> (bool, String, u32) {
+        if let Some(refusal) = pairing_refused() {
+            return (false, refusal, 0);
+        }
         match self.phone_mirror.start_wireless_qr_pairing() {
             Ok((qr, secs)) => (true, qr, secs),
             Err(err) => (false, err, 0),
@@ -641,6 +655,9 @@ impl LinkServer {
 
     #[zbus(name = "PairAndroidWithCode")]
     async fn pair_android_with_code(&self, host_port: String, code: String) -> (bool, String) {
+        if let Some(refusal) = pairing_refused() {
+            return (false, refusal);
+        }
         let pm = Arc::clone(&self.phone_mirror);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
@@ -764,6 +781,9 @@ impl LinkServer {
 
     #[zbus(name = "RequestKdeConnectPair")]
     async fn request_kdeconnect_pair(&self, device_id: String) -> (bool, String) {
+        if let Some(refusal) = pairing_refused() {
+            return (false, refusal);
+        }
         match self.kdeconnect.request_pair(&device_id) {
             Ok(msg) => (true, msg),
             Err(err) => (false, err),
@@ -772,6 +792,9 @@ impl LinkServer {
 
     #[zbus(name = "AcceptKdeConnectPair")]
     async fn accept_kdeconnect_pair(&self, device_id: String) -> (bool, String) {
+        if let Some(refusal) = pairing_refused() {
+            return (false, refusal);
+        }
         match self.kdeconnect.accept_pair(&device_id) {
             Ok(ok) => (ok, String::new()),
             Err(err) => (false, err),

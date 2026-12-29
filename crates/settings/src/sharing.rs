@@ -204,7 +204,7 @@ pub(crate) fn files_active() -> bool {
 }
 
 /// Alguna de las unidades está en marcha (`is-active` acepta varias y basta con una).
-fn unit_active(units: &[&str]) -> bool {
+pub(crate) fn unit_active(units: &[&str]) -> bool {
     Command::new("systemctl").args(["is-active", "--quiet"]).args(units).status().is_ok_and(|s| s.success())
 }
 
@@ -276,11 +276,16 @@ impl Failure {
 pub(crate) type Outcome = Result<(), Failure>;
 
 pub(crate) fn pkexec(args: &[&str], stdin: &str) -> Outcome {
+    pkexec_output(args, stdin).map(drop)
+}
+
+/// Como [`pkexec`], con lo que el programa escriba.
+pub(crate) fn pkexec_output(args: &[&str], stdin: &str) -> Result<String, Failure> {
     let fail = |e: std::io::Error| Failure::Message(format!("pkexec: {e}"));
     let mut child = Command::new("pkexec")
         .args(args)
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(fail)?;
@@ -290,7 +295,7 @@ pub(crate) fn pkexec(args: &[&str], stdin: &str) -> Outcome {
     }
     let out = child.wait_with_output().map_err(fail)?;
     if out.status.success() {
-        return Ok(());
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
     Err(Failure::from_exit(out.status.code(), &String::from_utf8_lossy(&out.stderr)))
 }

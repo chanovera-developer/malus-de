@@ -17,7 +17,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use malus_de_common::config::LockScreenConfig;
+use malus_de_common::config::{LockScreenConfig, PrivacyConfig};
+use malus_de_common::ipc::IpcMessage;
 use smithay::desktop::{find_popup_root_surface, layer_map_for_output, PopupKind};
 use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -247,6 +248,45 @@ pub struct IdleState {
     woke_at: Option<Instant>,
     /// Lo que el equipo lleva suspendido desde que arrancó.
     slept: Duration,
+    logout: IdleLogout,
+}
+
+/// «Cerrar sesión tras inactividad» (Privacidad y seguridad > Avanzado).
+#[derive(Debug, Default)]
+struct IdleLogout {
+    after: Option<Duration>,
+    /// Ya se pidió en esta ausencia.
+    asked: bool,
+    config_mtime: Option<SystemTime>,
+}
+
+impl IdleLogout {
+    fn load() -> Self {
+        let mut logout = Self::default();
+        logout.reload();
+        logout
+    }
+
+    fn reload(&mut self) {
+        let mtime = modified(&PrivacyConfig::config_path());
+        if mtime != self.config_mtime {
+            self.config_mtime = mtime;
+            self.set(PrivacyConfig::load().logout_after_idle_mins);
+        }
+    }
+
+    fn set(&mut self, mins: u32) {
+        self.after = (mins > 0).then(|| Duration::from_secs(u64::from(mins) * 60));
+    }
+
+    /// Si toca pedirlo ahora.
+    fn due(&mut self, idle: Duration, inhibited: bool) -> bool {
+        let reached = self.after.is_some_and(|after| idle >= after);
+        if !reached {
+            self.asked = false;
+        }
+        reached && !inhibited && !std::mem::replace(&mut self.asked, true)
+    }
 }
 
 impl IdleState {
@@ -274,6 +314,7 @@ impl IdleState {
             wake_motion: None,
             woke_at: None,
             slept: time_suspended(),
+            logout: IdleLogout::load(),
         }
     }
 
@@ -317,6 +358,7 @@ impl IdleState {
         let mut changed = false;
         if now >= self.config_check_at {
             self.config_check_at = now + CONFIG_CHECK;
+            self.logout.reload();
             let mtime = modified(&self.config_path);
             if mtime != self.config_mtime {
                 self.config_mtime = mtime;
@@ -501,6 +543,10 @@ impl MalusState {
         }
         if lock {
             self.lock_session_with_reason("idle");
+        }
+        if self.idle.logout.due(self.idle.time_idle(now), inhibited) {
+            tracing::info!("🚪 Inactividad: se pide cerrar la sesión");
+            self.ipc_broadcaster.broadcast(&IpcMessage::IdleLogout { locked });
         }
     }
 
@@ -722,6 +768,21 @@ mod tests {
         assert!(!m.tick(t0 + 99_999 * S, timeouts(60, -1), false, false));
         assert_eq!(m.phase(), IdlePhase::DisplayOff);
         assert!(!m.tick(t0 + 199_999 * S, timeouts(60, -1), false, false));
+    }
+
+    #[test]
+    fn logging_out_is_asked_once_per_absence() {
+        let mins = |m: u64| Duration::from_secs(m * 60);
+        let mut logout = IdleLogout::default();
+        assert!(!logout.due(mins(600), false));
+        logout.set(30);
+        assert!(!logout.due(mins(29), false));
+        // Un vídeo lo retrasa, pero no lo olvida.
+        assert!(!logout.due(mins(31), true));
+        assert!(logout.due(mins(40), false));
+        assert!(!logout.due(mins(41), false));
+        assert!(!logout.due(mins(0), false));
+        assert!(logout.due(mins(30), false));
     }
 
     #[test]

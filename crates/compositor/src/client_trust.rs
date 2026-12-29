@@ -199,6 +199,12 @@ pub fn may_create_layer(display: &DisplayHandle, client: &Client, namespace: &st
     }
 }
 
+/// El cliente puede leer el portapapeles sin tener el foco. En modo hermético, solo Malus.
+pub fn may_watch_clipboard(client: &Client, lockdown: bool) -> bool {
+    let is_malus = || client.get_data::<ClientState>().is_some_and(|data| data.peer_malus_component.is_some());
+    !is_sandboxed(client) && (!lockdown || is_malus())
+}
+
 /// El cliente puede bloquear la sesión con `ext-session-lock`.
 pub fn may_lock_session(display: &DisplayHandle, client: &Client) -> bool {
     malus_component(display, client).as_deref() == Some(SESSION_LOCK_BINARY)

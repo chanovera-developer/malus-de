@@ -650,3 +650,13 @@ microphone = "Microphone"
 camera_and_microphone = "Camera and microphone"
 tooltip_line = "{app}: {what}"
 settings = "Privacy Settings…"
+
+[usb_guard]
+heading = "Allow “{name}” to connect?"
+body = "If you allow it, it can exchange data with this computer. Only do so if you connected it and know where it came from."
+body_keyboard = "It presents itself as a keyboard: if you allow it, it can type and give orders as if it were you. Only do so if you connected it."
+body_storage = "If you allow it, you can open the files it contains. Only do so if you connected it and know where it came from."
+body_network = "If you allow it, it can give this computer a connection and see part of what goes through it. Only do so if you connected it."
+allow = "Allow"
+deny = "Don’t Allow"
+unnamed = "USB Accessory ({id})"

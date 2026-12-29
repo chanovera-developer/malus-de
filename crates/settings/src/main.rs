@@ -55,7 +55,11 @@ mod network_pane;
 mod notifications_pane;
 mod printers_add;
 mod printers_pane;
+mod privacy_flatpak;
 mod privacy_pane;
+mod privacy_permissions;
+mod privacy_security;
+mod privacy_system;
 mod screentime_pane;
 mod select_row;
 mod sharing;
@@ -857,7 +861,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         ),
         (
             privacy_pane::PRIVACY_PANEL_ID,
-            "security-high-symbolic",
+            "preferences-system-privacy-symbolic",
             t("settings_main.nav_privacy"),
         ),
         (
@@ -987,7 +991,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                     "focus" => "enfoque focus no molestar do not disturb dnd silencio quiet concentracion interrupciones interruptions horario schedule",
                     "screentime" => "tiempo en pantalla screen time screentime limites limits horario downtime uso usage actividad activity apps sitios websites permitir siempre always allowed contenido content privacidad privacy comunicacion communication codigo pin passcode parental",
                     "lockscreen" => "pantalla bloqueada lock screen lockscreen bloqueo lock contrasena contraseña password pistas hints mensaje message reposo sleep reiniciar restart apagar shutdown protector screensaver inactividad idle usuario user",
-                    "privacy" => "privacidad seguridad privacy security localizacion location camara camera microfono microphone archivos files disco disk filevault luks accesorios usb accessories analisis analytics mejoras improvements hermetico lockdown flatpak permisos permissions",
+                    "privacy" => "privacidad seguridad privacy security localizacion location camara camera microfono microphone archivos files disco disk filevault luks accesorios usb accessories analisis analytics mejoras improvements hermetico lockdown flatpak permisos permissions calendarios calendars contactos contacts contrasenas passwords fotos photos musica music automatizacion automation red network grabacion recording inactividad inactivity cifrado encryption clave recuperacion recovery key usbguard errores crash",
                     "biometrics" => "biometria biometría biometrics touch id touchid huella digital fingerprint fprintd contrasena contraseña password cambiar change pam desbloqueo unlock",
                     "users" => "usuarios users grupos groups cuentas accounts administracion admin estandar standard invitado guest inicio sesion login automatico automatic gdm red network agregar add",
                     "accounts" => "cuentas internet online accounts google gmail icloud nextcloud owncloud microsoft 365 office outlook exchange yahoo aol fastmail correo mail imap caldav carddav calendario calendar contactos contacts goa nube cloud",

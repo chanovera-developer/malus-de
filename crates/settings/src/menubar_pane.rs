@@ -784,7 +784,8 @@ fn build_allowed_apps(pane: &GtkBox) -> Rc<dyn Fn()> {
     refresh
 }
 
-fn app_icon(icon: &str) -> Image {
+/// Icono de app de 20 px, o el genérico si no está en el tema.
+pub(crate) fn app_icon(icon: &str) -> Image {
     let image = Image::builder().pixel_size(20).build();
     if icon.starts_with('/') && std::path::Path::new(icon).is_file() {
         image.set_from_file(Some(icon));
