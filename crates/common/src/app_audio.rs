@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -181,10 +182,13 @@ fn pactl(args: &[String]) {
 type Job = Box<dyn FnOnce() + Send>;
 
 /// Ejecuta `job` en otro hilo, de uno en uno. Al arrastrar una barra llega uno nuevo a cada paso: los que
-/// siguen esperando con la misma `key` se saltan, y el último siempre es el último que se aplica.
+/// siguen esperando con la misma `key` se saltan, y el último siempre es el último que se aplica. Entre
+/// uno y otro pasa `STEP`: con auriculares Bluetooth, cada cambio de volumen es una orden por el mismo
+/// enlace que lleva el audio, y demasiadas seguidas lo cortan.
 pub fn run_latest(key: String, job: impl FnOnce() + Send + 'static) {
     /// Sin valor mientras no hay ningún hilo trabajando.
     static WAITING: Mutex<Option<BTreeMap<String, Job>>> = Mutex::new(None);
+    const STEP: Duration = Duration::from_millis(100);
     let lock = || WAITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut waiting = lock();
     if let Some(jobs) = waiting.as_mut() {
@@ -204,6 +208,7 @@ pub fn run_latest(key: String, job: impl FnOnce() + Send + 'static) {
         };
         let Some((_, job)) = next else { return };
         job();
+        std::thread::sleep(STEP);
     });
 }
 
@@ -318,7 +323,13 @@ mod tests {
     fn only_the_last_change_of_a_burst_matters() {
         let (tx, rx) = std::sync::mpsc::channel();
         let (start, wait) = std::sync::mpsc::channel::<()>();
-        run_latest("primero".into(), move || wait.recv().unwrap());
+        let (started, running) = std::sync::mpsc::channel();
+        run_latest("primero".into(), move || {
+            started.send(()).unwrap();
+            wait.recv().unwrap();
+        });
+        // Otra prueba puede tener la cola ocupada: hasta que no empieza, los de la barra irían delante.
+        running.recv().unwrap();
         for step in 1..=5 {
             let tx = tx.clone();
             run_latest("barra".into(), move || tx.send(step).unwrap());

@@ -12,6 +12,8 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 - **El panel de Ajustes:** las pestañas van dentro de la tabla de dispositivos, como en macOS, y los sonidos de alerta tienen su nombre en español. Al soltar el volumen de alerta suena, para oír cómo queda, y el volumen de salida da su toque si está activado.
 - **Arranque:** el sonido se reintenta unos segundos. Si PipeWire aún no estaba listo, no sonaba.
 - **Fallos encontrados:** al cerrarse sola la miniatura de una captura, el compositor cortaba lo que se estuviera arrastrando en otro sitio, y un icono del Dock se quedaba pegado al puntero. Con el dispositivo de efectos guardado como `@DEFAULT_AUDIO_SINK@`, ahora se usa la salida elegida.
+- **Auriculares Bluetooth:** el medidor de «Nivel de entrada» abría su micrófono al entrar en la pestaña, y eso los pasa al modo de llamada, que suena en mono y corta el sonido un momento. Además, cada cambio de modo reiniciaba el medidor. Ahora se pide con un botón, que lo avisa, y se cierra al salir de la pestaña.
+- **Órdenes de volumen:** al arrastrar una barra se mandan como mucho diez por segundo, y en Ajustes ninguna repetida. Con Bluetooth cada una viaja por el mismo enlace que el audio.
 - **Límites:** los sonidos son los del tema freedesktop, no los de macOS. Los que hace una app ajena no pasan por aquí. En la barra de menús, «Sonido: Mostrar cuando se haya activado» sigue sin efecto.
 - Pruebas de los crates tocados. En una sesión aislada y con un `pactl` simulado: el mezclador con tres apps y sin ninguna, el volumen, los canales, el silencio y el cambio de salida, y cada sonido con el interruptor encendido y apagado. **Sin probar:** oírlo en un equipo de verdad y el sonido de arranque en la sesión real.
 

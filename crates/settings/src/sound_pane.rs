@@ -10,10 +10,10 @@ use malus_de_common::i18n::t;
 use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crate::screentime_pane::app_image;
 use crate::wifi_pane::WIFI_CARD_SQUIRCLE_RADIUS;
@@ -649,6 +649,91 @@ fn play_alert_preview(cfg: &SoundConfig) {
     }
 }
 
+/// Con auriculares Bluetooth, abrir su micrófono los pasa del modo de música al de llamada: el sonido se
+/// corta un momento y queda en mono hasta que se cierra.
+fn switches_to_call_mode(source: &str) -> bool {
+    source.starts_with("bluez_input")
+}
+
+/// El micrófono abierto con `parec`, y el nivel que se pinta. Al soltarlo se cierra.
+struct MicMeter {
+    source: String,
+    child: Arc<Mutex<Option<Child>>>,
+    segments: Rc<Vec<GtkBox>>,
+    timer: Option<glib::SourceId>,
+}
+
+impl MicMeter {
+    fn start(source: String, segments: Rc<Vec<GtkBox>>) -> Option<Self> {
+        let mut parec = Command::new("parec");
+        parec.args(["--format=s16le", "--channels=1", "--rate=8000", "--latency-msec=50"]);
+        if !source.is_empty() && !source.starts_with('@') {
+            parec.args(["-d", &source]);
+        }
+        let spawned = parec.stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+        let mut child = spawned.map_err(|err| tracing::warn!("No se puede medir el micrófono: {err}")).ok()?;
+        let mut stdout = child.stdout.take()?;
+        let child = Arc::new(Mutex::new(Some(child)));
+        let level = Arc::new(AtomicU32::new(0));
+        {
+            let (child, level) = (child.clone(), level.clone());
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 800]; // 50 ms a 8 kHz
+                let mut smoothed = 0.0_f64;
+                while let Ok(n @ 1..) = stdout.read(&mut buf) {
+                    let raw = rms_level_from_pcm_s16le(&buf[..n]);
+                    let keep = if raw > smoothed { 0.35 } else { 0.72 };
+                    smoothed = smoothed * keep + raw * (1.0 - keep);
+                    level.store((smoothed * 1000.0).clamp(0.0, 1000.0) as u32, Ordering::Relaxed);
+                }
+                level.store(0, Ordering::Relaxed);
+                close(&child);
+            });
+        }
+        let painted = segments.clone();
+        let timer = glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+            paint_level(&painted, f64::from(level.load(Ordering::Relaxed)) / 1000.0);
+            glib::ControlFlow::Continue
+        });
+        Some(Self { source, child, segments, timer: Some(timer) })
+    }
+
+    fn is_running(&self) -> bool {
+        self.child.lock().is_ok_and(|child| child.is_some())
+    }
+}
+
+impl Drop for MicMeter {
+    fn drop(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            timer.remove();
+        }
+        close(&self.child);
+        paint_level(&self.segments, 0.0);
+    }
+}
+
+fn close(child: &Mutex<Option<Child>>) {
+    let child = child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+    if let Some(mut child) = child {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+fn paint_level(segments: &[GtkBox], level: f64) {
+    let lit = (level * segments.len() as f64).round() as usize;
+    for (i, segment) in segments.iter().enumerate() {
+        for (class, on) in [("sound-level-seg-active", i < lit && i < 12), ("sound-level-seg-peak", i < lit && i >= 12)] {
+            if on {
+                segment.add_css_class(class);
+            } else {
+                segment.remove_css_class(class);
+            }
+        }
+    }
+}
+
 /// Hace algo cuando una barra lleva un momento quieta.
 struct Settled {
     action: Rc<dyn Fn()>,
@@ -1177,14 +1262,17 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .spacing(10)
         .css_classes(["wifi-pref-row"])
         .build();
-    level_row.append(
-        &Label::builder()
-            .label(t("settings_sound.input_level"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .hexpand(true)
-            .build(),
-    );
+    let level_text = GtkBox::builder().orientation(Orientation::Vertical).hexpand(true).valign(Align::Center).build();
+    level_text.append(&Label::builder().label(t("settings_sound.input_level")).css_classes(["wifi-row-title"]).xalign(0.0).build());
+    let level_note = Label::builder()
+        .label(t("settings_sound.input_level_bluetooth"))
+        .css_classes(["card-section-sub"])
+        .xalign(0.0)
+        .wrap(true)
+        .visible(false)
+        .build();
+    level_text.append(&level_note);
+    level_row.append(&level_text);
 
     let level_meter = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -1199,6 +1287,11 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     }
     let level_segments = Rc::new(level_segments);
     level_row.append(&level_meter);
+    let measure_btn = Button::with_label(t("settings_sound.input_level_measure"));
+    let measure = surface::pill(&measure_btn, surface::Pill::Soft);
+    measure.set_valign(Align::Center);
+    measure.set_visible(false);
+    level_row.append(&measure);
     input_controls_card.append(&level_row);
 
     let input_controls_wrap = surface::section_card(&input_controls_card, WIFI_CARD_SQUIRCLE_RADIUS);
@@ -1285,6 +1378,9 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             let sink_name = {
                 let mut guard = snap_c.borrow_mut();
                 if let Some(dev) = guard.outputs.iter_mut().find(|d| d.is_default) {
+                    if channel_volumes_for_balance(vol, bal) == channel_volumes_for_balance(dev.volume_pct, dev.balance) {
+                        return;
+                    }
                     dev.volume_pct = vol;
                     dev.balance = bal;
                     dev.name.clone()
@@ -1361,6 +1457,9 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             let source_name = {
                 let mut guard = snap_c.borrow_mut();
                 if let Some(dev) = guard.inputs.iter_mut().find(|d| d.is_default) {
+                    if vol.round() == dev.volume_pct.round() {
+                        return;
+                    }
                     dev.volume_pct = vol;
                     dev.name.clone()
                 } else {
@@ -1392,112 +1491,36 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         });
     }
 
-    // Control del medidor VU en vivo del micrófono (solo activo en la pestaña Entrada y mientras el panel está visible)
-    let mic_meter_stop: Rc<RefCell<Option<Arc<AtomicBool>>>> = Rc::new(RefCell::new(None));
+    // El medidor del micrófono, solo con la pestaña Entrada a la vista.
+    let meter: Rc<RefCell<Option<MicMeter>>> = Rc::default();
     let stop_mic_meter: Rc<dyn Fn()> = {
-        let stop_slot = mic_meter_stop.clone();
-        let segs = level_segments.clone();
-        Rc::new(move || {
-            if let Some(flag) = stop_slot.borrow_mut().take() {
-                flag.store(true, Ordering::Relaxed);
+        let meter = meter.clone();
+        Rc::new(move || drop(meter.take()))
+    };
+    // `true` si se ha pedido con el botón.
+    let start_mic_meter: Rc<dyn Fn(bool)> = {
+        let (meter, segments, snapshot) = (meter.clone(), level_segments.clone(), snapshot.clone());
+        let (level_meter, level_note, measure) = (level_meter.clone(), level_note.clone(), measure.clone());
+        Rc::new(move |asked| {
+            let source = snapshot.borrow().inputs.iter().find(|d| d.is_default).map(|d| d.name.clone()).unwrap_or_default();
+            // Ya se está midiendo: reiniciarlo abriría y cerraría el micrófono sin motivo.
+            if meter.borrow().as_ref().is_some_and(|m| m.source == source && m.is_running()) {
+                return;
             }
-            for seg in segs.iter() {
-                seg.remove_css_class("sound-level-seg-active");
-                seg.remove_css_class("sound-level-seg-peak");
+            meter.take();
+            let bluetooth = switches_to_call_mode(&source);
+            level_note.set_visible(bluetooth);
+            level_meter.set_visible(!bluetooth || asked);
+            measure.set_visible(bluetooth && !asked);
+            if !bluetooth || asked {
+                meter.replace(MicMeter::start(source, segments.clone()));
             }
         })
     };
-    let start_mic_meter: Rc<dyn Fn()> = {
-        let stop_slot = mic_meter_stop.clone();
-        let stop_prev = stop_mic_meter.clone();
-        let segs = level_segments.clone();
-        let snap_c = snapshot.clone();
-        Rc::new(move || {
-            stop_prev();
-            let stop_flag = Arc::new(AtomicBool::new(false));
-            let level_atomic = Arc::new(AtomicU32::new(0));
-            *stop_slot.borrow_mut() = Some(stop_flag.clone());
-
-            let source_name = snap_c
-                .borrow()
-                .inputs
-                .iter()
-                .find(|d| d.is_default)
-                .map(|d| d.name.clone())
-                .filter(|n| !n.is_empty() && !n.starts_with('@'));
-
-            let stop_bg = stop_flag.clone();
-            let lvl_bg = level_atomic.clone();
-            std::thread::spawn(move || {
-                let mut cmd = Command::new("parec");
-                cmd.args([
-                    "--format=s16le",
-                    "--channels=1",
-                    "--rate=8000",
-                    "--latency-msec=50",
-                ]);
-                if let Some(ref src) = source_name {
-                    cmd.args(["-d", src]);
-                }
-                cmd.stdout(Stdio::piped()).stderr(Stdio::null());
-                let Ok(mut child) = cmd.spawn() else {
-                    return;
-                };
-                let Some(mut stdout) = child.stdout.take() else {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return;
-                };
-                let mut buf = [0u8; 800]; // 50ms a 8kHz mono s16le
-                let mut smoothed = 0.0_f64;
-                while !stop_bg.load(Ordering::Relaxed) {
-                    match stdout.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            let raw = rms_level_from_pcm_s16le(&buf[..n]);
-                            smoothed = if raw > smoothed {
-                                smoothed * 0.35 + raw * 0.65
-                            } else {
-                                smoothed * 0.72 + raw * 0.28
-                            };
-                            lvl_bg.store(
-                                (smoothed * 1000.0).round().clamp(0.0, 1000.0) as u32,
-                                Ordering::Relaxed,
-                            );
-                        }
-                    }
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-            });
-
-            let stop_ui = stop_flag;
-            let lvl_ui = level_atomic;
-            let segs_ui = segs.clone();
-            glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
-                if stop_ui.load(Ordering::Relaxed) {
-                    return glib::ControlFlow::Break;
-                }
-                let level = lvl_ui.load(Ordering::Relaxed) as f64 / 1000.0;
-                let lit = (level * segs_ui.len() as f64).round() as usize;
-                for (i, seg) in segs_ui.iter().enumerate() {
-                    if i < lit {
-                        if i >= 12 {
-                            seg.remove_css_class("sound-level-seg-active");
-                            seg.add_css_class("sound-level-seg-peak");
-                        } else {
-                            seg.remove_css_class("sound-level-seg-peak");
-                            seg.add_css_class("sound-level-seg-active");
-                        }
-                    } else {
-                        seg.remove_css_class("sound-level-seg-active");
-                        seg.remove_css_class("sound-level-seg-peak");
-                    }
-                }
-                glib::ControlFlow::Continue
-            });
-        })
-    };
+    {
+        let start = start_mic_meter.clone();
+        measure_btn.connect_clicked(move |_| start(true));
+    }
 
     // Detener medidor del micrófono si el usuario abandona el panel o cierra Ajustes
     {
@@ -2207,7 +2230,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                 } else {
                     tab.set(IoTab::Input);
                     render();
-                    start_meter();
+                    start_meter(false);
                 }
             },
         )
@@ -2249,7 +2272,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                     *snap_ui.borrow_mut() = data;
                     render_ui();
                     if tab_ui.get() == IoTab::Input && sc_ui.is_mapped() {
-                        start_ui();
+                        start_ui(false);
                     }
                 }
             });
