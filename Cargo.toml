@@ -10,6 +10,7 @@ members = [
     "crates/canopy",
     "crates/notifications",
     "crates/shelf",
+    "crates/screen-time",
     "crates/shell",
     "crates/session-lock",
     "crates/polkit-agent",
@@ -46,6 +47,7 @@ publish = false
 malus-de-common = { path = "crates/common" }
 malus-de-biometrics = { path = "crates/biometrics" }
 malus-de-shelf = { path = "crates/shelf" }
+malus-de-screen-time = { path = "crates/screen-time" }
 malus-de-dialogs = { path = "crates/dialogs" }
 malus-de-ui = { path = "crates/ui" }
 malus-de-widgets = { path = "crates/widgets" }

@@ -2308,3 +2308,42 @@ button.privacy-nav-row.short { min-height: 36px; }
 button.privacy-nav-row.tall { min-height: 45px; }
 button.privacy-nav-row:active { background: alpha(@window_fg_color, 0.05); }
 button.privacy-nav-row:focus-visible { background: alpha(@accent_color, 0.12); }
+
+/* Tiempo en pantalla (screentime_*.rs). */
+button.screentime-row { min-height: 36px; }
+button.screentime-row.tall-row, .tall-row { min-height: 53px; }
+label.screentime-big { font-size: 24px; font-weight: 400; }
+label.screentime-value { font-size: 20px; font-weight: 700; }
+label.screentime-fact { font-size: 15px; font-weight: 600; }
+label.screentime-gray, .screentime-change { font-size: 11px; color: alpha(@window_fg_color, 0.55); }
+image.screentime-arrow { color: alpha(@window_fg_color, 0.55); }
+label.screentime-kind { font-size: 11px; font-weight: 600; }
+label.screentime-kind.blue { color: @accent_color; }
+label.screentime-kind.teal { color: #2fa8bd; }
+label.screentime-kind.orange { color: #f08a24; }
+label.screentime-list-title { font-size: 13px; font-weight: 600; }
+label.screentime-letter { font-size: 11px; font-weight: 600; color: alpha(@window_fg_color, 0.55); }
+.screentime-plain-row { padding: 0 10px; min-height: 36px; }
+.screentime-dot { min-width: 6px; min-height: 6px; border-radius: 3px; background: #ff5a4f; }
+image.screentime-check { color: @accent_color; }
+button.mui-button.screentime-step { min-height: 24px; }
+button.screentime-arrow-button {
+    padding: 0; min-width: 16px; min-height: 10px; border: none; border-radius: 4px; background: none; box-shadow: none; outline: none;
+    color: alpha(@window_fg_color, 0.7);
+}
+button.screentime-arrow-button:hover { background: alpha(@window_fg_color, 0.1); }
+button.screentime-arrow-button.disclosure { min-height: 18px; }
+button.screentime-day {
+    min-width: 24px; min-height: 24px; padding: 0; border: none; border-radius: 12px; box-shadow: none; outline: none;
+    font-size: 11px; font-weight: 600; background: alpha(@window_fg_color, 0.08);
+}
+button.screentime-day.on { background: @accent_bg_color; color: @accent_fg_color; }
+image.screentime-lock { color: alpha(@window_fg_color, 0.45); }
+label.screentime-lock-title { font-size: 15px; font-weight: 600; }
+label.screentime-error { font-size: 11px; color: @error_color; }
+entry.screentime-code, entry.screentime-code:focus-within {
+    font-size: 17px; background: none; border: none; box-shadow: none; outline: none; caret-color: @accent_color;
+}
+button.screentime-link, button.screentime-link:hover {
+    padding: 0; min-height: 16px; font-size: 11px; font-weight: 400; background: none; border: none; box-shadow: none; color: @accent_color;
+}

@@ -1041,6 +1041,9 @@ impl Ui {
     }
 
     pub fn uninstall(self: &Rc<Self>, app: &Arc<App>) {
+        if malus_de_common::screen_time::restrictions().no_remove {
+            return account::alert(self, &app.info.name, t("screen_time.restricted_remove"));
+        }
         let Some(package) = self.installed.borrow().offer(app).map(|o| o.package.clone()) else { return };
         let package = self.installed.borrow().located(&package);
         let key = app.id().to_string();

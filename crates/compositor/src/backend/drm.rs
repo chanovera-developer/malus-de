@@ -6739,7 +6739,7 @@ pub fn run_drm() -> Result<()> {
                             (
                                 idx,
                                 is_dragged,
-                                s.window.clone(),
+                                state.face_of(&s.window),
                                 s.original_rect,
                                 slot_rect,
                                 s.title.clone(),

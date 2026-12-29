@@ -124,7 +124,7 @@ El proyecto sigue una hoja de ruta incremental por hitos. La base del escritorio
 | M20 | ScreenCast PipeWire | 📋 | Compartición de pantalla/ventana vía `xdg-desktop-portal` para navegadores y OBS. |
 | M21 | IME, Emojis y Juegos | 📋 | `text-input-v3`/Fcitx5, selector de emojis y `pointer-constraints`/`relative-pointer`. |
 | M22 | Concentración (DND) y Avisos | ✅ | Modo Enfoque real multiperfil con horarios, apps permitidas y selector desde Centro de Control y barra superior; `malus-de-notifications` con agrupación por app (pilas `+N más`), botones de acción, miniaturas `image-data`/`image-path`, `expire_timeout`, privacidad `WhenUnlocked` y Centro de Notificaciones desplegable al pulsar el reloj o esquina activa, con **widgets** también en el escritorio. |
-| M23 | Ajustes completos y Polkit | 🟡 | Paneles de Red, Wi-Fi, Bluetooth, VPN, Batería, Sonido, Notificaciones, Trackpad/Mouse y Usuarios/Biometría operativos, Privacidad y seguridad con permisos por app, accesorios USB y modo hermético, Pantalla bloqueada con actividades en vivo y ventana de inicio de sesión configurable, agente Polkit nativo y avisos de cámara y micrófono en uso; pendiente el de pantalla compartida. |
+| M23 | Ajustes completos y Polkit | 🟡 | Paneles de Red, Wi-Fi, Bluetooth, VPN, Batería, Sonido, Notificaciones, Trackpad/Mouse y Usuarios/Biometría operativos, Privacidad y seguridad con permisos por app, accesorios USB y modo hermético, Pantalla bloqueada con actividades en vivo y ventana de inicio de sesión configurable, Tiempo en pantalla con límites, horario y filtro de sitios, agente Polkit nativo y avisos de cámara y micrófono en uso; pendiente el de pantalla compartida. |
 | M24 | Accesibilidad y Mezclador | 🟡 | Mezclador PipeWire por app (enrutamiento, balance L/R y sonidos), panel de Accesibilidad, reducir transparencia real en el compositor, zoom de pantalla, tecleado fácil, teclas lentas, teclas para el mouse y soporte Orca/`spd-say`; faltan el teclado en pantalla dentro de la sesión y aplicar reducir movimiento en compositor/shell. |
 | M25 | Navegador web nativo | 📋 | Navegador estilo Safari Tahoe en Rust + GTK4 + CEF (OSR) con `corner-shape: squircle` nativo, `adblock-rust`, H.264/AAC, Widevine L3 bajo demanda e integración completa con Malus DE. |
 
@@ -144,6 +144,7 @@ El proyecto sigue un monorepo Rust con varios crates especializados:
 - `crates/wallpaper`: iconos y menús del escritorio.
 - `crates/notifications`: avisos, Centro de Notificaciones y dónde se colocan los widgets.
 - `crates/widgets`: datos y dibujo de cada widget.
+- `crates/screen-time`: mide el uso de las apps y tapa las que no toca usar.
 - Aplicaciones: `branches`, `settings`, `terminal`, `passwords`, `preview`, `store`.
 - Servicios: `clipboard`, `screenshot`, `session-lock`, `polkit-agent`, `portal`, `link`, y la línea de comandos `ctl`.
 - `crates/biometrics`: el lector de huellas (`fprintd`), que comparten Ajustes, el bloqueo, Contraseñas y Wallet.

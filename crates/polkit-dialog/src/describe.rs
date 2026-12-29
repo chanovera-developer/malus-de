@@ -276,6 +276,8 @@ fn malus_script(script: &str, rest: &[&str]) -> Option<Deed> {
         ["malus-de-users", rest @ ..] => users(rest),
         ["malus-de-privacy", rest @ ..] => privacy(rest),
         ["malus-de-login-window", rest @ ..] => login_window(rest),
+        ["malus-de-web-filter", "set"] => deed("web_filter"),
+        ["malus-de-screen-time", "forget"] => deed("screen_time_forget"),
         ["malus-de-sharing", "hostname", "set", name] => Some(deed("hostname_set")?.with("name", name)),
         _ => None,
     }
@@ -485,6 +487,8 @@ mod tests {
             &["sh", "-c", "x", "malus-de-login-window", "message", "on"],
             &["sh", "-c", "x", "malus-de-login-window", "message", "off"],
             &["sh", "-c", "x", "malus-de-login-window", "aids", "zoom,mouse"],
+            &["sh", "-c", "x", "malus-de-web-filter", "set"],
+            &["sh", "-c", "x", "malus-de-screen-time", "forget"],
             &["sh", "-c", "x", "malus-de-sharing", "ssh", "on"],
             &["sh", "-c", "x", "malus-de-sharing", "ssh", "off"],
             &["sh", "-c", "x", "malus-de-sharing", "printing", "on"],

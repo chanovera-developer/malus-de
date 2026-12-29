@@ -6,6 +6,7 @@
 //! - Dock flotante y conmutador de apps (`malus-de-dock`)
 //! - Demonio `org.freedesktop.Notifications` y Centro de Notificaciones (`malus-de-notifications`)
 //! - Estante flotante de la bandeja de paso (`malus-de-shelf`)
+//! - Tiempo en pantalla (`malus-de-screen-time`)
 //!
 //! Con `--secondary-output <connector>` arranca exclusivamente el Dock secundario de ese monitor.
 
@@ -120,6 +121,8 @@ fn main() {
         malus_de_notifications::attach(app);
         // 5. Estante flotante de la bandeja de paso
         malus_de_shelf::attach(app);
+        // 6. Tiempo en pantalla: apunta el uso y tapa lo que no toca usar
+        malus_de_screen_time::attach(app);
 
         spawn_language_restart_watcher();
 

@@ -170,6 +170,10 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    if malus_de_common::screen_time::capture_refused() {
+        return Ok(());
+    }
+
     info!("Iniciando captura con modo: {:?}", args.mode);
 
     match args.mode {

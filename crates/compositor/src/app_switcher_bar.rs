@@ -741,6 +741,7 @@ mod tests {
             title: title.into(),
             icon_name: None,
             is_minimized: false,
+            on_screen: true,
         }
     }
 

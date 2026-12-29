@@ -92,6 +92,18 @@ pub(crate) fn banner(
     link: Option<(&str, Box<dyn Fn()>)>,
     end: Option<&gtk4::Widget>,
 ) -> (Overlay, Label) {
+    let (row, label) = banner_row(icon, title, about, link, end);
+    (surface::section_card(&row, WIFI_CARD_SQUIRCLE_RADIUS), label)
+}
+
+/// El contenido de [`banner`], para una tarjeta con más filas.
+pub(crate) fn banner_row(
+    icon: (&str, [(f64, f64, f64); 2]),
+    title: &str,
+    about: &str,
+    link: Option<(&str, Box<dyn Fn()>)>,
+    end: Option<&gtk4::Widget>,
+) -> (GtkBox, Label) {
     let row = GtkBox::builder().spacing(12).margin_start(10).margin_end(10).margin_top(10).margin_bottom(11).build();
     let (name, [top, bottom]) = icon;
     let badge = badge::badge(28, name, 17, 13.0, top, bottom);
@@ -113,7 +125,7 @@ pub(crate) fn banner(
         end.set_valign(Align::Start);
         row.append(end);
     }
-    (surface::section_card(&row, WIFI_CARD_SQUIRCLE_RADIUS), label)
+    (row, label)
 }
 
 // ---- Página principal --------------------------------------------------------------------

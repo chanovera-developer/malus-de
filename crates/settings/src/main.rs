@@ -60,7 +60,13 @@ mod privacy_pane;
 mod privacy_permissions;
 mod privacy_security;
 mod privacy_system;
+mod screentime_apps;
+mod screentime_chart;
+mod screentime_code;
+mod screentime_content;
 mod screentime_pane;
+mod screentime_report;
+mod screentime_schedule;
 mod select_row;
 mod sharing;
 mod sharing_details;
@@ -88,6 +94,7 @@ mod wallet_cards;
 mod wallet_pane;
 mod wallet_store;
 mod wallpaper_pane;
+mod web_filter;
 mod wifi_pane;
 
 const APP_ID: &str = "dev.malus.Settings";
@@ -851,7 +858,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         ),
         (
             screentime_pane::SCREENTIME_PANEL_ID,
-            "preferences-system-time-symbolic",
+            "hourglass-symbolic",
             t("settings_main.nav_screentime"),
         ),
         (
@@ -1466,6 +1473,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         let btn_f_c = btn_forward.clone();
         let notif_title_c = notifications_title_fn.clone();
         let focus_title_c = focus_title_fn.clone();
+        let (window_c, nav_c) = (window.clone(), nav_general.clone());
 
         Rc::new(move |target: &str, action: NavAction| {
             let prev_id = cur_panel_c.borrow().clone();
@@ -1513,7 +1521,10 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
             } else {
                 header_tb_c.remove_css_class("disp-header-toolbar");
             }
-            ensure_c(target, true);
+            let locked = screentime_code::locked_page(&window_c, target, &nav_c);
+            if locked.is_none() {
+                ensure_c(target, true);
+            }
             let display_title = general_pane::general_subpanel_title(target)
                 .map(str::to_string)
                 .or_else(|| accessibility_pane::accessibility_subpanel_title(target).map(str::to_string))
@@ -1553,7 +1564,15 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                     .to_string()
                 });
             title_lbl.set_label(&display_title);
-            stack_c.set_visible_child_name(target);
+            // La del código se hace cada vez, y la anterior sobra cuando deja de verse.
+            let old = stack_c.child_by_name(LOCKED_PAGE);
+            if let Some(page) = &locked {
+                if let Some(old) = &old {
+                    stack_c.remove(old);
+                }
+                stack_c.add_named(page, Some(LOCKED_PAGE));
+            }
+            stack_c.set_visible_child_name(if locked.is_some() { LOCKED_PAGE } else { target });
 
             if matches!(action, NavAction::Push) {
                 let mut hist = history_c.borrow_mut();
@@ -2109,6 +2128,9 @@ enum NavAction {
     Back,
     Forward,
 }
+
+/// La página que pide el código de Tiempo en pantalla en lugar de una sección.
+const LOCKED_PAGE: &str = "screentime-locked";
 
 fn is_subsection_panel(id: &str) -> bool {
     id == "network-firewall"

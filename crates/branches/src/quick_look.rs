@@ -125,44 +125,6 @@ pub fn quicklook_close_anim_state(
 /// `app_id` con el que el compositor identifica las ventanas de Quick Look (desenfoque completo).
 pub const QUICKLOOK_APP_ID: &str = "dev.malus.Branches.QuickLook";
 
-/// Asigna un `app_id` propio a una ventana concreta en Wayland. GTK4 usa el id de la aplicación
-/// para todas sus ventanas; GDK (≥ 4.10) permite cambiarlo por ventana con
-/// `gdk_wayland_toplevel_set_application_id`, que llamamos directamente desde `libgtk-4`.
-pub(crate) fn set_wayland_app_id_on_realize(win: &Window, app_id: &'static str) {
-    use gtk4::glib::translate::ToGlibPtr;
-    extern "C" {
-        fn gdk_wayland_toplevel_set_application_id(
-            toplevel: *mut gtk4::gdk::ffi::GdkToplevel,
-            application_id: *const std::ffi::c_char,
-        ) -> gtk4::glib::ffi::gboolean;
-    }
-    let apply = move |w: &Window| {
-        let Some(surface) = w.surface() else { return };
-        // Sólo en Wayland: en otros backends la función no aplica a este tipo de superficie.
-        if surface.type_().name() != "GdkWaylandToplevel" {
-            return;
-        }
-        let Ok(id) = std::ffi::CString::new(app_id) else { return };
-        let toplevel: *mut gtk4::gdk::ffi::GdkSurface = surface.to_glib_none().0;
-        unsafe {
-            gdk_wayland_toplevel_set_application_id(toplevel.cast(), id.as_ptr());
-        }
-    };
-    // `GtkApplication` vuelve a escribir el id de la aplicación al registrar la ventana, después
-    // de `realize`. Lo reaplicamos al mapear (GDK lo envía entonces como `xdg_toplevel.set_app_id`)
-    // y en el siguiente ciclo, para quedar siempre por encima del valor de la aplicación.
-    win.connect_realize(move |w| apply(w));
-    win.connect_map(move |w| {
-        apply(w);
-        let weak = w.downgrade();
-        glib::idle_add_local_once(move || {
-            if let Some(w) = weak.upgrade() {
-                apply(&w);
-            }
-        });
-    });
-}
-
 pub fn quicklook_card_squircle_radius() -> f64 {
     malus_de_common::config::DisplaysConfig::current_window_corner_radius()
 }
@@ -1767,7 +1729,7 @@ impl QuickLook {
             .build();
         // Mismo `app_id` que el proceso `malus-de-branches -q`, aunque esta ventana viva dentro
         // del proceso principal de Branches (todas sus ventanas comparten el `app_id` de la app).
-        set_wayland_app_id_on_realize(&win, QUICKLOOK_APP_ID);
+        malus_de_ui::window_id::set_app_id(&win, QUICKLOOK_APP_ID);
         *self.items_list.borrow_mut() = items;
         self.current_index.set(index);
         self.expanded.set(false);

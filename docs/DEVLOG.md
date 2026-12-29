@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Tiempo en pantalla, con límites que se cumplen
+
+- **El panel** ([`screentime_pane.rs`](../crates/settings/src/screentime_pane.rs)) sigue el de macOS y todo lo que ofrece hace algo. Antes, los límites, el horario y las restricciones se guardaban sin efecto. No están las partes que dependen de una familia o de servicios de Apple: compartir entre dispositivos, contactos permitidos y seguridad en la comunicación.
+- **Lo que se mide** ([`common/usage.rs`](../crates/common/src/usage.rs)): qué app está delante, las veces que se desbloquea el equipo y los avisos que llegan. Se cuenta por hora y se guarda cinco semanas en `~/.local/state/malus-de/usage.json`, que solo lee su usuario. Con la pantalla bloqueada o apagada no cuenta nada. El widget de actividad usa los mismos datos.
+- **El informe** ([`screentime_report.rs`](../crates/settings/src/screentime_report.rs)): por día o por semana, con las gráficas, el cambio respecto al periodo anterior y las apps más usadas. Cada app tiene su hoja.
+- **Reglas** ([`common/screen_time.rs`](../crates/common/src/screen_time.rs)): apps bloqueadas, apps siempre permitidas, categorías con límite diario y horarios por grupos de días, con sus propios límites.
+- **Quien las cumple** es un crate nuevo del shell, [`crates/screen-time`](../crates/screen-time/src/lib.rs). Avisa cinco minutos antes de que se acabe el tiempo y luego tapa la app con una ventana propia. Ahí se puede cerrar la app o pedir 15 minutos, una hora o el resto del día; con código, hay que escribirlo.
+- **La ventana que tapa** la lleva el compositor ([`shield.rs`](../crates/compositor/src/shield.rs)): siempre encima de la app, del mismo tamaño, también al moverla y en Mission Control. Para el Dock, `Super + Tab` y la barra, la app activa sigue siendo la tapada. Solo se acepta si viene del shell: otro programa podría tapar así una ventana ajena.
+- **Sitios web** ([`web_filter.rs`](../crates/settings/src/web_filter.rs), [`malus-de-web-filter.sh`](../scripts/malus-de-web-filter.sh)): sitios bloqueados, sitios para adultos limitados o solo los permitidos. Usa las políticas de empresa de Firefox y de los navegadores basados en Chromium, con una autorización por cambio.
+- **Restricciones:** instalar y eliminar apps en la Tienda, por completo o según la edad; capturas y grabaciones; PollenDrop, y abrir secciones de Ajustes.
+- **Fallos encontrados:** la ventana que tapa la app se movía al pulsar sus botones, y por eso no respondían. Al borrar el historial, los límites de hoy no empezaban de cero, porque el shell guarda el día en memoria.
+- **Límites:** el código es un recordatorio, no una barrera: la configuración es un archivo del usuario. No se mide el tiempo de cada sitio web, solo el del navegador. El filtro de sitios vale para todo el equipo y no llega a los navegadores de Flatpak. Al minimizar una app tapada, su contenido se ve un instante.
+- Pruebas de los crates tocados. En una sesión aislada, en claro y en oscuro: todas las páginas y sus hojas, bloquear una app, fuera del horario, sin tiempo, pedir más, el código, mover, minimizar, Mission Control y las capturas bloqueadas. El guion del filtro, en una carpeta de prueba. **Sin probar:** la sesión real, el filtro en un navegador de verdad, las apps con la barra de título de Malus y las de X11, dos pantallas, el aviso de cinco minutos, el cambio de día y las restricciones de la Tienda y de PollenDrop fuera de los tests.
+
 ## [2026-12-28] — Pantalla bloqueada, con la ventana de inicio de sesión
 
 - **El panel** ([`lockscreen_pane.rs`](../crates/settings/src/lockscreen_pane.rs)) sigue el de macOS y todo lo que ofrece funciona. Antes, las actividades en vivo y la forma de la ventana de inicio estaban «por implementar».

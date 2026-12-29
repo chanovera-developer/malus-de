@@ -2,13 +2,14 @@
 //! quién. Al aceptar espera a que la operación arranque (con un paquete del sistema, a que se dé
 //! la contraseña), lo dice y se cierra; el avance sigue en el botón de la app.
 
-use super::account::{user, window};
+use super::account::{alert, user, window};
 use super::cards::{label, line, lines};
 use super::detail::Facts;
 use super::{size, Ui, UiRc};
 use gtk4::prelude::*;
 use gtk4::{gio, glib, Align, Box as GtkBox, Button, DrawingArea, Label, Orientation, Stack, Window};
 use malus_de_common::i18n::{t, tf};
+use malus_de_common::screen_time::Restrictions;
 use malus_de_ui::progress_ring::ProgressRing;
 use malus_de_ui::surface::{self, Pill};
 use malus_de_ui::tokens::radius;
@@ -45,10 +46,22 @@ pub struct Sheet {
     phase: Cell<Phase>,
 }
 
+/// Por qué Tiempo en pantalla no deja instalar una app para mayores de `age`.
+pub fn refused(restrictions: &Restrictions, age: Option<u8>) -> Option<String> {
+    if restrictions.no_install {
+        return Some(t("screen_time.restricted_install").into());
+    }
+    let age = age.filter(|age| restrictions.max_age > 0 && *age > restrictions.max_age)?;
+    Some(tf("screen_time.restricted_age", &[("age", &age.to_string())]))
+}
+
 /// Pregunta antes de instalar `app` con `offer`.
 pub fn confirm(ui: &UiRc, app: &Arc<App>, offer: &Offer) {
     if ui.sheet.borrow().is_some() {
         return;
+    }
+    if let Some(why) = refused(&malus_de_common::screen_time::restrictions(), app.info.age) {
+        return alert(ui, &app.info.name, &why);
     }
     let w = window(ui, WIDTH, -1);
     w.add_css_class("store-install");
@@ -262,4 +275,18 @@ fn status(text: &str) -> Label {
     let l = label(text, "store-install-status");
     l.set_xalign(0.5);
     l
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_time_refuses_by_age_or_altogether() {
+        let up_to = |max_age| Restrictions { max_age, ..Default::default() };
+        let refuses = |r: &Restrictions, age| refused(r, age).is_some();
+        assert_eq!([None, Some(12), Some(15), Some(18)].map(|age| refuses(&up_to(12), age)), [false, false, true, true]);
+        assert!(!refuses(&up_to(0), Some(18)));
+        assert!(refuses(&Restrictions { no_install: true, ..Default::default() }, None));
+    }
 }

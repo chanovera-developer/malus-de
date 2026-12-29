@@ -10377,6 +10377,7 @@ fn open_windows_for_dock_app(
                 title: min.title.clone(),
                 icon_name: None,
                 is_minimized: true,
+                on_screen: false,
             });
         }
     }

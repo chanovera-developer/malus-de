@@ -741,8 +741,12 @@ impl Account {
         if let What::FlatpakApp { file, app } = &found.what {
             let job = Job { keys: vec![app.clone()], action: Action::InstallFrom(file.clone()) };
             let route = format!("app:{app}");
-            let known = self.ui.data.borrow().catalog.get(app).is_some();
+            let listed = self.ui.data.borrow().catalog.get(app).map(|a| a.info.age);
+            let known = listed.is_some();
             self.window.close();
+            if let Some(why) = super::install::refused(&malus_de_common::screen_time::restrictions(), listed.flatten()) {
+                return alert(&self.ui, app, &why);
+            }
             if known {
                 self.ui.go(&route);
             }

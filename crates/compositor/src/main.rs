@@ -38,6 +38,7 @@ pub mod screenshot_session;
 pub mod screenshot_ui;
 pub mod shadow;
 mod shelf;
+pub mod shield;
 mod shortcut_actions;
 mod shortcut_table;
 pub mod shortcuts;

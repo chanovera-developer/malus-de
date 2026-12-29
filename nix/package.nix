@@ -185,6 +185,7 @@ let
         ../scripts/malus-de-privacy.sh
         ../scripts/malus-de-sharing.sh
         ../scripts/malus-de-users.sh
+        ../scripts/malus-de-web-filter.sh
         ../shaders
       ];
     };

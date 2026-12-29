@@ -220,7 +220,13 @@ pub struct AppSwitcherItem {
     pub icon_name: Option<String>,
     #[serde(default)]
     pub is_minimized: bool,
+    /// Está en el espacio que se ve ahora.
+    #[serde(default)]
+    pub on_screen: bool,
 }
+
+/// Delante del identificador de una ventana, el `app_id` de la pantalla de Tiempo en pantalla que la tapa.
+pub const SHIELD_APP_ID: &str = "dev.malus.ScreenTime.Shield.";
 
 /// Sistema de coordenadas del rectángulo de origen del zoom de Quick Look.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -330,6 +336,8 @@ pub enum IpcMessage {
     RunningAppsChanged { running_apps: Vec<String> },
     /// Notificación de todas las ventanas abiertas y minimizadas (para el menú contextual del Dock)
     OpenWindowsChanged { windows: Vec<AppSwitcherItem> },
+    /// Las pantallas se han apagado por inactividad o se han vuelto a encender
+    DisplaysOffChanged { off: bool },
     /// Notificación de lista de ventanas minimizadas en el Dock
     MinimizedWindowsChanged { windows: Vec<MinimizedWindowInfo> },
     /// Notificación de coordenadas de slot en el Dock para animación Genie Effect
@@ -1855,6 +1863,7 @@ mod tests {
                 title: "Terminal".to_string(),
                 icon_name: None,
                 is_minimized: false,
+                on_screen: true,
             }],
         };
         let open_json = serde_json::to_string(&open).expect("serializar OpenWindowsChanged");

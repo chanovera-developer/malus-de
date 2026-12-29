@@ -60,6 +60,16 @@ impl LinkServer {
     }
 }
 
+/// No se recibe ningún archivo: en modo hermético o con PollenDrop bloqueado en Tiempo en pantalla.
+fn nothing_gets_in() -> bool {
+    malus_de_common::privacy::lockdown() || malus_de_common::screen_time::restrictions().no_sharing
+}
+
+/// Con PollenDrop bloqueado en Tiempo en pantalla tampoco se envía nada.
+fn sending_refused() -> Option<String> {
+    malus_de_common::screen_time::restrictions().no_sharing.then(|| t("screen_time.restricted_sharing").to_string())
+}
+
 /// En modo hermético no se añade ningún dispositivo; los que ya estaban siguen.
 fn pairing_refused() -> Option<String> {
     malus_de_common::privacy::lockdown().then(|| t("link.err_lockdown").to_string())
@@ -235,6 +245,9 @@ impl LinkServer {
 
     #[zbus(name = "SendAirDropFile")]
     async fn send_airdrop_file(&self, target: String, path: String) -> (bool, String) {
+        if let Some(why) = sending_refused() {
+            return (false, why);
+        }
         let engine = Arc::clone(&self.airdrop);
         let ls = Arc::clone(&self.localsend);
         let awdl_on = self.awdl_enabled.load(Ordering::SeqCst);
@@ -265,6 +278,9 @@ impl LinkServer {
 
     #[zbus(name = "SendAirDropUrl")]
     async fn send_airdrop_url(&self, target: String, url: String) -> (bool, String) {
+        if let Some(why) = sending_refused() {
+            return (false, why);
+        }
         let engine = Arc::clone(&self.airdrop);
         let ls = Arc::clone(&self.localsend);
         let awdl_on = self.awdl_enabled.load(Ordering::SeqCst);

@@ -779,6 +779,10 @@ pub struct MalusState {
     /// Hojas ancladas de otro proceso (paneles Abrir/Guardar de Branches) y la ventana que las
     /// pidió: la hoja se centra sobre ella y el render la oscurece mientras la hoja exista.
     pub sheet_parents: HashMap<WlSurface, WlSurface>,
+    /// Pantallas de Tiempo en pantalla; la que tapa cada una está en `sheet_parents`.
+    pub shields: HashMap<WlSurface, smithay::desktop::Window>,
+    /// La última ventana que ha nacido y quién tenía el foco antes.
+    pub focus_before_toplevel: Option<(WlSurface, Option<WlSurface>)>,
     /// Ventanas normales ya posicionadas en el centro del área útil tras su primer `commit` válido.
     pub initially_placed_windows: HashSet<WlSurface>,
     /// Ventanas a las que ya se les envió un `configure` de acotamiento para evitar bucles si exceden el escritorio.
@@ -2307,6 +2311,9 @@ impl MalusState {
         fps: u32,
         lossless: bool,
     ) {
+        if malus_de_common::screen_time::capture_refused() {
+            return;
+        }
         if self.active_screen_recording.is_some() {
             tracing::warn!("Ya hay una grabación de pantalla activa; deteniéndola primero");
             self.stop_screen_recording();
@@ -2527,6 +2534,8 @@ impl MalusState {
             centered_transient_windows: HashMap::new(),
             recenter_after_resize: HashSet::new(),
             sheet_parents: HashMap::new(),
+            shields: HashMap::new(),
+            focus_before_toplevel: None,
             initially_placed_windows: HashSet::new(),
             clamped_oversized_windows: HashSet::new(),
             minimized_windows: HashMap::new(),
@@ -3011,7 +3020,8 @@ impl MalusState {
             .iter()
             .filter(|_| self.desktop_dock_cfg.mc_switch_to_space_with_app)
             .flat_map(|ws| ws.hidden_windows.iter().map(|entry| &entry.window));
-        for window in self.space.elements().chain(elsewhere) {
+        let on_screen = self.space.elements().map(|w| (w, true));
+        for (window, on_screen) in on_screen.chain(elsewhere.map(|w| (w, false))) {
             if window
                 .x11_surface()
                 .is_some_and(|x| x.is_override_redirect())
@@ -3019,7 +3029,7 @@ impl MalusState {
                 continue;
             }
             if let Some(surface) = window.wl_surface() {
-                if is_system_action_confirmation_surface(&surface) {
+                if is_system_action_confirmation_surface(&surface) || crate::shield::is_shield_window(window) {
                     continue;
                 }
                 let (app_id, title) = toplevel_info(&surface);
@@ -3041,6 +3051,7 @@ impl MalusState {
                             title: resolved_title,
                             icon_name: None,
                             is_minimized: false,
+                            on_screen,
                         });
                     }
                 }
@@ -3069,6 +3080,7 @@ impl MalusState {
                         title: resolved_title,
                         icon_name: None,
                         is_minimized: true,
+                        on_screen: false,
                     });
                 }
             }
@@ -3202,6 +3214,8 @@ impl MalusState {
     }
 
     pub fn notify_active_app(&self, surface: Option<&WlSurface>) {
+        let covered = surface.and_then(|surf| self.covered_by(surf));
+        let surface = covered.as_ref().or(surface);
         let (app_id, title) = if let Some(surf) = surface {
             toplevel_info(surf)
         } else {
@@ -3523,6 +3537,10 @@ impl MalusState {
     }
 
     pub fn minimize_toplevel(&mut self, surface: &ToplevelSurface) {
+        let covered = self.covered_by(surface.wl_surface());
+        if let Some(owner) = covered.and_then(|s| self.window_for_surface(&s)?.toplevel().cloned()) {
+            return self.minimize_toplevel(&owner);
+        }
         tracing::info!("🪟 [XdgShell] minimize_request recibido del cliente");
         self.snap_layouts.close();
         let surf = surface.wl_surface().clone();
@@ -3585,6 +3603,7 @@ impl MalusState {
             self.minimized_window_workspaces
                 .insert(surf.clone(), self.workspaces.active_index);
             self.space.unmap_elem(&window);
+            self.sync_shields(Instant::now());
             // Fuera de `Space`, `sync_window_activation` ya no la alcanza. Si siguiera como activa, al
             // restaurarla no habría cambio que enviar, y Chromium (VS Code) se da por minimizado
             // hasta recibir un `configure` que la active.
@@ -4635,7 +4654,7 @@ impl MalusState {
                 }
             }
         }
-        self.space.elements().last().cloned()
+        self.space.elements().rfind(|w| !crate::shield::is_shield_window(w)).cloned()
     }
 
     /// Geometría lógica (relativa a su salida) de la ventana de aplicación con el foco de teclado.
@@ -5718,7 +5737,8 @@ impl MalusState {
     pub fn effective_active_window_surface(&self, focused: Option<&WlSurface>) -> Option<WlSurface> {
         let surf = focused?;
         if let Some(win_surf) = self.space_window_surface_for(surf) {
-            return Some(win_surf);
+            // La pantalla de Tiempo en pantalla no cuenta: la activa es la que tapa.
+            return Some(self.covered_by(&win_surf).unwrap_or(win_surf));
         }
         if self.is_topbar_or_topbar_popup(surf) {
             if let Some(ref preserved) = self.topbar_preserved_window {
@@ -5754,6 +5774,7 @@ impl MalusState {
     /// las terminadas y envía los tamaños aplazados. Si la transición se canceló (p. ej. al
     /// arrastrar la ventana), el tamaño pendiente se envía ya.
     pub fn update_snap_transitions(&mut self, now: Instant) {
+        self.sync_shields(now);
         self.snap_transitions
             .retain(|_, trans| !trans.is_finished(now));
         let transitions = &self.snap_transitions;
@@ -5778,7 +5799,10 @@ impl MalusState {
         for win in self.space.elements() {
             let is_focused = active_surface
                 .as_ref()
-                .map(|s| win.wl_surface().as_deref() == Some(s))
+                .map(|s| {
+                    let own = win.wl_surface();
+                    own.as_deref() == Some(s) || own.is_some_and(|own| self.covered_by(&own).as_ref() == Some(s))
+                })
                 .unwrap_or(false);
             // Nota: `Window::set_activated` (así como `Space::raise_element(_, true)` y
             // `Space::map_element(_, _, true)`) mutan `pending_state.states` sin enviar configure.
@@ -6274,6 +6298,7 @@ impl MalusState {
             title,
             icon_name: Some(icon_name),
             is_minimized,
+            on_screen: !is_minimized,
         }
     }
 
@@ -6288,6 +6313,7 @@ impl MalusState {
         let windows: Vec<_> = self
             .space
             .elements()
+            .filter(|win| !crate::shield::is_shield_window(win))
             .filter(|win| {
                 target_output
                     .map(|target| self.origin_output_for_window(win).as_ref() == Some(target))
@@ -6436,7 +6462,7 @@ impl MalusState {
             )> = Vec::new();
 
             for (idx, win) in elements.iter().enumerate() {
-                let Some(orig_rect) = self.expose_origin(win) else {
+                let Some(orig_rect) = self.expose_origin(win).filter(|_| !crate::shield::is_shield_window(win)) else {
                     continue;
                 };
                 let center = Point::<i32, Logical>::from((
@@ -8478,6 +8504,7 @@ fn is_window_tileable(state: &MalusState, window: &smithay::desktop::Window) -> 
         if is_quicklook_identifier(&lower)
             || is_get_info_identifier(&lower)
             || is_sheet_identifier(&lower)
+            || crate::shield::target(&lower).is_some()
             || lower.contains("branches.panel")
             || lower.contains("malus-de-dialogs")
         {
@@ -9235,6 +9262,7 @@ impl MalusState {
         let candidate = |s: &WlSurface| {
             s != surface
                 && !self.minimized_windows.contains_key(s)
+                && !self.shields.contains_key(s)
                 && !app_id_for_surface(s).is_some_and(|id| is_sheet_identifier(&id.to_lowercase()))
         };
         // La app que lo pidió es casi siempre la que tiene el foco del teclado; la más alta de
@@ -9262,7 +9290,8 @@ impl MalusState {
     pub fn live_sheet_parents(&self) -> Vec<(WlSurface, WlSurface)> {
         self.sheet_parents
             .iter()
-            .filter(|(s, p)| s.alive() && p.alive())
+            // Las de Tiempo en pantalla son opacas: debajo no hay nada que oscurecer.
+            .filter(|(s, p)| s.alive() && p.alive() && !self.shields.contains_key(*s))
             .map(|(s, p)| (s.clone(), p.clone()))
             .collect()
     }
@@ -11064,6 +11093,7 @@ impl MalusState {
         self.centered_transient_windows.retain(|s, _| s.alive());
         self.recenter_after_resize.retain(|s| s.alive());
         self.sheet_parents.retain(|s, p| s.alive() && p.alive());
+        self.shields.retain(|s, _| s.alive());
         self.initially_placed_windows.retain(|s| s.alive());
         self.clamped_oversized_windows.retain(|s| s.alive());
         self.minimized_windows.retain(|s, _| s.alive());
@@ -11864,7 +11894,8 @@ impl CompositorHandler for MalusState {
                 if let Some(trans) = self.snap_transitions.get_mut(surface) {
                     trans.on_client_commit(window.geometry().size, Instant::now());
                 }
-                if let Some(toplevel) = window.toplevel() {
+                let is_shield = self.adopt_shield(surface);
+                if let Some(toplevel) = window.toplevel().filter(|_| !is_shield) {
                     let sheet_parent = self.sheet_parent_for(surface, &window);
                     let is_system_action_confirmation = toplevel.parent().is_some()
                         || sheet_parent.is_some()
@@ -12536,6 +12567,7 @@ impl XdgShellHandler for MalusState {
         }
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
         if let Some(kb) = self.seat.get_keyboard() {
+            self.focus_before_toplevel = Some((surface.wl_surface().clone(), kb.current_focus()));
             kb.set_focus(self, Some(surface.wl_surface().clone()), serial);
         }
         self.notify_running_apps();
@@ -12701,7 +12733,9 @@ impl XdgShellHandler for MalusState {
             return;
         };
 
-        let Some(window) = self.window_for_surface(surface.wl_surface()) else {
+        // Al arrastrar una pantalla de Tiempo en pantalla se mueve la ventana que tapa.
+        let covered = self.covered_by(surface.wl_surface());
+        let Some(window) = self.window_for_surface(covered.as_ref().unwrap_or(surface.wl_surface())) else {
             tracing::warn!("⚠️ [XdgShell] move_request: no se encontró ventana para la superficie");
             return;
         };
@@ -12963,6 +12997,9 @@ impl XdgShellHandler for MalusState {
         tracing::info!("🗑️ [XdgShell] Ventana toplevel destruida");
         self.snap_layouts.close();
         let surf = surface.wl_surface();
+        if self.shield_destroyed(surf) {
+            return;
+        }
         self.centered_transient_windows.remove(surf);
         self.sheet_parents.remove(surf);
         self.initially_placed_windows.remove(surf);
@@ -13186,6 +13223,9 @@ impl XdgShellHandler for MalusState {
     }
 
     fn app_id_changed(&mut self, surface: ToplevelSurface) {
+        if self.adopt_shield(surface.wl_surface()) {
+            return;
+        }
         if surface.parent().is_none() {
             if let Some(id) = app_id_for_surface(surface.wl_surface()) {
                 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
@@ -15726,6 +15766,7 @@ mod tests {
                     title: format!("App {i}"),
                     icon_name: None,
                     is_minimized: false,
+                    on_screen: true,
                 })
                 .collect();
             state.app_switcher.selected_index = 1;
@@ -15784,6 +15825,7 @@ mod tests {
                     title: format!("App {i}"),
                     icon_name: None,
                     is_minimized: false,
+                    on_screen: true,
                 })
                 .collect();
             state.app_switcher.selected_index = 1;

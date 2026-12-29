@@ -2413,6 +2413,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "malus-de-screen-time"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "gio",
+ "glib",
+ "gtk4",
+ "malus-de-common",
+ "malus-de-ui",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "malus-de-screenshot"
 version = "0.1.0"
 dependencies = [
@@ -2508,6 +2522,7 @@ dependencies = [
  "malus-de-common",
  "malus-de-dock",
  "malus-de-notifications",
+ "malus-de-screen-time",
  "malus-de-shelf",
  "malus-de-top-bar",
  "malus-de-ui",

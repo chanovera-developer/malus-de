@@ -226,8 +226,9 @@ Explorador de archivos, inspirado en Finder. Es el predeterminado del sistema y 
 ### 3.12. Ajustes (`crates/settings`)
 
 - Sustituye a GNOME Control Center, con la estructura de Ajustes del Sistema de macOS.
-- **Paneles:** Wi-Fi, Bluetooth, red y firewall, VPN, batería, General, accesibilidad, Aspecto, Canopy, barra de menús, Escritorio y Dock, fondo, pantallas, sonido, notificaciones, Concentración, tiempo de uso, pantalla bloqueada, privacidad, biometría, usuarios, cuentas, Wallet, teclado, ratón, trackpad e impresoras.
+- **Paneles:** Wi-Fi, Bluetooth, red y firewall, VPN, batería, General, accesibilidad, Aspecto, Canopy, barra de menús, Escritorio y Dock, fondo, pantallas, sonido, notificaciones, Concentración, Tiempo en pantalla, pantalla bloqueada, privacidad, biometría, usuarios, cuentas, Wallet, teclado, ratón, trackpad e impresoras.
 - **Privacidad y seguridad:** los permisos de cada app Flatpak, el micrófono y el sonido del equipo de cualquier app, la cámara entera, los accesorios USB (USBGuard), la clave de recuperación del disco, las actualizaciones de seguridad y el modo hermético. Las apps que no son Flatpak no están aisladas, y el panel lo dice.
+- **Tiempo en pantalla** (`crates/screen-time`): informe de uso por día y por semana, apps bloqueadas o siempre permitidas, límites por categoría, horario por grupos de días, filtro de sitios web, restricciones y un código. La app que no toca usar se tapa. Es una ayuda para uno mismo o para un menor con cuenta estándar, no una barrera de seguridad.
 - **Pendiente:** algunos paneles muestran opciones con la etiqueta «por implementar» ([ADR 0010](docs/decisiones/0010-bateria-pendiente.md), [0011](docs/decisiones/0011-general-pendiente.md), [0012](docs/decisiones/0012-accesibilidad-pendiente.md)). Otras se guardan sin tener efecto: ver [5.5](#55-ajustes-que-se-guardan-pero-no-hacen-nada).
 
 ### 3.13. Terminal (`crates/terminal`)
@@ -390,7 +391,6 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 
 **Con la etiqueta «por implementar».** Ya avisan; falta hacerlas:
 
-- **Tiempo de uso:** límites, horario, aplicaciones bloqueadas y restricciones de contenido.
 - **Escritorio y Dock:** preguntar al cerrar documentos y cerrar las ventanas al salir de una app.
 - **Mission Control:** espacios separados por pantalla.
 - **Usuarios y grupos:** limitar los sitios web para adultos de la cuenta de invitado.
@@ -487,6 +487,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Menú global:** en GIMP y en otras apps GTK y Qt.
 - [ ] **Permisos:** abrir un `.desktop` descargado.
 - [ ] **Privacidad y seguridad:** quitar y dar permisos a una app Flatpak de uso diario, desactivar la cámara, negar el micrófono en una videollamada, activar los accesorios y conectar una memoria USB con la sesión abierta y bloqueada, crear la clave de recuperación, y cerrar la sesión por inactividad.
+- [ ] **Tiempo en pantalla:** llegar a un límite con el aviso previo, tapar una app con la barra de título de Malus, una de X11 y una a pantalla completa, con una y dos pantallas; bloquear un sitio y probarlo en Firefox y en un navegador basado en Chromium; ver el cambio de día, e intentar instalar una app y enviar un archivo con las restricciones puestas.
 - [ ] **Huella, con un lector de verdad:** registrar un dedo, desbloquear la sesión, volver de una suspensión, abrir Contraseñas y Wallet, y autorizar la instalación de una app.
 - [ ] **Bloqueo:** la espera tras varios intentos fallidos y el acceso con varios usuarios.
 - [ ] **Pantalla bloqueada:** las tarjetas con un reproductor y una descarga reales; entrar con «Nombre y contraseña»; el lector de pantalla antes de entrar, y el zoom con dos pantallas y en un equipo modesto.

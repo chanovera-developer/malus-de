@@ -248,6 +248,8 @@ pub struct IdleState {
     woke_at: Option<Instant>,
     /// Lo que el equipo lleva suspendido desde que arrancó.
     slept: Duration,
+    /// Lo último que se contó de las pantallas al resto de Malus.
+    told_off: bool,
     logout: IdleLogout,
 }
 
@@ -314,6 +316,7 @@ impl IdleState {
             wake_motion: None,
             woke_at: None,
             slept: time_suspended(),
+            told_off: false,
             logout: IdleLogout::load(),
         }
     }
@@ -543,6 +546,10 @@ impl MalusState {
         }
         if lock {
             self.lock_session_with_reason("idle");
+        }
+        let off = self.idle.displays_off();
+        if std::mem::replace(&mut self.idle.told_off, off) != off {
+            self.ipc_broadcaster.broadcast(&IpcMessage::DisplaysOffChanged { off });
         }
         if self.idle.logout.due(self.idle.time_idle(now), inhibited) {
             tracing::info!("🚪 Inactividad: se pide cerrar la sesión");

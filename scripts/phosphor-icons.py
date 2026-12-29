@@ -448,6 +448,17 @@ play: preview-play
 pause: preview-pause
 file-plus: preview-add
 drop-half-bottom: preview-shadow
+hourglass/fill: hourglass
+squares-four/fill: screentime-apps
+seal-check/fill: screentime-always
+calendar-blank/fill: screentime-schedule
+prohibit: screentime-content
+lock-simple/fill: screentime-passcode
+cards-three/fill: screentime-all
+film-strip/fill: screentime-entertainment
+game-controller/fill: screentime-games
+chats-circle/fill: screentime-social
+shapes/fill: screentime-custom
 """
 
 # Un dibujo puede ir reflejado: `+x` (de izquierda a derecha), `+y` (de arriba abajo) o `+xy`.

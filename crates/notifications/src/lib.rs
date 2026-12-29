@@ -1164,7 +1164,6 @@ pub fn attach(app: &Application) {
         }
     });
 
-    count_app_use();
 
     // Escuchar eventos IPC del compositor (tema, opacidad, apps abiertas, bloqueo y Centro de Notificaciones)
     let ipc_tx = sender.clone();
@@ -2400,17 +2399,6 @@ fn open_app(id: &str, command: &str) {
     }
 }
 
-/// Cada minuto con la sesión desbloqueada cuenta para la app activa.
-fn count_app_use() {
-    glib::timeout_add_seconds_local(60, || {
-        let app = ACTIVE_APP.with(|cell| cell.borrow().clone());
-        if let Some(app) = app.filter(|_| !SESSION_LOCKED.get()) {
-            gio::spawn_blocking(move || malus_de_widgets::usage::add_minute(&app));
-        }
-        ControlFlow::Continue
-    });
-}
-
 fn open_settings_panel(panel: &str) {
     let mut cmd = std::process::Command::new("malus-de-settings");
     cmd.arg("--panel").arg(panel);
@@ -2459,6 +2447,8 @@ fn unix_now() -> i64 {
 fn note_arrival(rec: &NotificationRecord) {
     if NOTIFICATION_HISTORY.with(|h| h.borrow().get(rec.id).is_none()) {
         Habits::update(|h| h.arrived(rec.rule_name(), rec.received_at));
+        let name = rec.rule_name().to_string();
+        gio::spawn_blocking(move || malus_de_common::usage::count_notification(&name));
     }
 }
 

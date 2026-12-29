@@ -94,7 +94,7 @@ impl ProgressWindow {
         if let Some(app) = gio::Application::default().and_downcast::<gtk4::Application>() {
             window.set_application(Some(&app));
         }
-        crate::quick_look::set_wayland_app_id_on_realize(&window, APP_ID);
+        malus_de_ui::window_id::set_app_id(&window, APP_ID);
 
         let (lights, lights_asking) =
             (lights::traffic_lights(Lights::NoZoom), lights::traffic_lights(Lights::MinimizeOnly));

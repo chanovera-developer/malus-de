@@ -558,6 +558,8 @@ someone_wants = "Your authorization is needed to {action}."
 command_label = "Command:"
 
 [polkit_agent.do]
+web_filter = "change which websites can be opened"
+screen_time_forget = "remove the Screen Time passcode"
 run = "run “{command}” as administrator"
 run_unknown = "run a program as administrator"
 unknown = "make changes to the system"

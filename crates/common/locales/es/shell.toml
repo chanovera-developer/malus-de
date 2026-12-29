@@ -558,6 +558,8 @@ someone_wants = "Se necesita tu autorización para {action}."
 command_label = "Orden:"
 
 [polkit_agent.do]
+web_filter = "cambiar los sitios web que se pueden abrir"
+screen_time_forget = "quitar el código de Tiempo en pantalla"
 run = "ejecutar «{command}» como administrador"
 run_unknown = "ejecutar un programa como administrador"
 unknown = "hacer cambios en el sistema"

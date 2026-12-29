@@ -274,7 +274,7 @@ impl MalusState {
 
     /// Abre la barra en la pantalla del puntero; sin `mode`, en el último que se usó.
     pub fn open_screenshot_ui(&mut self, mode: Option<ScreenshotUiMode>) {
-        if self.is_session_locked() {
+        if self.is_session_locked() || malus_de_common::screen_time::capture_refused() {
             return;
         }
         self.snap_layouts.close();
