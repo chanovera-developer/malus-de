@@ -21,7 +21,7 @@ pub mod control_center_editor;
 mod dbus_rows;
 pub mod global_menu;
 mod input_menu;
-mod menu_shortcuts;
+pub mod menu_shortcuts;
 pub mod link_panel;
 pub mod menubar_extras;
 pub mod power_profile;

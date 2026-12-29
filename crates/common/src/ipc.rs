@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
 /// Tamaño máximo permitido por mensaje IPC (64 KiB) para prevenir DoS por agotamiento de memoria.
-const MAX_IPC_LINE_BYTES: usize = 64 * 1024;
+pub const MAX_IPC_LINE_BYTES: usize = 64 * 1024;
 /// Número máximo de clientes IPC simultáneos para prevenir agotamiento de hilos/descriptores.
 const MAX_IPC_CLIENTS: usize = 64;
 
@@ -275,6 +275,16 @@ pub struct GtkMenuAddress {
     pub window: Option<String>,
 }
 
+/// Un elemento de los menús de la app activa (ver [`IpcMessage::MenuItemsListed`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuItemInfo {
+    pub title: String,
+    /// El menú en el que está.
+    pub menu: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
+}
+
 /// Mensajes IPC transmitidos por Unix Domain Socket entre el compositor y los clientes shell
 
 /// Globos que abre el Dock (ver [`IpcMessage::DockPopupKind`]).
@@ -450,6 +460,12 @@ pub enum IpcMessage {
     },
     /// Atajo de app de Ajustes: la barra activa el elemento de menú que se llama así.
     ActivateMenuItem { title: String },
+    /// Canopy se abre: la barra contesta con lo que hay en los menús de la app activa.
+    MenuItemsWanted,
+    /// Respuesta a [`Self::MenuItemsWanted`]. `list` la distingue de las siguientes.
+    MenuItemsListed { list: u64, items: Vec<MenuItemInfo> },
+    /// Activa un elemento de la última lista que mandó la barra.
+    RunMenuItem { list: u64, index: usize },
     /// Invocación del Selector de Emojis y Símbolos (Super + .)
     ToggleEmojiPicker,
     /// Invocación del Menú flotante Snap Layouts (Super + Z)

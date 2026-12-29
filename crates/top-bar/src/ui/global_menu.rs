@@ -1269,6 +1269,9 @@ fn render_static_categories(handles: &GlobalMenuHandles, categories: &[MenuCateg
                 }
             });
             let btn = create_menu_row(t(item.label), shortcut_resolved);
+            if matches!(item.action, MenuAction::None) {
+                btn.add_css_class(super::menu_shortcuts::INERT);
+            }
             let pop_clone = popover.clone();
             let action = item.action;
 

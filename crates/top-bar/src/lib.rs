@@ -570,6 +570,13 @@ fn build_ui(app: &Application) {
                 malus_de_common::ipc::IpcMessage::ActivateMenuItem { title } => {
                     ui::global_menu::activate_menu_item(&handles_clone, &title);
                 }
+                malus_de_common::ipc::IpcMessage::MenuItemsWanted => {
+                    let listed = ui::menu_shortcuts::list(&handles_clone);
+                    let _ = malus_de_common::ipc::send_ipc_message(&listed);
+                }
+                malus_de_common::ipc::IpcMessage::RunMenuItem { list, index } => {
+                    ui::menu_shortcuts::run(list, index);
+                }
                 malus_de_common::ipc::IpcMessage::IdleLogout { locked } => {
                     ui::system_menu::log_out_after_idle(locked);
                 }

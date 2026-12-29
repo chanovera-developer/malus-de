@@ -1,7 +1,9 @@
 use cairo::{Context, Format, ImageSurface, LinearGradient, Operator, RadialGradient};
 use gio::prelude::AppInfoExt;
+use malus_de_common::canopy::{fold, likeness, word_starts_with, FileKind, History, QuickKeys};
+use malus_de_common::clipboard::{ClipKind, ClipboardCommand, HistoryEntry};
 use malus_de_common::i18n::{current_language, t, tf, Language};
-use serde::Deserialize;
+use malus_de_common::ipc::MenuItemInfo;
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -17,6 +19,7 @@ use smithay::{
     input::keyboard::{keysyms, Keysym, ModifiersState},
     utils::{Logical, Physical, Point, Rectangle, Size},
 };
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::ffi::OsStr;
@@ -33,6 +36,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
+use crate::canopy_files::{CanopyFiles, FileEntry, Question};
 use crate::canopy_loader::{CanopyLoader, Icon, IconPixels, Settings};
 use crate::canopy_motion::{self, BubblePose, Bubbles, Spring};
 use crate::canopy_notepad::{self, Calculator, Ink, Notepad, Task};
@@ -62,6 +66,15 @@ const CHIPS_TOP: f64 = 64.0;
 const CHIP_H: f64 = 26.0;
 const CHIP_GAP: f64 = 8.0;
 const RESULTS_TOP: f64 = 102.0;
+const ROW_H: f64 = 56.0;
+/// Cuántos resultados de cada cosa caben en «Todo».
+const MAX_APPS: usize = 6;
+const MAX_MENU_ITEMS: usize = 4;
+const MAX_FILES: usize = 5;
+/// Y cuántos cuando se ha pedido solo esa.
+const MAX_ALONE: usize = 24;
+/// Con menos letras, casi todo lo de los menús valdría.
+const MIN_MENU_QUERY: usize = 2;
 /// Alto del pie de la tarjeta cuando solo hay una cuenta.
 const SUM_FOOTER_H: f64 = 36.0;
 /// Radio con que dobla la lente las esquinas de la tarjeta desplegada, el de los menús.
@@ -326,15 +339,24 @@ pub struct AppEntry {
     pub comment: String,
     pub categories: String,
     pub search_terms: String,
+    /// El nombre y todo lo demás, listos para buscar en ellos.
+    folded: OnceCell<Box<(String, String)>>,
 }
 
-#[derive(Clone, Debug)]
-pub struct FileEntry {
-    pub name: String,
-    pub path: PathBuf,
-    pub display_path: String,
-    pub extension: String,
-    pub modified_secs: u64,
+impl AppEntry {
+    /// Cuánto se parece a lo buscado: primero cuenta el nombre y, si no, lo que dice de ella.
+    fn nearness(&self, query: &str) -> Option<u32> {
+        let (name, rest) = &**self.folded.get_or_init(|| {
+            let rest = [&self.comment, &self.exec, &self.search_terms].map(|text| fold(text)).join("\n");
+            Box::new((fold(&self.name), rest))
+        });
+        likeness(name, query).or_else(|| word_starts_with(rest, query).then_some(10))
+    }
+
+    /// Cómo la recuerdan el historial y las teclas rápidas.
+    fn target(&self) -> String {
+        format!("app:{}", self.desktop_file)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -366,6 +388,12 @@ pub enum ResultExecuteAction {
         field2_placeholder: &'static str,
     },
     CopyText(String),
+    /// Vuelve a copiar algo del historial del portapapeles, sea texto o no.
+    RestoreClip(u64),
+    /// Buscarlo en internet: hasta aquí no se ha enviado nada.
+    OpenUrl(String),
+    /// Un elemento de la lista de menús que mandó la barra.
+    RunMenuItem { list: u64, index: usize },
     OpenNotepad,
     ToggleTheme,
     SystemLogout,
@@ -380,31 +408,29 @@ pub struct CanopyRowItem {
     pub badge: String,
     pub icon_kind: RowIconKind,
     pub action: ResultExecuteAction,
+    /// Con qué se le reconoce la próxima vez: para las teclas rápidas y para lo que más se elige. Lo que no
+    /// se repite no lo tiene.
+    pub target: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub enum RowIconKind {
     Calculator,
     App(String),
-    File(String),
-    Action(&'static str),
+    File(FileKind),
+    Folder,
+    Action,
+    Menu,
+    Web,
     Clipboard,
 }
 
-#[derive(Deserialize)]
-struct PersistedClipboardHistory {
-    #[serde(default)]
-    entries: Vec<PersistedClipboardEntry>,
-}
-
-#[derive(Deserialize)]
-struct PersistedClipboardEntry {
-    #[serde(default)]
-    preview: String,
-    #[serde(default)]
-    copied_at_unix: u64,
-    #[serde(default)]
-    text: Option<String>,
+/// Se están escribiendo las teclas rápidas de un resultado.
+#[derive(Clone, Debug)]
+struct KeyEdit {
+    target: String,
+    title: String,
+    keys: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -554,11 +580,19 @@ pub struct CanopyState {
     pub active_template: Option<ActionTemplateState>,
 
     pub apps: Vec<AppEntry>,
-    pub files: Vec<FileEntry>,
+    files: CanopyFiles,
     reactive_index: ReactiveCanopyIndex,
     applied_apps_version: u64,
-    applied_files_version: u64,
-    pub clipboard_items: Vec<(String, String)>,
+    clips: Vec<HistoryEntry>,
+    history: History,
+    /// Búsqueda anterior que se ha recuperado con la flecha, mientras siga tal cual.
+    recalled: Option<(usize, String)>,
+    quick_keys: QuickKeys,
+    key_edit: Option<KeyEdit>,
+    /// Los menús de la app activa y el número de esa lista.
+    menu_items: (u64, Vec<MenuItemInfo>),
+    /// Se ha pulsado Intro antes de que llegaran los archivos: se elige cuando estén.
+    enter_waits: bool,
     pub canopy_cfg: malus_de_common::config::CanopyConfig,
     /// Se abrió directamente en las aplicaciones: `Escape` cierra, en vez de volver al buscador.
     apps_only: bool,
@@ -597,11 +631,9 @@ impl Default for CanopyState {
 
 impl CanopyState {
     pub fn new() -> Self {
-        let canopy_cfg = malus_de_common::config::CanopyConfig::load();
+        let Settings { config: canopy_cfg, clips, history, quick_keys } = Settings::load();
         let reactive_index = ReactiveCanopyIndex::start_default();
         let (applied_apps_version, apps) = reactive_index.snapshot_apps();
-        let (applied_files_version, files) = reactive_index.snapshot_files();
-        let clipboard_items = load_clipboard_items(&canopy_cfg);
         Self {
             is_open: false,
             closing: None,
@@ -622,11 +654,16 @@ impl CanopyState {
             active_filter: 0,
             active_template: None,
             apps,
-            files,
+            files: CanopyFiles::new(),
             reactive_index,
             applied_apps_version,
-            applied_files_version,
-            clipboard_items,
+            clips,
+            history,
+            recalled: None,
+            quick_keys,
+            key_edit: None,
+            menu_items: (0, Vec::new()),
+            enter_waits: false,
             canopy_cfg,
             apps_only: false,
             apps_clicked_away_at: None,
@@ -803,6 +840,11 @@ impl CanopyState {
         self.active_template = None;
         self.pending_drag = None;
         self.last_dock_gap_preview = None;
+        self.recalled = None;
+        self.key_edit = None;
+        self.enter_waits = false;
+        // Eran de la app que estaba activa la última vez.
+        self.menu_items.1.clear();
         self.request_settings();
         self.calculator.prepare();
         // Volver a intentar los que fallaron y releer los SVG `dev.malus.*`, que cambian al actualizar.
@@ -820,9 +862,30 @@ impl CanopyState {
         }
     }
 
-    fn apply_settings(&mut self, (config, clipboard): Settings) {
-        self.canopy_cfg = config;
-        self.clipboard_items = clipboard;
+    fn apply_settings(&mut self, settings: Settings) {
+        self.files.scan(&settings.config);
+        self.canopy_cfg = settings.config;
+        self.clips = settings.clips;
+        self.history = settings.history;
+        self.quick_keys = settings.quick_keys;
+    }
+
+    /// Lo que hay en los menús de la app activa, que manda la barra.
+    pub fn set_menu_items(&mut self, list: u64, items: Vec<MenuItemInfo>) {
+        self.menu_items = (list, items);
+        self.last_render_signature = 0;
+    }
+
+    /// Qué hay que preguntarle al buscador de archivos con lo que se ve ahora.
+    fn file_question(&self) -> Option<Question> {
+        let query = self.query.trim().to_string();
+        let (chip, limit) = match self.mode {
+            CanopyMode::Files => (self.active_filter, 40),
+            CanopyMode::Search if !query.is_empty() && matches!(self.active_filter, 0 | 2) => (0, MAX_ALONE),
+            _ => return None,
+        };
+        let wanted = self.is_open && self.active_template.is_none();
+        (wanted && (self.canopy_cfg.show_files || self.canopy_cfg.show_folders)).then_some(Question { query, chip, limit })
     }
 
     /// Aplica lo que hayan traído el hilo reactivo `inotify` y el de lecturas, sin bloquear el
@@ -844,12 +907,11 @@ impl CanopyState {
             self.loader.mark_stale(|_, _| true);
             changed = true;
         }
-        let latest_files_ver = self.reactive_index.files_version();
-        if latest_files_ver != self.applied_files_version {
-            let (ver, files) = self.reactive_index.snapshot_files();
-            self.files = files;
-            self.applied_files_version = ver;
-            changed = true;
+        self.files.ask(self.file_question());
+        changed |= self.files.poll();
+        if self.enter_waits && !self.files.pending() {
+            self.enter_waits = false;
+            self.activate_selected(Instant::now());
         }
         if changed {
             let count = if self.mode == CanopyMode::Applications {
@@ -922,6 +984,9 @@ impl CanopyState {
         self.is_open = false;
         self.held_key = None;
         self.pasting = None;
+        self.key_edit = None;
+        self.enter_waits = false;
+        self.files.ask(None);
         self.notepad.hover(None);
         self.closing = Some(Closing {
             started_at: now,
@@ -1060,7 +1125,10 @@ impl CanopyState {
         } else {
             let rows = self.current_rows();
             let count = rows.len();
-            if count == 0 {
+            if count == 0 && self.files.pending() && self.height.target() != CAPSULE_H {
+                // Aún no se sabe cuántos hay: que no encoja para volver a crecer.
+                self.height.target()
+            } else if count == 0 {
                 180.0
             } else {
                 (112.0 + (count.min(6) as f64) * 56.0 + 16.0).clamp(180.0, 456.0)
@@ -1299,6 +1367,15 @@ impl CanopyState {
             return true;
         }
 
+        let on_keys = self.hovered_row.filter(|_| lx >= cap_x + cap_w - 26.0 - self.keys_pill_width());
+        self.key_edit = None;
+        if let Some(idx) = on_keys {
+            self.selected_index = idx;
+            if self.edit_quick_keys() {
+                return true;
+            }
+        }
+
         // Comprobar presión en un elemento de la cuadrícula de aplicaciones o fila de resultados
         if let Some(idx) = self.hovered_row {
             self.selected_index = idx;
@@ -1475,6 +1552,11 @@ impl CanopyState {
         }
         let now = Instant::now();
         let raw = sym.raw();
+        self.enter_waits &= matches!(raw, keysyms::KEY_Return | keysyms::KEY_KP_Enter);
+
+        if self.key_edit.is_some() && self.type_quick_keys(sym, modifiers) {
+            return true;
+        }
 
         // Escape progresivo: si hay plantilla, modo o texto activo, vuelve a la cápsula compacta; si ya está compacta, cierra Canopy
         if raw == keysyms::KEY_Escape {
@@ -1531,6 +1613,10 @@ impl CanopyState {
                     }
                     return true;
                 }
+                keysyms::KEY_k | keysyms::KEY_K => {
+                    self.edit_quick_keys();
+                    return true;
+                }
                 keysyms::KEY_v | keysyms::KEY_V => {
                     self.run_task(Task::Paste);
                     return true;
@@ -1561,7 +1647,16 @@ impl CanopyState {
 
         // Enter / Return -> activar elemento o ejecutar plantilla inline
         if raw == keysyms::KEY_Return || raw == keysyms::KEY_KP_Enter {
-            self.activate_selected(now);
+            // Nadie ha elegido buscar en internet: es lo único que hay mientras llegan los archivos.
+            let early = self.files.pending()
+                && self.selected_index == 0
+                && self.current_rows().first().is_none_or(|row| matches!(row.icon_kind, RowIconKind::Web));
+            if early && self.active_template.is_none() && !self.enter_waits {
+                self.enter_waits = true;
+            } else {
+                self.enter_waits = false;
+                self.activate_selected(now);
+            }
             return true;
         }
 
@@ -1626,7 +1721,9 @@ impl CanopyState {
             return true;
         }
         if raw == keysyms::KEY_Up {
-            self.move_selection(-1);
+            if !self.recall_search(now) {
+                self.move_selection(-1);
+            }
             return true;
         }
         if raw == keysyms::KEY_Right {
@@ -1747,6 +1844,89 @@ impl CanopyState {
             && self.current_rows().iter().all(|row| matches!(row.icon_kind, RowIconKind::Calculator))
     }
 
+    /// Con la barra vacía, trae la última búsqueda; y desde ella, las anteriores.
+    fn recall_search(&mut self, now: Instant) -> bool {
+        if self.mode != CanopyMode::Search || self.active_template.is_some() || self.selected_index > 0 {
+            return false;
+        }
+        let next = match &self.recalled {
+            _ if self.query.is_empty() => 0,
+            Some((at, search)) if *search == self.query => at + 1,
+            _ => return false,
+        };
+        if let Some(search) = self.history.searches.get(next) {
+            self.query.clone_from(search);
+            self.recalled = Some((next, search.clone()));
+            self.scroll_offset = 0.0;
+            self.sync_transitions(now);
+        }
+        true
+    }
+
+    /// Empieza a cambiar las teclas rápidas del resultado elegido, si puede tenerlas.
+    fn edit_quick_keys(&mut self) -> bool {
+        if self.mode == CanopyMode::Applications || self.active_template.is_some() {
+            return false;
+        }
+        let row = self.current_rows().into_iter().nth(self.selected_index);
+        let Some((target, title)) = row.and_then(|row| Some((row.target?, row.title))) else { return false };
+        let keys = self.quick_keys.of(&target).unwrap_or_default().to_string();
+        self.key_edit = Some(KeyEdit { target, title, keys });
+        self.last_render_signature = 0;
+        true
+    }
+
+    /// Una tecla mientras se escriben las teclas rápidas. `false` si es para otra cosa, que lo cancela.
+    fn type_quick_keys(&mut self, sym: Keysym, modifiers: ModifiersState) -> bool {
+        self.last_render_signature = 0;
+        let Some(edit) = self.key_edit.as_mut() else { return false };
+        match sym.raw() {
+            keysyms::KEY_Escape => self.key_edit = None,
+            keysyms::KEY_Return | keysyms::KEY_KP_Enter => {
+                if let Some(KeyEdit { target, title, keys }) = self.key_edit.take() {
+                    self.quick_keys.set(&target, &title, &keys);
+                    self.loader.set_quick_keys(target, title, keys);
+                }
+            }
+            keysyms::KEY_BackSpace => {
+                edit.keys.pop();
+            }
+            keysyms::KEY_Up | keysyms::KEY_Down | keysyms::KEY_Tab | keysyms::KEY_ISO_Left_Tab => {
+                self.key_edit = None;
+                return false;
+            }
+            _ if modifiers.ctrl || modifiers.alt || modifiers.logo => {
+                self.key_edit = None;
+                return false;
+            }
+            _ => {
+                if let Some(c) = keysym_to_char(sym).and_then(QuickKeys::accept) {
+                    if edit.keys.chars().count() < QuickKeys::MAX_LEN {
+                        edit.keys.push(c);
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Lo que se lee en el resultado elegido, si puede tener teclas rápidas. Con el cursor, si se escriben.
+    fn keys_pill_text(&self, row: &CanopyRowItem) -> Option<(String, bool)> {
+        let target = row.target.as_ref()?;
+        if let Some(edit) = self.key_edit.as_ref().filter(|edit| edit.target == *target) {
+            return Some((edit.keys.to_uppercase(), true));
+        }
+        let keys = self.quick_keys.of(target).map(str::to_uppercase);
+        Some((keys.unwrap_or_else(|| t("compositor.canopy.add_quick_keys").to_string()), false))
+    }
+
+    /// Ancho de la zona de las teclas en el resultado elegido, a ojo: solo es para acertar con el cursor.
+    fn keys_pill_width(&self) -> f64 {
+        let row = self.current_rows().into_iter().nth(self.hovered_row.unwrap_or(self.selected_index));
+        let text = row.and_then(|row| self.keys_pill_text(&row));
+        text.map_or(0.0, |(text, _)| (text.chars().count() as f64 * 6.6 + 18.0).max(40.0))
+    }
+
     fn move_selection(&mut self, delta: isize) {
         if self.mode == CanopyMode::Applications {
             let count = self.filtered_apps().len();
@@ -1806,13 +1986,44 @@ impl CanopyState {
             return;
         };
 
+        if self.mode == CanopyMode::Search {
+            // Por las teclas rápidas ya se llega: no es una búsqueda que recordar.
+            let by_keys = self.quick_keys.find(&self.query).is_some_and(|known| Some(&known.target) == row.target.as_ref());
+            if !by_keys {
+                self.history.remember(&self.query, row.target.as_deref());
+                self.loader.remember(self.query.clone(), row.target.clone());
+            }
+        }
+
         match row.action {
+            ResultExecuteAction::RestoreClip(id) => {
+                std::thread::spawn(move || {
+                    if let Err(err) = malus_de_common::clipboard::send(&ClipboardCommand::Restore { id }) {
+                        warn!("⚠️ [Canopy] El portapapeles no responde: {err}");
+                    }
+                });
+                self.close();
+            }
+            ResultExecuteAction::OpenUrl(url) => {
+                open_with_default(url.as_ref());
+                self.close();
+            }
+            ResultExecuteAction::RunMenuItem { list, index } => {
+                // Por el socket: el compositor se lo pasa a la barra, que es quien tiene los menús.
+                std::thread::spawn(move || {
+                    let message = malus_de_common::ipc::IpcMessage::RunMenuItem { list, index };
+                    if let Err(err) = malus_de_common::ipc::IpcClient::send_command(message) {
+                        warn!("⚠️ [Canopy] No se pudo activar el elemento de menú: {err}");
+                    }
+                });
+                self.close();
+            }
             ResultExecuteAction::LaunchDesktopApp { desktop_file, exec } => {
                 launch_desktop_app(&desktop_file, &exec);
                 self.close();
             }
             ResultExecuteAction::OpenFile(path) => {
-                open_file_path(&path);
+                open_with_default(path.as_os_str());
                 self.close();
             }
             ResultExecuteAction::RunCommand(cmd) => {
@@ -1894,268 +2105,199 @@ impl CanopyState {
         if self.mode != CanopyMode::Search || self.active_template.is_some() {
             return None;
         }
-        let q = self.query.trim();
-        let q_chars = q.chars().count();
-        if q_chars < 2 {
-            return None;
-        }
-        let q_lower = q.to_lowercase();
-        for app in &self.apps {
-            let name_lower = app.name.to_lowercase();
-            if name_lower.starts_with(&q_lower) && app.name.chars().count() > q_chars {
-                return Some(app.name.chars().skip(q_chars).collect());
-            }
-        }
-        for (name, _, _, _, _) in builtin_actions() {
-            let name_lower = name.to_lowercase();
-            if name_lower.starts_with(&q_lower) && name.chars().count() > q_chars {
-                return Some(name.chars().skip(q_chars).collect());
-            }
-        }
-        None
+        // Lo que falta del primer resultado: es el que se abre con Intro.
+        let written = self.query.to_lowercase();
+        let length = self.query.chars().count();
+        let row = self.current_rows().into_iter().next()?;
+        let completes = length >= 2 && !matches!(row.icon_kind, RowIconKind::Web | RowIconKind::Calculator);
+        let rest: String = row.title.chars().skip(length).collect();
+        (completes && !rest.is_empty() && row.title.to_lowercase().starts_with(&written)).then_some(rest)
     }
 
     pub fn filtered_apps(&self) -> Vec<AppEntry> {
-        if !self.canopy_cfg.show_apps {
-            return Vec::new();
-        }
-        let q = self.query.trim().to_lowercase();
-
-        self.apps
-            .iter()
-            .filter(|app| {
-                let matches_query = q.is_empty()
-                    || app.name.to_lowercase().contains(&q)
-                    || app.comment.to_lowercase().contains(&q)
-                    || app.exec.to_lowercase().contains(&q)
-                    || app.search_terms.contains(&q);
-                if !matches_query {
-                    return false;
+        let query = fold(self.query.trim());
+        self.apps_like(&query)
+            .into_iter()
+            .filter(|app| match self.active_filter {
+                1 => ["Office", "Utility", "TextEditor"].iter().any(|kind| app.categories.contains(kind)),
+                2 => {
+                    app.categories.contains("Development")
+                        || app.categories.contains("IDE")
+                        || app.name.to_lowercase().contains("code")
+                        || app.name.to_lowercase().contains("terminal")
                 }
-                match self.active_filter {
-                    1 => {
-                        app.categories.contains("Office")
-                            || app.categories.contains("Utility")
-                            || app.categories.contains("TextEditor")
-                    }
-                    2 => {
-                        app.categories.contains("Development")
-                            || app.categories.contains("IDE")
-                            || app.name.to_lowercase().contains("code")
-                            || app.name.to_lowercase().contains("terminal")
-                    }
-                    3 => {
-                        app.categories.contains("AudioVideo")
-                            || app.categories.contains("Graphics")
-                            || app.categories.contains("Video")
-                    }
-                    4 => app.categories.contains("System") || app.categories.contains("Settings"),
-                    _ => true,
-                }
+                3 => ["AudioVideo", "Graphics", "Video"].iter().any(|kind| app.categories.contains(kind)),
+                4 => app.categories.contains("System") || app.categories.contains("Settings"),
+                _ => true,
             })
             .cloned()
             .collect()
     }
 
-    pub fn current_rows(&self) -> Vec<CanopyRowItem> {
-        let q = self.query.trim().to_lowercase();
+    /// Las apps que se parecen a lo buscado, de la que más a la que menos. Sin nada escrito, todas.
+    fn apps_like(&self, query: &str) -> Vec<&AppEntry> {
+        if !self.canopy_cfg.show_apps {
+            return Vec::new();
+        }
+        if query.is_empty() {
+            return self.apps.iter().collect();
+        }
+        let mut found: Vec<_> = self.apps.iter().filter_map(|app| Some((app.nearness(query)?, app))).collect();
+        // Estable: a igual parecido se quedan por orden alfabético.
+        found.sort_by_key(|(near, _)| *near);
+        found.into_iter().map(|(_, app)| app).collect()
+    }
 
+    /// El resultado al que llevaban unas teclas rápidas, si sigue estando y Ajustes deja que salga.
+    fn row_for(&self, target: &str) -> Option<CanopyRowItem> {
+        let (kind, id) = target.split_once(':')?;
+        match kind {
+            "app" => {
+                let app = self.apps.iter().find(|app| app.desktop_file == id).filter(|_| self.canopy_cfg.show_apps);
+                app.map(app_row)
+            }
+            "action" => builtin_actions().into_iter().find(|action| action.id == id).map(|action| action_row(action, true)),
+            "file" => {
+                // Las carpetas se apuntan con la barra al final.
+                let file = FileEntry::from_path(Path::new(id), id.ends_with('/'))?;
+                let shown = self.canopy_cfg.shows(file.is_dir, &file.extension) && !self.canopy_cfg.is_excluded(&file.path);
+                shown.then(|| file_row(&file))
+            }
+            _ => None,
+        }
+    }
+
+    /// Elementos de los menús de la app activa que se parecen a lo buscado.
+    fn menu_rows(&self, query: &str, limit: usize) -> Vec<CanopyRowItem> {
+        if !self.canopy_cfg.show_menu_items || query.chars().count() < MIN_MENU_QUERY {
+            return Vec::new();
+        }
+        let (list, items) = &self.menu_items;
+        let mut found: Vec<_> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| Some((likeness(&fold(&item.title), query)?, index, item)))
+            .collect();
+        found.sort_by_key(|(near, index, _)| (*near, *index));
+        let row = |(_, index, item): (u32, usize, &MenuItemInfo)| CanopyRowItem {
+            title: item.title.clone(),
+            subtitle: item.menu.clone(),
+            badge: item.shortcut.clone().unwrap_or_else(|| t("compositor.canopy.badge_menu").to_string()),
+            icon_kind: RowIconKind::Menu,
+            action: ResultExecuteAction::RunMenuItem { list: *list, index },
+            target: None,
+        };
+        found.into_iter().take(limit).map(row).collect()
+    }
+
+    fn search_rows(&self, query: &str) -> Vec<CanopyRowItem> {
+        let mut rows = Vec::new();
+        if query.is_empty() {
+            return rows;
+        }
+        let shows = |chip: usize| self.active_filter == 0 || self.active_filter == chip;
+        let limit = |in_all: usize| if self.active_filter == 0 { in_all } else { MAX_ALONE };
+        if shows(1) {
+            rows.extend(self.apps_like(query).into_iter().take(limit(MAX_APPS)).map(app_row));
+        }
+        if shows(3) {
+            rows.extend(builtin_actions().into_iter().filter(|action| action.answers(query)).map(|action| action_row(action, true)));
+            rows.extend(self.menu_rows(query, limit(MAX_MENU_ITEMS)));
+        }
+        let favourite = self.history.favourite(query);
+        if shows(2) {
+            let (first, rest): (Vec<_>, Vec<_>) =
+                self.files.found.iter().map(file_row).partition(|row| row.target.as_deref() == favourite);
+            rows.extend(first.into_iter().chain(rest).take(limit(MAX_FILES)));
+        }
+        // Lo que más se elige al escribir esto, lo primero; y antes aún, lo que tiene estas teclas.
+        if let Some(at) = rows.iter().position(|row| favourite.is_some() && row.target.as_deref() == favourite) {
+            let row = rows.remove(at);
+            rows.insert(0, row);
+        }
+        let quick = self.quick_keys.find(query).filter(|_| self.active_filter == 0);
+        if let Some(row) = quick.and_then(|known| self.row_for(&known.target)) {
+            rows.retain(|other| other.target != row.target);
+            rows.insert(0, row);
+        }
+        if self.active_filter != 0 {
+            return rows;
+        }
+
+        let sum = self.sum();
+        let written = self.query.trim();
+        let web = self.canopy_cfg.search_web
+            && sum.is_none()
+            && written.chars().count() > 1
+            && !(self.canopy_cfg.show_calculations && malus_de_common::calc::looks_like_one(&self.query));
+        if web {
+            let engine = self.canopy_cfg.web_engine;
+            rows.push(CanopyRowItem {
+                title: tf("compositor.canopy.web_title", &[("query", written)]),
+                subtitle: tf("compositor.canopy.web_subtitle", &[("engine", engine.name())]),
+                badge: t("compositor.canopy.badge_web").to_string(),
+                icon_kind: RowIconKind::Web,
+                action: ResultExecuteAction::OpenUrl(engine.url(written)),
+                target: None,
+            });
+        }
+        if let Some(answer) = sum {
+            let row = CanopyRowItem {
+                title: if answer.text.is_empty() { "…".into() } else { format!("= {}", answer.text) },
+                subtitle: if answer.detail.is_empty() {
+                    tf("compositor.canopy.calc_subtitle", &[("expr", written)])
+                } else {
+                    answer.detail
+                },
+                badge: t("compositor.canopy.badge_copy").to_string(),
+                icon_kind: RowIconKind::Calculator,
+                action: ResultExecuteAction::CopyText(answer.copy),
+                target: None,
+            };
+            rows.insert(0, row);
+        }
+        rows
+    }
+
+    pub fn current_rows(&self) -> Vec<CanopyRowItem> {
+        let query = fold(self.query.trim());
         match self.mode {
             CanopyMode::Applications | CanopyMode::Notepad => Vec::new(),
-            CanopyMode::Files => self
-                .files
-                .iter()
-                .filter(|f| {
-                    let is_dir = f.path.is_dir();
-                    if is_dir && !self.canopy_cfg.show_folders {
-                        return false;
-                    }
-                    if !is_dir && !self.canopy_cfg.show_files {
-                        return false;
-                    }
-                    let matches_q = q.is_empty()
-                        || f.name.to_lowercase().contains(&q)
-                        || f.extension.to_lowercase().contains(&q)
-                        || f.display_path.to_lowercase().contains(&q);
-                    if !matches_q {
-                        return false;
-                    }
-                    match self.active_filter {
-                        1 => f.extension.eq_ignore_ascii_case("pdf"),
-                        2 => matches!(
-                            f.extension.as_str(),
-                            "png" | "jpg" | "jpeg" | "webp" | "svg" | "gif"
-                        ),
-                        3 => matches!(
-                            f.extension.as_str(),
-                            "pdf" | "md" | "txt" | "doc" | "docx" | "odt"
-                        ),
-                        4 => matches!(
-                            f.extension.as_str(),
-                            "rs" | "toml" | "json" | "js" | "ts" | "py" | "sh" | "css" | "html"
-                        ),
-                        _ => true,
-                    }
-                })
-                .take(24)
-                .map(|f| CanopyRowItem {
-                    title: f.name.clone(),
-                    subtitle: f.display_path.clone(),
-                    badge: f.extension.to_uppercase(),
-                    icon_kind: RowIconKind::File(f.extension.clone()),
-                    action: ResultExecuteAction::OpenFile(f.path.clone()),
-                })
-                .collect(),
+            CanopyMode::Files => self.files.found.iter().map(file_row).collect(),
             CanopyMode::Actions => builtin_actions()
                 .into_iter()
-                .filter(|(title, subtitle, category_id, keywords, _)| {
-                    let matches_q = q.is_empty()
-                        || title.to_lowercase().contains(&q)
-                        || subtitle.to_lowercase().contains(&q)
-                        || keywords.iter().any(|k| k.contains(&q));
-                    let matches_chip = match self.active_filter {
-                        1 => *category_id == "system",
-                        2 => *category_id == "quick_note",
-                        3 => *category_id == "desktop",
+                .filter(|action| {
+                    let in_chip = match self.active_filter {
+                        1 => action.category == "system",
+                        2 => action.category == "quick_note",
+                        3 => action.category == "desktop",
                         _ => true,
                     };
-                    matches_q && matches_chip
+                    in_chip && (query.is_empty() || action.answers(&query))
                 })
-                .map(|(title, subtitle, category_id, _, action)| {
-                    let badge = match category_id {
-                        "system" => t("compositor.canopy.chip_system"),
-                        "quick_note" => t("compositor.canopy.chip_quick_note"),
-                        "desktop" => t("compositor.canopy.chip_desktop"),
-                        _ => category_id,
-                    };
-                    CanopyRowItem {
-                        title: title.to_string(),
-                        subtitle: subtitle.to_string(),
-                        badge: badge.to_string(),
-                        icon_kind: RowIconKind::Action(title),
-                        action,
-                    }
-                })
+                .map(|action| action_row(action, false))
                 .collect(),
             CanopyMode::Clipboard => self
-                .clipboard_items
+                .clips
                 .iter()
-                .filter(|(preview, full)| {
-                    let matches_q = q.is_empty()
-                        || preview.to_lowercase().contains(&q)
-                        || full.to_lowercase().contains(&q);
-                    let matches_chip = match self.active_filter {
-                        2 => full.contains("http://") || full.contains("https://"),
+                .filter(|clip| {
+                    let in_chip = match self.active_filter {
+                        1 => clip.kind == ClipKind::Text,
+                        2 => clip.kind == ClipKind::Link,
                         _ => true,
                     };
-                    matches_q && matches_chip
+                    in_chip && (query.is_empty() || fold(&clip.preview).contains(&query) || fold(&clip.text).contains(&query))
                 })
-                .map(|(preview, full)| CanopyRowItem {
-                    title: preview.clone(),
+                .map(|clip| CanopyRowItem {
+                    title: clip.preview.split_whitespace().collect::<Vec<_>>().join(" "),
                     subtitle: t("compositor.canopy.clipboard_subtitle").to_string(),
-                    badge: t("compositor.canopy.badge_clipboard").to_string(),
+                    badge: clip.kind.label().to_string(),
                     icon_kind: RowIconKind::Clipboard,
-                    action: ResultExecuteAction::CopyText(full.clone()),
+                    action: ResultExecuteAction::RestoreClip(clip.id),
+                    target: None,
                 })
                 .collect(),
-            CanopyMode::Search => {
-                let mut items = Vec::new();
-                if q.is_empty() {
-                    return items;
-                }
-
-                if self.active_filter == 0 {
-                    if let Some(answer) = self.sum() {
-                        items.push(CanopyRowItem {
-                            title: if answer.text.is_empty() { "…".into() } else { format!("= {}", answer.text) },
-                            subtitle: if answer.detail.is_empty() {
-                                tf("compositor.canopy.calc_subtitle", &[("expr", self.query.trim())])
-                            } else {
-                                answer.detail
-                            },
-                            badge: t("compositor.canopy.badge_copy").to_string(),
-                            icon_kind: RowIconKind::Calculator,
-                            action: ResultExecuteAction::CopyText(answer.copy),
-                        });
-                    }
-                }
-
-                if self.canopy_cfg.show_apps && (self.active_filter == 0 || self.active_filter == 1)
-                {
-                    for app in self
-                        .apps
-                        .iter()
-                        .filter(|a| {
-                            a.name.to_lowercase().contains(&q)
-                                || a.comment.to_lowercase().contains(&q)
-                                || a.exec.to_lowercase().contains(&q)
-                                || a.search_terms.contains(&q)
-                        })
-                        .take(6)
-                    {
-                        items.push(CanopyRowItem {
-                            title: app.name.clone(),
-                            subtitle: if app.comment.is_empty() {
-                                t("compositor.canopy.app_subtitle_fallback").to_string()
-                            } else {
-                                app.comment.clone()
-                            },
-                            badge: t("compositor.canopy.badge_app").to_string(),
-                            icon_kind: RowIconKind::App(app.icon.clone()),
-                            action: ResultExecuteAction::LaunchDesktopApp {
-                                desktop_file: app.desktop_file.clone(),
-                                exec: app.exec.clone(),
-                            },
-                        });
-                    }
-                }
-
-                if self.active_filter == 0 || self.active_filter == 3 {
-                    for (title, subtitle, _, keywords, action) in builtin_actions() {
-                        if title.to_lowercase().contains(&q)
-                            || subtitle.to_lowercase().contains(&q)
-                            || keywords.iter().any(|k| k.contains(&q))
-                        {
-                            items.push(CanopyRowItem {
-                                title: title.to_string(),
-                                subtitle: subtitle.to_string(),
-                                badge: t("compositor.canopy.badge_action").to_string(),
-                                icon_kind: RowIconKind::Action(title),
-                                action,
-                            });
-                        }
-                    }
-                }
-
-                if self.active_filter == 0 || self.active_filter == 2 {
-                    for f in self
-                        .files
-                        .iter()
-                        .filter(|f| {
-                            let is_dir = f.path.is_dir();
-                            if is_dir && !self.canopy_cfg.show_folders {
-                                return false;
-                            }
-                            if !is_dir && !self.canopy_cfg.show_files {
-                                return false;
-                            }
-                            f.name.to_lowercase().contains(&q)
-                                || f.extension.eq_ignore_ascii_case(&q)
-                        })
-                        .take(5)
-                    {
-                        items.push(CanopyRowItem {
-                            title: f.name.clone(),
-                            subtitle: f.display_path.clone(),
-                            badge: f.extension.to_uppercase(),
-                            icon_kind: RowIconKind::File(f.extension.clone()),
-                            action: ResultExecuteAction::OpenFile(f.path.clone()),
-                        });
-                    }
-                }
-
-                items
-            }
+            CanopyMode::Search => self.search_rows(&query),
         }
     }
 
@@ -2277,7 +2419,7 @@ impl CanopyState {
         mix(&mut sig, (self.scroll_offset * 10.0).round() as u64);
         mix(&mut sig, self.active_filter as u64);
         mix(&mut sig, self.applied_apps_version);
-        mix(&mut sig, self.applied_files_version);
+        mix(&mut sig, self.files.version());
         mix(&mut sig, self.loader.version());
         mix(&mut sig, self.calculator.version());
         mix(&mut sig, self.notepad.signature());
@@ -3116,7 +3258,9 @@ impl CanopyState {
             }
         } else {
             let rows = self.current_rows();
-            if rows.is_empty() {
+            if rows.is_empty() && self.files.pending() {
+                // Todavía se está buscando.
+            } else if rows.is_empty() {
                 draw_empty_state(
                     ctx,
                     cap_x + cap_w * 0.5,
@@ -3126,7 +3270,7 @@ impl CanopyState {
                     alpha,
                 );
             } else {
-                let row_h = 56.0;
+                let row_h = ROW_H;
                 for (idx, row) in rows.iter().enumerate() {
                     let ry = content_top + idx as f64 * row_h - self.scroll_offset;
                     if ry + row_h < content_top || ry > content_top + content_h {
@@ -3168,26 +3312,36 @@ impl CanopyState {
                             ctx.move_to(icon_cx - 5.0, icon_cy + 5.0);
                             let _ = ctx.show_text("=");
                         }
-                        RowIconKind::File(ext) => {
-                            let color = match ext.as_str() {
-                                "pdf" => [0.90, 0.26, 0.24],
-                                "png" | "jpg" | "jpeg" | "webp" | "svg" => [0.58, 0.34, 0.92],
-                                "rs" | "toml" | "json" | "js" | "py" => [0.20, 0.68, 0.46],
-                                _ => [0.26, 0.56, 0.96],
+                        RowIconKind::File(kind) => {
+                            let color = match kind {
+                                FileKind::Pdf => [0.86, 0.32, 0.30],
+                                FileKind::Images => [0.56, 0.40, 0.84],
+                                FileKind::Developer => [0.24, 0.62, 0.46],
+                                FileKind::Spreadsheets => [0.30, 0.62, 0.36],
+                                FileKind::Presentations => [0.88, 0.52, 0.24],
+                                FileKind::Music => [0.86, 0.36, 0.52],
+                                FileKind::Videos => [0.34, 0.42, 0.78],
+                                FileKind::Documents => [0.30, 0.55, 0.88],
+                                FileKind::Other => [0.48, 0.52, 0.58],
                             };
                             draw_badge_circle(ctx, icon_cx, icon_cy, 17.0, color, alpha);
-                            draw_mode_button_icon(ctx, 1, icon_cx, icon_cy, [1.0, 1.0, 1.0], alpha);
+                            draw_mode_button_icon(ctx, ICON_DOCUMENT, icon_cx, icon_cy, [1.0; 3], alpha);
                         }
-                        RowIconKind::Action(_) => {
-                            draw_badge_circle(
-                                ctx,
-                                icon_cx,
-                                icon_cy,
-                                17.0,
-                                [0.88, 0.32, 0.54],
-                                alpha,
-                            );
-                            draw_mode_button_icon(ctx, 2, icon_cx, icon_cy, [1.0, 1.0, 1.0], alpha);
+                        RowIconKind::Folder => {
+                            draw_badge_circle(ctx, icon_cx, icon_cy, 17.0, [0.26, 0.56, 0.96], alpha);
+                            draw_mode_button_icon(ctx, 1, icon_cx, icon_cy, [1.0; 3], alpha);
+                        }
+                        RowIconKind::Action => {
+                            draw_badge_circle(ctx, icon_cx, icon_cy, 17.0, [0.88, 0.32, 0.54], alpha);
+                            draw_mode_button_icon(ctx, 2, icon_cx, icon_cy, [1.0; 3], alpha);
+                        }
+                        RowIconKind::Menu => {
+                            draw_badge_circle(ctx, icon_cx, icon_cy, 17.0, [0.44, 0.48, 0.56], alpha);
+                            draw_mode_button_icon(ctx, ICON_MENU, icon_cx, icon_cy, [1.0; 3], alpha);
+                        }
+                        RowIconKind::Web => {
+                            draw_badge_circle(ctx, icon_cx, icon_cy, 17.0, [0.22, 0.60, 0.72], alpha);
+                            draw_mode_button_icon(ctx, ICON_GLOBE, icon_cx, icon_cy, [1.0; 3], alpha);
                         }
                         RowIconKind::Clipboard => {
                             draw_badge_circle(
@@ -3202,41 +3356,31 @@ impl CanopyState {
                         }
                     }
 
-                    ctx.select_font_face(
-                        "Inter",
-                        cairo::FontSlant::Normal,
-                        cairo::FontWeight::Bold,
-                    );
+                    // A la derecha, qué es; en el elegido, sus teclas rápidas; y en los demás, si las tienen.
+                    let chosen = idx == self.selected_index;
+                    let keys = self
+                        .keys_pill_text(row)
+                        .filter(|_| chosen || row.target.as_ref().is_some_and(|target| self.quick_keys.of(target).is_some()));
+                    let editing = keys.as_ref().is_some_and(|(_, editing)| *editing);
+                    let pill = keys.map_or_else(|| row.badge.clone(), |(text, _)| text);
+                    let mut right = rx + rw - 10.0;
+                    if !pill.is_empty() || editing {
+                        let col = if editing { fg_main } else { fg_muted };
+                        right -= draw_row_pill(ctx, (right, ry + row_h * 0.5), &pill, editing, col, is_dark) + 10.0;
+                    }
+
+                    let text_x = rx + 56.0;
+                    ctx.select_font_face("Inter", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
                     ctx.set_font_size(14.5);
                     ctx.set_source_rgba(fg_main[0], fg_main[1], fg_main[2], 0.96 * alpha);
-                    let title_str = truncate_str(&row.title, 48);
-                    ctx.move_to(rx + 56.0, ry + 24.0);
-                    let _ = ctx.show_text(&title_str);
+                    ctx.move_to(text_x, ry + 24.0);
+                    let _ = ctx.show_text(&fit_text(ctx, &row.title, right - text_x));
 
-                    ctx.select_font_face(
-                        "Inter",
-                        cairo::FontSlant::Normal,
-                        cairo::FontWeight::Normal,
-                    );
+                    ctx.select_font_face("Inter", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
                     ctx.set_font_size(12.0);
                     ctx.set_source_rgba(fg_muted[0], fg_muted[1], fg_muted[2], 0.82 * alpha);
-                    let sub_str = truncate_str(&row.subtitle, 62);
-                    ctx.move_to(rx + 56.0, ry + 42.0);
-                    let _ = ctx.show_text(&sub_str);
-
-                    if !row.badge.is_empty() {
-                        let badge_w = (row.badge.len() as f64 * 7.0 + 18.0).max(40.0);
-                        draw_shortcut_pill(
-                            ctx,
-                            rx + rw - badge_w - 10.0,
-                            ry + (row_h - 22.0) * 0.5,
-                            badge_w,
-                            22.0,
-                            &row.badge,
-                            fg_muted,
-                            is_dark,
-                        );
-                    }
+                    ctx.move_to(text_x, ry + 42.0);
+                    let _ = ctx.show_text(&fit_text(ctx, &row.subtitle, right - text_x));
                 }
             }
         }
@@ -3536,6 +3680,11 @@ fn draw_magnifying_glass(ctx: &Context, cx: f64, cy: f64, col: [f64; 3], alpha: 
     ctx.restore().ok();
 }
 
+/// Los que no son de ningún botón de [`draw_mode_button_icon`].
+const ICON_DOCUMENT: usize = 10;
+const ICON_GLOBE: usize = 11;
+const ICON_MENU: usize = 12;
+
 fn draw_mode_button_icon(ctx: &Context, index: usize, cx: f64, cy: f64, col: [f64; 3], alpha: f64) {
     ctx.save().ok();
     ctx.set_source_rgba(col[0], col[1], col[2], 0.92 * alpha);
@@ -3570,6 +3719,44 @@ fn draw_mode_button_icon(ctx: &Context, index: usize, cx: f64, cy: f64, col: [f6
             ctx.line_to(cx + 5.5, cy - 1.0);
             ctx.line_to(cx - 0.5, cy - 1.0);
             ctx.close_path();
+            let _ = ctx.stroke();
+        }
+        ICON_DOCUMENT => {
+            // Hoja con la esquina doblada y dos renglones
+            ctx.new_path();
+            ctx.move_to(cx + 1.5, cy - 7.5);
+            ctx.line_to(cx - 5.5, cy - 7.5);
+            ctx.line_to(cx - 5.5, cy + 7.5);
+            ctx.line_to(cx + 5.5, cy + 7.5);
+            ctx.line_to(cx + 5.5, cy - 3.5);
+            ctx.line_to(cx + 1.5, cy - 7.5);
+            ctx.line_to(cx + 1.5, cy - 3.5);
+            ctx.line_to(cx + 5.5, cy - 3.5);
+            for y in [0.8, 4.0] {
+                ctx.move_to(cx - 2.6, cy + y);
+                ctx.line_to(cx + 2.6, cy + y);
+            }
+            let _ = ctx.stroke();
+        }
+        ICON_GLOBE => {
+            // Círculo, ecuador y un meridiano ovalado
+            ctx.new_path();
+            ctx.arc(cx, cy, 7.6, 0.0, TAU);
+            ctx.move_to(cx - 7.6, cy);
+            ctx.line_to(cx + 7.6, cy);
+            ctx.move_to(cx, cy - 7.6);
+            ctx.curve_to(cx + 4.6, cy - 4.0, cx + 4.6, cy + 4.0, cx, cy + 7.6);
+            ctx.curve_to(cx - 4.6, cy + 4.0, cx - 4.6, cy - 4.0, cx, cy - 7.6);
+            let _ = ctx.stroke();
+        }
+        ICON_MENU => {
+            // Menú desplegado, con el primer elemento elegido
+            path_rounded_rect(ctx, cx - 6.5, cy - 7.0, 13.0, 14.0, 2.6);
+            let _ = ctx.stroke();
+            for (y, half) in [(-3.0, 3.2), (0.2, 3.2), (3.4, 1.8)] {
+                ctx.move_to(cx - 3.2, cy + y);
+                ctx.line_to(cx - 3.2 + half * 2.0, cy + y);
+            }
             let _ = ctx.stroke();
         }
         _ => {
@@ -3683,6 +3870,50 @@ fn draw_shortcut_pill(
         ctx.move_to(x + (w - ext.width()) * 0.5, y + h * 0.5 + 4.2);
         let _ = ctx.show_text(text);
     }
+}
+
+/// Etiqueta de un resultado, con su borde derecho en `right`. Devuelve lo que ocupa. Con `editing` se están
+/// escribiendo sus teclas rápidas: lleva cursor y, vacía, lo que hay que hacer.
+fn draw_row_pill(ctx: &Context, (right, cy): (f64, f64), text: &str, editing: bool, col: [f64; 3], is_dark: bool) -> f64 {
+    const H: f64 = 22.0;
+    ctx.select_font_face("Inter", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+    ctx.set_font_size(11.5);
+    let advance = |text: &str| ctx.text_extents(text).map_or(0.0, |ext| ext.x_advance());
+    let hint = t("compositor.canopy.type_quick_keys");
+    let shown = if editing && text.is_empty() { hint } else { text };
+    let w = (advance(shown) + if editing { 24.0 } else { 18.0 }).max(40.0);
+    let x = right - w;
+    path_squircle_rect(ctx, x, cy - H * 0.5, w, H, H * 0.38);
+    ctx.set_source_rgba(col[0], col[1], col[2], if is_dark { 0.16 } else { 0.14 });
+    let _ = ctx.fill();
+    let text_x = if editing { x + 11.0 } else { x + (w - advance(shown)) * 0.5 };
+    ctx.set_source_rgba(col[0], col[1], col[2], if shown == text { 0.92 } else { 0.5 });
+    ctx.move_to(text_x, cy + 4.2);
+    let _ = ctx.show_text(shown);
+    if editing {
+        let caret = text_x + if text.is_empty() { -2.5 } else { advance(text) + 1.5 };
+        let (red, green, blue) = malus_de_common::config::load_accent_color();
+        ctx.set_source_rgba(red, green, blue, 0.92);
+        ctx.set_line_width(1.6);
+        ctx.move_to(caret, cy - 6.5);
+        ctx.line_to(caret, cy + 6.5);
+        let _ = ctx.stroke();
+    }
+    w
+}
+
+/// El texto, recortado con puntos suspensivos si no cabe en `width` con la letra que haya puesta.
+fn fit_text(ctx: &Context, text: &str, width: f64) -> String {
+    let advance = |text: &str| ctx.text_extents(text).map_or(0.0, |ext| ext.x_advance());
+    // Un texto copiado puede ser larguísimo: de ahí no pasa nada que quepa.
+    let mut shown: String = text.chars().take(160).collect();
+    if shown.len() == text.len() && advance(&shown) <= width {
+        return shown;
+    }
+    while !shown.is_empty() && advance(&format!("{shown}…")) > width {
+        shown.pop();
+    }
+    format!("{}…", shown.trim_end())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3876,15 +4107,84 @@ fn resolve_icon_candidates(icon_name: &str) -> Vec<PathBuf> {
     found
 }
 
-fn builtin_actions() -> Vec<(
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static [&'static str],
-    ResultExecuteAction,
-)> {
+struct BuiltinAction {
+    /// Con el que la recuerdan el historial y las teclas rápidas: no cambia con el idioma.
+    id: &'static str,
+    title: &'static str,
+    subtitle: &'static str,
+    category: &'static str,
+    keywords: &'static [&'static str],
+    action: ResultExecuteAction,
+}
+
+impl BuiltinAction {
+    fn answers(&self, query: &str) -> bool {
+        fold(self.title).contains(query)
+            || word_starts_with(&fold(self.subtitle), query)
+            || self.keywords.iter().any(|word| word_starts_with(&fold(word), query))
+    }
+}
+
+fn app_row(app: &AppEntry) -> CanopyRowItem {
+    CanopyRowItem {
+        title: app.name.clone(),
+        subtitle: if app.comment.is_empty() {
+            t("compositor.canopy.app_subtitle_fallback").to_string()
+        } else {
+            app.comment.clone()
+        },
+        badge: t("compositor.canopy.badge_app").to_string(),
+        icon_kind: RowIconKind::App(app.icon.clone()),
+        action: ResultExecuteAction::LaunchDesktopApp {
+            desktop_file: app.desktop_file.clone(),
+            exec: app.exec.clone(),
+        },
+        target: Some(app.target()),
+    }
+}
+
+/// `mixed`: entre resultados de otras clases, donde importa más que es una acción que de qué trata.
+fn action_row(action: BuiltinAction, mixed: bool) -> CanopyRowItem {
+    let badge = match action.category {
+        _ if mixed => t("compositor.canopy.badge_action"),
+        "system" => t("compositor.canopy.chip_system"),
+        "quick_note" => t("compositor.canopy.chip_quick_note"),
+        _ => t("compositor.canopy.chip_desktop"),
+    };
+    CanopyRowItem {
+        title: action.title.to_string(),
+        subtitle: action.subtitle.to_string(),
+        badge: badge.to_string(),
+        icon_kind: RowIconKind::Action,
+        action: action.action,
+        target: Some(format!("action:{}", action.id)),
+    }
+}
+
+fn file_row(file: &FileEntry) -> CanopyRowItem {
+    let path = file.path.display();
+    CanopyRowItem {
+        title: file.name.clone(),
+        subtitle: file.folder.clone(),
+        badge: if file.is_dir { t("compositor.canopy.badge_folder").to_string() } else { file.extension.to_uppercase() },
+        icon_kind: if file.is_dir { RowIconKind::Folder } else { RowIconKind::File(FileKind::of(&file.extension)) },
+        action: ResultExecuteAction::OpenFile(file.path.clone()),
+        target: Some(if file.is_dir { format!("file:{path}/") } else { format!("file:{path}") }),
+    }
+}
+
+fn builtin_actions() -> Vec<BuiltinAction> {
+    let act = |id, title, subtitle, category, keywords, action| BuiltinAction {
+        id,
+        title,
+        subtitle,
+        category,
+        keywords,
+        action,
+    };
     vec![
-        (
+        act(
+            "create_note",
             t("compositor.canopy.action_create_note_title"),
             t("compositor.canopy.action_create_note_subtitle"),
             "quick_note",
@@ -3898,7 +4198,8 @@ fn builtin_actions() -> Vec<(
                 field2_placeholder: t("compositor.canopy.tpl_create_note_field2"),
             },
         ),
-        (
+        act(
+            "run_cmd",
             t("compositor.canopy.action_run_cmd_title"),
             t("compositor.canopy.action_run_cmd_subtitle"),
             "desktop",
@@ -3912,7 +4213,8 @@ fn builtin_actions() -> Vec<(
                 field2_placeholder: t("compositor.canopy.tpl_run_cmd_field2"),
             },
         ),
-        (
+        act(
+            "settings",
             t("compositor.canopy.action_settings_title"),
             t("compositor.canopy.action_settings_subtitle"),
             "system",
@@ -3926,7 +4228,8 @@ fn builtin_actions() -> Vec<(
             ],
             ResultExecuteAction::RunCommand("malus-de-settings".to_string()),
         ),
-        (
+        act(
+            "notepad",
             t("compositor.canopy.action_notepad_title"),
             t("compositor.canopy.action_notepad_subtitle"),
             "quick_note",
@@ -3936,14 +4239,16 @@ fn builtin_actions() -> Vec<(
             ],
             ResultExecuteAction::OpenNotepad,
         ),
-        (
+        act(
+            "screenshot",
             t("compositor.canopy.action_screenshot_title"),
             t("compositor.canopy.action_screenshot_subtitle"),
             "desktop",
             &["screenshot", "captura", "pantalla", "foto"],
             ResultExecuteAction::RunCommand("malus-de-screenshot".to_string()),
         ),
-        (
+        act(
+            "toggle_theme",
             t("compositor.canopy.action_toggle_theme_title"),
             t("compositor.canopy.action_toggle_theme_subtitle"),
             "desktop",
@@ -3952,14 +4257,16 @@ fn builtin_actions() -> Vec<(
             ],
             ResultExecuteAction::ToggleTheme,
         ),
-        (
+        act(
+            "lock",
             t("compositor.canopy.action_lock_title"),
             t("compositor.canopy.action_lock_subtitle"),
             "system",
             &["lock", "bloquear", "pantalla"],
             ResultExecuteAction::RunCommand("malus-de-session-lock".to_string()),
         ),
-        (
+        act(
+            "logout",
             t("compositor.canopy.action_logout_title"),
             t("compositor.canopy.action_logout_subtitle"),
             "system",
@@ -3972,14 +4279,16 @@ fn builtin_actions() -> Vec<(
             ],
             ResultExecuteAction::SystemLogout,
         ),
-        (
+        act(
+            "restart",
             t("compositor.canopy.action_restart_title"),
             t("compositor.canopy.action_restart_subtitle"),
             "system",
             &["restart", "reboot", "reiniciar"],
             ResultExecuteAction::SystemReboot,
         ),
-        (
+        act(
+            "shutdown",
             t("compositor.canopy.action_shutdown_title"),
             t("compositor.canopy.action_shutdown_subtitle"),
             "system",
@@ -4052,9 +4361,9 @@ fn copy_to_clipboard(text: &str) {
     }
 }
 
-fn open_file_path(path: &Path) {
+fn open_with_default(target: &OsStr) {
     let mut cmd = Command::new("xdg-open");
-    cmd.arg(path);
+    cmd.arg(target);
     apply_malus_app_env(&mut cmd);
     if let Ok(mut child) = cmd.spawn() {
         std::thread::spawn(move || {
@@ -4147,16 +4456,13 @@ const REACTIVE_INDEX_DEBOUNCE: Duration = Duration::from_millis(120);
 
 struct SharedReactiveIndex {
     apps_version: AtomicU64,
-    files_version: AtomicU64,
     apps: Mutex<Vec<AppEntry>>,
-    files: Mutex<Vec<FileEntry>>,
     stop: AtomicBool,
 }
 
 #[derive(Default, Clone, Copy, Debug)]
 struct WatchRole {
     is_app: bool,
-    is_file: bool,
     is_ancestor: bool,
 }
 
@@ -4168,18 +4474,10 @@ struct ReactiveCanopyIndex {
 
 impl ReactiveCanopyIndex {
     fn start_default() -> Self {
-        Self::start_with_dirs(
-            default_application_dirs(),
-            default_file_index_dirs(),
-            REACTIVE_INDEX_DEBOUNCE,
-        )
+        Self::start_with_dirs(default_application_dirs(), REACTIVE_INDEX_DEBOUNCE)
     }
 
-    fn start_with_dirs(
-        app_dirs: Vec<PathBuf>,
-        file_dirs: Vec<PathBuf>,
-        debounce: Duration,
-    ) -> Self {
+    fn start_with_dirs(app_dirs: Vec<PathBuf>, debounce: Duration) -> Self {
         let inotify_fd = rustix::fs::inotify::init(
             rustix::fs::inotify::CreateFlags::NONBLOCK | rustix::fs::inotify::CreateFlags::CLOEXEC,
         );
@@ -4190,18 +4488,10 @@ impl ReactiveCanopyIndex {
 
         let mut wd_map: HashMap<i32, WatchRole> = HashMap::new();
         let mut watched_app_dirs: HashSet<PathBuf> = HashSet::new();
-        let mut watched_file_dirs: HashSet<PathBuf> = HashSet::new();
 
         let (inotify_fd, wake_fd) = match (inotify_fd, wake_fd) {
             (Ok(in_fd), Ok(ev_fd)) => {
-                sync_inotify_watches(
-                    &in_fd,
-                    &app_dirs,
-                    &file_dirs,
-                    &mut wd_map,
-                    &mut watched_app_dirs,
-                    &mut watched_file_dirs,
-                );
+                sync_inotify_watches(&in_fd, &app_dirs, &mut wd_map, &mut watched_app_dirs);
                 (Some(in_fd), Some(Arc::new(ev_fd)))
             }
             (Err(err), _) => {
@@ -4217,14 +4507,11 @@ impl ReactiveCanopyIndex {
         // Escaneo inicial realizado DESPUÉS de registrar los watches inotify para no perder
         // ningún cambio ocurrido durante el arranque.
         let initial_apps = index_applications_in_dirs(&app_dirs);
-        let initial_files = index_files_in_dirs(&file_dirs);
         let watched_count = wd_map.len();
         let initial_app_count = initial_apps.len();
         let shared = Arc::new(SharedReactiveIndex {
             apps_version: AtomicU64::new(1),
-            files_version: AtomicU64::new(1),
             apps: Mutex::new(initial_apps),
-            files: Mutex::new(initial_files),
             stop: AtomicBool::new(false),
         });
 
@@ -4237,10 +4524,8 @@ impl ReactiveCanopyIndex {
                         in_fd,
                         ev_fd,
                         app_dirs,
-                        file_dirs,
                         wd_map,
                         watched_app_dirs,
-                        watched_file_dirs,
                         shared_bg,
                         debounce,
                     );
@@ -4271,19 +4556,9 @@ impl ReactiveCanopyIndex {
         self.shared.apps_version.load(Ordering::Acquire)
     }
 
-    fn files_version(&self) -> u64 {
-        self.shared.files_version.load(Ordering::Acquire)
-    }
-
     fn snapshot_apps(&self) -> (u64, Vec<AppEntry>) {
         let guard = self.shared.apps.lock().unwrap_or_else(|e| e.into_inner());
         let version = self.shared.apps_version.load(Ordering::Acquire);
-        (version, guard.clone())
-    }
-
-    fn snapshot_files(&self) -> (u64, Vec<FileEntry>) {
-        let guard = self.shared.files.lock().unwrap_or_else(|e| e.into_inner());
-        let version = self.shared.files_version.load(Ordering::Acquire);
         (version, guard.clone())
     }
 }
@@ -4314,11 +4589,9 @@ fn nearest_existing_ancestor(path: &Path) -> Option<PathBuf> {
 fn sync_inotify_watches(
     inotify_fd: &OwnedFd,
     app_dirs: &[PathBuf],
-    file_dirs: &[PathBuf],
     wd_map: &mut HashMap<i32, WatchRole>,
     watched_app_dirs: &mut HashSet<PathBuf>,
-    watched_file_dirs: &mut HashSet<PathBuf>,
-) -> (bool, bool) {
+) -> bool {
     use rustix::fs::inotify::{self, WatchFlags};
 
     let target_flags = WatchFlags::CREATE
@@ -4333,11 +4606,9 @@ fn sync_inotify_watches(
         WatchFlags::CREATE | WatchFlags::MOVED_TO | WatchFlags::DELETE_SELF | WatchFlags::MOVE_SELF;
 
     let mut newly_watched_apps = false;
-    let mut newly_watched_files = false;
     let mut desired: HashMap<PathBuf, WatchRole> = HashMap::new();
 
     watched_app_dirs.retain(|d| d.is_dir());
-    watched_file_dirs.retain(|d| d.is_dir());
 
     for dir in app_dirs {
         if dir.is_dir() {
@@ -4350,20 +4621,9 @@ fn sync_inotify_watches(
         }
     }
 
-    for dir in file_dirs {
-        if dir.is_dir() {
-            desired.entry(dir.clone()).or_default().is_file = true;
-            if watched_file_dirs.insert(dir.clone()) {
-                newly_watched_files = true;
-            }
-        } else if let Some(anc) = nearest_existing_ancestor(dir) {
-            desired.entry(anc).or_default().is_ancestor = true;
-        }
-    }
-
     wd_map.clear();
     for (path, role) in desired {
-        let flags = if role.is_app || role.is_file {
+        let flags = if role.is_app {
             target_flags
         } else {
             ancestor_flags
@@ -4371,12 +4631,11 @@ fn sync_inotify_watches(
         if let Ok(wd) = inotify::add_watch(inotify_fd, &path, flags) {
             let entry = wd_map.entry(wd).or_default();
             entry.is_app |= role.is_app;
-            entry.is_file |= role.is_file;
             entry.is_ancestor |= role.is_ancestor;
         }
     }
 
-    (newly_watched_apps, newly_watched_files)
+    newly_watched_apps
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4384,10 +4643,8 @@ fn run_reactive_inotify_loop(
     inotify_fd: OwnedFd,
     wake_fd: Arc<OwnedFd>,
     app_dirs: Vec<PathBuf>,
-    file_dirs: Vec<PathBuf>,
     mut wd_map: HashMap<i32, WatchRole>,
     mut watched_app_dirs: HashSet<PathBuf>,
-    mut watched_file_dirs: HashSet<PathBuf>,
     shared: Arc<SharedReactiveIndex>,
     debounce: Duration,
 ) {
@@ -4396,7 +4653,6 @@ fn run_reactive_inotify_loop(
     use rustix::io::Errno;
 
     let mut apps_dirty = false;
-    let mut files_dirty = false;
     let mut resync_watches = false;
     let mut debounce_deadline: Option<Instant> = None;
     let mut raw_buf = [MaybeUninit::<u8>::uninit(); 4096];
@@ -4441,7 +4697,6 @@ fn run_reactive_inotify_loop(
                         let flags = ev.events();
                         if flags.contains(ReadFlags::QUEUE_OVERFLOW) {
                             apps_dirty = true;
-                            files_dirty = true;
                             resync_watches = true;
                             saw_relevant = true;
                             continue;
@@ -4481,21 +4736,6 @@ fn run_reactive_inotify_loop(
                             }
                         }
 
-                        if role.is_file {
-                            if self_changed {
-                                resync_watches = true;
-                                files_dirty = true;
-                                saw_relevant = true;
-                            } else {
-                                let is_hidden =
-                                    name_str.is_some_and(|name| name.starts_with('.'));
-                                if !is_hidden {
-                                    files_dirty = true;
-                                    saw_relevant = true;
-                                }
-                            }
-                        }
-
                         if role.is_ancestor
                             && (self_changed
                                 || flags.intersects(ReadFlags::CREATE | ReadFlags::MOVED_TO))
@@ -4517,16 +4757,7 @@ fn run_reactive_inotify_loop(
         if debounce_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             debounce_deadline = None;
             if resync_watches {
-                let (new_apps, new_files) = sync_inotify_watches(
-                    &inotify_fd,
-                    &app_dirs,
-                    &file_dirs,
-                    &mut wd_map,
-                    &mut watched_app_dirs,
-                    &mut watched_file_dirs,
-                );
-                apps_dirty |= new_apps;
-                files_dirty |= new_files;
+                apps_dirty |= sync_inotify_watches(&inotify_fd, &app_dirs, &mut wd_map, &mut watched_app_dirs);
                 resync_watches = false;
             }
 
@@ -4541,15 +4772,6 @@ fn run_reactive_inotify_loop(
                 info!(
                     "🔄 [Canopy] Índice de aplicaciones actualizado reactivamente vía inotify ({count} apps)"
                 );
-            }
-
-            if files_dirty {
-                files_dirty = false;
-                let updated_files = index_files_in_dirs(&file_dirs);
-                if let Ok(mut guard) = shared.files.lock() {
-                    *guard = updated_files;
-                }
-                shared.files_version.fetch_add(1, Ordering::Release);
             }
         }
     }
@@ -4749,126 +4971,8 @@ fn parse_desktop_file(path: &Path) -> Option<AppEntry> {
         comment,
         categories,
         search_terms: search_terms.join(" "),
+        folded: OnceCell::new(),
     })
-}
-
-fn default_file_index_dirs() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return Vec::new();
-    };
-    vec![
-        home.join("Descargas"),
-        home.join("Downloads"),
-        home.join("Documentos"),
-        home.join("Documents"),
-        home.join("Escritorio"),
-        home.join("Desktop"),
-        home.join("Imágenes"),
-        home.join("Pictures"),
-        home.join("Proyectos"),
-    ]
-}
-
-fn index_files_in_dirs(candidate_dirs: &[PathBuf]) -> Vec<FileEntry> {
-    let mut files = Vec::new();
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let home_str = home.as_ref().map(|h| h.to_string_lossy().into_owned());
-
-    for dir in candidate_dirs {
-        if !dir.is_dir() {
-            continue;
-        }
-        let Ok(entries) = fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten().take(40) {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if name.starts_with('.') {
-                continue;
-            }
-            if path.is_file() {
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("file")
-                    .to_lowercase();
-                let modified_secs = entry
-                    .metadata()
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                let full = path.to_string_lossy();
-                let display_path = if let Some(ref hs) = home_str {
-                    if full.starts_with(hs.as_str()) {
-                        format!("~{}", &full[hs.len()..])
-                    } else {
-                        full.into_owned()
-                    }
-                } else {
-                    full.into_owned()
-                };
-                files.push(FileEntry {
-                    name: name.to_string(),
-                    path,
-                    display_path,
-                    extension: ext,
-                    modified_secs,
-                });
-            }
-        }
-    }
-
-    files.sort_by_key(|f| std::cmp::Reverse(f.modified_secs));
-    files.dedup_by(|a, b| a.path == b.path);
-    files.truncate(60);
-    files
-}
-
-pub(crate) fn load_clipboard_items(cfg: &malus_de_common::config::CanopyConfig) -> Vec<(String, String)> {
-    if !cfg.show_clipboard {
-        return Vec::new();
-    }
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return Vec::new();
-    };
-    let path = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".local/share"))
-        .join("malus-de/clipboard-history.dat");
-
-    let Ok(raw) = fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let Ok(mut parsed) = serde_json::from_str::<PersistedClipboardHistory>(&raw) else {
-        return Vec::new();
-    };
-    let now_unix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let max_age_secs = cfg.clipboard_retention_minutes.saturating_mul(60);
-    parsed
-        .entries
-        .sort_by_key(|e| std::cmp::Reverse(e.copied_at_unix));
-    parsed
-        .entries
-        .into_iter()
-        .filter(|e| {
-            max_age_secs == 0
-                || e.copied_at_unix == 0
-                || now_unix.saturating_sub(e.copied_at_unix) <= max_age_secs
-        })
-        .filter_map(|e| {
-            let full = e.text.unwrap_or_else(|| e.preview.clone());
-            let clean = e.preview.trim().replace('\n', " ");
-            (!clean.is_empty()).then_some((clean, full))
-        })
-        .collect()
 }
 
 fn keysym_to_char(sym: Keysym) -> Option<char> {
@@ -5188,7 +5292,6 @@ mod tests {
     fn a_sum_is_answered_while_typing_and_goes_on_in_the_notepad() {
         let mut canopy = CanopyState::new();
         canopy.apps.clear();
-        canopy.files.clear();
         canopy.open();
         let write = |canopy: &mut CanopyState, text: &str| {
             for ch in text.chars() {
@@ -5219,6 +5322,136 @@ mod tests {
         canopy.canopy_cfg.show_calculations = false;
         write(&mut canopy, "2+2");
         assert!(canopy.sum().is_none() && !canopy.is_only_sum());
+    }
+
+    fn app(name: &str, comment: &str) -> AppEntry {
+        AppEntry {
+            name: name.into(),
+            exec: String::new(),
+            desktop_file: format!("/apps/{name}.desktop"),
+            icon: String::new(),
+            comment: comment.into(),
+            categories: String::new(),
+            search_terms: String::new(),
+            folded: OnceCell::new(),
+        }
+    }
+
+    fn press(canopy: &mut CanopyState, key: u32, modifiers: ModifiersState) {
+        canopy.handle_key_press(Keysym::from(key), modifiers);
+    }
+
+    /// Canopy abierto con unas pocas apps, sin lo que haya en el equipo donde se prueba.
+    fn with_apps() -> CanopyState {
+        let mut canopy = CanopyState::new();
+        canopy.open();
+        canopy.canopy_cfg = Default::default();
+        canopy.history = History::default();
+        canopy.quick_keys = QuickKeys::default();
+        canopy.apps = vec![app("Calendario", "Agenda y notas"), app("Mapas", "Rutas"), app("Notas", ""), app("Sónar", "")];
+        canopy
+    }
+
+    fn titles(canopy: &mut CanopyState, query: &str) -> Vec<String> {
+        canopy.query = query.into();
+        canopy.selected_index = 0;
+        canopy.current_rows().into_iter().map(|row| row.title).collect()
+    }
+
+    #[test]
+    fn the_closest_name_comes_first_and_the_web_last() {
+        let mut canopy = with_apps();
+        let found = titles(&mut canopy, "nota");
+        assert_eq!(found[..2], ["Notas", "Calendario"]);
+        assert!(found.last().unwrap().contains("«nota»") || found.last().unwrap().contains("“nota”"));
+        assert_eq!(titles(&mut canopy, "SONAR")[0], "Sónar");
+        assert_eq!(titles(&mut canopy, "agen")[0], "Calendario");
+        assert_ne!(titles(&mut canopy, "gen")[0], "Calendario", "en mitad de una palabra de la descripción, no");
+        assert!(canopy.inline_autocomplete().is_none(), "ya está entero");
+        canopy.query = "map".into();
+        assert_eq!(canopy.inline_autocomplete().as_deref(), Some("as"));
+        // Una cuenta no se busca en internet, ni nada si Ajustes no quiere.
+        assert_eq!(titles(&mut canopy, "2+2").len(), 1);
+        canopy.canopy_cfg.search_web = false;
+        assert!(titles(&mut canopy, "xyzw").is_empty());
+    }
+
+    #[test]
+    fn what_is_chosen_most_goes_up_and_searches_come_back() {
+        let mut canopy = with_apps();
+        canopy.history.remember("nota", Some("app:/apps/Calendario.desktop"));
+        canopy.history.remember("mapa del metro", None);
+        assert_eq!(titles(&mut canopy, "not")[..2], ["Calendario", "Notas"]);
+
+        canopy.query.clear();
+        let none = ModifiersState::default();
+        press(&mut canopy, keysyms::KEY_Up, none);
+        assert_eq!(canopy.query, "mapa del metro");
+        press(&mut canopy, keysyms::KEY_Up, none);
+        assert_eq!(canopy.query, "nota");
+        press(&mut canopy, keysyms::KEY_Up, none);
+        assert_eq!(canopy.query, "nota", "no hay más");
+        // Bajar es por los resultados, y desde ahí la flecha vuelve a ser la de siempre.
+        press(&mut canopy, keysyms::KEY_Down, none);
+        assert_eq!(canopy.selected_index, 1);
+        press(&mut canopy, keysyms::KEY_Up, none);
+        assert_eq!((canopy.selected_index, canopy.query.as_str()), (0, "nota"));
+    }
+
+    #[test]
+    fn quick_keys_are_written_on_the_chosen_row_and_lead_to_it() {
+        let mut canopy = with_apps();
+        let none = ModifiersState::default();
+        let logo = ModifiersState { logo: true, ..none };
+        assert_eq!(titles(&mut canopy, "mapas")[0], "Mapas");
+        press(&mut canopy, keysyms::KEY_k, logo);
+        for key in [keysyms::KEY_Q, keysyms::KEY_minus, keysyms::KEY_7] {
+            press(&mut canopy, key, none);
+        }
+        assert_eq!(canopy.query, "mapas", "lo escrito va a las teclas");
+        press(&mut canopy, keysyms::KEY_Return, none);
+        assert!(canopy.is_open() && canopy.key_edit.is_none());
+        assert_eq!(titles(&mut canopy, "q7")[0], "Mapas");
+
+        // Escape deja las que había; sin letras, se quitan.
+        press(&mut canopy, keysyms::KEY_k, logo);
+        press(&mut canopy, keysyms::KEY_BackSpace, none);
+        press(&mut canopy, keysyms::KEY_Escape, none);
+        assert!(canopy.is_open());
+        assert_eq!(canopy.quick_keys.of("app:/apps/Mapas.desktop"), Some("q7"));
+        press(&mut canopy, keysyms::KEY_k, logo);
+        press(&mut canopy, keysyms::KEY_BackSpace, none);
+        press(&mut canopy, keysyms::KEY_BackSpace, none);
+        press(&mut canopy, keysyms::KEY_Return, none);
+        assert_eq!(canopy.quick_keys.of("app:/apps/Mapas.desktop"), None);
+        assert_ne!(titles(&mut canopy, "q7").first().map(String::as_str), Some("Mapas"));
+    }
+
+    #[test]
+    fn menus_of_the_active_app_are_searched() {
+        let mut canopy = with_apps();
+        let item = |title: &str, menu: &str| MenuItemInfo { title: title.into(), menu: menu.into(), shortcut: None };
+        canopy.set_menu_items(3, vec![item("Exportar como PDF…", "Archivo"), item("Duplicar", "Archivo › Más")]);
+        canopy.query = "dupli".into();
+        let rows = canopy.current_rows();
+        assert!(matches!(rows[0].action, ResultExecuteAction::RunMenuItem { list: 3, index: 1 }));
+        assert_eq!(rows[0].subtitle, "Archivo › Más");
+        assert_ne!(titles(&mut canopy, "d").first().map(String::as_str), Some("Duplicar"), "con una letra, no");
+        canopy.canopy_cfg.show_menu_items = false;
+        assert!(!titles(&mut canopy, "dupli").contains(&"Duplicar".to_string()));
+    }
+
+    #[test]
+    fn enter_waits_for_the_files_instead_of_going_to_the_web() {
+        let mut canopy = with_apps();
+        canopy.query = "zzzinforme".into();
+        canopy.files.ask(canopy.file_question());
+        assert!(canopy.files.pending());
+        press(&mut canopy, keysyms::KEY_Return, ModifiersState::default());
+        assert!(canopy.is_open() && canopy.enter_waits);
+        // Seguir escribiendo lo olvida.
+        press(&mut canopy, keysyms::KEY_a, ModifiersState::default());
+        assert!(!canopy.enter_waits);
     }
 
     #[test]
@@ -5464,6 +5697,7 @@ mod tests {
             comment: "AI IDE".to_string(),
             categories: "Development;IDE;".to_string(),
             search_terms: "antigravity ide".to_string(),
+            folded: OnceCell::new(),
         }];
         canopy.set_mode(CanopyMode::Applications, Instant::now());
         canopy.hovered_row = Some(0);
@@ -5517,6 +5751,7 @@ mod tests {
             comment: "AI IDE".to_string(),
             categories: "Development;IDE;".to_string(),
             search_terms: "antigravity ide".to_string(),
+            folded: OnceCell::new(),
         }];
         canopy.set_mode(CanopyMode::Applications, Instant::now());
         canopy.hovered_row = Some(0);
@@ -5583,17 +5818,13 @@ mod tests {
         let root = std::env::temp_dir().join(format!("malus-canopy-inotify-test-{unique}"));
         let app_dir = root.join("applications");
         let late_flatpak_dir = root.join("flatpak_exports/applications");
-        let file_dir = root.join("docs");
         fs::create_dir_all(&app_dir).unwrap();
-        fs::create_dir_all(&file_dir).unwrap();
 
         let indexer = ReactiveCanopyIndex::start_with_dirs(
             vec![app_dir.clone(), late_flatpak_dir.clone()],
-            vec![file_dir.clone()],
             Duration::from_millis(25),
         );
         assert!(indexer.snapshot_apps().1.is_empty());
-        assert!(indexer.snapshot_files().1.is_empty());
 
         let wait_apps = |pred: &dyn Fn(&[AppEntry]) -> bool| -> Vec<AppEntry> {
             let deadline = Instant::now() + Duration::from_secs(2);
@@ -5648,21 +5879,6 @@ mod tests {
                 && a.iter().any(|e| e.name == "FlatpakApp")
         });
         assert_eq!(remaining.len(), 1);
-
-        // 5. Detectar nuevo archivo en carpeta monitoreada
-        fs::write(file_dir.join("notas.txt"), "hola canopy").unwrap();
-        let file_deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            let (_, files) = indexer.snapshot_files();
-            if files.iter().any(|f| f.name == "notas.txt") {
-                break;
-            }
-            assert!(
-                Instant::now() < file_deadline,
-                "Timeout esperando actualización reactiva inotify de archivos"
-            );
-            std::thread::sleep(Duration::from_millis(15));
-        }
 
         drop(indexer);
         let _ = fs::remove_dir_all(&root);

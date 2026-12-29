@@ -46,6 +46,12 @@ struct ClipboardItem {
     mime_type: String,
     data: Vec<u8>,
     pinned: bool,
+    /// Cuándo se copió por última vez (segundos Unix).
+    copied_at: u64,
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
 #[derive(Deserialize, Serialize)]
@@ -53,6 +59,8 @@ struct PersistedItem {
     id: u64,
     mime_type: String,
     pinned: bool,
+    #[serde(default)]
+    copied_at: u64,
     size: usize,
 }
 
@@ -100,6 +108,7 @@ impl ClipboardHistory {
             .find(|item| item.mime_type == mime_type && item.data == data)
             .cloned()
         {
+            let existing = ClipboardItem { copied_at: unix_now(), ..existing };
             self.items.retain(|item| item.id != existing.id);
             self.items.push_front(existing.clone());
             return Some(existing);
@@ -111,6 +120,7 @@ impl ClipboardHistory {
             mime_type,
             data,
             pinned: false,
+            copied_at: unix_now(),
         };
         self.items.push_front(item.clone());
         self.enforce_limits();
@@ -532,6 +542,8 @@ fn load_history(path: &Path) -> Result<ClipboardHistory> {
             mime_type: entry.mime_type,
             data,
             pinned: entry.pinned,
+            // Los de antes no lo decían: cuentan desde ahora.
+            copied_at: if entry.copied_at == 0 { unix_now() } else { entry.copied_at },
         });
     }
     Ok(history)
@@ -553,6 +565,7 @@ fn save_history(path: &Path, history: &ClipboardHistory) -> Result<()> {
                 id: item.id,
                 mime_type: item.mime_type.clone(),
                 pinned: item.pinned,
+                copied_at: item.copied_at,
                 size: item.data.len(),
             })
             .collect(),
@@ -1346,10 +1359,11 @@ fn mark_manager_copy(history: &Arc<Mutex<ClipboardHistory>>, item: &ClipboardIte
         .iter()
         .position(|existing| existing.id == item.id)
     {
-        let recent = state
+        let mut recent = state
             .items
             .remove(index)
             .expect("El elemento se encontró arriba");
+        recent.copied_at = unix_now();
         state.items.push_front(recent);
     }
     mark_manager_payload(&mut state, &item.mime_type, &item.data);

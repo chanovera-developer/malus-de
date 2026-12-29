@@ -4154,6 +4154,8 @@ impl MalusState {
                     tracing::info!("📥 IPC ToggleCanopyApps recibido");
                     self.toggle_canopy_apps();
                 }
+                msg @ IpcMessage::RunMenuItem { .. } => self.ipc_broadcaster.broadcast(&msg),
+                IpcMessage::MenuItemsListed { list, items } => self.canopy.set_menu_items(list, items),
                 IpcMessage::SwitchWorkspace { index } => {
                     tracing::info!("📥 IPC SwitchWorkspace recibido: {}", index);
                     self.switch_workspace(index);
@@ -4547,6 +4549,14 @@ impl MalusState {
         let output_name = self.output_for_canopy();
         tracing::info!("🔍 Abriendo Canopy en pantalla: {:?}", output_name);
         self.canopy.open_on_output(output_name);
+        self.ask_for_menu_items();
+    }
+
+    /// Canopy busca también en los menús de la app activa, que los tiene la barra.
+    fn ask_for_menu_items(&self) {
+        if self.canopy.is_open() {
+            self.ipc_broadcaster.broadcast(&malus_de_common::ipc::IpcMessage::MenuItemsWanted);
+        }
     }
 
     /// Como [`Self::toggle_canopy`], pero con la lista de aplicaciones: es lo que hacen su icono del Dock y
@@ -4555,6 +4565,7 @@ impl MalusState {
         self.snap_layouts.close();
         let output_name = self.output_for_canopy();
         self.canopy.toggle_apps_on_output(output_name);
+        self.ask_for_menu_items();
     }
 
     fn output_for_canopy(&self) -> Option<String> {

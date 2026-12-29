@@ -5,9 +5,12 @@
 //! haya llegado en cada fotograma ([`CanopyLoader::poll`]).
 
 use cairo::{Format, ImageSurface};
+use malus_de_common::canopy::{History, QuickKeys};
+use malus_de_common::clipboard::{read_history, HistoryEntry};
 use malus_de_common::config::CanopyConfig;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::warn;
 
 /// Tamaños a los que Canopy pide iconos: cuadrícula, filas, arrastre y «puff» del Dock.
@@ -31,11 +34,16 @@ impl IconPixels {
 enum Request {
     Icon { name: String, size: i32 },
     Settings,
+    /// Apunta en el historial que buscando algo se eligió un resultado.
+    Remember { query: String, target: Option<String> },
+    /// Da unas teclas rápidas a un resultado, o se las quita.
+    QuickKeys { target: String, title: String, keys: String },
 }
 
 enum Loaded {
     Icon { name: String, size: i32, pixels: Option<IconPixels> },
-    Settings(CanopyConfig, Vec<(String, String)>),
+    Settings(Box<Settings>),
+    Saved,
 }
 
 #[derive(Clone)]
@@ -55,8 +63,37 @@ struct Slot {
     stale: bool,
 }
 
-/// Configuración e historial del portapapeles recién leídos.
-pub(crate) type Settings = (CanopyConfig, Vec<(String, String)>);
+/// Lo que Canopy vuelve a leer cada vez que se abre.
+#[derive(Default)]
+pub(crate) struct Settings {
+    pub config: CanopyConfig,
+    /// Lo copiado que aún se puede enseñar, de lo más reciente a lo más antiguo.
+    pub clips: Vec<HistoryEntry>,
+    pub history: History,
+    pub quick_keys: QuickKeys,
+}
+
+impl Settings {
+    pub(crate) fn load() -> Self {
+        let config = CanopyConfig::load();
+        let mut clips = if config.show_clipboard { read_history(usize::MAX) } else { Vec::new() };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        clips.retain(|clip| !clip.preview.trim().is_empty() && is_available(clip.copied_at, now, &config));
+        let mut quick_keys = QuickKeys::load();
+        // Las de un archivo que ya no está no llevan a ninguna parte; se guardan por si vuelve.
+        quick_keys.quick_keys.retain(|known| match known.target.strip_prefix("file:") {
+            Some(path) => std::path::Path::new(path).exists(),
+            None => true,
+        });
+        Self { config, clips, history: History::load(), quick_keys }
+    }
+}
+
+/// Si algo copiado en `copied_at` se puede enseñar todavía. Lo que no consta, sí.
+fn is_available(copied_at: u64, now: u64, config: &CanopyConfig) -> bool {
+    let keep = config.clipboard_retention_minutes.saturating_mul(60);
+    keep == 0 || copied_at == 0 || now.saturating_sub(copied_at) <= keep
+}
 
 pub(crate) struct CanopyLoader {
     requests: Sender<Request>,
@@ -94,6 +131,14 @@ impl CanopyLoader {
     /// hilo: entonces se leen aquí mismo.
     pub(crate) fn request_settings(&mut self) -> Option<Settings> {
         self.request(Request::Settings)
+    }
+
+    pub(crate) fn remember(&mut self, query: String, target: Option<String>) {
+        let _ = self.request(Request::Remember { query, target });
+    }
+
+    pub(crate) fn set_quick_keys(&mut self, target: String, title: String, keys: String) {
+        let _ = self.request(Request::QuickKeys { target, title, keys });
     }
 
     /// Los iconos que cumplan `which` se releen la próxima vez que hagan falta.
@@ -157,7 +202,8 @@ impl CanopyLoader {
                 }
                 None
             }
-            Loaded::Settings(config, clipboard) => Some((config, clipboard)),
+            Loaded::Settings(settings) => Some(*settings),
+            Loaded::Saved => None,
         }
     }
 }
@@ -168,10 +214,23 @@ fn load(request: Request) -> Loaded {
             let pixels = crate::canopy_visual::load_icon_pixels(&name, size);
             Loaded::Icon { name, size, pixels }
         }
-        Request::Settings => {
-            let config = CanopyConfig::load();
-            let clipboard = crate::canopy_visual::load_clipboard_items(&config);
-            Loaded::Settings(config, clipboard)
+        Request::Settings => Loaded::Settings(Box::new(Settings::load())),
+        // Se lee antes de guardar: Ajustes puede haberlo vaciado.
+        Request::Remember { query, target } => {
+            let mut history = History::load();
+            history.remember(&query, target.as_deref());
+            if let Err(err) = history.save() {
+                warn!("⚠️ [Canopy] No se pudo guardar el historial: {err}");
+            }
+            Loaded::Saved
+        }
+        Request::QuickKeys { target, title, keys } => {
+            let mut known = QuickKeys::load();
+            known.set(&target, &title, &keys);
+            if let Err(err) = known.save() {
+                warn!("⚠️ [Canopy] No se pudieron guardar las teclas rápidas: {err}");
+            }
+            Loaded::Saved
         }
     }
 }
@@ -225,6 +284,14 @@ mod tests {
         wait(&mut loader);
         assert!(matches!(loader.icon(&icon, 34), Icon::Ready(_)));
         assert_eq!(loader.version(), 2);
+    }
+
+    #[test]
+    fn what_was_copied_too_long_ago_is_not_shown() {
+        let config = CanopyConfig { clipboard_retention_minutes: 30, ..CanopyConfig::default() };
+        assert!(is_available(10_000, 10_000 + 30 * 60, &config));
+        assert!(!is_available(10_000, 10_001 + 30 * 60, &config));
+        assert!(is_available(0, 10_000_000, &config), "lo guardado antes de apuntar la hora");
     }
 
     #[test]

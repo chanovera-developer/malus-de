@@ -1,548 +1,228 @@
-use malus_de_ui::{badge, button, popover, surface};
-use gtk4::prelude::*;
-use gtk4::{
-    Align, Box as GtkBox, Button, Label, Orientation, PolicyType, Popover,
-    ScrolledWindow,
-};
-use malus_de_common::config::CanopyConfig;
-use malus_de_common::i18n::t;
-use malus_de_ui::switch::MacSwitch as Switch;
-use std::cell::RefCell;
-use std::rc::Rc;
+//! Ajustes > Canopy: qué sale en las búsquedas, el historial, las teclas rápidas y el portapapeles.
+//!
+//! Canopy lo vuelve a leer cada vez que se abre, así que basta con guardarlo en `canopy.toml`.
 
-use crate::general_pane::make_pending_badge;
+use crate::mac_dialogs::{show_mac_alert, show_mac_confirm};
+use crate::notifications_pane::{row, scrolled_pane, select, switch_row};
 use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::{canopy_sheets, sharing_sheets as sheets};
+use gtk4::prelude::*;
+use gtk4::{Align, ApplicationWindow, Box as GtkBox, Label, Orientation, ScrolledWindow};
+use malus_de_common::canopy::{History, QuickKeys, WebEngine};
+use malus_de_common::clipboard;
+use malus_de_common::config::CanopyConfig;
+use malus_de_common::i18n::{t, tf};
+use malus_de_ui::{badge, button, surface};
+use std::cell::RefCell;
+use std::io;
+use std::rc::Rc;
 
 pub const CANOPY_PANEL_ID: &str = "canopy";
 pub const CANOPY_PANEL_TITLE: &str = "Canopy";
 
-const RETENTION_OPTIONS: [(&str, u64); 3] = [
+const RETENTION_OPTIONS: &[(&str, u64)] = &[
     ("settings_canopy.retention_30m", 30),
     ("settings_canopy.retention_8h", 480),
     ("settings_canopy.retention_7d", 10_080),
 ];
 
-fn retention_index_for_minutes(minutes: u64) -> usize {
-    RETENTION_OPTIONS
-        .iter()
-        .position(|(_, m)| *m == minutes)
-        .unwrap_or(1)
+/// La de siempre si alguien ha escrito otra en el archivo.
+fn retention(minutes: u64) -> u64 {
+    if RETENTION_OPTIONS.iter().any(|(_, known)| *known == minutes) { minutes } else { 480 }
 }
 
-/// Crea el panel «Canopy» (buscador rápido de Malus DE) siguiendo el diseño de macOS Tahoe.
-/// Los controles con respaldo real (`Apps`, `Archivos`, `Carpetas`, `Resultados del portapapeles`,
-/// retención y borrado del historial) persisten en `~/.config/malus-de/canopy.toml`; las funciones
-/// no implementadas todavía muestran la etiqueta «por implementar».
-pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
-    let scrolled = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .vscrollbar_policy(PolicyType::Automatic)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
+/// La configuración que enseñan el panel y sus hojas.
+pub(crate) type Shared = Rc<RefCell<CanopyConfig>>;
 
-    let pane = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .css_classes(["wifi-content-pane"])
-        .valign(Align::Start)
-        .vexpand(false)
-        .build();
-    scrolled.set_child(Some(&pane));
-
-    let cfg = Rc::new(RefCell::new(CanopyConfig::load()));
-
-    // 1. Tarjeta superior (ícono lupa azul + Canopy + descripción)
-    let banner_card = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-card-compact", "wifi-header-section"])
-        .build();
-    banner_card.append(&badge::badge(
-        34,
-        "system-search-symbolic",
-        18,
-        WIFI_BADGE_SQUIRCLE_RADIUS,
-        (0.20, 0.56, 0.99),
-        (0.04, 0.42, 0.92),
-    ));
-    let banner_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-    banner_col.append(
-        &Label::builder()
-            .label(CANOPY_PANEL_TITLE)
-            .css_classes(["card-section-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    banner_col.append(
-        &Label::builder()
-            .label(t("settings_canopy.banner_desc"))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    banner_card.append(&banner_col);
-    pane.append(&surface::section_card(&banner_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // 2. Tarjeta "Mostrar contenido relacionado" (por implementar)
-    let related_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    related_card.append(&make_pending_switch_card_content(
-        t("settings_canopy.related_content_title"),
-        t("settings_canopy.related_content_desc"),
-    ));
-    pane.append(&surface::section_card(&related_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // 3. Tarjeta "Restablecer teclas rápidas" + "Historial de búsqueda de Canopy" (por implementar)
-    let shortcuts_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    shortcuts_card.append(&make_pending_button_row(
-        t("settings_canopy.reset_quick_keys_title"),
-        Some(t("settings_canopy.reset_quick_keys_desc")),
-        t("settings_canopy.reset_quick_keys_btn"),
-    ));
-    shortcuts_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    shortcuts_card.append(&make_pending_button_row(
-        t("settings_canopy.search_history_title"),
-        None,
-        t("settings_canopy.search_history_btn"),
-    ));
-    pane.append(&surface::section_card(&shortcuts_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // 4. Tarjeta "Ayudar a mejorar Buscar" (por implementar)
-    let improve_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    improve_card.append(&make_pending_switch_card_content(
-        t("settings_canopy.improve_search_title"),
-        t("settings_canopy.improve_search_desc"),
-    ));
-    pane.append(&surface::section_card(&improve_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // 5. Tarjeta "Resultados del sistema"
-    let sys_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let sys_hdr = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    sys_hdr.append(
-        &Label::builder()
-            .label(t("settings_canopy.system_results_title"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    sys_hdr.append(
-        &Label::builder()
-            .label(t("settings_canopy.system_results_desc"))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    sys_card.append(&sys_hdr);
-    sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    // 5.1 Apps (real)
-    let (apps_row, apps_sw) = make_working_switch_row(t("settings_canopy.item_apps"), cfg.borrow().show_apps, {
-        let c = cfg.clone();
-        move |active| {
-            c.borrow_mut().show_apps = active;
-            let _ = c.borrow().save();
-        }
-    });
-    sys_card.append(&apps_row);
-    sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    // 5.2 Archivos (real + botón circular de información)
-    let files_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    files_row.append(
-        &Label::builder()
-            .label(t("settings_canopy.item_files"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .hexpand(true)
-            .valign(Align::Center)
-            .build(),
-    );
-    files_row.append(&make_files_info_button());
-    let files_sw = Switch::builder()
-        .active(cfg.borrow().show_files)
-        .css_classes(["macos-switch"])
-        .valign(Align::Center)
-        .build();
-    {
-        let c = cfg.clone();
-        files_sw.connect_state_set(move |_, active| {
-            c.borrow_mut().show_files = active;
-            let _ = c.borrow().save();
-            glib::Propagation::Proceed
-        });
+/// Cambia algo y lo guarda.
+pub(crate) fn change(cfg: &Shared, edit: impl FnOnce(&mut CanopyConfig)) {
+    edit(&mut cfg.borrow_mut());
+    if let Err(err) = cfg.borrow().save() {
+        tracing::warn!("no se pudo guardar canopy.toml: {err}");
     }
-    files_row.append(&*files_sw);
-    sys_card.append(&files_row);
-    sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    // 5.3 Carpetas (real)
-    let (folders_row, folders_sw) =
-        make_working_switch_row(t("settings_canopy.item_folders"), cfg.borrow().show_folders, {
-            let c = cfg.clone();
-            move |active| {
-                c.borrow_mut().show_folders = active;
-                let _ = c.borrow().save();
-            }
-        });
-    sys_card.append(&folders_row);
-    sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    // 5.4 Cálculos y conversiones (real)
-    let (calc_row, _) =
-        make_working_switch_row(t("settings_canopy.item_calculations"), cfg.borrow().show_calculations, {
-            let c = cfg.clone();
-            move |active| {
-                c.borrow_mut().show_calculations = active;
-                let _ = c.borrow().save();
-            }
-        });
-    sys_card.append(&calc_row);
-    sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    // 5.5 Elementos de menú (por implementar)
-    sys_card.append(&make_pending_switch_row(t("settings_canopy.item_menu_items")));
-    pane.append(&surface::section_card(&sys_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // 6. Tarjeta "Resultados del portapapeles" (real)
-    let clip_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let clip_hdr = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    let clip_text = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .build();
-    clip_text.append(
-        &Label::builder()
-            .label(t("settings_canopy.clipboard_results_title"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    clip_text.append(
-        &Label::builder()
-            .label(t("settings_canopy.clipboard_results_desc"))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    clip_hdr.append(&clip_text);
-    let clip_sw = Switch::builder()
-        .active(cfg.borrow().show_clipboard)
-        .css_classes(["macos-switch"])
-        .valign(Align::Start)
-        .build();
-    clip_hdr.append(&*clip_sw);
-    clip_card.append(&clip_hdr);
-    clip_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    // 6.1 Selector "El historial del portapapeles está disponible en Canopy"
-    let ret_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    ret_row.append(
-        &Label::builder()
-            .label(t("settings_canopy.clipboard_retention_label"))
-            .css_classes(["wifi-row-title"])
-            .wrap(true)
-            .xalign(0.0)
-            .hexpand(true)
-            .valign(Align::Center)
-            .build(),
-    );
-
-    let initial_ret_idx = retention_index_for_minutes(cfg.borrow().clipboard_retention_minutes);
-    let ret_labels: Vec<&str> = RETENTION_OPTIONS.iter().map(|(key, _)| t(key)).collect();
-    let (ret_menu_btn, set_retention) = crate::select_row::compact(&ret_labels, initial_ret_idx, {
-        let c = cfg.clone();
-        move |i| {
-            c.borrow_mut().clipboard_retention_minutes = RETENTION_OPTIONS[i].1;
-            let _ = c.borrow().save();
-        }
-    });
-    ret_menu_btn.set_sensitive(cfg.borrow().show_clipboard);
-    ret_row.append(&ret_menu_btn);
-    clip_card.append(&ret_row);
-
-    // 6.2 Botón "Borrar el historial del portapapeles" (real)
-    let clear_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .halign(Align::End)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    let clear_feedback = Label::builder()
-        .label("")
-        .css_classes(["card-section-sub"])
-        .valign(Align::Center)
-        .visible(false)
-        .build();
-    let (clear_wrap, clear_btn) =
-        button::pill(t("settings_canopy.clear_clipboard_btn"), surface::Pill::Soft);
-    clear_btn.set_sensitive(cfg.borrow().show_clipboard);
-    {
-        let fb = clear_feedback.clone();
-        clear_btn.connect_clicked(move |_| {
-            if CanopyConfig::clear_clipboard_history().is_ok() {
-                fb.set_label(t("settings_canopy.clear_clipboard_done"));
-                fb.set_visible(true);
-            }
-        });
-    }
-    clear_row.append(&clear_feedback);
-    clear_row.append(&clear_wrap);
-    clip_card.append(&clear_row);
-
-    {
-        let c = cfg.clone();
-        let menu_c = ret_menu_btn.clone();
-        let btn_c = clear_btn.clone();
-        clip_sw.connect_state_set(move |_, active| {
-            c.borrow_mut().show_clipboard = active;
-            let _ = c.borrow().save();
-            menu_c.set_sensitive(active);
-            btn_c.set_sensitive(active);
-            glib::Propagation::Proceed
-        });
-    }
-
-    pane.append(&surface::section_card(&clip_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // 7. Pie inferior ("Buscar y la privacidad..." + "?")
-    let footer = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .halign(Align::End)
-        .margin_top(2)
-        .build();
-    footer.append(&make_pending_badge());
-    let (priv_wrap, priv_btn) = button::pill(t("settings_canopy.search_privacy_btn"), surface::Pill::Soft);
-    priv_btn.set_tooltip_text(Some(t("settings_canopy.pending_tooltip")));
-    priv_btn.set_sensitive(false);
-    let (help_wrap, _) = button::help(t("settings_canopy.help_tooltip"));
-    footer.append(&priv_wrap);
-    footer.append(&help_wrap);
-    pane.append(&footer);
-
-    let refresh: Rc<dyn Fn()> = {
-        let c = cfg.clone();
-        let a_sw = apps_sw;
-        let f_sw = files_sw;
-        let d_sw = folders_sw;
-        let cl_sw = clip_sw;
-        let r_menu = ret_menu_btn;
-        let c_btn = clear_btn;
-        let c_fb = clear_feedback;
-        Rc::new(move || {
-            let loaded = CanopyConfig::load();
-            *c.borrow_mut() = loaded.clone();
-            a_sw.set_active(loaded.show_apps);
-            f_sw.set_active(loaded.show_files);
-            d_sw.set_active(loaded.show_folders);
-            cl_sw.set_active(loaded.show_clipboard);
-            set_retention(retention_index_for_minutes(loaded.clipboard_retention_minutes));
-            r_menu.set_sensitive(loaded.show_clipboard);
-            c_btn.set_sensitive(loaded.show_clipboard);
-            c_fb.set_visible(false);
-        })
-    };
-
-    (scrolled, refresh)
 }
 
-fn make_working_switch_row(
-    title: &str,
-    initial: bool,
-    on_toggle: impl Fn(bool) + 'static,
-) -> (GtkBox, Switch) {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    row.append(
-        &Label::builder()
-            .label(title)
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .hexpand(true)
-            .valign(Align::Center)
-            .build(),
-    );
-    let sw = Switch::builder()
-        .active(initial)
-        .css_classes(["macos-switch"])
-        .valign(Align::Center)
-        .build();
-    sw.connect_state_set(move |_, active| {
-        on_toggle(active);
+fn saving<T: 'static>(cfg: &Shared, edit: fn(&mut CanopyConfig, T)) -> impl Fn(T) + 'static {
+    let cfg = cfg.clone();
+    move |value| change(&cfg, |config| edit(config, value))
+}
+
+fn card() -> GtkBox {
+    GtkBox::builder().orientation(Orientation::Vertical).build()
+}
+
+fn separator() -> GtkBox {
+    GtkBox::builder().css_classes(["wifi-hairline-sep"]).build()
+}
+
+fn note(text: &str) -> Label {
+    Label::builder().label(text).css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build()
+}
+
+/// Título y explicación; lo que se elige va detrás.
+fn row_with_note(title: &str, text: Option<&str>) -> GtkBox {
+    let texts = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).valign(Align::Center).build();
+    texts.append(&Label::builder().label(title).css_classes(["wifi-row-title"]).xalign(0.0).build());
+    if let Some(text) = text {
+        texts.append(&note(text));
+    }
+    let row = GtkBox::builder().spacing(12).css_classes(["wifi-pref-row"]).build();
+    row.append(&texts);
+    row
+}
+
+fn banner() -> GtkBox {
+    let banner = GtkBox::builder().spacing(12).css_classes(["wifi-card-compact", "wifi-header-section"]).build();
+    let (light, dark) = ((0.20, 0.56, 0.99), (0.04, 0.42, 0.92));
+    banner.append(&badge::badge(34, "system-search-symbolic", 18, WIFI_BADGE_SQUIRCLE_RADIUS, light, dark));
+    let texts = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).valign(Align::Center).build();
+    texts.append(&Label::builder().label(CANOPY_PANEL_TITLE).css_classes(["card-section-title"]).xalign(0.0).build());
+    texts.append(&note(t("settings_canopy.banner_desc")));
+    banner.append(&texts);
+    banner
+}
+
+/// Botón que borra algo después de preguntar. `name` es el principio de sus textos.
+fn erase_button(window: &ApplicationWindow, name: &'static str, erase: fn() -> io::Result<()>) -> (gtk4::Overlay, gtk4::Button) {
+    let text = move |part: &str| t(&format!("settings_canopy.{name}_{part}"));
+    let (wrap, button) = button::pill(text("btn"), surface::Pill::Soft);
+    let window = window.downgrade();
+    button.connect_clicked(move |_| {
+        let Some(window) = window.upgrade() else { return };
+        let parent = window.clone();
+        let on_confirm = move || {
+            if let Err(err) = erase() {
+                show_mac_alert(&parent, t("settings_canopy.erase_error"), &err.to_string());
+            }
+        };
+        show_mac_confirm(&window, text("ask"), text("ask_desc"), text("confirm"), surface::Pill::Destructive, on_confirm);
+    });
+    (wrap, button)
+}
+
+pub fn create_canopy_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn Fn()>) {
+    let (scrolled, pane) = scrolled_pane();
+    let add_card = |content: &GtkBox| pane.append(&surface::section_card(content, WIFI_CARD_SQUIRCLE_RADIUS));
+    let cfg: Shared = Rc::new(RefCell::new(CanopyConfig::load()));
+    let now = cfg.borrow().clone();
+    add_card(&banner());
+
+    // Internet
+    let web = card();
+    let header = row_with_note(t("settings_canopy.web_title"), Some(t("settings_canopy.web_desc")));
+    let web_switch = malus_de_ui::switch::MacSwitch::new(now.search_web);
+    web_switch.set_valign(Align::Start);
+    header.append(web_switch.widget());
+    web.append(&header);
+    web.append(&separator());
+    let engine_row = row(t("settings_canopy.web_engine"));
+    let engine_at = |engine: WebEngine| WebEngine::ALL.iter().position(|known| *known == engine).unwrap_or(0);
+    let names: Vec<&str> = WebEngine::ALL.iter().map(|engine| engine.name()).collect();
+    let save = saving(&cfg, |config, at: usize| config.web_engine = WebEngine::ALL[at]);
+    let (engine_button, set_engine) = crate::select_row::compact(&names, engine_at(now.web_engine), save);
+    engine_button.set_sensitive(now.search_web);
+    engine_row.append(&engine_button);
+    web.append(&engine_row);
+    add_card(&web);
+    let (save, engine) = (saving(&cfg, |config, on| config.search_web = on), engine_button.clone());
+    web_switch.connect_state_set(move |_, on| {
+        save(on);
+        engine.set_sensitive(on);
         glib::Propagation::Proceed
     });
-    row.append(&*sw);
-    (row, sw)
-}
 
-fn make_pending_switch_row(title: &str) -> GtkBox {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    row.append(
-        &Label::builder()
-            .label(title)
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .hexpand(true)
-            .valign(Align::Center)
-            .build(),
-    );
-    row.append(&make_pending_badge());
-    let sw = Switch::builder()
-        .active(false)
-        .sensitive(false)
-        .css_classes(["macos-switch"])
-        .valign(Align::Center)
-        .build();
-    row.append(&*sw);
-    row
-}
+    // Teclas rápidas e historial
+    let memory = card();
+    let keys = row_with_note(t("settings_canopy.reset_quick_keys_title"), Some(t("settings_canopy.reset_quick_keys_desc")));
+    keys.append(&erase_button(window, "reset_quick_keys", QuickKeys::reset).0);
+    memory.append(&keys);
+    memory.append(&separator());
+    let history = row_with_note(t("settings_canopy.search_history_title"), Some(t("settings_canopy.search_history_desc")));
+    history.append(&erase_button(window, "search_history", History::forget).0);
+    memory.append(&history);
+    add_card(&memory);
 
-fn make_pending_switch_card_content(title: &str, description: &str) -> GtkBox {
-    let box_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(4)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    let top = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .build();
-    top.append(
-        &Label::builder()
-            .label(title)
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .hexpand(true)
-            .valign(Align::Center)
-            .build(),
-    );
-    top.append(&make_pending_badge());
-    let sw = Switch::builder()
-        .active(false)
-        .sensitive(false)
-        .css_classes(["macos-switch"])
-        .valign(Align::Center)
-        .build();
-    top.append(&*sw);
-    box_col.append(&top);
-    box_col.append(
-        &Label::builder()
-            .label(description)
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    box_col
-}
+    // Resultados del sistema
+    let system = card();
+    system.append(&row_with_note(t("settings_canopy.system_results_title"), Some(t("settings_canopy.system_results_desc"))));
+    let item = |key: &str, on: bool, edit: fn(&mut CanopyConfig, bool)| {
+        let (row, switch) = switch_row(t(key), on, saving(&cfg, edit));
+        system.append(&separator());
+        system.append(&row);
+        (row, switch)
+    };
+    let (_, apps) = item("settings_canopy.item_apps", now.show_apps, |config, on| config.show_apps = on);
+    let (files_row, files) = item("settings_canopy.item_files", now.show_files, |config, on| config.show_files = on);
+    let info = button::info(t("settings_canopy.files_info_tooltip"));
+    let (weak, shared) = (window.downgrade(), cfg.clone());
+    info.connect_clicked(move |_| {
+        if let Some(window) = weak.upgrade() {
+            canopy_sheets::file_kinds(&window, &shared);
+        }
+    });
+    // Entre el nombre y el interruptor.
+    files_row.insert_child_after(&info, files_row.first_child().as_ref());
+    let (_, folders) = item("settings_canopy.item_folders", now.show_folders, |config, on| config.show_folders = on);
+    let (_, menus) = item("settings_canopy.item_menu_items", now.show_menu_items, |config, on| config.show_menu_items = on);
+    let (_, sums) = item("settings_canopy.item_calculations", now.show_calculations, |config, on| config.show_calculations = on);
+    add_card(&system);
 
-fn make_pending_button_row(title: &str, subtitle: Option<&str>, button_label: &str) -> GtkBox {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    let text_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-    text_col.append(
-        &Label::builder()
-            .label(title)
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    if let Some(sub) = subtitle {
-        text_col.append(
-            &Label::builder()
-                .label(sub)
-                .css_classes(["card-section-sub"])
-                .wrap(true)
-                .xalign(0.0)
-                .build(),
-        );
-    }
-    row.append(&text_col);
-    row.append(&make_pending_badge());
-    let (btn_wrap, btn) = button::pill(button_label, surface::Pill::Soft);
-    btn.set_tooltip_text(Some(t("settings_canopy.pending_tooltip")));
-    btn.set_sensitive(false);
-    row.append(&btn_wrap);
-    row
-}
+    // Portapapeles
+    let clips = card();
+    let header = row_with_note(t("settings_canopy.clipboard_results_title"), Some(t("settings_canopy.clipboard_results_desc")));
+    let clips_switch = malus_de_ui::switch::MacSwitch::new(now.show_clipboard);
+    clips_switch.set_valign(Align::Start);
+    header.append(clips_switch.widget());
+    clips.append(&header);
+    clips.append(&separator());
+    let keep = row(t("settings_canopy.clipboard_retention_label"));
+    let save = saving(&cfg, |config, minutes| config.clipboard_retention_minutes = minutes);
+    let (keep_button, set_keep) = select(RETENTION_OPTIONS, retention(now.clipboard_retention_minutes), save);
+    keep_button.set_sensitive(now.show_clipboard);
+    keep.append(&keep_button);
+    clips.append(&keep);
+    clips.append(&separator());
+    let clear = GtkBox::builder().halign(Align::End).css_classes(["wifi-pref-row"]).build();
+    clear.append(&erase_button(window, "clear_clipboard", clipboard::clear).0);
+    clips.append(&clear);
+    add_card(&clips);
+    let (save, keep) = (saving(&cfg, |config, on| config.show_clipboard = on), keep_button.clone());
+    clips_switch.connect_state_set(move |_, on| {
+        save(on);
+        keep.set_sensitive(on);
+        glib::Propagation::Proceed
+    });
 
-fn make_files_info_button() -> Button {
-    let btn = button::info(t("settings_canopy.files_info_tooltip"));
+    // Pie
+    let footer = GtkBox::builder().spacing(10).halign(Align::End).margin_top(2).build();
+    let (wrap, privacy) = button::pill(t("settings_canopy.search_privacy_btn"), surface::Pill::Soft);
+    let (weak, shared) = (window.downgrade(), cfg.clone());
+    privacy.connect_clicked(move |_| {
+        if let Some(window) = weak.upgrade() {
+            canopy_sheets::privacy(&window, &shared);
+        }
+    });
+    footer.append(&wrap);
+    footer.append(&sheets::help(&tf("settings_canopy.help_body", &[("max", &QuickKeys::MAX_LEN.to_string())])));
+    pane.append(&footer);
 
-    let popover = Popover::builder()
-        .autohide(true)
-        .build();
-    let pop_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(4)
-        .margin_top(10)
-        .margin_bottom(10)
-        .margin_start(12)
-        .margin_end(12)
-        .build();
-    pop_box.append(
-        &Label::builder()
-            .label(t("settings_canopy.files_info_title"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    pop_box.append(
-        &Label::builder()
-            .label(t("settings_canopy.files_info_desc"))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .max_width_chars(38)
-            .xalign(0.0)
-            .build(),
-    );
-    popover::set_content(&popover, &pop_box);
-    popover.set_parent(&btn);
-
-    let pop_c = popover.clone();
-    btn.connect_clicked(move |_| pop_c.popup());
-
-    btn
+    let refresh = move || {
+        let loaded = CanopyConfig::load();
+        // Antes que los interruptores: cada uno, al moverse, guarda lo que haya en `cfg`.
+        cfg.replace(loaded.clone());
+        web_switch.set_active(loaded.search_web);
+        engine_button.set_sensitive(loaded.search_web);
+        set_engine(engine_at(loaded.web_engine));
+        apps.set_active(loaded.show_apps);
+        files.set_active(loaded.show_files);
+        folders.set_active(loaded.show_folders);
+        menus.set_active(loaded.show_menu_items);
+        sums.set_active(loaded.show_calculations);
+        clips_switch.set_active(loaded.show_clipboard);
+        keep_button.set_sensitive(loaded.show_clipboard);
+        set_keep(retention(loaded.clipboard_retention_minutes));
+    };
+    (scrolled, Rc::new(refresh))
 }
 
 #[cfg(test)]
@@ -550,12 +230,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn canopy_panel_constants_and_retention_indices_are_consistent() {
-        assert_eq!(CANOPY_PANEL_ID, "canopy");
-        assert_eq!(CANOPY_PANEL_TITLE, "Canopy");
-        assert_eq!(retention_index_for_minutes(30), 0);
-        assert_eq!(retention_index_for_minutes(480), 1);
-        assert_eq!(retention_index_for_minutes(10_080), 2);
-        assert_eq!(retention_index_for_minutes(999), 1);
+    fn an_unknown_retention_shows_the_usual_one() {
+        assert_eq!(retention(30), 30);
+        assert_eq!(retention(10_080), 10_080);
+        assert_eq!(retention(999), 480);
     }
 }

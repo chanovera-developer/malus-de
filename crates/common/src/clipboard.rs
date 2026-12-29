@@ -261,6 +261,10 @@ pub struct HistoryEntry {
     pub size: usize,
     pub kind: ClipKind,
     pub preview: String,
+    /// Cuándo se copió por última vez (segundos Unix); `0` si no consta.
+    pub copied_at: u64,
+    /// El principio del texto, para buscar en él. Vacío si no es texto.
+    pub text: String,
 }
 
 #[derive(Deserialize)]
@@ -269,6 +273,8 @@ struct IndexItem {
     mime_type: String,
     #[serde(default)]
     pinned: bool,
+    #[serde(default)]
+    copied_at: u64,
     size: usize,
 }
 
@@ -277,10 +283,24 @@ struct Index {
     items: Vec<IndexItem>,
 }
 
+/// Vacía el historial. Sin el gestor en marcha, borra lo que dejó guardado.
+pub fn clear() -> std::io::Result<()> {
+    if send(&ClipboardCommand::Clear).is_ok() {
+        return Ok(());
+    }
+    match std::fs::remove_file(history_path().ok_or(std::io::ErrorKind::NotFound)?) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// Lee los primeros `limit` elementos del historial (del más reciente al más antiguo) sin
 /// cargar sus datos completos. Devuelve una lista vacía si no hay historial o está dañado.
 pub fn read_history(limit: usize) -> Vec<HistoryEntry> {
-    let Some(path) = history_path() else { return Vec::new() };
+    history_path().map(|path| read_history_from(&path, limit)).unwrap_or_default()
+}
+
+fn read_history_from(path: &std::path::Path, limit: usize) -> Vec<HistoryEntry> {
     let Ok(file) = std::fs::File::open(path) else { return Vec::new() };
     let mut reader = BufReader::new(file);
     let mut header = String::new();
@@ -306,6 +326,12 @@ pub fn read_history(limit: usize) -> Vec<HistoryEntry> {
             id: item.id,
             kind: ClipKind::classify(&item.mime_type, &head),
             preview: preview(&item.mime_type, &head),
+            copied_at: item.copied_at,
+            text: if is_text_mime(&item.mime_type.to_ascii_lowercase()) {
+                String::from_utf8_lossy(&head).into_owned()
+            } else {
+                String::new()
+            },
             mime_type: item.mime_type,
             pinned: item.pinned,
             size: item.size,
@@ -373,7 +399,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("malus-clip-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("history.dat");
-        let index = r#"{"items":[{"id":3,"mime_type":"text/plain","size":5},{"id":9,"mime_type":"image/png","size":4}]}"#;
+        let index = r#"{"items":[{"id":3,"mime_type":"text/plain","size":5,"copied_at":70},{"id":9,"mime_type":"image/png","size":4}]}"#;
         let mut bytes = format!("{index}\n").into_bytes();
         bytes.extend_from_slice(b"hola!");
         bytes.extend_from_slice(&[1, 2, 3, 4]);
@@ -381,6 +407,9 @@ mod tests {
         assert_eq!(read_item_from(&path, 9), Some(("image/png".into(), vec![1, 2, 3, 4])));
         assert_eq!(read_item_from(&path, 3), Some(("text/plain".into(), b"hola!".to_vec())));
         assert_eq!(read_item_from(&path, 4), None);
+        let listed = read_history_from(&path, 8);
+        assert_eq!(listed.iter().map(|entry| (entry.id, entry.copied_at)).collect::<Vec<_>>(), [(3, 70), (9, 0)]);
+        assert_eq!((listed[0].text.as_str(), listed[1].text.as_str()), ("hola!", ""));
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -162,7 +162,9 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - Responde a cuentas y conversiones mientras se escribe, con el resultado a la derecha: operaciones, porcentajes, unidades, monedas, zonas horarias y cantidades a un ritmo («320 MB a 50 Mbps»).
 - Bloc de cálculo (`Super + 5`): varias líneas, cada una con su resultado. No se guarda en el disco.
 - Los tipos de cambio son de Frankfurter, y solo se descargan al convertir una moneda.
-- El índice se actualiza solo al instalar aplicaciones o cambiar archivos.
+- Busca archivos y carpetas por su nombre en toda la carpeta personal, y elementos en los menús de la aplicación activa. En Ajustes se elige qué tipos salen y en qué ubicaciones no se busca. La lista de archivos se rehace al abrirlo y no se guarda en el disco; la de aplicaciones se actualiza sola al instalarlas.
+- **Teclas rápidas** (`Super + K` sobre un resultado) y un **historial** local: `↑` recupera las búsquedas, y lo que más se elige sale primero.
+- Puede buscar en internet con el navegador. No se envía nada hasta que se elige ese resultado.
 - **Pendiente:** ver [5.7](#57-canopy-dock-y-escritorio).
 
 ### 3.6. Escritorio (`crates/wallpaper`)

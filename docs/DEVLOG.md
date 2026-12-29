@@ -4,6 +4,19 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-29] — Canopy: todo lo de Ajustes, y que funcione
+
+- **La sección** ([`canopy_pane.rs`](../crates/settings/src/canopy_pane.rs), [`canopy_sheets.rs`](../crates/settings/src/canopy_sheets.rs)) sigue la de Spotlight y ya no tiene nada «por implementar»: tipos de archivo visibles, extensiones ocultas, ubicaciones en las que no se busca, teclas rápidas, historial, menús y portapapeles. Borrar algo pregunta antes.
+- **Archivos y carpetas** ([`canopy_files.rs`](../crates/compositor/src/canopy_files.rs)): se busca por nombre en toda la carpeta personal, y también por la carpeta en la que están («facturas junio»). Dos hilos aparte la recorren al abrir Canopy y contestan, así que no detienen el escritorio. La lista vive en la memoria. Quedan fuera lo oculto, `node_modules`, lo marcado con `CACHEDIR.TAG` y las carpetas de otros equipos.
+- **Menús de la app activa:** la barra le da a Canopy los elementos que se pueden elegir ([`menu_shortcuts.rs`](../crates/top-bar/src/ui/menu_shortcuts.rs)), con su menú y su atajo, y los activa.
+- **Teclas rápidas:** `Super + K` sobre un resultado, o un clic en su etiqueta, le da hasta ocho letras o números. Al escribirlas sale el primero.
+- **Historial:** con la barra vacía, `↑` recupera las búsquedas anteriores. Lo que más se elige al escribir algo sube al principio. Solo se apuntan las búsquedas de las que se elige un resultado.
+- **Orden:** gana el nombre que más se parece, y se busca sin tildes. En las descripciones cuenta el principio de una palabra, no cualquier parte.
+- **Internet:** el último resultado abre el navegador con el buscador que se elija, o no sale si se apaga. No se envía nada hasta elegirlo.
+- **Lo que no se ha copiado de macOS:** «Ayudar a mejorar Buscar», porque Malus no recopila nada, y las apps del teléfono. En lugar de «Mostrar contenido relacionado» está la búsqueda en internet.
+- **Fallos encontrados:** la pestaña Portapapeles leía un formato antiguo y salía siempre vacía; el tiempo que se conserva no podía cumplirse, porque no se guardaba cuándo se copió cada cosa; solo se conocían 60 archivos de primer nivel y ninguna carpeta, y borrar el historial del portapapeles desde Ajustes no vaciaba el que seguía en memoria.
+- Pruebas de los crates tocados. En una sesión aislada: el panel y sus hojas, en claro y en oscuro; buscar archivos, dar y usar unas teclas, el historial, el portapapeles, y abrir una ventana de Branches desde su menú. **Sin probar:** arrastrar un archivo a las listas y elegir una carpeta en Privacidad.
+
 ## [2026-12-29] — Canopy: las monedas, en los dos sentidos
 
 - **La moneda de aquí también se convierte sola:** «100 pesos» da dólares, igual que «100 USD» da pesos. Si aquí son dólares, da euros.

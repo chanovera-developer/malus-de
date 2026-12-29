@@ -6753,6 +6753,22 @@ pub struct CanopyConfig {
     /// Tiempo que el historial del portapapeles permanece disponible en Canopy (minutos: 30, 480 o 10080).
     #[serde(default = "default_canopy_clipboard_minutes")]
     pub clipboard_retention_minutes: u64,
+    /// Buscar en los menús de la app activa.
+    #[serde(default = "default_true")]
+    pub show_menu_items: bool,
+    /// Ofrecer buscar en internet lo que se ha escrito.
+    #[serde(default = "default_true")]
+    pub search_web: bool,
+    #[serde(default)]
+    pub web_engine: crate::canopy::WebEngine,
+    /// Tipos de archivo que no salen, por grupos y por extensión (en minúsculas y sin punto).
+    #[serde(default)]
+    pub hidden_kinds: Vec<crate::canopy::FileKind>,
+    #[serde(default)]
+    pub hidden_extensions: Vec<String>,
+    /// Ubicaciones en las que no se busca.
+    #[serde(default)]
+    pub excluded_folders: Vec<PathBuf>,
 }
 
 impl Default for CanopyConfig {
@@ -6764,6 +6780,12 @@ impl Default for CanopyConfig {
             show_calculations: true,
             show_clipboard: true,
             clipboard_retention_minutes: default_canopy_clipboard_minutes(),
+            show_menu_items: true,
+            search_web: true,
+            web_engine: crate::canopy::WebEngine::default(),
+            hidden_kinds: Vec::new(),
+            hidden_extensions: Vec::new(),
+            excluded_folders: Vec::new(),
         }
     }
 }
@@ -6798,22 +6820,6 @@ impl CanopyConfig {
         })?;
         write_file_atomic_if_changed(&path, &raw)?;
         Ok(())
-    }
-
-    /// Borra el archivo persistido del historial del portapapeles de Malus DE.
-    pub fn clear_clipboard_history() -> std::io::Result<()> {
-        let data_home = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-                PathBuf::from(home).join(".local/share")
-            });
-        let history_path = data_home.join("malus-de/clipboard-history.dat");
-        match std::fs::remove_file(history_path) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(err),
-        }
     }
 }
 
@@ -7723,6 +7729,10 @@ mod tests {
             show_calculations: false,
             show_clipboard: false,
             clipboard_retention_minutes: 30,
+            web_engine: crate::canopy::WebEngine::Brave,
+            hidden_kinds: vec![crate::canopy::FileKind::Developer],
+            hidden_extensions: vec!["log".into()],
+            ..CanopyConfig::default()
         })
         .unwrap();
         let parsed: CanopyConfig = toml::from_str(&serialized).unwrap();
@@ -7730,6 +7740,12 @@ mod tests {
         assert!(!parsed.show_calculations);
         assert!(!parsed.show_clipboard);
         assert_eq!(parsed.clipboard_retention_minutes, 30);
+        assert_eq!(parsed.web_engine, crate::canopy::WebEngine::Brave);
+        assert_eq!(parsed.hidden_kinds, [crate::canopy::FileKind::Developer]);
+        assert_eq!(parsed.hidden_extensions, ["log"]);
+        // El archivo de antes, sin lo nuevo.
+        let old: CanopyConfig = toml::from_str("show_files = false\n").unwrap();
+        assert_eq!(old, CanopyConfig { show_files: false, ..CanopyConfig::default() });
     }
 
     #[test]

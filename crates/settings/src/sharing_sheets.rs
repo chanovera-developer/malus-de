@@ -475,7 +475,8 @@ impl ListCard {
 
     /// Cambia las filas.
     pub(crate) fn set_rows(&self, rows: Vec<GtkBox>) {
-        while let Some(row) = self.list.first_child() {
+        // Solo las filas: el texto de lista vacía también es hijo suyo.
+        while let Some(row) = self.list.row_at_index(0) {
             self.list.remove(&row);
         }
         for row in rows {
