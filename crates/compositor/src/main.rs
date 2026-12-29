@@ -1,3 +1,4 @@
+mod access_keys;
 pub mod app_switcher;
 pub mod app_switcher_bar;
 mod app_switcher_row;
@@ -61,6 +62,7 @@ pub mod widget_sheet;
 pub mod window_corners;
 pub mod workspace_transition;
 pub mod workspaces;
+mod zoom;
 
 use malus_de_common::logging::init_logging;
 use std::process::{Child, Command};

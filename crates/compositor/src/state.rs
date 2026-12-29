@@ -716,6 +716,10 @@ pub struct MalusState {
     pub lockscreen_respawn_at: Option<Instant>,
     pub session_locked_flag: Arc<AtomicBool>,
     pub greeter_mode: bool,
+    pub access_keys: crate::access_keys::AccessKeys,
+    pub zoom: crate::zoom::Zoom,
+    /// Terminal virtual pedida con una tecla que ha pasado por [`crate::access_keys`].
+    pub wanted_terminal: Option<i32>,
     pub fractional_scale_manager_state: FractionalScaleManagerState,
     pub viewporter_state: ViewporterState,
     /// `zxdg_foreign_v2`: el panel Abrir/Guardar importa la ventana de la app que lo pidió
@@ -2481,6 +2485,9 @@ impl MalusState {
             lockscreen_respawn_at: None,
             session_locked_flag: Arc::new(AtomicBool::new(false)),
             greeter_mode: crate::is_greeter_mode(),
+            access_keys: Default::default(),
+            zoom: Default::default(),
+            wanted_terminal: None,
             fractional_scale_manager_state,
             viewporter_state,
             xdg_foreign_state,
@@ -4196,6 +4203,13 @@ impl MalusState {
                         variant
                     );
                     self.apply_keyboard_layout(&layout, &variant);
+                }
+                IpcMessage::SetInputAids { aids, zoomed } => {
+                    tracing::info!("📥 IPC SetInputAids recibido: {aids:?}, zoom {zoomed:?}");
+                    self.set_input_aids(aids);
+                    if let Some(on) = zoomed {
+                        self.zoom.show(on);
+                    }
                 }
                 IpcMessage::SwitchToWindow { window_id } => {
                     tracing::info!("📥 IPC SwitchToWindow recibido para: {}", window_id);

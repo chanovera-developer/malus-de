@@ -44,7 +44,7 @@ fn player(bus: &Connection, name: &str) -> Option<Media> {
         return None;
     }
     let art = text(meta.get("mpris:artUrl"));
-    let art = art.starts_with("file://").then(|| gio::prelude::FileExt::path(&gio::File::for_uri(&art))).flatten();
+    let art = crate::file_chooser::uri_to_path(&art);
     Some(Media {
         player: name.to_string(),
         title,

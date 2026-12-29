@@ -619,6 +619,13 @@ pub enum IpcMessage {
     ReloadDisplayBrightness,
     /// Notificación o solicitud de recarga de configuración de Fondo de pantalla (wallpaper.toml)
     ReloadWallpaperConfig,
+    /// Las ayudas de accesibilidad del teclado, el puntero y la pantalla
+    SetInputAids {
+        aids: crate::accessibility::InputAids,
+        /// Agranda ya la pantalla o la deja como estaba
+        #[serde(default)]
+        zoomed: Option<bool>,
+    },
     /// Solicitud de cambio en vivo de la distribución de teclado XKB (ej. "latam", "es", "us")
     SetKeyboardLayout {
         layout: String,

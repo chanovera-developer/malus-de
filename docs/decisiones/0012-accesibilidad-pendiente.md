@@ -8,7 +8,7 @@
 
 ## 1. Integrado directamente con Linux (`GSettings`, `Orca`, `speech-dispatcher`)
 - **VoiceOver (`Accesibilidad2.png`)**: Conecta con `org.gnome.desktop.a11y.applications` `screen-reader-enabled` e inicia/detiene `/usr/bin/orca` (además de abrir `orca -s` desde *"Abrir Utilidad VoiceOver..."*).
-- **Zoom (`Accesibilidad3.png`)**: Conecta con `org.gnome.desktop.a11y.applications` `screen-magnifier-enabled`.
+- **Zoom (`Accesibilidad3.png`)**: lo hace el compositor (`crates/compositor/src/zoom.rs`), con `⌥⌘8`, `⌥⌘=`, `⌥⌘−` y la rueda. Ver la sección 3.
 - **Pantalla (`Accesibilidad5.png`)**:
   - *Invertir colores*: `org.gnome.desktop.a11y.magnifier` `invert-lightness`.
   - *Aumentar contraste*: `org.gnome.desktop.a11y.interface` `high-contrast`.
@@ -42,3 +42,9 @@
 5. **Sonidos de fondo y Adaptaciones de audífonos (`Accesibilidad13.png`)**: Requieren generador/filtro DSP integrado en PipeWire.
 6. **Reconocimiento de nombres (`Accesibilidad16.png`)**, **Voz personal (`Accesibilidad18.png`)**, **Atajos de voz (`Accesibilidad19.png`)** y **Siri (`Accesibilidad20.png`)**: Funciones de modelos neuronales locales etiquetadas `por implementar`.
 
+---
+
+## 3. Actualización del 2026-12-28: las ayudas de entrada y el zoom son del compositor
+GSettings solo guarda la preferencia: quien aplica el tecleado fácil, las teclas lentas, las teclas para el mouse y el zoom en GNOME es Mutter. En Malus los aplica su compositor (`access_keys.rs`, `zoom.rs`), que recibe la configuración por IPC al cambiarla. Así valen con cualquier aplicación y también en la ventana de inicio de sesión, donde no hay GSettings de nadie.
+
+Quedan «por implementar» los estilos de zoom que no son a pantalla completa y el teclado en pantalla dentro de la sesión; el de la ventana de inicio (`crates/session-lock/src/screen_keyboard.rs`) escribe solo en sus propios campos.

@@ -5,6 +5,8 @@ use std::{fs, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::login_window::Aid;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AccessibilityConfig {
@@ -191,13 +193,71 @@ impl AccessibilityConfig {
         Self::default()
     }
 
+    /// Lo guarda y, si cambia algo del teclado, el puntero o el zoom, se lo dice al compositor.
     pub fn save(&self) {
         let path = Self::config_path();
+        let aids = InputAids::from(self);
+        let changed = InputAids::from(&Self::load()) != aids;
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
         if let Ok(raw) = toml::to_string_pretty(self) {
             let _ = fs::write(path, raw);
+        }
+        if changed {
+            aids.apply(None);
+        }
+    }
+}
+
+/// La tecla que, mantenida, hace que la rueda agrande la pantalla. En el orden en que se ofrecen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ZoomModifier {
+    #[default]
+    Control,
+    Option,
+    Command,
+}
+
+/// Las ayudas que hace el compositor con el teclado, el puntero y la pantalla.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InputAids {
+    pub sticky: bool,
+    pub slow: bool,
+    pub mouse: bool,
+    pub zoom_keys: bool,
+    pub zoom_wheel: Option<ZoomModifier>,
+}
+
+impl InputAids {
+    /// Se las da al compositor. `zoomed`: además, agranda ya la pantalla o la deja como estaba.
+    pub fn apply(self, zoomed: Option<bool>) {
+        let _ = crate::ipc::IpcClient::send_command(crate::ipc::IpcMessage::SetInputAids { aids: self, zoomed });
+    }
+
+    /// Las de la ventana de inicio de sesión, donde el zoom es todo o nada.
+    pub fn of_login(on: impl Fn(Aid) -> bool) -> Self {
+        Self {
+            sticky: on(Aid::StickyKeys),
+            slow: on(Aid::SlowKeys),
+            mouse: on(Aid::MouseKeys),
+            zoom_keys: on(Aid::Zoom),
+            zoom_wheel: on(Aid::Zoom).then_some(ZoomModifier::Control),
+        }
+    }
+}
+
+impl From<&AccessibilityConfig> for InputAids {
+    fn from(cfg: &AccessibilityConfig) -> Self {
+        let modifier = [ZoomModifier::Control, ZoomModifier::Option, ZoomModifier::Command];
+        Self {
+            sticky: cfg.sticky_keys,
+            slow: cfg.slow_keys,
+            mouse: cfg.mouse_keys,
+            zoom_keys: cfg.zoom_shortcuts,
+            zoom_wheel: cfg.zoom_scroll_gesture.then(|| modifier.get(cfg.zoom_modifier_idx).copied().unwrap_or_default()),
         }
     }
 }

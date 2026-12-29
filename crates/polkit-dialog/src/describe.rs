@@ -275,6 +275,7 @@ fn malus_script(script: &str, rest: &[&str]) -> Option<Deed> {
         ["malus-de-sharing", "files", "off"] => deed("share_files_off"),
         ["malus-de-users", rest @ ..] => users(rest),
         ["malus-de-privacy", rest @ ..] => privacy(rest),
+        ["malus-de-login-window", rest @ ..] => login_window(rest),
         ["malus-de-sharing", "hostname", "set", name] => Some(deed("hostname_set")?.with("name", name)),
         _ => None,
     }
@@ -319,6 +320,19 @@ fn privacy(args: &[&str]) -> Option<Deed> {
         ["updates", "on"] => deed("security_updates_on"),
         ["updates", "off"] => deed("security_updates_off"),
         ["recovery-key", device] => Some(deed("recovery_key")?.with("name", device)),
+        _ => None,
+    }
+}
+
+fn login_window(args: &[&str]) -> Option<Deed> {
+    match args {
+        ["mode", "list"] => deed("login_window_list"),
+        ["mode", "name"] => deed("login_window_name"),
+        ["power", "on"] => deed("login_window_power_on"),
+        ["power", "off"] => deed("login_window_power_off"),
+        ["message", "on"] => deed("login_window_message_on"),
+        ["message", "off"] => deed("login_window_message_off"),
+        ["aids", _] => deed("login_window_aids"),
         _ => None,
     }
 }
@@ -464,6 +478,13 @@ mod tests {
             &["sh", "-c", "x", "malus-de-privacy", "updates", "on"],
             &["sh", "-c", "x", "malus-de-privacy", "updates", "off"],
             &["sh", "-c", "x", "malus-de-privacy", "recovery-key", "/dev/nvme0n1p3"],
+            &["sh", "-c", "x", "malus-de-login-window", "mode", "list"],
+            &["sh", "-c", "x", "malus-de-login-window", "mode", "name"],
+            &["sh", "-c", "x", "malus-de-login-window", "power", "on"],
+            &["sh", "-c", "x", "malus-de-login-window", "power", "off"],
+            &["sh", "-c", "x", "malus-de-login-window", "message", "on"],
+            &["sh", "-c", "x", "malus-de-login-window", "message", "off"],
+            &["sh", "-c", "x", "malus-de-login-window", "aids", "zoom,mouse"],
             &["sh", "-c", "x", "malus-de-sharing", "ssh", "on"],
             &["sh", "-c", "x", "malus-de-sharing", "ssh", "off"],
             &["sh", "-c", "x", "malus-de-sharing", "printing", "on"],

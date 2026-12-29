@@ -404,6 +404,14 @@ pub fn dispatch_keyboard_input<FVt, FExit>(
                     return KeyDecision::Intercept;
                 }
 
+                // El zoom de accesibilidad, también antes de entrar.
+                if state.zoom.uses_keys() {
+                    if let Some(key) = crate::zoom::shortcut(modifiers, sym, &raw_syms) {
+                        state.zoom.press(key);
+                        return KeyDecision::Intercept;
+                    }
+                }
+
                 // 2. Teclas multimedia y hardware
                 if let Some(media_action) =
                     crate::media_keys::detect_media_key_action(sym, &raw_syms, key, modifiers)

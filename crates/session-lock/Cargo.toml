@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 malus-de-biometrics.workspace = true
-malus-de-common.workspace = true
+malus-de-common = { workspace = true, features = ["dbus"] }
 gtk4.workspace = true
 gdk-pixbuf.workspace = true
 libadwaita.workspace = true

@@ -742,7 +742,7 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
         },
     ));
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    card.append(&a11y_selector_row(
+    let style_row = a11y_selector_row(
         t("settings_accessibility.zoom_style_title"),
         &[
             t("settings_accessibility.zoom_style_fullscreen"),
@@ -757,7 +757,10 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
                 c.borrow().save();
             }
         },
-    ));
+    );
+    // Solo está hecho el de pantalla completa.
+    style_row.insert_child_after(&crate::general_pane::make_pending_badge(), style_row.first_child().as_ref());
+    card.append(&style_row);
 
     let adv_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -1474,7 +1477,7 @@ fn build_keyboard_a11y_pane(
         t("settings_accessibility.kb_onscreen_title"),
         Some(t("settings_accessibility.kb_onscreen_desc")),
         cfg.borrow().onscreen_keyboard,
-        false,
+        true,
         {
             let c = cfg.clone();
             move |v| {

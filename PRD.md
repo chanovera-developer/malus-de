@@ -204,7 +204,8 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 ### 3.10. Bloqueo, acceso y permisos (`crates/session-lock`, `crates/polkit-agent`, `crates/biometrics`)
 
 - Bloqueo con `ext-session-lock-v1` y PAM. Si el programa de bloqueo falla, la pantalla queda en negro y se relanza: nunca se ve el escritorio.
-- El mismo programa sirve de pantalla de acceso para greetd. La cuenta de invitado entra sin contraseña, y al fallar se enseña la pista de quien la tenga.
+- Con la sesión bloqueada se ve lo que suena, con sus controles, y lo que avanza cada app.
+- El mismo programa sirve de pantalla de acceso para greetd, con la lista de cuentas o pidiendo el nombre. Tiene un menú con lector de pantalla, zoom, teclado en pantalla y ayudas de teclas. La cuenta de invitado entra sin contraseña, y al fallar se enseña la pista de quien la tenga.
 - Diálogo de autorización propio para polkit, con contraseña o huella. Dice qué se va a hacer y quién lo pide, en el idioma de Malus.
 - **Huella:** desbloquea la sesión, Contraseñas y Wallet, y autoriza cambios. Cada uso tiene su interruptor en Ajustes → Biometría y contraseña, y tras cinco huellas equivocadas hace falta la contraseña. Al encender el equipo se entra siempre con ella.
 - **Pendiente:** reconocimiento facial.
@@ -319,7 +320,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M21** | Métodos de entrada, emojis y juegos | 📋 | Sin empezar. |
 | **M22** | Concentración y avisos | ✅ | |
 | **M23** | Ajustes completos y privacidad | 🟡 | Hechos los paneles, polkit propio, huella, permisos por app, modo hermético y los avisos de cámara y micrófono en uso; falta el de pantalla compartida, que depende de M20. |
-| **M24** | Accesibilidad | 🟡 | Hechos mezclador, lector de pantalla y reducir transparencia; reducir movimiento es parcial y falta el zoom. |
+| **M24** | Accesibilidad | 🟡 | Hechos mezclador, lector de pantalla, reducir transparencia, zoom de pantalla, tecleado fácil, teclas lentas y teclas para el mouse; reducir movimiento es parcial y falta el teclado en pantalla dentro de la sesión. |
 | **M25** | Navegador | 📋 | Sin empezar ([Anexo A](#anexo-a-plan-del-navegador-m25)). |
 | **M26** | Graft y continuidad entre equipos | 🟡 | Implementado para dos equipos; falta probarlo en equipos reales y admitir un tercero ([ADR 0018](docs/decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md), [0025](docs/decisiones/0025-continuidad-espacial-control-pantalla-ventana.md)). |
 | **M27** | Teléfono Android | 🟡 | Implementado; faltan pruebas con teléfonos y los paquetes ([ADR 0019](docs/decisiones/0019-telefono-android-duplicacion-y-continuidad.md)). |
@@ -379,7 +380,7 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 - **Emojis y símbolos:** selector junto al cursor de texto, con búsqueda, símbolos matemáticos, flechas, divisas y kaomojis (`Ctrl + Super + Espacio`).
 - **Juegos y escritorio remoto:** `pointer-constraints-v1` y `relative-pointer-v1`.
 - **Privacidad:** aviso en la barra cuando se comparta la pantalla (M20), y también cuando la cámara del teléfono se use sin `v4l2loopback`: esa no pasa por `/dev/video*`.
-- **Accesibilidad:** zoom de pantalla en el compositor y reducir movimiento en todo el sistema. Hoy solo lo respetan los modales, Canopy, el Hoyo Negro y la gelatina. El resto, en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
+- **Accesibilidad:** el teclado en pantalla dentro de la sesión, los otros estilos de zoom y su gesto en el trackpad, un indicador de las teclas retenidas por el tecleado fácil, y reducir movimiento en todo el sistema. Hoy este solo lo respetan los modales, Canopy, el Hoyo Negro y la gelatina. El resto, en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
 
 ### 5.5. Ajustes que se guardan pero no hacen nada
 
@@ -389,7 +390,6 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 
 **Con la etiqueta «por implementar».** Ya avisan; falta hacerlas:
 
-- **Pantalla bloqueada:** actividades en vivo y forma de la ventana de acceso.
 - **Tiempo de uso:** límites, horario, aplicaciones bloqueadas y restricciones de contenido.
 - **Escritorio y Dock:** preguntar al cerrar documentos y cerrar las ventanas al salir de una app.
 - **Mission Control:** espacios separados por pantalla.
@@ -489,6 +489,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Privacidad y seguridad:** quitar y dar permisos a una app Flatpak de uso diario, desactivar la cámara, negar el micrófono en una videollamada, activar los accesorios y conectar una memoria USB con la sesión abierta y bloqueada, crear la clave de recuperación, y cerrar la sesión por inactividad.
 - [ ] **Huella, con un lector de verdad:** registrar un dedo, desbloquear la sesión, volver de una suspensión, abrir Contraseñas y Wallet, y autorizar la instalación de una app.
 - [ ] **Bloqueo:** la espera tras varios intentos fallidos y el acceso con varios usuarios.
+- [ ] **Pantalla bloqueada:** las tarjetas con un reproductor y una descarga reales; entrar con «Nombre y contraseña»; el lector de pantalla antes de entrar, y el zoom con dos pantallas y en un equipo modesto.
 - [ ] **Almacenamiento:** desinstalar una aplicación.
 - [ ] **Aspecto:** repasar el cristal de menús, Canopy, captura, Quick Look, notificaciones y barras laterales, en claro y en oscuro.
 

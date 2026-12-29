@@ -28,6 +28,9 @@ pub mod ipc;
 pub mod keyboard_layouts;
 pub mod link;
 pub mod logging;
+pub mod login_window;
+#[cfg(feature = "dbus")]
+pub mod media;
 pub mod memory;
 pub mod menubar_apps;
 pub mod night_shift;

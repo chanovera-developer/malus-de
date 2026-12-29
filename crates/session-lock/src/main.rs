@@ -1,9 +1,12 @@
+mod activities;
+mod aids;
 mod auth;
 mod blur_bg;
 mod greeter;
 mod intrusion;
 mod lock_protocol;
 mod scale_fade;
+mod screen_keyboard;
 mod touch;
 mod users;
 
@@ -20,10 +23,11 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 use malus_de_common::accounts;
 use malus_de_common::{
-    config::{DisplaysConfig, InputConfig, KeyboardPrefsConfig, LockScreenConfig},
+    config::{DisplaysConfig, InputConfig, KeyboardPrefsConfig, LockScreenConfig, LoginWindowMode},
     keyboard_layouts::InputSource,
     i18n::{t, tf},
     logging::init_logging,
+    login_window::{Aid, LoginWindow},
 };
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -53,9 +57,19 @@ struct GreeterContext {
     selected_user_idx: Cell<usize>,
     selected_session_idx: Cell<usize>,
     manual_user_mode: Cell<bool>,
+    /// Lo que se eligió en Ajustes para esta ventana.
+    login: LoginWindow,
+}
+
+impl GreeterContext {
+    /// No se enseña quién usa el equipo: hay que escribir el nombre.
+    fn asks_name(&self) -> bool {
+        self.login.mode == LoginWindowMode::NameAndPassword
+    }
 }
 
 const LOCK_CSS: &str = include_str!("styles/lock.css");
+const MENU_CSS: &str = include_str!("styles/menu.css");
 const CONTROL_HEIGHT: i32 = 34;
 const MAX_CONTROL_HEIGHT: i32 = 37;
 const AVATAR_START_SIZE: f64 = 38.0;
@@ -77,6 +91,7 @@ struct LockSessionState {
     protocol_lock: RefCell<Option<lock_protocol::SessionLockGuard>>,
     intrusion: RefCell<intrusion::IntrusionState>,
     touch: touch::Touch,
+    aids: aids::Aids,
 }
 
 impl LockSessionState {
@@ -87,6 +102,10 @@ impl LockSessionState {
         intrusion: intrusion::IntrusionState,
     ) -> Rc<Self> {
         let has_intrusion = intrusion.failed_attempts > 0;
+        let aids = match &greeter {
+            Some(ctx) => aids::Aids::for_login(&ctx.login, mode.is_demo()),
+            None => aids::Aids::for_lock(),
+        };
         let revealed = mode.is_greeter() || has_intrusion;
         Rc::new(Self {
             mode,
@@ -101,6 +120,7 @@ impl LockSessionState {
             protocol_lock: RefCell::new(protocol_lock),
             intrusion: RefCell::new(intrusion),
             touch: touch::Touch::default(),
+            aids,
         })
     }
 
@@ -126,6 +146,7 @@ impl LockSessionState {
         *self.primary_entry.borrow_mut() = None;
         *self.reveal_login_cb.borrow_mut() = None;
         self.touch.forget_window();
+        self.aids.forget_window();
     }
 }
 
@@ -221,12 +242,14 @@ fn main() -> Result<()> {
             .as_deref()
             .and_then(|id| sessions_list.iter().position(|s| s.id == id))
             .unwrap_or(0);
+        let login = LoginWindow::load();
         let ctx = GreeterContext {
             users: users_list,
             sessions: sessions_list,
             selected_user_idx: Cell::new(selected_user_idx),
             selected_session_idx: Cell::new(selected_session_idx),
-            manual_user_mode: Cell::new(false),
+            manual_user_mode: Cell::new(login.mode == LoginWindowMode::NameAndPassword),
+            login,
         };
         (None, intrusion::IntrusionState::default(), Some(ctx))
     } else {
@@ -269,14 +292,14 @@ fn main() -> Result<()> {
     let app = Application::builder().application_id(app_id).build();
 
     app.connect_startup(|_| {
-        let provider = CssProvider::new();
-        provider.load_from_string(LOCK_CSS);
-        if let Some(display) = gtk4::gdk::Display::default() {
-            gtk4::style_context_add_provider_for_display(
-                &display,
-                &provider,
-                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
+        let Some(display) = gtk4::gdk::Display::default() else { return };
+        for (css, priority) in [
+            (LOCK_CSS, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION),
+            (MENU_CSS, gtk4::STYLE_PROVIDER_PRIORITY_USER + 1),
+        ] {
+            let provider = CssProvider::new();
+            provider.load_from_string(css);
+            gtk4::style_context_add_provider_for_display(&display, &provider, priority);
         }
     });
 
@@ -483,6 +506,41 @@ fn paint_frosted_backdrop(
         }
         let _ = cr.restore();
     }
+}
+
+/// `content` sobre un cristal con las esquinas squircle.
+fn glass_card(
+    content: &impl IsA<gtk4::Widget>,
+    radius: f64,
+    root: glib::WeakRef<Overlay>,
+    assets: Option<blur_bg::LockWallpaperAssets>,
+) -> Overlay {
+    let card = Overlay::builder().halign(Align::Center).build();
+    let glass = DrawingArea::new();
+    let weak = card.downgrade();
+    glass.set_draw_func(move |_, cr, w, h| {
+        let (w, h) = (f64::from(w), f64::from(h));
+        let _ = cr.save();
+        squircle_path(cr, w, h, radius);
+        cr.clip();
+        if let (Some(card), Some(root)) = (weak.upgrade(), root.upgrade()) {
+            paint_frosted_backdrop(cr, &card, &root, assets.as_ref());
+        }
+        cr.set_source_rgba(0.10, 0.12, 0.17, 0.42);
+        let _ = cr.paint();
+        let _ = cr.restore();
+        let _ = cr.save();
+        cr.translate(0.5, 0.5);
+        squircle_path(cr, w - 1.0, h - 1.0, radius - 0.5);
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.20);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+        let _ = cr.restore();
+    });
+    card.set_child(Some(&glass));
+    card.add_overlay(content);
+    card.set_measure_overlay(content, true);
+    card
 }
 
 fn create_squircle_entry_shell(
@@ -1135,9 +1193,12 @@ fn build_lock_window(
 
     let root_overlay = Overlay::builder().hexpand(true).vexpand(true).build();
 
+    let asks_name = state.greeter.as_ref().is_some_and(GreeterContext::asks_name);
     let assets = if is_greeter {
+        // El fondo de quien entró la última vez también diría quién usa el equipo.
         let initial_user = state
             .selected_greeter_user()
+            .filter(|_| !asks_name)
             .map(|u| u.username.as_str());
         blur_bg::build_greeter_wallpaper_assets(mon_w, mon_h, initial_user)
     } else {
@@ -1271,6 +1332,7 @@ fn build_lock_window(
 
         let user_chip_buttons: Rc<RefCell<Vec<Button>>> = Rc::new(RefCell::new(Vec::new()));
         let multi_user_greeter = is_greeter
+            && !asks_name
             && state
                 .greeter
                 .as_ref()
@@ -1340,6 +1402,11 @@ fn build_lock_window(
             }
             bottom_login_box.append(&users_row);
             bottom_login_box.append(&manual_username_shell);
+        } else if asks_name {
+            manual_username_shell.set_visible(true);
+            // La flecha de entrar está solo junto a la contraseña: así quedan los dos campos en columna.
+            manual_username_shell.set_margin_end(CONTROL_HEIGHT + 8);
+            bottom_login_box.append(&manual_username_shell);
         } else {
             bottom_login_box.append(&avatar_widget);
             bottom_login_box.append(&user_label);
@@ -1355,7 +1422,7 @@ fn build_lock_window(
 
         let is_error = Rc::new(Cell::new(false));
         let password_entry = PasswordEntry::builder()
-            .placeholder_text(password_placeholder(&initial_username))
+            .placeholder_text(if asks_name { t("session_lock.password_placeholder") } else { password_placeholder(&initial_username) })
             .css_classes(["lock-password-entry"])
             .show_peek_icon(true)
             .valign(Align::Center)
@@ -1382,7 +1449,7 @@ fn build_lock_window(
 
         let entry_shell =
             create_squircle_entry_shell(&password_entry, &is_error, &root_overlay, assets.clone());
-        let btn_shell = create_squircle_button_shell(&unlock_btn, &root_overlay, assets);
+        let btn_shell = create_squircle_button_shell(&unlock_btn, &root_overlay, assets.clone());
         input_row.append(&entry_shell);
         input_row.append(&btn_shell);
         bottom_login_box.append(&input_row);
@@ -1414,6 +1481,9 @@ fn build_lock_window(
             .visible(false)
             .build();
         bottom_login_box.append(&intrusion_label);
+        if state.mode == AppMode::Lock && lock_cfg.show_live_activities {
+            root_box.append(&activities::build(&root_overlay, assets.clone()));
+        }
         root_box.append(&bottom_login_box);
 
         // Conectar selección de usuario en modo greeter multi-usuario
@@ -1458,28 +1528,38 @@ fn build_lock_window(
                     }
                 });
             }
-            let pwd_next = password_entry.clone();
-            manual_username_entry.connect_activate(move |_| {
-                pwd_next.grab_focus();
-            });
         }
-
-        // 2b. Mensaje personalizado en pantalla bloqueada (si está habilitado en Ajustes)
-        if !is_greeter {
-            if let Some(custom_msg) = lock_cfg.effective_lock_message() {
-                let msg_lbl = Label::builder()
-                    .label(custom_msg)
-                    .css_classes(["lock-custom-message"])
-                    .halign(Align::Center)
-                    .justify(gtk4::Justification::Center)
-                    .wrap(true)
-                    .max_width_chars(68)
-                    .build();
-                root_box.append(&msg_lbl);
+        let pwd_next = password_entry.clone();
+        manual_username_entry.connect_activate(move |_| {
+            pwd_next.grab_focus();
+        });
+        let (bg, wrong) = (manual_username_shell.child(), is_user_error.clone());
+        manual_username_entry.connect_changed(move |_| {
+            if wrong.replace(false) {
+                if let Some(bg) = &bg {
+                    bg.queue_draw();
+                }
             }
+        });
+
+        // 2b. El mensaje y los botones de apagado: los de quien bloqueó, o los del equipo antes de entrar.
+        let (message, shows_power) = match &state.greeter {
+            Some(g) => (g.login.message.as_deref(), g.login.power_buttons),
+            None => (lock_cfg.effective_lock_message(), lock_cfg.show_power_buttons),
+        };
+        if let Some(message) = message {
+            let msg_lbl = Label::builder()
+                .label(message)
+                .css_classes(["lock-custom-message"])
+                .halign(Align::Center)
+                .justify(gtk4::Justification::Center)
+                .wrap(true)
+                .max_width_chars(68)
+                .build();
+            root_box.append(&msg_lbl);
         }
 
-        // 2c. Botones Reposo, Reiniciar y Apagar (siempre visibles en greeter; en lock según show_power_buttons)
+        // 2c. Botones Reposo, Reiniciar y Apagar
         let power_bar = GtkBox::builder()
             .orientation(Orientation::Horizontal)
             .halign(Align::Center)
@@ -1487,7 +1567,7 @@ fn build_lock_window(
             .spacing(28)
             .css_classes(["lock-power-bar"])
             .build();
-        if is_greeter || lock_cfg.show_power_buttons {
+        if shows_power {
             let make_power_btn = |icon: &str, text: &str, action: &'static str| -> GtkBox {
                 let col = GtkBox::builder()
                     .orientation(Orientation::Vertical)
@@ -1543,6 +1623,24 @@ fn build_lock_window(
             pwd_focus.connect_enter(move |_| bar_focus.set_can_focus(false));
             password_entry.add_controller(pwd_focus);
         }
+
+        let keyboard = glass_card(&screen_keyboard::build(&window), 20.0, root_overlay.downgrade(), assets.clone());
+        keyboard.set_margin_top(14);
+        root_box.append(&keyboard);
+        state.aids.show_keyboard_in(&keyboard);
+        let state_say = state.clone();
+        window.connect_focus_widget_notify(move |window| {
+            let name = gtk4::prelude::GtkWindowExt::focus(window).as_ref().and_then(aids::describe);
+            if let Some(name) = name {
+                state_say.aids.say(&name);
+            }
+        });
+        let state_say = state.clone();
+        error_label.connect_visible_notify(move |label| {
+            if label.is_visible() {
+                state_say.aids.say(&label.text());
+            }
+        });
 
         // Animación estilo Sequoia al despertar: viñeta sutil + resorte orgánico en login y avatar
         let anim_gen = Rc::new(Cell::new(0u64));
@@ -1642,8 +1740,9 @@ fn build_lock_window(
         screen_click.set_button(0);
         let rev_click = reveal_login.clone();
         let state_click = state.clone();
-        screen_click.connect_pressed(move |_, _, _, _| {
-            if !state_click.revealed.get() {
+        screen_click.connect_pressed(move |gesture, _, x, y| {
+            let on_card = gesture.widget().is_some_and(|window| activities::at(&window, x, y));
+            if !state_click.revealed.get() && !on_card {
                 rev_click();
             }
         });
@@ -2234,6 +2333,8 @@ fn build_lock_window(
             });
             top_bar.append(&kb_btn);
 
+            top_bar.append(&aids_menu(state));
+
             // Selector discreto de entorno Wayland (solo visible cuando hay 2+ sesiones instaladas)
             if let Some(ref g) = state.greeter {
                 if g.sessions.len() >= 2 {
@@ -2307,14 +2408,15 @@ fn build_lock_window(
             root_overlay.add_overlay(&top_bar);
         }
 
-        let pwd_focus_initial = password_entry.clone();
+        let focus_initial: gtk4::Widget =
+            if asks_name { manual_username_entry.upcast() } else { password_entry.clone().upcast() };
         *state.primary_entry.borrow_mut() = Some(password_entry);
         window.set_child(Some(&root_overlay));
         window.present();
         animate_lock_enter(&window, &root_overlay, Some(&ui_scale_box));
         if state.revealed.get() {
             glib::idle_add_local_once(move || {
-                pwd_focus_initial.grab_focus();
+                focus_initial.grab_focus();
             });
         }
         state.backdrop_overlays.borrow_mut().push(root_overlay);
@@ -2336,6 +2438,34 @@ fn build_lock_window(
     }
 
     state.windows.borrow_mut().push(window);
+}
+
+/// El menú de accesibilidad de la ventana de inicio de sesión. Lo que se cambia vale hasta que alguien entra.
+fn aids_menu(state: &Rc<LockSessionState>) -> MenuButton {
+    let list = GtkBox::builder().orientation(Orientation::Vertical).spacing(1).build();
+    for aid in Aid::ALL.into_iter().filter(|aid| aids::Aids::available(*aid)) {
+        let check = Image::builder().icon_name("object-select-symbolic").pixel_size(13).build();
+        check.set_opacity(f64::from(u8::from(state.aids.has(aid))));
+        let row = GtkBox::builder().spacing(8).build();
+        row.append(&check);
+        row.append(&Label::new(Some(t(aid.title_key()))));
+        let item = Button::builder().child(&row).has_frame(false).css_classes(["greeter-popover-item"]).build();
+        let state = state.clone();
+        item.connect_clicked(move |_| {
+            let on = state.aids.flip(aid);
+            check.set_opacity(f64::from(u8::from(on)));
+        });
+        list.append(&item);
+    }
+    let popover = Popover::builder().has_arrow(false).css_classes(["greeter-popover"]).child(&list).build();
+    MenuButton::builder()
+        .icon_name("preferences-desktop-accessibility-symbolic")
+        .css_classes(["greeter-top-pill"])
+        .has_frame(false)
+        .tooltip_text(t("aids.menu"))
+        .valign(Align::Center)
+        .popover(&popover)
+        .build()
 }
 
 fn format_localized_lock_date(weekday: i32, day: i32, month: i32) -> String {

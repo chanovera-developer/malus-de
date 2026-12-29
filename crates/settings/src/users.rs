@@ -88,6 +88,18 @@ pub(crate) struct Snapshot {
     pub guest_shares: bool,
 }
 
+/// Si quien usa esta sesión puede administrar el equipo.
+pub(crate) fn administers() -> bool {
+    let me = me();
+    let groups = read("/etc/group");
+    let of = |line: &str| {
+        let mut fields = line.split(':');
+        let name = fields.next().is_some_and(|name| ADMIN_GROUPS.contains(&name));
+        name && fields.nth(2).is_some_and(|members| members.split(',').any(|m| m == me))
+    };
+    groups.lines().any(of)
+}
+
 pub(crate) fn me() -> String {
     pam_auth::current_username()
 }

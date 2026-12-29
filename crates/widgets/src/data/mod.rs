@@ -6,7 +6,7 @@ pub mod battery;
 pub mod events;
 pub mod files;
 pub mod holidays;
-pub mod media;
+pub use malus_de_common::media;
 pub mod system;
 pub mod weather;
 

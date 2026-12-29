@@ -4,6 +4,18 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Pantalla bloqueada, con la ventana de inicio de sesión
+
+- **El panel** ([`lockscreen_pane.rs`](../crates/settings/src/lockscreen_pane.rs)) sigue el de macOS y todo lo que ofrece funciona. Antes, las actividades en vivo y la forma de la ventana de inicio estaban «por implementar».
+- **Actividades en vivo** ([`activities.rs`](../crates/session-lock/src/activities.rs)): con la pantalla bloqueada se ve lo que suena, con sus botones, y lo que avanza una app, con la misma señal que pinta la barra de su icono en el Dock. Usarlas no destapa la contraseña.
+- **Ventana de inicio de sesión:** con la lista de cuentas o con «Nombre y contraseña», que no enseña quién usa el equipo. El mensaje y los botones de apagado valen para el bloqueo y para esa ventana. Se guardan en `/var/lib/malus-de/login-window` ([`login_window.rs`](../crates/common/src/login_window.rs)), con una autorización por cambio ([`malus-de-login-window.sh`](../scripts/malus-de-login-window.sh)). Quien no administra el equipo solo cambia su propia pantalla bloqueada.
+- **Accesibilidad antes de entrar** ([`aids.rs`](../crates/session-lock/src/aids.rs)): lector de pantalla, zoom, teclado en pantalla, tecleado fácil, teclas lentas y teclas para el mouse. Se eligen en Ajustes y se cambian al momento en un menú de la propia ventana.
+- **Zoom en el compositor** ([`zoom.rs`](../crates/compositor/src/zoom.rs)): `⌥⌘8`, `⌥⌘=`, `⌥⌘−` y la rueda con una tecla. Agranda alrededor del puntero, así que lo que se toca es lo que se ve. Se dibuja sobre el fotograma terminado; las capturas y las grabaciones salen sin zoom.
+- **Teclas de ayuda** ([`access_keys.rs`](../crates/compositor/src/access_keys.rs)): tecleado fácil, teclas lentas y mover el puntero con el teclado numérico. Con el zoom, funcionan también en la sesión, desde Ajustes → Accesibilidad; antes solo se escribían en GSettings, que Malus no lee.
+- **Fallo encontrado:** la tarjeta reclamaba el clic al pulsar y sus botones no recibían nada. Ahora es la ventana la que mira si se ha pulsado una tarjeta.
+- **Límites:** con otra ventana de inicio (GDM, SDDM) esas opciones salen apagadas y se explica por qué. El teclado en pantalla solo está en la ventana de inicio, y el zoom solo es a pantalla completa. Sin Orca, el lector solo dice el campo activo y los errores.
+- Pruebas de los crates tocados. En una sesión aislada, con la ventana de inicio de verdad: el panel en claro y en oscuro, el mensaje, el modo, las ayudas, el nombre con contraseña, el teclado en pantalla, el menú, el zoom con el teclado y con la rueda, las tres ayudas de teclas y las tarjetas. **Sin probar:** la sesión real, entrar de verdad con «Nombre y contraseña», el lector de pantalla antes de entrar, dos pantallas con zoom y el coste del zoom en equipos modestos.
+
 ## [2026-12-28] — Privacidad y seguridad, con permisos que se cumplen
 
 - **El panel** ([`privacy_pane.rs`](../crates/settings/src/privacy_pane.rs)) sigue el de macOS: localización, los permisos por app, análisis y seguridad. Lo que es solo de Apple no está. Cada página dice a qué apps alcanza.

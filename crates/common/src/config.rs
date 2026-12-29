@@ -7632,8 +7632,6 @@ pub struct LockScreenConfig {
     pub lock_message: String,
     /// Mostrar actividades en vivo con dispositivo bloqueado.
     pub show_live_activities: bool,
-    /// Qué muestra la ventana de inicio de sesión al cambiar de usuario.
-    pub login_window_mode: LoginWindowMode,
     /// Mostrar los botones Reposo, Reiniciar y Apagar en la pantalla bloqueada.
     pub show_power_buttons: bool,
 }
@@ -7649,7 +7647,6 @@ impl Default for LockScreenConfig {
             show_lock_message: false,
             lock_message: String::new(),
             show_live_activities: true,
-            login_window_mode: LoginWindowMode::UserList,
             show_power_buttons: true,
         }
     }
@@ -9820,7 +9817,6 @@ apps = []
         assert!(!cfg.show_password_hints);
         assert!(!cfg.show_lock_message);
         assert!(cfg.show_live_activities);
-        assert_eq!(cfg.login_window_mode, LoginWindowMode::UserList);
         assert!(cfg.show_power_buttons);
         assert_eq!(cfg.effective_lock_message(), None);
         assert_eq!(cfg.effective_password_hint(), None);
@@ -9836,7 +9832,6 @@ apps = []
         cfg.password_hint = "Nombre de mi mascota".to_string();
         assert_eq!(cfg.effective_password_hint(), Some("Nombre de mi mascota"));
 
-        cfg.login_window_mode = LoginWindowMode::NameAndPassword;
         cfg.show_power_buttons = false;
 
         let dir = std::env::temp_dir().join(format!(

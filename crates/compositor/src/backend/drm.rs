@@ -188,7 +188,7 @@ fn send_presentation_feedback_surface_tree(
     );
 }
 
-fn trigger_emergency_compositor_exit(reason: &str) {
+pub(crate) fn trigger_emergency_compositor_exit(reason: &str) {
     warn!(
         "🛑 [ZAP] Cierre de emergencia del compositor activado: {}",
         reason
@@ -2629,6 +2629,81 @@ fn clamp_pointer_location(
     point
 }
 
+/// El puntero se mueve `dx`, `dy`, venga de un ratón o del teclado numérico.
+pub(crate) fn relative_pointer_motion(state: &mut MalusState, dx: f64, dy: f64, time: u32) {
+    state.touch_mouse.moved(dx.hypot(dy));
+    if let Some(pointer) = state.seat.get_pointer() {
+        let mut current_pos = pointer.current_location();
+        current_pos.x += dx;
+        current_pos.y += dy;
+        let bounds = state.spatial_desktop_bounds();
+        let locked = state.is_session_locked();
+        if let Some(trigger_msg) = state.spatial.handle_local_pointer_motion(
+            dx,
+            dy,
+            current_pos,
+            bounds,
+            locked,
+        ) {
+            state.ipc_broadcaster.broadcast(&trigger_msg);
+            return;
+        }
+        if state.spatial.is_capturing_universal_control() {
+            return;
+        }
+        let point = clamp_pointer_location(state, current_pos);
+        state.last_pointer_location = Some(point);
+        state.shake_cursor.record_motion(
+            dx,
+            dy,
+            Instant::now(),
+            state.input_cfg.shake_to_find_cursor,
+        );
+        state.canopy.update_dock_drag_location(point);
+
+        if state.canopy.is_open() {
+            if let Some(spot_output_geo) = state.canopy_output_geometry() {
+                state.canopy.update_pointer_motion(spot_output_geo, point);
+            }
+        }
+        state.update_canopy_drag_dock_hover(point);
+        let _ = state.handle_app_switcher_pointer_motion(point);
+
+        if state.handle_screenshot_pointer_motion(point)
+            || state.handle_expose_pointer_motion(point)
+            || state.handle_stage_motion(point)
+        {
+            let serial = SERIAL_COUNTER.next_serial();
+            pointer.motion(
+                state,
+                None,
+                &MotionEvent {
+                    location: point,
+                    serial,
+                    time,
+                },
+            );
+            pointer.frame(state);
+            return;
+        }
+
+        let (under_target, _, _, _) = resolve_target_under(state, point);
+
+        let serial = SERIAL_COUNTER.next_serial();
+        pointer.motion(
+            state,
+            under_target,
+            &MotionEvent {
+                location: point,
+                serial,
+                time,
+            },
+        );
+        pointer.frame(state);
+        state.update_ssd_hover(point);
+    }
+}
+
 /// Un botón del puntero, venga de un dispositivo o de un gesto.
 #[derive(Clone, Copy)]
 pub(crate) struct ButtonInput {
@@ -3408,6 +3483,7 @@ pub fn run_drm() -> Result<()> {
     // Contextos de seguridad de Flatpak (ADR 0024, A2).
     state.enable_security_context(loop_handle.clone());
     state.enable_idle_notify(loop_handle.clone());
+    state.load_input_aids();
     if !state.greeter_mode {
         state.start_idle_dbus();
         state.enable_lock_on_sleep(&loop_handle);
@@ -3623,6 +3699,10 @@ pub fn run_drm() -> Result<()> {
                 if state.spatial.handle_local_key(key_code.raw(), pressed) {
                     return;
                 }
+                if state.access_keys.is_active() {
+                    state.access_key(key_code.raw(), pressed);
+                    return;
+                }
                 if let Some(keyboard) = state.seat.get_keyboard() {
                     crate::shortcuts::dispatch_keyboard_input(
                         state,
@@ -3647,77 +3727,7 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             InputEvent::PointerMotion { event } => {
-                state.touch_mouse.moved(event.delta_x().hypot(event.delta_y()));
-                if let Some(pointer) = state.seat.get_pointer() {
-                    let mut current_pos = pointer.current_location();
-                    current_pos.x += event.delta_x();
-                    current_pos.y += event.delta_y();
-                    let bounds = state.spatial_desktop_bounds();
-                    let locked = state.is_session_locked();
-                    if let Some(trigger_msg) = state.spatial.handle_local_pointer_motion(
-                        event.delta_x(),
-                        event.delta_y(),
-                        current_pos,
-                        bounds,
-                        locked,
-                    ) {
-                        state.ipc_broadcaster.broadcast(&trigger_msg);
-                        return;
-                    }
-                    if state.spatial.is_capturing_universal_control() {
-                        return;
-                    }
-                    let point = clamp_pointer_location(state, current_pos);
-                    state.last_pointer_location = Some(point);
-                    state.shake_cursor.record_motion(
-                        event.delta_x(),
-                        event.delta_y(),
-                        Instant::now(),
-                        state.input_cfg.shake_to_find_cursor,
-                    );
-                    state.canopy.update_dock_drag_location(point);
-
-                    if state.canopy.is_open() {
-                        if let Some(spot_output_geo) = state.canopy_output_geometry() {
-                            state.canopy.update_pointer_motion(spot_output_geo, point);
-                        }
-                    }
-                    state.update_canopy_drag_dock_hover(point);
-                    let _ = state.handle_app_switcher_pointer_motion(point);
-
-                    if state.handle_screenshot_pointer_motion(point)
-                        || state.handle_expose_pointer_motion(point)
-                        || state.handle_stage_motion(point)
-                    {
-                        let serial = SERIAL_COUNTER.next_serial();
-                        pointer.motion(
-                            state,
-                            None,
-                            &MotionEvent {
-                                location: point,
-                                serial,
-                                time: event.time_msec(),
-                            },
-                        );
-                        pointer.frame(state);
-                        return;
-                    }
-
-                    let (under_target, _, _, _) = resolve_target_under(state, point);
-
-                    let serial = SERIAL_COUNTER.next_serial();
-                    pointer.motion(
-                        state,
-                        under_target,
-                        &MotionEvent {
-                            location: point,
-                            serial,
-                            time: event.time_msec(),
-                        },
-                    );
-                    pointer.frame(state);
-                    state.update_ssd_hover(point);
-                }
+                relative_pointer_motion(state, event.delta_x(), event.delta_y(), event.time_msec());
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 if let Some(pointer) = state.seat.get_pointer() {
@@ -3799,6 +3809,9 @@ pub fn run_drm() -> Result<()> {
                 if let Some(button) = state.trackpad_button(&event.device().id(), event.button_code(), pressed) {
                     pointer_button(state, ButtonInput { button, state: event.state(), time: event.time_msec() });
                 }
+                if !pressed {
+                    state.access_button_released();
+                }
             }
             InputEvent::PointerAxis { event } => {
                 if state.spatial.is_capturing_universal_control() {
@@ -3811,6 +3824,11 @@ pub fn run_drm() -> Result<()> {
                     }
                 }
                 if state.touch_mouse_swallows(&event.device().id(), event.amount(Axis::Horizontal)) {
+                    return;
+                }
+                let held = state.seat.get_keyboard().map(|keyboard| keyboard.modifier_state());
+                if held.is_some_and(|held| state.zoom.takes_wheel(&held)) {
+                    state.zoom.turn_wheel(event.amount(Axis::Vertical).unwrap_or(0.0));
                     return;
                 }
                 if event.source() == AxisSource::Finger {
@@ -4164,6 +4182,8 @@ pub fn run_drm() -> Result<()> {
     let mut theme_transition_pipeline: Option<crate::theme_transition::ThemeTransitionPipeline> =
         None;
     let mut theme_transition_init_attempted = false;
+    // `Some(None)`: no se pudo preparar y no se vuelve a intentar.
+    let mut zoom_pass: Option<Option<crate::zoom::ZoomPass>> = None;
     let mut workspace_transition_pipeline: Option<
         crate::workspace_transition::WorkspaceTransitionPipeline,
     > = None;
@@ -4212,11 +4232,18 @@ pub fn run_drm() -> Result<()> {
         let show_desktop_dirty = state.tick_show_desktop(frame_start);
         let stage_dirty = state.tick_stage(frame_start);
         let jelly_dirty = state.tick_jelly(frame_start);
+        let zoom_dirty = state.tick_zoom(frame_start);
+        if let Some(vt) = state.wanted_terminal.take() {
+            if let Err(err) = session.change_vt(vt) {
+                error!("Error al cambiar a VT {vt}: {err:?}");
+            }
+        }
         let gallery_dirty = state.tick_gallery_windows(frame_start);
         state.tick_snap_refit(frame_start);
         if show_desktop_dirty
             || stage_dirty
             || jelly_dirty
+            || zoom_dirty
             || gallery_dirty
             || state.snap_layouts.take_closed_dirty()
             || state.media_keys.take_closed_dirty()
@@ -4498,6 +4525,7 @@ pub fn run_drm() -> Result<()> {
             || state.show_desktop.is_animating()
             || state.stage.is_animating()
             || state.jelly.is_animating()
+            || state.zoom.is_animating()
             || state.theme_transition_started_at.is_some()
             || state.pending_theme_transition_capture.is_some()
             || state.workspace_transition.is_some()
@@ -4646,7 +4674,7 @@ pub fn run_drm() -> Result<()> {
                     cursor_texture.as_ref(),
                     cursor_theme_generation,
                     cursor_size,
-                    shake_cursor_animating || cursor_scale_milli != 1000,
+                    shake_cursor_animating || cursor_scale_milli != 1000 || state.zoom.factor().is_some(),
                 );
             }
             let ssd_hover = state.ssd.visible_hover();
@@ -6553,6 +6581,7 @@ pub fn run_drm() -> Result<()> {
                     || state.show_desktop.is_animating()
                     || state.stage.is_animating()
                     || state.jelly.is_animating()
+                    || state.zoom.is_animating()
                     || expose_animating
                     || expose_just_closed
                     || expose_rev_changed
@@ -10291,6 +10320,30 @@ pub fn run_drm() -> Result<()> {
                                     Rectangle::new((cl_x, cl_y).into(), (cl_w, cl_h).into());
 
                                 session.capture_frame_async(&mut renderer, &target, region, now);
+                            }
+                        }
+                    }
+
+                    // El zoom, lo último: ni las capturas ni las grabaciones lo llevan.
+                    let zoomed = state.zoom.factor().and_then(|factor| {
+                        let pointer = state.seat.get_pointer()?.current_location();
+                        Some((physical_point_on_output(pointer, output_geo, scale)?, factor))
+                    });
+                    if let Some((center, factor)) = zoomed {
+                        if let Ok(mut frame) = renderer.render(&mut target, out_surface.size, Transform::Normal) {
+                            let drawn = frame.with_context(|gl| {
+                                if zoom_pass.is_none() {
+                                    zoom_pass = Some(crate::zoom::ZoomPass::new(gl));
+                                }
+                                if let Some(Some(pass)) = zoom_pass.as_mut() {
+                                    pass.draw(gl, out_surface.size, center, factor);
+                                }
+                            });
+                            if let Err(error) = drawn {
+                                warn!("No se pudo agrandar la pantalla: {error:?}");
+                            }
+                            if let Some(sync) = frame.finish().ok().filter(|_| software_rendering) {
+                                let _ = sync.wait();
                             }
                         }
                     }
