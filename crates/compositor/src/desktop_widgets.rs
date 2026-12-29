@@ -193,7 +193,7 @@ impl MalusState {
 
     /// Los cristales del escritorio de una pantalla, si los pone el compositor.
     pub fn desktop_glass(&self, output: &Output, screen: Size<i32, Physical>, scale: f64) -> Vec<DeskTile> {
-        if !self.desktop_widgets.has_glass() || !self.notifications_cfg.effective_refraction_enabled() {
+        if !self.desktop_widgets.has_glass() {
             return Vec::new();
         }
         // Su ventana puede haberse ido sin avisar, si el shell se reinicia.

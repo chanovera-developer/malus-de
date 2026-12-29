@@ -8228,7 +8228,6 @@ pub fn run_drm() -> Result<()> {
                                             }
                                             if matches!(ns.as_ref(), "malus-notifications" | crate::shelf::NAMESPACE)
                                                 && blur.has_control_center_glass()
-                                                && state.notifications_cfg.effective_refraction_enabled()
                                             {
                                                 if let Some((geo, cards)) = layer_map
                                                     .layer_geometry(surface)
@@ -8244,14 +8243,11 @@ pub fn run_drm() -> Result<()> {
                                                 {
                                                     let base: Rectangle<i32, Physical> =
                                                         geo.to_physical_precise_round(scale);
-                                                    if blur.has_control_center_glass()
-                                                        && state.notifications_cfg.effective_refraction_enabled()
-                                                    {
+                                                    if blur.has_control_center_glass() {
                                                         nc_scene = crate::cc_glass::Scene::notifications(
                                                             base,
                                                             &state.notification_center_glass_regions,
                                                             scale,
-                                                            state.notifications_cfg.clamped_refraction_intensity() / 0.65,
                                                             malus_de_common::config::is_dark_mode_active(),
                                                         );
                                                         continue;
@@ -8469,9 +8465,6 @@ pub fn run_drm() -> Result<()> {
                                         &banner_cards,
                                         screen_size,
                                         scale,
-                                        state.notifications_cfg.clamped_refraction_intensity() / 0.65,
-                                        state.notifications_cfg.clamped_background_opacity()
-                                            / malus_de_common::config::DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY,
                                         malus_de_common::config::is_dark_mode_active(),
                                     );
                                     if !layer_blur_items.is_empty()
@@ -8691,38 +8684,18 @@ pub fn run_drm() -> Result<()> {
                                                         );
                                                     }
                                                 } else if shadow_kind == 1 {
-                                                    if state
-                                                        .notifications_cfg
-                                                        .effective_refraction_enabled()
-                                                    {
-                                                        blur.render_refraction_blur_with_exponent_alpha(
-                                                            gl,
-                                                            &projection,
-                                                            screen_size,
-                                                            phys_rect,
-                                                            radius,
-                                                            crate::media_keys::NOTIFICATION_CORNER_EXPONENT as f32,
-                                                            scale as f32,
-                                                            state
-                                                                .notifications_cfg
-                                                                .clamped_refraction_intensity(),
-                                                            true,
-                                                            1.0,
-                                                        );
-                                                    } else if state
-                                                        .notifications_cfg
-                                                        .effective_blur_enabled()
-                                                    {
-                                                        blur.render_blur_with_exponent(
-                                                            gl,
-                                                            &projection,
-                                                            screen_size,
-                                                            phys_rect,
-                                                            radius,
-                                                            crate::media_keys::NOTIFICATION_CORNER_EXPONENT as f32,
-                                                            true,
-                                                        );
-                                                    }
+                                                    blur.render_refraction_blur_with_exponent_alpha(
+                                                        gl,
+                                                        &projection,
+                                                        screen_size,
+                                                        phys_rect,
+                                                        radius,
+                                                        crate::media_keys::NOTIFICATION_CORNER_EXPONENT as f32,
+                                                        scale as f32,
+                                                        malus_de_common::config::NOTIFICATIONS_LENS,
+                                                        true,
+                                                        1.0,
+                                                    );
                                                 } else {
                                                     blur.render_captured_blur(
                                                         gl,
@@ -8774,15 +8747,6 @@ pub fn run_drm() -> Result<()> {
                                                 );
                                             }
                                             blur.set_refract_frost(0.0, 1.0);
-                                            let nc_blur_enabled = state
-                                                .notifications_cfg
-                                                .effective_blur_enabled();
-                                            let nc_refract_enabled = state
-                                                .notifications_cfg
-                                                .effective_refraction_enabled();
-                                            let nc_refract_intensity = state
-                                                .notifications_cfg
-                                                .clamped_refraction_intensity();
                                             for (phys_rect, radius, is_capsule, custom_exp, vis_alpha) in
                                                 nc_glass_items
                                             {
@@ -8806,31 +8770,18 @@ pub fn run_drm() -> Result<()> {
                                                             * vis_alpha,
                                                     );
                                                 }
-                                                if nc_refract_enabled {
-                                                    blur.render_refraction_blur_with_exponent_alpha(
-                                                        gl,
-                                                        &projection,
-                                                        screen_size,
-                                                        phys_rect,
-                                                        radius,
-                                                        exp,
-                                                        scale as f32,
-                                                        nc_refract_intensity,
-                                                        true,
-                                                        vis_alpha.powf(0.6),
-                                                    );
-                                                } else if nc_blur_enabled {
-                                                    blur.render_blur_with_exponent_alpha(
-                                                        gl,
-                                                        &projection,
-                                                        screen_size,
-                                                        phys_rect,
-                                                        radius,
-                                                        exp,
-                                                        true,
-                                                        vis_alpha.powf(0.6),
-                                                    );
-                                                }
+                                                blur.render_refraction_blur_with_exponent_alpha(
+                                                    gl,
+                                                    &projection,
+                                                    screen_size,
+                                                    phys_rect,
+                                                    radius,
+                                                    exp,
+                                                    scale as f32,
+                                                    malus_de_common::config::NOTIFICATIONS_LENS,
+                                                    true,
+                                                    vis_alpha.powf(0.6),
+                                                );
                                             }
                                             if let Some(id) = lone_dock {
                                                 cache.store(gl, &projection, id);

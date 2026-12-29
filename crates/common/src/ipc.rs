@@ -339,7 +339,7 @@ pub enum IpcMessage {
     RunningAppsChanged { running_apps: Vec<String> },
     /// Notificación de todas las ventanas abiertas y minimizadas (para el menú contextual del Dock)
     OpenWindowsChanged { windows: Vec<AppSwitcherItem> },
-    /// Las pantallas se han apagado por inactividad o se han vuelto a encender
+    /// Las pantallas se han apagado por inactividad o las ha vuelto a encender alguien (no un aviso)
     DisplaysOffChanged { off: bool },
     /// Notificación de lista de ventanas minimizadas en el Dock
     MinimizedWindowsChanged { windows: Vec<MinimizedWindowInfo> },
@@ -368,6 +368,10 @@ pub enum IpcMessage {
     ToggleAppExpose,
     /// Apagar las pantallas ya; se encienden con cualquier actividad
     SleepDisplays,
+    /// Un aviso enciende un momento las pantallas apagadas; sin actividad, se vuelven a apagar solas
+    WakeDisplays,
+    /// Compositor → shell: se empieza o se deja de grabar o compartir la pantalla
+    ScreenSharedChanged { shared: bool },
     /// Abrir el Centro de Control en «Editar controles»
     EditControlCenter,
     /// Abrir el Centro de Notificaciones en «Editar widgets»

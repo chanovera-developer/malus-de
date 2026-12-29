@@ -1,7 +1,9 @@
 mod activities;
+mod notices;
 mod aids;
 mod auth;
 mod blur_bg;
+mod card_layout;
 mod greeter;
 mod intrusion;
 mod lock_protocol;
@@ -1505,6 +1507,15 @@ fn build_lock_window(
             .visible(false)
             .build();
         bottom_login_box.append(&intrusion_label);
+        if state.mode == AppMode::Lock {
+            let state_open = Rc::downgrade(state);
+            root_box.append(&notices::build(&root_overlay, assets.clone(), move || {
+                let reveal = state_open.upgrade().and_then(|state| state.reveal_login_cb.borrow().clone());
+                if let Some(reveal) = reveal {
+                    reveal();
+                }
+            }));
+        }
         if state.mode == AppMode::Lock && lock_cfg.show_live_activities {
             root_box.append(&activities::build(&root_overlay, assets.clone()));
         }

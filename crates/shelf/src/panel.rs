@@ -12,7 +12,7 @@ use gtk4::{
     Orientation, Overlay, PolicyType, ScrolledWindow, Stack, Window,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
-use malus_de_common::config::{is_dark_mode_active, load_reduce_transparency, NotificationsConfig, TOP_BAR_HEIGHT};
+use malus_de_common::config::{is_dark_mode_active, load_reduce_transparency, TOP_BAR_HEIGHT};
 use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{
     connect_ipc_socket, send_ipc_message, GlassMaterial, GlassRegion, IpcMessage, NotificationBannerGlass, ShelfDragPhase,
@@ -619,7 +619,7 @@ impl Panel {
 
     /// El relleno, el filo y la sombra los dibuja el compositor.
     fn has_glass(&self) -> bool {
-        self.glass_ready.get() && !load_reduce_transparency() && NotificationsConfig::load().effective_refraction_enabled()
+        self.glass_ready.get() && !load_reduce_transparency()
     }
 
     /// Le dice al compositor dónde está el cristal, si ha cambiado.

@@ -54,6 +54,7 @@ mod gesture_pane;
 mod gesture_preview;
 mod mouse_pane;
 mod network_pane;
+mod notifications_app;
 mod notifications_pane;
 mod printers_add;
 mod printers_pane;
@@ -2183,7 +2184,7 @@ const LOCKED_PAGE: &str = "screentime-locked";
 fn is_subsection_panel(id: &str) -> bool {
     id == "network-firewall"
         || id == wallet_cards::PANEL_ID
-        || id == notifications_pane::NOTIFICATIONS_APP_SUBPANEL_ID
+        || (id != notifications_pane::NOTIFICATIONS_PANEL_ID && notifications_pane::is_notifications_subpanel(id))
         || (id != focus_pane::FOCUS_PANEL_ID && focus_pane::is_focus_subpanel(id))
         || (id != screentime_pane::SCREENTIME_PANEL_ID
             && screentime_pane::is_screentime_subpanel(id))

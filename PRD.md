@@ -174,10 +174,13 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 
 ### 3.7. Notificaciones y Concentración (`crates/notifications`)
 
-- Avisos agrupados por aplicación, con acciones, respuesta rápida, miniaturas y Centro de Notificaciones.
+- Avisos agrupados por aplicación y conversación, con acciones, respuesta rápida, miniaturas y Centro de Notificaciones.
+- **Por aplicación:** si avisa en el escritorio, en el centro y en la pantalla bloqueada, si el aviso se va solo o se queda, su sonido, su contador, su agrupación y qué se lee de él.
+- **Según la pantalla:** en reposo no la encienden, y mientras se graba o la ve otro equipo no salen, salvo que se permita.
+- **Resúmenes** opcionales de mensajes largos y de grupos. Se eligen frases del propio aviso, en el equipo y sin modelos.
 - **Widgets** en el Centro de Notificaciones, con una galería para añadirlos, cambiarles el tamaño y ordenarlos. Los datos del clima son de Open-Meteo, y las ciudades, de una lista propia (GeoNames) que se busca sin internet.
 - **Enfoque:** «No molestar» y los perfiles que se quieran, con su nombre, color e icono. Cada uno decide de qué personas y apps llegan avisos, qué llamadas, y si pasa lo urgente. Se activa a mano, a una hora, en una red Wi-Fi, al usar una app o a pantalla completa. Mientras dura puede cambiar la apariencia, el modo de energía, los globos del Dock y la pantalla bloqueada. Se comparte con el No molestar de un teléfono Android conectado por `adb`, y las apps pueden saber que hay un enfoque (`Inhibited`).
-- Privacidad: la vista previa puede ocultarse con la sesión bloqueada.
+- Privacidad: la vista previa puede ocultarse siempre o solo con la sesión bloqueada; entonces se dice la aplicación y nada más.
 
 ### 3.8. Portapapeles (`crates/clipboard`, `crates/clipboard-ui`)
 
@@ -206,7 +209,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 ### 3.10. Bloqueo, acceso y permisos (`crates/session-lock`, `crates/polkit-agent`, `crates/biometrics`)
 
 - Bloqueo con `ext-session-lock-v1` y PAM. Si el programa de bloqueo falla, la pantalla queda en negro y se relanza: nunca se ve el escritorio.
-- Con la sesión bloqueada se ve lo que suena, con sus controles, y lo que avanza cada app.
+- Con la sesión bloqueada se ve lo que suena, con sus controles, lo que avanza cada app y los avisos que se permitan. Un aviso se puede apartar, o dejar pedido que se abra al entrar.
 - El mismo programa sirve de pantalla de acceso para greetd, con la lista de cuentas o pidiendo el nombre. Tiene un menú con lector de pantalla, zoom, teclado en pantalla y ayudas de teclas. La cuenta de invitado entra sin contraseña, y al fallar se enseña la pista de quien la tenga.
 - Diálogo de autorización propio para polkit, con contraseña o huella. Dice qué se va a hacer y quién lo pide, en el idioma de Malus.
 - **Huella:** desbloquea la sesión, Contraseñas y Wallet, y autoriza cambios. Cada uso tiene su interruptor en Ajustes → Biometría y contraseña, y tras cinco huellas equivocadas hace falta la contraseña. Al encender el equipo se entra siempre con ella.
@@ -489,6 +492,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Tiempo en pantalla:** llegar a un límite con el aviso previo, tapar una app con la barra de título de Malus, una de X11 y una a pantalla completa, con una y dos pantallas; bloquear un sitio y probarlo en Firefox y en un navegador basado en Chromium; ver el cambio de día, e intentar instalar una app y enviar un archivo con las restricciones puestas.
 - [ ] **Huella, con un lector de verdad:** registrar un dedo, desbloquear la sesión, volver de una suspensión, abrir Contraseñas y Wallet, y autorizar la instalación de una app.
 - [ ] **Bloqueo:** la espera tras varios intentos fallidos y el acceso con varios usuarios.
+- [ ] **Notificaciones:** pulsar un aviso en la pantalla bloqueada y que se abra al entrar, y que uno encienda la pantalla en reposo.
 - [ ] **Pantalla bloqueada:** las tarjetas con un reproductor y una descarga reales; entrar con «Nombre y contraseña»; el lector de pantalla antes de entrar, y el zoom con dos pantallas y en un equipo modesto.
 - [ ] **Almacenamiento:** desinstalar una aplicación.
 - [ ] **Aspecto:** repasar el cristal de menús, Canopy, captura, Quick Look, notificaciones y barras laterales, en claro y en oscuro.

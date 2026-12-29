@@ -97,6 +97,9 @@ const CONTROL_CENTER_VEIL: VeilLook = VeilLook {
     menu_bar: 1.0,
 };
 
+/// Tinte de los globos respecto a las tarjetas de la lista.
+const BANNER_TINT: f32 = 1.02;
+
 const NOTIFICATIONS_VEIL: VeilLook = VeilLook {
     pad_left: 80.0,
     pad_bottom: 106.0,
@@ -329,7 +332,6 @@ impl Scene {
         base: Rectangle<i32, Physical>,
         regions: &[GlassRegion],
         scale: f64,
-        lens: f32,
         dark: bool,
     ) -> Option<Self> {
         let (_, cards) = regions.split_first()?;
@@ -349,7 +351,7 @@ impl Scene {
                 .map(|r| build_tile(base.loc, r, 1.0, scale))
                 .collect(),
             scale: scale as f32,
-            lens,
+            lens: 1.0,
             zone: None,
             look: NOTIFICATIONS_VEIL,
             dark,
@@ -366,8 +368,6 @@ impl Scene {
         banners: &[(Rectangle<i32, Physical>, &[GlassRegion])],
         screen: Size<i32, Physical>,
         scale: f64,
-        lens: f32,
-        opacity: f32,
         dark: bool,
     ) -> Option<Self> {
         let output = Rectangle::from_size(screen);
@@ -387,14 +387,14 @@ impl Scene {
             veil: 1.0,
             tiles,
             scale: scale as f32,
-            lens,
+            lens: 1.0,
             zone: Some(Rectangle::new(
                 bounds.loc - Point::from((pad, pad)),
                 bounds.size + Size::from((pad * 2, pad * 2)),
             )),
             look: NOTIFICATIONS_VEIL,
             dark,
-            opacity,
+            opacity: BANNER_TINT,
             gallery: None,
             gallery_fade: [0.0; 2],
             clear: 0.0,
@@ -2808,7 +2808,7 @@ mod tests {
         let two = [behind, card];
         let one = [card];
         let list = [(at(3052, 128), &two[..]), (at(3052, 340), &one[..])];
-        let s = Scene::banners(&list, screen, 2.0, 1.0, 1.0, false).unwrap();
+        let s = Scene::banners(&list, screen, 2.0, false).unwrap();
         // La de delante se dibuja después que la que asoma por detrás.
         assert_eq!(s.tiles.len(), 3);
         assert_eq!(s.tiles[1].rect, Rectangle::new(Point::from((3068, 144)), Size::from((744, 176))));
@@ -2819,8 +2819,8 @@ mod tests {
         assert_eq!(region.loc.y + region.size.h, 340 + 16 + 176 + 88);
         // El que aún no ha entrado no cuenta, y sin ninguno no hay escena.
         let out = [(at(3052, 128), &one[..]), (at(3900, 340), &one[..])];
-        assert_eq!(Scene::banners(&out, screen, 2.0, 1.0, 1.0, false).unwrap().tiles.len(), 1);
-        assert!(Scene::banners(&out[1..], screen, 2.0, 1.0, 1.0, false).is_none());
+        assert_eq!(Scene::banners(&out, screen, 2.0, false).unwrap().tiles.len(), 1);
+        assert!(Scene::banners(&out[1..], screen, 2.0, false).is_none());
     }
 
     #[test]
@@ -2836,18 +2836,18 @@ mod tests {
             ..list
         };
         let close = GlassRegion { x: 54, y: 46, width: 20, height: 20, radius: 10.0, is_capsule: true, ..card };
-        let s = Scene::notifications(base, &[list, card, close], 1.0, 1.0, false).unwrap();
+        let s = Scene::notifications(base, &[list, card, close], 1.0, false).unwrap();
         assert_eq!(s.anchor, Rectangle::new(Point::from((1060, 82)), Size::from((344, 300))));
         assert_eq!(s.tiles.len(), 2);
         assert_eq!(s.tiles[0].alpha, 1.0);
         let region = s.region(Size::from((1420, 900)));
         assert_eq!((region.loc.x, region.size.h), (980, 382 + 106));
-        assert!(Scene::notifications(base, &[], 1.0, 1.0, false).is_none());
+        assert!(Scene::notifications(base, &[], 1.0, false).is_none());
         // Deslizada fuera de la pantalla no queda telón que cortar; a la vista, está entero.
         assert_eq!(s.veil, 1.0);
         let out = GlassRegion { x: list.x + 376, ..list };
-        assert_eq!(Scene::notifications(base, &[out, card], 1.0, 1.0, false).unwrap().veil, 0.0);
-        let half = Scene::notifications(base, &[GlassRegion { x: list.x + 270, ..list }], 1.0, 1.0, false);
+        assert_eq!(Scene::notifications(base, &[out, card], 1.0, false).unwrap().veil, 0.0);
+        let half = Scene::notifications(base, &[GlassRegion { x: list.x + 270, ..list }], 1.0, false);
         assert!((0.05..0.5).contains(&half.unwrap().veil));
     }
 

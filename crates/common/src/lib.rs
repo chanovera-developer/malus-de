@@ -53,6 +53,7 @@ pub mod system_proxy;
 pub mod usage;
 pub mod vpn_prefs;
 pub mod theme;
+pub mod trust;
 pub mod wayland;
 pub mod widgets;
 #[cfg(feature = "dbus")]

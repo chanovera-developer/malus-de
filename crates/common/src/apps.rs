@@ -632,6 +632,29 @@ pub fn application_for_window(app_id: &str) -> Option<DesktopAppEntry> {
     })
 }
 
+/// La aplicación que dice llamarse `class` en su `StartupWMClass`: «Antigravity» es «Antigravity IDE». Lee disco.
+pub fn application_for_wm_class(class: &str) -> Option<DesktopAppEntry> {
+    application_for_wm_class_in(&application_dirs(), class)
+}
+
+fn application_for_wm_class_in(dirs: &[PathBuf], class: &str) -> Option<DesktopAppEntry> {
+    let class = class.trim();
+    if class.is_empty() {
+        return None;
+    }
+    let says_so = |path: &PathBuf| {
+        path.extension().is_some_and(|e| e == "desktop")
+            && fs::read_to_string(path).is_ok_and(|raw| {
+                raw.lines().filter_map(|l| l.strip_prefix("StartupWMClass=")).any(|c| c.trim().eq_ignore_ascii_case(class))
+            })
+    };
+    dirs.iter()
+        .filter_map(|dir| fs::read_dir(dir).ok())
+        .flat_map(|entries| entries.flatten().map(|e| e.path()))
+        .filter(says_so)
+        .find_map(|path| parse_desktop_file_any(&path))
+}
+
 pub fn index_applications() -> Vec<DesktopAppEntry> {
     let mut apps = Vec::new();
     let dirs = application_dirs();
@@ -954,6 +977,23 @@ pub fn resolve_icon_file_path(icon_name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_is_found_by_the_name_its_windows_use() {
+        let dir = std::env::temp_dir().join(format!("malus-wmclass-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("editor-ide.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Editor IDE\nExec=true\nIcon=editor\nStartupWMClass=Editor\n",
+        )
+        .unwrap();
+        let find = |class: &str| application_for_wm_class_in(std::slice::from_ref(&dir), class).map(|app| app.name);
+        assert_eq!(find("editor").as_deref(), Some("Editor IDE"));
+        assert_eq!(find("edit"), None);
+        assert_eq!(find(" "), None);
+        fs::remove_file(dir.join("editor-ide.desktop")).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
 
     #[test]
     fn application_dirs_include_xdg_and_flatpak_exports() {

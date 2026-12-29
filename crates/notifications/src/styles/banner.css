@@ -42,23 +42,29 @@ window.malus-notification-window {
     min-height: 44px;
 }
 
-.notif-actions-row {
-    margin-top: 6px;
-}
-
 /* Divisor a sangre entre el cuerpo y las acciones (color según tema) */
 .notif-actions-sep {
     min-height: 1px;
 }
 
-/* Fondo squircle de malus-de-ui (button::style, Soft); aquí solo el texto. */
+/* Las mismas cápsulas que en el Centro de Notificaciones (`nc-option`). */
 button.notif-action-btn {
     border: none;
+    outline: none;
+    box-shadow: none;
+    text-shadow: none;
+    border-radius: 9999px;
     min-width: 0;
-    min-height: 0;
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1.15;
+    min-height: 22px;
+    margin: 0;
+    padding: 0 8px;
+    font-size: 13px;
+    font-weight: 400;
+    transition: background-color 120ms ease;
+}
+
+button.notif-action-btn:focus-visible {
+    box-shadow: inset 0 0 0 2px #0a6cff;
 }
 
 button.notif-stack-pill {

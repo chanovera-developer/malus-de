@@ -1,4 +1,5 @@
-use malus_de_common::config::{NotificationAlertStyle, NotificationPreviewMode};
+use crate::gist::Gist;
+use malus_de_common::config::{NotificationAlertStyle, NotificationGrouping, NotificationPreviewMode};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use zbus::zvariant::{Structure, Value};
@@ -49,12 +50,56 @@ pub struct NotificationRecord {
     pub urgency: u8,
     /// La lista pregunta en ella si seguir recibiendo avisos de su app.
     pub asks_to_keep: bool,
+    /// Nombre con el que Ajustes guarda las reglas de la app ([`NotificationsConfig::rule_name`]).
+    ///
+    /// [`NotificationsConfig::rule_name`]: malus_de_common::config::NotificationsConfig::rule_name
+    pub rule_name: String,
+    /// Lo escribe una persona.
+    pub is_message: bool,
+    /// La conversación o el sitio web del que viene.
+    pub thread: Option<String>,
+    /// Se puede enseñar en la pantalla bloqueada.
+    pub on_lock_screen: bool,
+    /// Lo que se lee en su lugar, con los resúmenes activados.
+    pub gist: Option<Gist>,
+}
+
+/// La conversación o el sitio del que viene un aviso: los navegadores ponen el sitio delante del texto.
+pub fn thread_of(summary: &str, body: &str, is_message: bool) -> Option<String> {
+    let site = split_subtitle(body).0.filter(|s| s.contains('.') && !s.contains(char::is_whitespace));
+    site.or_else(|| is_message.then(|| summary.trim().to_string()).filter(|s| !s.is_empty()))
 }
 
 impl NotificationRecord {
-    /// Nombre con el que Ajustes guarda las reglas de la app.
     pub fn rule_name(&self) -> &str {
-        if self.app_name.trim().is_empty() { &self.desktop_entry } else { &self.app_name }
+        &self.rule_name
+    }
+
+    /// La app, como se le dice a quien la usa.
+    pub fn shown_name(&self) -> &str {
+        [self.app_name.trim(), self.desktop_entry.trim()]
+            .into_iter()
+            .find(|name| !name.is_empty())
+            .unwrap_or(malus_de_common::i18n::t("notifications.default_app_system"))
+    }
+
+    /// El grupo en el que va con esa manera de juntarlos.
+    pub fn group_for(&self, grouping: NotificationGrouping) -> String {
+        let app = notification_group_key(&self.desktop_entry, &self.app_name, &self.app_icon);
+        match (grouping, &self.thread) {
+            (NotificationGrouping::Off, _) => format!("{app}\n#{}", self.id),
+            (NotificationGrouping::Automatic, Some(thread)) => format!("{app}\n{thread}"),
+            _ => app,
+        }
+    }
+
+    /// Deja solo de qué app es.
+    pub fn hide_content(&mut self) {
+        self.summary.clear();
+        self.body = malus_de_common::i18n::t("notifications.hidden_preview_body").to_string();
+        self.actions.clear();
+        self.image = None;
+        self.reply_placeholder = None;
     }
 
     /// La pregunta ocupa el sitio del cajón: no cabe si ya hay respuesta o varias acciones, y no
@@ -85,6 +130,11 @@ impl NotificationRecord {
             silenced_by_focus: false,
             urgency: 1,
             asks_to_keep: false,
+            rule_name: app.to_string(),
+            is_message: false,
+            thread: None,
+            on_lock_screen: true,
+            gist: None,
         }
     }
 }
@@ -121,10 +171,15 @@ impl NotificationHistory {
         self.records.len() != before
     }
 
-    pub fn remove_group(&mut self, group_key: &str) -> usize {
-        let before = self.records.len();
-        self.records.retain(|r| r.group_key != group_key);
-        before.saturating_sub(self.records.len())
+    /// Quita todos los de una app y dice cuáles eran.
+    pub fn remove_app(&mut self, rule_name: &str) -> Vec<u32> {
+        let ids = self.records.iter().filter(|r| r.rule_name == rule_name).map(|r| r.id).collect();
+        self.records.retain(|r| r.rule_name != rule_name);
+        ids
+    }
+
+    pub fn records(&self) -> &[NotificationRecord] {
+        &self.records
     }
 
     pub fn clear(&mut self) {
@@ -141,31 +196,23 @@ impl NotificationHistory {
         self.records.is_empty()
     }
 
-    /// Agrupa las notificaciones por aplicación (`group_key`) preservando el orden por
-    /// actividad más reciente en cada grupo.
-    pub fn grouped(&self) -> Vec<NotificationGroup> {
-        let mut groups: Vec<NotificationGroup> = Vec::new();
-        for rec in &self.records {
-            if let Some(existing) = groups.iter_mut().find(|g| g.group_key == rec.group_key) {
-                existing.items.push(rec.clone());
-            } else {
-                let display_name = if !rec.app_name.trim().is_empty() {
-                    rec.app_name.trim().to_string()
-                } else if !rec.desktop_entry.trim().is_empty() {
-                    rec.desktop_entry.trim().to_string()
-                } else {
-                    malus_de_common::i18n::t("notifications.default_app_system").to_string()
-                };
-                groups.push(NotificationGroup {
-                    group_key: rec.group_key.clone(),
-                    app_name: display_name,
-                    app_icon: rec.app_icon.clone(),
-                    items: vec![rec.clone()],
-                });
-            }
+}
+
+/// Agrupa los avisos por `group_key` preservando el orden por actividad más reciente en cada grupo.
+pub fn grouped(records: impl IntoIterator<Item = NotificationRecord>) -> Vec<NotificationGroup> {
+    let mut groups: Vec<NotificationGroup> = Vec::new();
+    for rec in records {
+        match groups.iter_mut().find(|g| g.group_key == rec.group_key) {
+            Some(known) => known.items.push(rec),
+            None => groups.push(NotificationGroup {
+                group_key: rec.group_key.clone(),
+                app_name: rec.shown_name().to_string(),
+                app_icon: rec.app_icon.clone(),
+                items: vec![rec],
+            }),
         }
-        groups
     }
+    groups
 }
 
 pub fn notification_group_key(desktop_entry: &str, app_name: &str, app_icon: &str) -> String {
@@ -213,12 +260,13 @@ pub fn parse_notification_actions(raw_actions: &[String]) -> Vec<NotificationAct
 ///
 /// - `Alerts` o `expire_timeout == 0` -> `None` (persistente hasta interacción).
 /// - `expire_timeout > 0` -> acotado entre `1500 ms` y `30000 ms`.
-/// - `expire_timeout < 0` (`-1`, default del servidor) -> `6000 ms`.
+/// - `expire_timeout < 0` (`-1`, default del servidor) -> `6000 ms`, salvo en uno urgente, que se queda.
 pub fn resolve_expire_timeout_ms(
     expire_timeout: i32,
     style: NotificationAlertStyle,
+    urgent: bool,
 ) -> Option<u64> {
-    if style != NotificationAlertStyle::Banners || expire_timeout == 0 {
+    if style != NotificationAlertStyle::Banners || expire_timeout == 0 || (urgent && expire_timeout < 0) {
         return None;
     }
     if expire_timeout > 0 {
@@ -396,7 +444,7 @@ mod tests {
         hist.push(sample_record(1, "Telegram", "Hola 1 editado", false));
 
         assert_eq!(hist.len(), 3);
-        let groups = hist.grouped();
+        let groups = grouped(hist.records().iter().cloned());
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].group_key, "telegram");
         assert_eq!(groups[0].items.len(), 2);
@@ -406,7 +454,7 @@ mod tests {
         assert_eq!(groups[1].group_key, "firefox");
         assert_eq!(groups[1].items.len(), 1);
 
-        assert_eq!(hist.remove_group("telegram"), 2);
+        assert_eq!(hist.remove_app("Telegram"), [1, 3]);
         assert_eq!(hist.len(), 1);
         hist.clear();
         assert!(hist.is_empty());
@@ -475,27 +523,27 @@ mod tests {
     #[test]
     fn resolves_expire_timeout_and_when_unlocked_privacy() {
         assert_eq!(
-            resolve_expire_timeout_ms(-1, NotificationAlertStyle::Banners),
+            resolve_expire_timeout_ms(-1, NotificationAlertStyle::Banners, false),
             Some(DEFAULT_BANNER_TIMEOUT_MS)
         );
         assert_eq!(
-            resolve_expire_timeout_ms(0, NotificationAlertStyle::Banners),
+            resolve_expire_timeout_ms(0, NotificationAlertStyle::Banners, false),
             None
         );
         assert_eq!(
-            resolve_expire_timeout_ms(500, NotificationAlertStyle::Banners),
+            resolve_expire_timeout_ms(500, NotificationAlertStyle::Banners, false),
             Some(MIN_BANNER_TIMEOUT_MS)
         );
         assert_eq!(
-            resolve_expire_timeout_ms(12_000, NotificationAlertStyle::Banners),
+            resolve_expire_timeout_ms(12_000, NotificationAlertStyle::Banners, false),
             Some(12_000)
         );
         assert_eq!(
-            resolve_expire_timeout_ms(90_000, NotificationAlertStyle::Banners),
+            resolve_expire_timeout_ms(90_000, NotificationAlertStyle::Banners, false),
             Some(MAX_BANNER_TIMEOUT_MS)
         );
         assert_eq!(
-            resolve_expire_timeout_ms(5_000, NotificationAlertStyle::Alerts),
+            resolve_expire_timeout_ms(5_000, NotificationAlertStyle::Alerts, false),
             None
         );
 

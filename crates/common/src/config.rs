@@ -6827,14 +6827,28 @@ pub enum NotificationPreviewMode {
     Never,
 }
 
-/// Estilo de alerta de notificación por aplicación.
+/// Cuánto dura un aviso en el escritorio.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum NotificationAlertStyle {
+    /// Así se guardaba antes que la app no saliera en el escritorio: ver [`AppNotificationRule::upgrade`].
     None,
+    /// Se va solo.
     #[default]
     Banners,
+    /// Se queda hasta que se atiende.
     Alerts,
+}
+
+/// Cómo se juntan en la lista los avisos de una app.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationGrouping {
+    /// Por app y, dentro de ella, por conversación o sitio web.
+    #[default]
+    Automatic,
+    ByApp,
+    Off,
 }
 
 /// Preferencias de notificación por aplicación.
@@ -6842,8 +6856,18 @@ pub enum NotificationAlertStyle {
 pub struct AppNotificationRule {
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Dónde sale: en el escritorio, en la lista y en la pantalla bloqueada.
+    #[serde(default = "default_true")]
+    pub desktop: bool,
+    #[serde(default = "default_true")]
+    pub center: bool,
+    #[serde(default = "default_true")]
+    pub lock_screen: bool,
     #[serde(default)]
     pub style: NotificationAlertStyle,
+    /// Lo que la app marca como urgente se trata como tal.
+    #[serde(default = "default_true")]
+    pub urgent: bool,
     #[serde(default = "default_true")]
     pub sound: bool,
     /// Muestra el contador rojo (globo push) en el ícono de la aplicación en el Dock.
@@ -6852,61 +6876,80 @@ pub struct AppNotificationRule {
     /// `None` hereda la opción global `preview_mode`.
     #[serde(default)]
     pub preview_override: Option<NotificationPreviewMode>,
+    #[serde(default)]
+    pub grouping: NotificationGrouping,
+    /// Entra en los resúmenes, si están activados.
+    #[serde(default = "default_true")]
+    pub summarize: bool,
 }
 
 impl Default for AppNotificationRule {
     fn default() -> Self {
         Self {
             enabled: true,
+            desktop: true,
+            center: true,
+            lock_screen: true,
             style: NotificationAlertStyle::Banners,
+            urgent: true,
             sound: true,
             badge_icon: true,
             preview_override: None,
+            grouping: NotificationGrouping::Automatic,
+            summarize: true,
         }
     }
 }
 
 impl AppNotificationRule {
-    /// Resumen compacto estilo macOS (ej. «Tiras, Sonidos, Globos» o «Desactivadas»).
+    /// Lo que se ve de la regla en la lista de apps: «Contadores, Sonidos y Escritorio», o «Desactivadas».
     pub fn summary_label(&self) -> String {
+        use crate::i18n::{t, tf};
         if !self.enabled {
-            return crate::i18n::t("config_ui.notif_disabled").to_string();
+            return t("config_ui.notif_disabled").to_string();
         }
-        let mut parts = Vec::new();
-        match self.style {
-            NotificationAlertStyle::None => {}
-            NotificationAlertStyle::Banners => parts.push(crate::i18n::t("config_ui.notif_banners")),
-            NotificationAlertStyle::Alerts => parts.push(crate::i18n::t("config_ui.notif_alerts")),
+        let parts: Vec<&str> = [
+            (self.badge_icon, "config_ui.notif_badges"),
+            (self.sound, "config_ui.notif_sounds"),
+            (self.desktop, "config_ui.notif_desktop"),
+        ]
+        .into_iter()
+        .filter_map(|(on, key)| on.then(|| t(key)))
+        .collect();
+        match parts.split_last() {
+            None => t("config_ui.notif_silent").to_string(),
+            Some((only, [])) => only.to_string(),
+            Some((last, rest)) => tf("config_ui.notif_and", &[("list", &rest.join(", ")), ("last", last)]),
         }
-        if self.sound {
-            parts.push(crate::i18n::t("config_ui.notif_sounds"));
-        }
-        if self.badge_icon {
-            parts.push(crate::i18n::t("config_ui.notif_badges"));
-        }
-        if parts.is_empty() {
-            crate::i18n::t("config_ui.notif_silent").to_string()
-        } else {
-            parts.join(", ")
+    }
+
+    fn upgrade(&mut self) {
+        if self.style == NotificationAlertStyle::None {
+            self.desktop = false;
+            self.style = NotificationAlertStyle::Banners;
         }
     }
 }
 
-/// Opacidad de fondo predeterminada de las notificaciones (independiente del deslizador global).
-pub const DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY: f32 = 0.475;
+/// Opacidad del fondo de las notificaciones cuando lo pintan ellas y no el compositor. Su aspecto no se elige.
+pub const NOTIFICATIONS_BACKGROUND_OPACITY: f64 = 0.4845;
 
-/// Intensidad óptica predeterminada del lente de refracción Liquid Glass en notificaciones (`0.10..=1.50`).
-pub const DEFAULT_NOTIFICATIONS_REFRACTION_INTENSITY: f32 = 0.65;
+/// Lente de su cristal, sin los shaders de las tarjetas.
+pub const NOTIFICATIONS_LENS: f32 = 0.65;
 
 /// Configuración de Notificaciones de Malus DE (`~/.config/malus-de/notifications.toml`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct NotificationsConfig {
     pub preview_mode: NotificationPreviewMode,
-    pub background_opacity: f32,
-    pub blur_enabled: bool,
-    pub refraction_enabled: bool,
-    pub refraction_intensity: f32,
+    /// Un aviso enciende un momento las pantallas apagadas.
+    pub when_asleep: bool,
+    /// Los avisos salen en la pantalla bloqueada.
+    pub when_locked: bool,
+    /// Se avisa también mientras se graba o se comparte la pantalla.
+    pub when_shared: bool,
+    /// Los mensajes largos y los grupos se enseñan resumidos.
+    pub summarize: bool,
     pub app_rules: std::collections::BTreeMap<String, AppNotificationRule>,
 }
 
@@ -6914,35 +6957,16 @@ impl Default for NotificationsConfig {
     fn default() -> Self {
         Self {
             preview_mode: NotificationPreviewMode::default(),
-            background_opacity: DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY,
-            blur_enabled: false,
-            refraction_enabled: true,
-            refraction_intensity: DEFAULT_NOTIFICATIONS_REFRACTION_INTENSITY,
+            when_asleep: false,
+            when_locked: true,
+            when_shared: false,
+            summarize: false,
             app_rules: std::collections::BTreeMap::new(),
         }
     }
 }
 
 impl NotificationsConfig {
-    /// Opacidad del color de fondo de las notificaciones (`0.0` = totalmente transparente, `0.95` = casi sólido).
-    pub fn clamped_background_opacity(&self) -> f32 {
-        self.background_opacity.clamp(0.0, 0.95)
-    }
-
-    /// Indica si el fondo esmerilado clásico está activo (excluyente con `refraction_enabled`).
-    pub fn effective_blur_enabled(&self) -> bool {
-        self.blur_enabled && !self.refraction_enabled
-    }
-
-    /// Indica si la capa de refracción de luz Liquid Glass está activa (excluyente con el blur clásico).
-    pub fn effective_refraction_enabled(&self) -> bool {
-        self.refraction_enabled
-    }
-
-    /// Intensidad calibrada del lente de refracción (`0.10` = sutil, `0.65` = equilibrado, `1.50` = fuerte).
-    pub fn clamped_refraction_intensity(&self) -> f32 {
-        self.refraction_intensity.clamp(0.10, 1.50)
-    }
     pub fn config_path() -> PathBuf {
         if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
             let p = PathBuf::from(&xdg);
@@ -6962,7 +6986,8 @@ impl NotificationsConfig {
     pub fn load() -> Self {
         let path = Self::config_path();
         if let Ok(raw) = std::fs::read_to_string(path) {
-            if let Ok(parsed) = toml::from_str::<Self>(&raw) {
+            if let Ok(mut parsed) = toml::from_str::<Self>(&raw) {
+                parsed.app_rules.values_mut().for_each(AppNotificationRule::upgrade);
                 return parsed;
             }
         }
@@ -6978,16 +7003,38 @@ impl NotificationsConfig {
         Ok(())
     }
 
+    /// El nombre con el que se guarda la regla de quien manda un aviso: el de su lanzador, que es el que sale en
+    /// Ajustes, o el que da ella misma si no tiene.
+    pub fn rule_name(app_name: &str, desktop_entry: &str) -> String {
+        let (app_name, desktop_entry) = (app_name.trim(), desktop_entry.trim());
+        crate::usage::sender(desktop_entry, app_name)
+            .map(|app| app.name)
+            .unwrap_or_else(|| if app_name.is_empty() { desktop_entry } else { app_name }.to_string())
+    }
+
     pub fn rule_for_app(&self, app_name: &str) -> AppNotificationRule {
+        self.find_rule(app_name).cloned().unwrap_or_default()
+    }
+
+    /// La de quien manda un aviso. `name` es su [`Self::rule_name`]; antes se guardaba con `app_name`.
+    pub fn rule_for_sender(&self, name: &str, app_name: &str) -> AppNotificationRule {
+        let exact = |name: &str| self.app_rules.get(&Self::normalize_app_key(name));
+        exact(name).or_else(|| exact(app_name)).or_else(|| self.find_rule(app_name)).cloned().unwrap_or_default()
+    }
+
+    /// Por el nombre exacto o, si no está, por el más largo que comparte palabras enteras: «Telegram» es «Telegram
+    /// Desktop», pero «Mail» no es «Gmail».
+    fn find_rule(&self, app_name: &str) -> Option<&AppNotificationRule> {
         let key = Self::normalize_app_key(app_name);
-        if let Some(rule) = self.app_rules.get(&key) {
-            return rule.clone();
-        }
-        self.app_rules
-            .iter()
-            .find(|(k, _)| !k.is_empty() && (key.contains(k.as_str()) || k.contains(key.as_str())))
-            .map(|(_, r)| r.clone())
-            .unwrap_or_default()
+        let within = |a: &str, b: &str| {
+            let words = |s: &str| s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect::<Vec<_>>();
+            let (a, b) = (words(a), words(b));
+            !a.is_empty() && b.windows(a.len()).any(|w| w == a)
+        };
+        self.app_rules.get(&key).or_else(|| {
+            let similar = self.app_rules.iter().filter(|(k, _)| within(k, &key) || within(&key, k));
+            similar.max_by_key(|(k, _)| k.len()).map(|(_, rule)| rule)
+        })
     }
 
     pub fn set_rule_for_app(&mut self, app_name: &str, rule: AppNotificationRule) {
@@ -6997,11 +7044,39 @@ impl NotificationsConfig {
         }
     }
 
-    pub fn effective_preview_mode(&self, app_name: &str) -> NotificationPreviewMode {
-        self.rule_for_app(app_name)
-            .preview_override
-            .unwrap_or(self.preview_mode)
+    /// Quién tiene una regla o ha avisado desde `since` (segundos Unix), por su [`Self::normalize_app_key`].
+    pub fn known_senders(since: i64) -> std::collections::BTreeSet<String> {
+        let habits = std::fs::read_to_string(Self::habits_path()).unwrap_or_default();
+        let mut names = senders_since(&habits, since);
+        names.extend(Self::load().app_rules.into_keys().filter(|name| !name.is_empty()));
+        names
     }
+
+    /// Donde el servicio apunta qué apps avisan.
+    pub fn habits_path() -> PathBuf {
+        Self::config_path().with_file_name("notification-habits.toml")
+    }
+
+    pub fn preview_for(&self, rule: &AppNotificationRule) -> NotificationPreviewMode {
+        rule.preview_override.unwrap_or(self.preview_mode)
+    }
+}
+
+/// Quién ha avisado desde `since`, según el archivo de [`NotificationsConfig::habits_path`].
+fn senders_since(habits: &str, since: i64) -> std::collections::BTreeSet<String> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Habit {
+        since: i64,
+        last: i64,
+    }
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Habits {
+        apps: std::collections::BTreeMap<String, Habit>,
+    }
+    let habits: Habits = toml::from_str(habits).unwrap_or_default();
+    habits.apps.into_iter().filter(|(name, h)| !name.is_empty() && h.since.max(h.last) >= since).map(|(name, _)| name).collect()
 }
 
 /// Modo de visualización de la ventana de inicio de sesión al cambiar de usuario.
@@ -7533,6 +7608,23 @@ mod tests {
     static I18N_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn notification_rules_survive_older_files_and_do_not_mix_apps_up() {
+        let old = "[app_rules.mail]\nenabled = true\nstyle = \"none\"\n\n[app_rules.\"telegram desktop\"]\nenabled = false\n";
+        let mut cfg: NotificationsConfig = toml::from_str(old).unwrap();
+        cfg.app_rules.values_mut().for_each(AppNotificationRule::upgrade);
+        let mail = cfg.rule_for_app("Mail");
+        assert_eq!((mail.desktop, mail.center, mail.style), (false, true, NotificationAlertStyle::Banners));
+        assert!((cfg.when_locked, cfg.when_asleep, cfg.when_shared, cfg.summarize) == (true, false, false, false));
+        // Palabras enteras, no trozos.
+        assert!(cfg.rule_for_app("Gmail").desktop);
+        assert!(!cfg.rule_for_app("Telegram").enabled);
+        // Lo guardado con el nombre que da la app sigue valiendo aunque su lanzador se llame de otra manera.
+        assert!(!cfg.rule_for_sender("Correo", "mail").desktop);
+        cfg.set_rule_for_app("Correo", AppNotificationRule::default());
+        assert!(cfg.rule_for_sender("Correo", "mail").desktop);
+    }
+
+    #[test]
     fn notifications_config_rules_and_summary_labels_work() {
         let _guard = I18N_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::i18n::set_language(crate::i18n::Language::Es);
@@ -7541,12 +7633,12 @@ mod tests {
         assert_eq!(cfg.preview_mode, NotificationPreviewMode::WhenUnlocked);
         assert_eq!(
             cfg.rule_for_app("Branches").summary_label(),
-            "Tiras, Sonidos, Globos"
+            "Contadores, Sonidos y Escritorio"
         );
         crate::i18n::set_language(crate::i18n::Language::En);
         assert_eq!(
             cfg.rule_for_app("Branches").summary_label(),
-            "Banners, Sounds, Badges"
+            "Badges, Sounds and Desktop"
         );
         crate::i18n::set_language(crate::i18n::Language::Es);
 
@@ -7558,6 +7650,7 @@ mod tests {
                 sound: false,
                 badge_icon: false,
                 preview_override: Some(NotificationPreviewMode::Never),
+                ..Default::default()
             },
         );
         assert!(!cfg.rule_for_app("firefox").enabled);
@@ -7567,7 +7660,7 @@ mod tests {
         assert_eq!(cfg.rule_for_app("Firefox").summary_label(), "Off");
         crate::i18n::set_language(crate::i18n::Language::Es);
         assert_eq!(
-            cfg.effective_preview_mode("firefox"),
+            cfg.preview_for(&cfg.rule_for_app("firefox")),
             NotificationPreviewMode::Never
         );
 
@@ -7575,31 +7668,20 @@ mod tests {
         let parsed: NotificationsConfig = toml::from_str(&raw).unwrap();
         assert_eq!(parsed, cfg);
 
-        // Apariencia aislada de notificaciones (opacidad, blur XOR refracción e intensidad)
-        assert!((parsed.clamped_background_opacity() - DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY).abs() < 1e-5);
-        assert!(!parsed.effective_blur_enabled());
-        assert!(parsed.effective_refraction_enabled());
-        assert!((parsed.clamped_refraction_intensity() - DEFAULT_NOTIFICATIONS_REFRACTION_INTENSITY).abs() < 1e-5);
+        // El aspecto ya no se elige: lo que quedara guardado se ignora y se va al guardar.
+        let old: NotificationsConfig = toml::from_str(
+            "when_asleep = true\nbackground_opacity = 0.1\nblur_enabled = true\nrefraction_enabled = false\nrefraction_intensity = 1.5\n",
+        )
+        .unwrap();
+        assert_eq!(old, NotificationsConfig { when_asleep: true, ..Default::default() });
+        assert!(!toml::to_string(&old).unwrap().contains("refraction"));
+    }
 
-        let mut blur_cfg = NotificationsConfig::default();
-        blur_cfg.blur_enabled = true;
-        blur_cfg.refraction_enabled = false;
-        assert!(blur_cfg.effective_blur_enabled());
-        assert!(!blur_cfg.effective_refraction_enabled());
-
-        let mut refract_cfg = NotificationsConfig::default();
-        refract_cfg.background_opacity = 1.4;
-        refract_cfg.blur_enabled = true;
-        refract_cfg.refraction_enabled = true;
-        refract_cfg.refraction_intensity = 2.5;
-        assert!((refract_cfg.clamped_background_opacity() - 0.95).abs() < 1e-5);
-        assert!(!refract_cfg.effective_blur_enabled());
-        assert!(refract_cfg.effective_refraction_enabled());
-        assert!((refract_cfg.clamped_refraction_intensity() - 1.50).abs() < 1e-5);
-        refract_cfg.background_opacity = -0.5;
-        refract_cfg.refraction_intensity = 0.0;
-        assert!((refract_cfg.clamped_background_opacity() - 0.0).abs() < 1e-5);
-        assert!((refract_cfg.clamped_refraction_intensity() - 0.10).abs() < 1e-5);
+    #[test]
+    fn senders_that_went_quiet_leave_the_list() {
+        let habits = "[apps.vieja]\nsince = 10\n[apps.constante]\nsince = 10\nlast = 90\n[apps.nueva]\nsince = 80\n";
+        assert_eq!(senders_since(habits, 50).into_iter().collect::<Vec<_>>(), ["constante", "nueva"]);
+        assert!(senders_since("no es toml", 0).is_empty());
     }
 
     #[test]

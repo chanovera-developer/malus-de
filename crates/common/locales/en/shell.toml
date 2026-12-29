@@ -1,6 +1,9 @@
 # EN catalog: shell
 
 [session_lock]
+notices_left_one = "1 more notification"
+notices_left = "{count} more notifications"
+notice_close = "Clear notification"
 media_play = "Play"
 media_pause = "Pause"
 media_previous = "Previous"
@@ -190,6 +193,7 @@ sample_picture = "Beach.jpg"
 banner_window_title = "Notification"
 default_title = "Notification"
 hidden_preview_body = "Notification"
+gist_more = "{text}; and {count} more"
 stack_more = "+{count} more"
 stack_expand_tooltip = "Expand grouped notifications"
 close_stack_tooltip = "Close notification stack"

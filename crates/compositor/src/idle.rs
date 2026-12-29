@@ -35,6 +35,8 @@ const DIM_WARNING: Duration = Duration::from_secs(30);
 /// Brillo al atenuar, sobre el elegido por el usuario.
 const DIM_FACTOR: f64 = 0.4;
 const DIM_FADE: Duration = Duration::from_millis(600);
+/// Lo que se quedan encendidas por un aviso si nadie toca nada.
+const GLANCE: Duration = Duration::from_secs(10);
 /// Cada cambio de brillo es una escritura en la gráfica: el fundido va a saltos.
 const DIM_FADE_STEPS: f64 = 12.0;
 /// Si la pantalla de bloqueo no llega a bloquear (p. ej. se cerró al arrancar), se repite.
@@ -87,6 +89,10 @@ pub struct IdleMachine {
     phase_since: Instant,
     last_activity: Instant,
     lock_requested_at: Option<Instant>,
+    /// Desde cuándo están apagadas; un aviso que las enciende un momento no lo cambia, o retrasaría el bloqueo.
+    off_since: Option<Instant>,
+    /// Encendidas por un aviso, y hasta cuándo.
+    glance_until: Option<Instant>,
 }
 
 impl IdleMachine {
@@ -96,6 +102,8 @@ impl IdleMachine {
             phase_since: now,
             last_activity: now,
             lock_requested_at: None,
+            off_since: None,
+            glance_until: None,
         }
     }
 
@@ -108,24 +116,40 @@ impl IdleMachine {
             self.phase = phase;
             self.phase_since = now;
         }
+        if phase == IdlePhase::DisplayOff {
+            self.off_since.get_or_insert(now);
+        }
     }
 
-    /// Hubo entrada. Devuelve si la pantalla estaba apagada.
     pub fn time_idle(&self, now: Instant) -> Duration {
         now.saturating_duration_since(self.last_activity)
     }
 
+    /// Hubo entrada. Devuelve si la pantalla estaba apagada.
     pub fn activity(&mut self, now: Instant) -> bool {
         let was_off = self.phase == IdlePhase::DisplayOff;
         self.last_activity = now;
         self.lock_requested_at = None;
+        self.off_since = None;
+        self.glance_until = None;
         self.enter(IdlePhase::Active, now);
         was_off
     }
 
     /// Apaga ya las pantallas, porque lo pide el usuario; el bloqueo sigue su tiempo de siempre.
     pub fn sleep(&mut self, now: Instant) {
+        self.glance_until = None;
         self.enter(IdlePhase::DisplayOff, now);
+    }
+
+    /// Enciende un momento las pantallas apagadas, para enseñar un aviso. Devuelve si lo estaban.
+    pub fn glance(&mut self, now: Instant) -> bool {
+        let was_off = self.phase == IdlePhase::DisplayOff;
+        if was_off || self.glance_until.is_some() {
+            self.glance_until = Some(now + GLANCE);
+            self.enter(IdlePhase::Active, now);
+        }
+        was_off
     }
 
     /// Avanza hasta `now` y devuelve si toca bloquear la sesión.
@@ -136,7 +160,11 @@ impl IdleMachine {
         inhibited: bool,
         locked: bool,
     ) -> bool {
-        if self.phase != IdlePhase::DisplayOff {
+        if let Some(until) = self.glance_until {
+            if now >= until {
+                self.sleep(now);
+            }
+        } else if self.phase != IdlePhase::DisplayOff {
             // Al terminar un vídeo la cuenta empieza de cero.
             if inhibited {
                 self.last_activity = now;
@@ -150,12 +178,10 @@ impl IdleMachine {
             self.enter(phase, now);
         }
         // Con la pantalla ya apagada, un inhibidor nuevo no la enciende ni retrasa el bloqueo.
-        if self.phase != IdlePhase::DisplayOff || locked {
-            return false;
-        }
+        let Some(off_since) = self.off_since.filter(|_| !locked) else { return false };
         let due = timeouts
             .lock_after
-            .is_some_and(|after| now.saturating_duration_since(self.phase_since) >= after)
+            .is_some_and(|after| now.saturating_duration_since(off_since) >= after)
             && self
                 .lock_requested_at
                 .is_none_or(|at| now.saturating_duration_since(at) >= LOCK_RETRY);
@@ -250,6 +276,7 @@ pub struct IdleState {
     slept: Duration,
     /// Lo último que se contó de las pantallas al resto de Malus.
     told_off: bool,
+    told_shared: bool,
     logout: IdleLogout,
 }
 
@@ -317,6 +344,7 @@ impl IdleState {
             woke_at: None,
             slept: time_suspended(),
             told_off: false,
+            told_shared: false,
             logout: IdleLogout::load(),
         }
     }
@@ -547,7 +575,8 @@ impl MalusState {
         if lock {
             self.lock_session_with_reason("idle");
         }
-        let off = self.idle.displays_off();
+        // Encendidas por un aviso, sigue sin haber nadie delante.
+        let off = self.idle.displays_off() || self.idle.machine.glance_until.is_some();
         if std::mem::replace(&mut self.idle.told_off, off) != off {
             self.ipc_broadcaster.broadcast(&IpcMessage::DisplaysOffChanged { off });
         }
@@ -557,10 +586,32 @@ impl MalusState {
         }
     }
 
+    /// Llega un aviso y se quiere ver aunque las pantallas estén apagadas.
+    pub fn glance_at_displays(&mut self) {
+        let now = Instant::now();
+        if self.idle.machine.glance(now) {
+            tracing::info!("🔔 Un aviso enciende un momento las pantallas");
+            self.idle.woke_at = Some(now);
+            self.idle.wake_motion = None;
+        }
+    }
+
+    /// Alguien más ve la pantalla, o la verá: se graba, o la tiene otro equipo.
+    fn is_screen_shared(&self) -> bool {
+        self.active_screen_recording.is_some() || self.spatial.is_sharing()
+    }
+
+    /// Se lo cuenta al resto de Malus cuando cambia.
+    pub fn tell_if_shared(&mut self) {
+        let shared = self.is_screen_shared();
+        if std::mem::replace(&mut self.idle.told_shared, shared) != shared {
+            self.ipc_broadcaster.broadcast(&IpcMessage::ScreenSharedChanged { shared });
+        }
+    }
+
     fn is_idle_inhibited(&mut self, locked: bool) -> bool {
         self.idle.inhibitors.retain(|surface| surface.alive());
-        self.active_screen_recording.is_some()
-            || self.spatial.is_sharing()
+        self.is_screen_shared()
             || self.idle.dbus.is_inhibited(locked)
             || (!locked
                 && self
@@ -775,6 +826,32 @@ mod tests {
         assert!(!m.tick(t0 + 99_999 * S, timeouts(60, -1), false, false));
         assert_eq!(m.phase(), IdlePhase::DisplayOff);
         assert!(!m.tick(t0 + 199_999 * S, timeouts(60, -1), false, false));
+    }
+
+    #[test]
+    fn a_notice_lights_the_displays_for_a_while_without_delaying_the_lock() {
+        let t0 = Instant::now();
+        let t = timeouts(60, 300);
+        let mut m = IdleMachine::new(t0);
+        assert!(!m.glance(t0), "encendidas, no hay nada que hacer");
+        m.tick(t0 + 60 * S, t, false, false);
+        assert!(m.glance(t0 + 100 * S));
+        m.tick(t0 + 109 * S, t, false, false);
+        assert_eq!(m.phase(), IdlePhase::Active);
+        // Otro aviso mientras tanto las deja un poco más.
+        assert!(!m.glance(t0 + 109 * S));
+        m.tick(t0 + 118 * S, t, false, false);
+        assert_eq!(m.phase(), IdlePhase::Active);
+        m.tick(t0 + 119 * S, t, false, false);
+        assert_eq!(m.phase(), IdlePhase::DisplayOff);
+        // El bloqueo cuenta desde que se apagaron por primera vez, aunque llegue con ellas encendidas.
+        m.glance(t0 + 355 * S);
+        assert!(!m.tick(t0 + 359 * S, t, false, false));
+        assert!(m.tick(t0 + 360 * S, t, false, false));
+        // Y si alguien toca algo, se quedan encendidas.
+        assert!(!m.activity(t0 + 361 * S));
+        assert!(!m.tick(t0 + 372 * S, t, false, false));
+        assert_eq!(m.phase(), IdlePhase::Active);
     }
 
     #[test]

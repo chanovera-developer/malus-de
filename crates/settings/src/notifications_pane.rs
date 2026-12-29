@@ -2,23 +2,26 @@ use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
-    Adjustment, Align, Box as GtkBox, Button, Image, Label, Orientation, PolicyType,
-    Scale, ScrolledWindow, Stack,
+    Align, Box as GtkBox, Button, Image, Label, Orientation, PolicyType,
+    ScrolledWindow, Stack,
 };
 use malus_de_common::apps::{index_applications, resolve_icon_file_path, DesktopAppEntry};
-use malus_de_common::config::{
-    AppNotificationRule, NotificationAlertStyle, NotificationPreviewMode, NotificationsConfig,
-};
-use malus_de_common::ipc::{IpcClient, IpcMessage};
+use malus_de_common::config::{NotificationPreviewMode, NotificationsConfig};
 use malus_de_ui::switch::MacSwitch as Switch;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::general_pane::make_pending_badge;
 use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const NOTIFICATIONS_PANEL_ID: &str = "notifications";
 pub const NOTIFICATIONS_APP_SUBPANEL_ID: &str = "notifications-app";
+pub const NOTIFICATIONS_SUMMARY_SUBPANEL_ID: &str = "notifications-summary";
+
+/// Lo que sigue en la lista una app sin lanzador después de su último aviso.
+const RECENT_SECS: i64 = 7 * 86_400;
+
+pub type Config = Rc<RefCell<NotificationsConfig>>;
+pub type SharedApp = Rc<RefCell<Option<SelectedApp>>>;
 
 const RED_TOP: (f64, f64, f64) = (1.0, 0.31, 0.27);
 const RED_BOT: (f64, f64, f64) = (0.89, 0.16, 0.14);
@@ -29,75 +32,91 @@ const PREVIEW_OPTIONS: [(&str, NotificationPreviewMode); 3] = [
     ("settings_notifications.preview_never", NotificationPreviewMode::Never),
 ];
 
-const APP_PREVIEW_OPTIONS: [(&str, Option<NotificationPreviewMode>); 4] = [
-    ("settings_notifications.preview_default", None),
-    ("settings_notifications.preview_always", Some(NotificationPreviewMode::Always)),
-    ("settings_notifications.preview_when_unlocked", Some(NotificationPreviewMode::WhenUnlocked)),
-    ("settings_notifications.preview_never", Some(NotificationPreviewMode::Never)),
-];
-
-const STYLE_OPTIONS: [(&str, NotificationAlertStyle); 3] = [
-    ("settings_notifications.style_none", NotificationAlertStyle::None),
-    ("settings_notifications.style_banners", NotificationAlertStyle::Banners),
-    ("settings_notifications.style_alerts", NotificationAlertStyle::Alerts),
+const SHARED_OPTIONS: [(&str, bool); 2] = [
+    ("settings_notifications.notifications_off", false),
+    ("settings_notifications.notifications_on", true),
 ];
 
 pub fn is_notifications_subpanel(id: &str) -> bool {
-    matches!(id, NOTIFICATIONS_PANEL_ID | NOTIFICATIONS_APP_SUBPANEL_ID)
+    matches!(id, NOTIFICATIONS_PANEL_ID | NOTIFICATIONS_APP_SUBPANEL_ID | NOTIFICATIONS_SUMMARY_SUBPANEL_ID)
 }
 
-fn preview_label(mode: NotificationPreviewMode) -> &'static str {
-    PREVIEW_OPTIONS
-        .iter()
-        .find(|(_, m)| *m == mode)
-        .map(|(k, _)| t(k))
-        .unwrap_or(t("settings_notifications.preview_when_unlocked"))
-}
-
-fn app_preview_label(mode: Option<NotificationPreviewMode>) -> &'static str {
-    APP_PREVIEW_OPTIONS
-        .iter()
-        .find(|(_, m)| *m == mode)
-        .map(|(k, _)| t(k))
-        .unwrap_or(t("settings_notifications.preview_default"))
-}
-
-fn style_label(style: NotificationAlertStyle) -> &'static str {
-    STYLE_OPTIONS
-        .iter()
-        .find(|(_, s)| *s == style)
-        .map(|(k, _)| t(k))
-        .unwrap_or(t("settings_notifications.style_banners"))
-}
-
-fn save_notifications_appearance_and_reload(appearance: &NotificationsConfig) {
+/// Cambia lo guardado partiendo de lo que haya en el disco: la lista de avisos también lo cambia.
+pub fn change(cfg: &Config, edit: impl FnOnce(&mut NotificationsConfig)) {
     let mut latest = NotificationsConfig::load();
-    latest.background_opacity = appearance.background_opacity;
-    latest.blur_enabled = appearance.blur_enabled;
-    latest.refraction_enabled = appearance.refraction_enabled;
-    latest.refraction_intensity = appearance.refraction_intensity;
-    let _ = latest.save();
-    let _ = IpcClient::send_command(IpcMessage::ReloadNotificationsConfig);
+    edit(&mut latest);
+    if let Err(err) = latest.save() {
+        tracing::warn!("No se pudieron guardar los ajustes de notificaciones: {err}");
+    }
+    *cfg.borrow_mut() = latest;
 }
 
-fn notif_opacity_to_transparency_pct(opacity: f32) -> f64 {
-    ((1.0 - (opacity.clamp(0.0, 0.95) / 0.95)) * 100.0)
-        .round()
-        .clamp(0.0, 100.0) as f64
+pub fn scrolled_pane() -> (ScrolledWindow, GtkBox) {
+    let scrolled = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    let pane = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(12)
+        .css_classes(["wifi-content-pane"])
+        .valign(Align::Start)
+        .vexpand(false)
+        .build();
+    scrolled.set_child(Some(&pane));
+    (scrolled, pane)
 }
 
-fn notif_transparency_pct_to_opacity(pct: f64) -> f32 {
-    (((1.0 - (pct.clamp(0.0, 100.0) / 100.0)) * 0.95).clamp(0.0, 0.95)) as f32
+/// Una fila con su título; lo que se elige va detrás.
+pub fn row(title: &str) -> GtkBox {
+    let row = GtkBox::builder().spacing(12).css_classes(["wifi-pref-row"]).build();
+    row.append(&Label::builder().label(title).css_classes(["wifi-row-title"]).xalign(0.0).hexpand(true).valign(Align::Center).build());
+    row
 }
 
-fn notif_intensity_to_pct(intensity: f32) -> f64 {
-    (intensity.clamp(0.10, 1.50) * 100.0)
-        .round()
-        .clamp(10.0, 150.0) as f64
+pub fn switch_row(title: &str, on: bool, set: impl Fn(bool) + 'static) -> (GtkBox, Switch) {
+    let row = row(title);
+    let switch = Switch::builder().active(on).css_classes(["macos-switch"]).valign(Align::Center).build();
+    switch.connect_state_set(move |_, on| {
+        set(on);
+        glib::Propagation::Proceed
+    });
+    row.append(&*switch);
+    (row, switch)
 }
 
-fn notif_pct_to_intensity(pct: f64) -> f32 {
-    (pct.clamp(10.0, 150.0) / 100.0).clamp(0.10, 1.50) as f32
+/// Selector de `options` (clave del texto y valor) con `current` elegido. La función devuelta lo cambia sin avisar.
+pub fn select<T: Copy + PartialEq + 'static>(
+    options: &'static [(&'static str, T)],
+    current: T,
+    on_select: impl Fn(T) + 'static,
+) -> (Button, impl Fn(T)) {
+    let labels: Vec<&str> = options.iter().map(|(key, _)| t(key)).collect();
+    let index = |value: T| options.iter().position(|(_, v)| *v == value).unwrap_or(0);
+    let (button, set) = crate::select_row::compact(&labels, index(current), move |i| on_select(options[i].1));
+    (button, move |value: T| set(index(value)))
+}
+
+/// El «?» del final, con lo que conviene saber.
+pub fn help_footer() -> GtkBox {
+    let footer = GtkBox::builder().halign(Align::End).margin_top(2).build();
+    let (wrap, button) = button::help(t("settings_notifications.help_tooltip"));
+    let text = Label::builder().label(t("settings_notifications.help_body")).wrap(true).max_width_chars(44).xalign(0.0).build();
+    text.set_margin_top(8);
+    text.set_margin_bottom(8);
+    text.set_margin_start(10);
+    text.set_margin_end(10);
+    let popover = gtk4::Popover::builder().autohide(true).child(&text).build();
+    malus_de_ui::popover::style(&popover);
+    button.set_popover(Some(&popover));
+    footer.append(&wrap);
+    footer
+}
+
+fn on_off(on: bool) -> &'static str {
+    t(if on { "settings_notifications.on_short" } else { "settings_notifications.off_short" })
 }
 
 fn build_switch_row_with_sub<F: Fn(bool) + 'static>(
@@ -147,10 +166,9 @@ fn build_switch_row_with_sub<F: Fn(bool) + 'static>(
     (row, sw)
 }
 
-#[derive(Clone)]
-struct SelectedApp {
-    name: String,
-    icon: String,
+pub struct SelectedApp {
+    pub name: String,
+    pub icon: String,
 }
 
 /// Devuelve un cargador bajo demanda para «Notificaciones» y la vista de detalle por app
@@ -175,6 +193,7 @@ pub fn create_notifications_pane_loader(
                     .map(|a| a.name.clone())
                     .unwrap_or_else(|| t("settings_notifications.panel_title").to_string()),
             ),
+            NOTIFICATIONS_SUMMARY_SUBPANEL_ID => Some(t("settings_notifications.summarize_notifications").to_string()),
             _ => None,
         })
     };
@@ -194,7 +213,7 @@ pub fn create_notifications_pane_loader(
         }
         NOTIFICATIONS_APP_SUBPANEL_ID => {
             if stack_c.child_by_name(NOTIFICATIONS_APP_SUBPANEL_ID).is_none() {
-                let (pane, rebuild) = build_app_detail_pane(&cfg, &selected_app);
+                let (pane, rebuild) = crate::notifications_app::build(&cfg, &selected_app);
                 crate::configure_right_pane_widget(pane.upcast_ref());
                 stack_c.add_named(&pane, Some(NOTIFICATIONS_APP_SUBPANEL_ID));
                 *rebuild_app_detail.borrow_mut() = Some(rebuild);
@@ -202,6 +221,14 @@ pub fn create_notifications_pane_loader(
             if let Some(rb) = rebuild_app_detail.borrow().as_ref() {
                 rb();
             }
+        }
+        NOTIFICATIONS_SUMMARY_SUBPANEL_ID => {
+            if let Some(old) = stack_c.child_by_name(target) {
+                stack_c.remove(&old);
+            }
+            let pane = build_summary_pane(&cfg);
+            crate::configure_right_pane_widget(pane.upcast_ref());
+            stack_c.add_named(&pane, Some(target));
         }
         _ => {}
     });
@@ -214,21 +241,7 @@ fn build_notifications_main_pane(
     selected_app: &Rc<RefCell<Option<SelectedApp>>>,
     navigate: &Rc<dyn Fn(&str)>,
 ) -> (ScrolledWindow, Rc<dyn Fn()>) {
-    let scrolled = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .vscrollbar_policy(PolicyType::Automatic)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-
-    let pane = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .css_classes(["wifi-content-pane"])
-        .valign(Align::Start)
-        .vexpand(false)
-        .build();
-    scrolled.set_child(Some(&pane));
+    let (scrolled, pane) = scrolled_pane();
 
     // 1. Tarjeta superior (campana roja + Notificaciones + descripción)
     let banner_card = GtkBox::builder()
@@ -294,347 +307,55 @@ fn build_notifications_main_pane(
     // 3. Tarjeta de opciones de "Centro de notificaciones"
     let center_card = GtkBox::builder().orientation(Orientation::Vertical).build();
 
-    // 3.1 Previsualizar (REAL, conectado a malus-de-notifications)
-    let preview_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    preview_row.append(
-        &Label::builder()
-            .label(t("settings_notifications.show_previews"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .hexpand(true)
-            .valign(Align::Center)
-            .build(),
-    );
-    let (preview_menu, set_preview) = build_inline_select(preview_label(cfg.borrow().preview_mode), &PREVIEW_OPTIONS, {
-        let c = cfg.clone();
-        move |mode| {
-            c.borrow_mut().preview_mode = mode;
-            let _ = c.borrow().save();
-        }
+    let hairline = |indent: i32| GtkBox::builder().css_classes(["wifi-hairline-sep"]).margin_start(indent).build();
+    // Las tres de «Mostrar notificaciones:» van más adentro.
+    const INDENT: i32 = 18;
+
+    let preview_row = row(t("settings_notifications.show_previews"));
+    let (preview_menu, set_preview) = select(&PREVIEW_OPTIONS, cfg.borrow().preview_mode, {
+        let cfg = cfg.clone();
+        move |mode| change(&cfg, |c| c.preview_mode = mode)
     });
     preview_row.append(&preview_menu);
     center_card.append(&preview_row);
-    center_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    center_card.append(&hairline(0));
 
-    // 3.2 Subtítulo "Mostrar notificaciones:" + filas indentadas (por implementar)
-    let show_hdr = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    show_hdr.append(
-        &Label::builder()
-            .label(t("settings_notifications.allow_notifications_when"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    center_card.append(&show_hdr);
+    center_card.append(&row(t("settings_notifications.allow_notifications_when")));
+    let (asleep_row, asleep) = switch_row(t("settings_notifications.when_display_sleeping"), cfg.borrow().when_asleep, {
+        let cfg = cfg.clone();
+        move |on| change(&cfg, |c| c.when_asleep = on)
+    });
+    let (locked_row, locked) = switch_row(t("settings_notifications.when_screen_locked"), cfg.borrow().when_locked, {
+        let cfg = cfg.clone();
+        move |on| change(&cfg, |c| c.when_locked = on)
+    });
+    let shared_row = row(t("settings_notifications.when_mirroring_or_sharing"));
+    let (shared_menu, set_shared) = select(&SHARED_OPTIONS, cfg.borrow().when_shared, {
+        let cfg = cfg.clone();
+        move |on| change(&cfg, |c| c.when_shared = on)
+    });
+    shared_row.append(&shared_menu);
+    for (i, line) in [&asleep_row, &locked_row, &shared_row].into_iter().enumerate() {
+        if i > 0 {
+            center_card.append(&hairline(INDENT));
+        }
+        line.set_margin_start(INDENT);
+        center_card.append(line);
+    }
+    center_card.append(&hairline(0));
 
-    center_card.append(&make_indented_pending_switch_row(
-        t("settings_notifications.when_display_sleeping"),
-        false,
-    ));
-    center_card.append(&make_indented_hairline());
-    center_card.append(&make_indented_pending_switch_row(
-        t("settings_notifications.when_screen_locked"),
-        true,
-    ));
-    center_card.append(&make_indented_hairline());
-
-    let share_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .margin_start(18)
-        .build();
-    share_row.append(
-        &Label::builder()
-            .label(t("settings_notifications.when_mirroring_or_sharing"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .hexpand(true)
-            .valign(Align::Center)
-            .build(),
-    );
-    share_row.append(&make_pending_badge());
-    share_row.append(
-        &Label::builder()
-            .label(t("settings_notifications.notifications_off"))
-            .css_classes(["card-section-sub"])
-            .valign(Align::Center)
-            .build(),
-    );
-    center_card.append(&share_row);
-    center_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    // 3.3 Resumir notificaciones (por implementar)
-    let sum_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    sum_row.append(
-        &Label::builder()
-            .label(t("settings_notifications.summarize_notifications"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .hexpand(true)
-            .valign(Align::Center)
-            .build(),
-    );
-    sum_row.append(&make_pending_badge());
-    sum_row.append(
-        &Label::builder()
-            .label(t("settings_notifications.off_short"))
-            .css_classes(["card-section-sub"])
-            .valign(Align::Center)
-            .build(),
-    );
-    sum_row.append(
-        &Image::builder()
-            .icon_name("go-next-symbolic")
-            .pixel_size(14)
-            .css_classes(["net-row-chevron"])
-            .valign(Align::Center)
-            .build(),
-    );
-    center_card.append(&sum_row);
+    let summary_line = GtkBox::builder().spacing(12).margin_start(2).build();
+    summary_line.append(&Label::builder().label(t("settings_notifications.summarize_notifications")).css_classes(["wifi-row-title"]).xalign(0.0).hexpand(true).build());
+    let summary_state = Label::builder().label(on_off(cfg.borrow().summarize)).css_classes(["card-section-sub"]).valign(Align::Center).build();
+    summary_line.append(&summary_state);
+    summary_line.append(&chevron());
+    let summary_row = Button::builder().child(&summary_line).css_classes(["net-service-row", "notif-app-row"]).has_frame(false).hexpand(true).build();
+    let go = navigate.clone();
+    summary_row.connect_clicked(move |_| go(NOTIFICATIONS_SUMMARY_SUBPANEL_ID));
+    center_card.append(&summary_row);
     pane.append(&surface::section_card(&center_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // 3b. Tarjeta: Apariencia aislada de Notificaciones (Transparencia + Blur XOR Refracción)
-    let syncing_appearance = Rc::new(Cell::new(false));
-    pane.append(
-        &Label::builder()
-            .label(t("settings_notifications.section_appearance"))
-            .css_classes(["wifi-section-title"])
-            .xalign(0.0)
-            .margin_top(6)
-            .build(),
-    );
-
-    let appearance_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-
-    let make_range_header = |title: &str, initial_val: &str| -> (GtkBox, Label) {
-        let header = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(8)
-            .hexpand(true)
-            .build();
-        header.append(
-            &Label::builder()
-                .label(title)
-                .css_classes(["wifi-row-title"])
-                .xalign(0.0)
-                .hexpand(true)
-                .build(),
-        );
-        let value_lbl = Label::builder()
-            .label(initial_val)
-            .css_classes(["dock-range-value"])
-            .xalign(1.0)
-            .build();
-        header.append(&value_lbl);
-        (header, value_lbl)
-    };
-
-    let make_range_marks = |left: &str, right: &str| -> GtkBox {
-        let marks_box = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(12)
-            .hexpand(true)
-            .css_classes(["dock-range-marks"])
-            .build();
-        marks_box.append(
-            &Label::builder()
-                .label(left)
-                .halign(Align::Start)
-                .hexpand(true)
-                .css_classes(["dock-range-mark-label"])
-                .build(),
-        );
-        marks_box.append(
-            &Label::builder()
-                .label(right)
-                .halign(Align::End)
-                .css_classes(["dock-range-mark-label"])
-                .build(),
-        );
-        marks_box
-    };
-
-    let init_transparency =
-        notif_opacity_to_transparency_pct(cfg.borrow().clamped_background_opacity());
-    let bg_row = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(8)
-        .css_classes(["wifi-pref-row", "dock-sliders-row"])
-        .build();
-    let (bg_header, bg_val_lbl) = make_range_header(
-        t("settings_notifications.bg_transparency_label"),
-        &format!("{init_transparency:.0}%"),
-    );
-    bg_row.append(&bg_header);
-    let bg_adj = Adjustment::new(init_transparency, 0.0, 100.0, 2.0, 5.0, 0.0);
-    let bg_slider = Scale::builder()
-        .orientation(Orientation::Horizontal)
-        .adjustment(&bg_adj)
-        .draw_value(false)
-        .css_classes(["bat-limit-slider", "dock-range-slider"])
-        .hexpand(true)
-        .build();
-    malus_de_ui::range::style(&bg_slider);
-    bg_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
-    bg_slider.add_mark(50.0, gtk4::PositionType::Bottom, None);
-    bg_slider.add_mark(100.0, gtk4::PositionType::Bottom, None);
-    {
-        let c = cfg.clone();
-        let sc = syncing_appearance.clone();
-        let lbl = bg_val_lbl.clone();
-        bg_slider.connect_value_changed(move |s| {
-            let pct = s.value().round().clamp(0.0, 100.0);
-            lbl.set_label(&format!("{pct:.0}%"));
-            if sc.get() {
-                return;
-            }
-            let mut b = c.borrow_mut();
-            b.background_opacity = notif_transparency_pct_to_opacity(pct);
-            save_notifications_appearance_and_reload(&b);
-        });
-    }
-    bg_row.append(&bg_slider);
-    bg_row.append(&make_range_marks(
-        t("settings_notifications.bg_transparency_solid"),
-        t("settings_notifications.bg_transparency_clear"),
-    ));
-    appearance_card.append(&bg_row);
-    appearance_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    let init_blur = cfg.borrow().effective_blur_enabled();
-    let init_refract = cfg.borrow().effective_refraction_enabled();
-    let init_lens_pct = notif_intensity_to_pct(cfg.borrow().clamped_refraction_intensity());
-
-    let lens_row = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(8)
-        .css_classes(["wifi-pref-row", "dock-sliders-row"])
-        .build();
-    let (lens_header, lens_val_lbl) = make_range_header(
-        t("settings_notifications.refraction_intensity_label"),
-        &format!("{init_lens_pct:.0}%"),
-    );
-    lens_row.append(&lens_header);
-    let lens_adj = Adjustment::new(init_lens_pct, 10.0, 150.0, 5.0, 10.0, 0.0);
-    let lens_slider = Scale::builder()
-        .orientation(Orientation::Horizontal)
-        .adjustment(&lens_adj)
-        .draw_value(false)
-        .css_classes(["bat-limit-slider", "dock-range-slider"])
-        .hexpand(true)
-        .build();
-    malus_de_ui::range::style(&lens_slider);
-    lens_slider.add_mark(10.0, gtk4::PositionType::Bottom, None);
-    lens_slider.add_mark(65.0, gtk4::PositionType::Bottom, None);
-    lens_slider.add_mark(150.0, gtk4::PositionType::Bottom, None);
-    {
-        let c = cfg.clone();
-        let sc = syncing_appearance.clone();
-        let lbl = lens_val_lbl.clone();
-        lens_slider.connect_value_changed(move |s| {
-            let pct = s.value().round().clamp(10.0, 150.0);
-            lbl.set_label(&format!("{pct:.0}%"));
-            if sc.get() {
-                return;
-            }
-            let mut b = c.borrow_mut();
-            b.refraction_intensity = notif_pct_to_intensity(pct);
-            save_notifications_appearance_and_reload(&b);
-        });
-    }
-    lens_row.append(&lens_slider);
-    lens_row.append(&make_range_marks(
-        t("settings_notifications.refraction_intensity_subtle"),
-        t("settings_notifications.refraction_intensity_strong"),
-    ));
-    lens_slider.set_sensitive(init_refract);
-    lens_row.set_opacity(if init_refract { 1.0 } else { 0.55 });
-
-    let blur_sw_slot: Rc<RefCell<Option<Switch>>> = Rc::new(RefCell::new(None));
-    let (refract_row, refract_sw) = build_switch_row_with_sub(
-        t("settings_notifications.refraction_layer_label"),
-        t("settings_notifications.refraction_layer_sub"),
-        init_refract,
-        {
-            let c = cfg.clone();
-            let sc = syncing_appearance.clone();
-            let l_row = lens_row.clone();
-            let l_sld = lens_slider.clone();
-            let b_slot = blur_sw_slot.clone();
-            move |active| {
-                if sc.get() {
-                    return;
-                }
-                let mut b = c.borrow_mut();
-                b.refraction_enabled = active;
-                if active {
-                    b.blur_enabled = false;
-                    if let Some(ref b_sw) = *b_slot.borrow() {
-                        sc.set(true);
-                        b_sw.set_active(false);
-                        sc.set(false);
-                    }
-                }
-                l_sld.set_sensitive(active);
-                l_row.set_opacity(if active { 1.0 } else { 0.55 });
-                save_notifications_appearance_and_reload(&b);
-            }
-        },
-    );
-
-    let (blur_row, blur_sw) = build_switch_row_with_sub(
-        t("settings_notifications.blur_layer_label"),
-        t("settings_notifications.blur_layer_sub"),
-        init_blur,
-        {
-            let c = cfg.clone();
-            let sc = syncing_appearance.clone();
-            let r_sw = refract_sw.clone();
-            let l_row = lens_row.clone();
-            let l_sld = lens_slider.clone();
-            move |active| {
-                if sc.get() {
-                    return;
-                }
-                let mut b = c.borrow_mut();
-                b.blur_enabled = active;
-                if active {
-                    b.refraction_enabled = false;
-                    sc.set(true);
-                    r_sw.set_active(false);
-                    sc.set(false);
-                    l_sld.set_sensitive(false);
-                    l_row.set_opacity(0.55);
-                }
-                save_notifications_appearance_and_reload(&b);
-            }
-        },
-    );
-    *blur_sw_slot.borrow_mut() = Some(blur_sw.clone());
-
-    appearance_card.append(&blur_row);
-    appearance_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    appearance_card.append(&refract_row);
-    appearance_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    appearance_card.append(&lens_row);
-    pane.append(&surface::section_card(
-        &appearance_card,
-        WIFI_CARD_SQUIRCLE_RADIUS,
-    ));
-
-    // 4. Sección "Notificaciones de apps" (REAL: lista de apps instaladas + subvista editable)
+    // 3. Sección "Notificaciones de apps" (REAL: lista de apps instaladas + subvista editable)
     pane.append(
         &Label::builder()
             .label(t("settings_notifications.section_app_notifications"))
@@ -645,7 +366,7 @@ fn build_notifications_main_pane(
     );
 
     let apps_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let installed = load_sorted_unique_apps();
+    let installed = listed_apps();
     let summary_labels: Rc<RefCell<Vec<(String, Label)>>> = Rc::new(RefCell::new(Vec::new()));
 
     if installed.is_empty() {
@@ -700,18 +421,11 @@ fn build_notifications_main_pane(
                 .push((app.name.clone(), sum_lbl));
 
             row_box.append(&text_col);
-            row_box.append(
-                &Image::builder()
-                    .icon_name("go-next-symbolic")
-                    .pixel_size(14)
-                    .css_classes(["net-row-chevron"])
-                    .valign(Align::Center)
-                    .build(),
-            );
+            row_box.append(&chevron());
 
             let btn = Button::builder()
                 .child(&row_box)
-                .css_classes(["net-service-row"])
+                .css_classes(["net-service-row", "notif-app-row"])
                 .has_frame(false)
                 .hexpand(true)
                 .build();
@@ -731,304 +445,63 @@ fn build_notifications_main_pane(
     }
     pane.append(&surface::section_card(&apps_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // 5. Pie inferior ("?")
-    let footer = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .halign(Align::End)
-        .margin_top(2)
-        .build();
-    let (help_wrap, _) = button::help(t("settings_notifications.help_tooltip"));
-    footer.append(&help_wrap);
-    pane.append(&footer);
+    pane.append(&help_footer());
 
     let refresh: Rc<dyn Fn()> = {
         let c = cfg.clone();
         let sums = summary_labels;
-        let sc = syncing_appearance;
-        let bg_sld = bg_slider;
-        let bg_lbl = bg_val_lbl;
-        let b_sw = blur_sw;
-        let r_sw = refract_sw;
-        let l_row = lens_row;
-        let l_sld = lens_slider;
-        let l_lbl = lens_val_lbl;
         Rc::new(move || {
             let loaded = NotificationsConfig::load();
             *c.borrow_mut() = loaded.clone();
-            set_preview(preview_label(loaded.preview_mode));
+            set_preview(loaded.preview_mode);
+            set_shared(loaded.when_shared);
+            asleep.set_active(loaded.when_asleep);
+            locked.set_active(loaded.when_locked);
+            summary_state.set_label(on_off(loaded.summarize));
             for (name, lbl) in sums.borrow().iter() {
                 lbl.set_label(&loaded.rule_for_app(name).summary_label());
             }
-            sc.set(true);
-            let bg_pct = notif_opacity_to_transparency_pct(loaded.clamped_background_opacity());
-            bg_lbl.set_label(&format!("{bg_pct:.0}%"));
-            bg_sld.set_value(bg_pct);
-            let eff_blur = loaded.effective_blur_enabled();
-            let eff_refr = loaded.effective_refraction_enabled();
-            let lens_pct = notif_intensity_to_pct(loaded.clamped_refraction_intensity());
-            b_sw.set_active(eff_blur);
-            r_sw.set_active(eff_refr);
-            l_sld.set_sensitive(eff_refr);
-            l_row.set_opacity(if eff_refr { 1.0 } else { 0.55 });
-            l_lbl.set_label(&format!("{lens_pct:.0}%"));
-            l_sld.set_value(lens_pct);
-            sc.set(false);
         })
     };
 
     (scrolled, refresh)
 }
 
-fn build_app_detail_pane(
-    cfg: &Rc<RefCell<NotificationsConfig>>,
-    selected_app: &Rc<RefCell<Option<SelectedApp>>>,
-) -> (ScrolledWindow, Rc<dyn Fn()>) {
-    let scrolled = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .vscrollbar_policy(PolicyType::Automatic)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
+fn chevron() -> Image {
+    Image::builder().icon_name("go-next-symbolic").pixel_size(14).css_classes(["net-row-chevron"]).valign(Align::Center).build()
+}
 
-    let pane = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .css_classes(["wifi-content-pane"])
-        .valign(Align::Start)
-        .vexpand(false)
-        .build();
-    scrolled.set_child(Some(&pane));
+/// «Resumir notificaciones».
+fn build_summary_pane(cfg: &Config) -> ScrolledWindow {
+    let (scrolled, pane) = scrolled_pane();
+    let content = GtkBox::builder().orientation(Orientation::Vertical).build();
+    let cfg_c = cfg.clone();
+    let (row, _) = build_switch_row_with_sub(
+        t("settings_notifications.summarize_notifications"),
+        t("settings_notifications.summarize_body"),
+        NotificationsConfig::load().summarize,
+        move |on| change(&cfg_c, |c| c.summarize = on),
+    );
+    content.append(&row);
+    pane.append(&surface::section_card(&content, WIFI_CARD_SQUIRCLE_RADIUS));
+    scrolled
+}
 
-    let rebuild: Rc<dyn Fn()> = {
-        let pane_c = pane.clone();
-        let cfg_c = cfg.clone();
-        let sel_c = selected_app.clone();
-        Rc::new(move || {
-            while let Some(child) = pane_c.first_child() {
-                pane_c.remove(&child);
-            }
-            let Some(app) = sel_c.borrow().clone() else {
-                return;
-            };
-            let current_rule = cfg_c.borrow().rule_for_app(&app.name);
-
-            // Cabecera de la app
-            let hdr_card = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .spacing(12)
-                .css_classes(["wifi-card-compact", "wifi-header-section"])
-                .build();
-            hdr_card.append(&make_app_icon_image(&app.icon, 36));
-            let hdr_col = GtkBox::builder()
-                .orientation(Orientation::Vertical)
-                .spacing(2)
-                .hexpand(true)
-                .valign(Align::Center)
-                .build();
-            hdr_col.append(
-                &Label::builder()
-                    .label(&app.name)
-                    .css_classes(["card-section-title"])
-                    .xalign(0.0)
-                    .build(),
-            );
-            hdr_col.append(
-                &Label::builder()
-                    .label(t("settings_notifications.app_detail_subtitle"))
-                    .css_classes(["card-section-sub"])
-                    .wrap(true)
-                    .xalign(0.0)
-                    .build(),
-            );
-            hdr_card.append(&hdr_col);
-            pane_c.append(&surface::section_card(&hdr_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-            // Tarjeta "Permitir notificaciones"
-            let allow_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-            let allow_row = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .spacing(12)
-                .css_classes(["wifi-pref-row"])
-                .build();
-            allow_row.append(
-                &Label::builder()
-                    .label(t("settings_notifications.allow_notifications"))
-                    .css_classes(["wifi-row-title"])
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .valign(Align::Center)
-                    .build(),
-            );
-            let allow_sw = Switch::builder()
-                .active(current_rule.enabled)
-                .css_classes(["macos-switch"])
-                .valign(Align::Center)
-                .build();
-            allow_row.append(&*allow_sw);
-            allow_card.append(&allow_row);
-            pane_c.append(&surface::section_card(&allow_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-            // Tarjeta de opciones activas de la app
-            let opts_card = GtkBox::builder()
-                .orientation(Orientation::Vertical)
-                .sensitive(current_rule.enabled)
-                .build();
-
-            // Estilo de alerta (Ninguno / Tiras / Alertas)
-            let style_row = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .spacing(12)
-                .css_classes(["wifi-pref-row"])
-                .build();
-            style_row.append(
-                &Label::builder()
-                    .label(t("settings_notifications.alert_style"))
-                    .css_classes(["wifi-row-title"])
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .valign(Align::Center)
-                    .build(),
-            );
-            let (style_menu, _) = build_inline_select(style_label(current_rule.style), &STYLE_OPTIONS, {
-                let c = cfg_c.clone();
-                let app_name = app.name.clone();
-                move |style| {
-                    let mut guard = c.borrow_mut();
-                    let mut rule = guard.rule_for_app(&app_name);
-                    rule.style = style;
-                    guard.set_rule_for_app(&app_name, rule);
-                    let _ = guard.save();
-                }
-            });
-            style_row.append(&style_menu);
-            opts_card.append(&style_row);
-            opts_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-            // Sonido
-            let sound_row = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .spacing(12)
-                .css_classes(["wifi-pref-row"])
-                .build();
-            sound_row.append(
-                &Label::builder()
-                    .label(t("settings_notifications.play_sound"))
-                    .css_classes(["wifi-row-title"])
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .valign(Align::Center)
-                    .build(),
-            );
-            let sound_sw = Switch::builder()
-                .active(current_rule.sound)
-                .css_classes(["macos-switch"])
-                .valign(Align::Center)
-                .build();
-            {
-                let c = cfg_c.clone();
-                let app_name = app.name.clone();
-                sound_sw.connect_state_set(move |_, active| {
-                    let mut guard = c.borrow_mut();
-                    let mut rule = guard.rule_for_app(&app_name);
-                    rule.sound = active;
-                    guard.set_rule_for_app(&app_name, rule);
-                    let _ = guard.save();
-                    glib::Propagation::Proceed
-                });
-            }
-            sound_row.append(&*sound_sw);
-            opts_card.append(&sound_row);
-            opts_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-            // Previsualizaciones por app
-            let prev_row = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .spacing(12)
-                .css_classes(["wifi-pref-row"])
-                .build();
-            prev_row.append(
-                &Label::builder()
-                    .label(t("settings_notifications.show_previews"))
-                    .css_classes(["wifi-row-title"])
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .valign(Align::Center)
-                    .build(),
-            );
-            let (prev_menu, _) = build_inline_select(app_preview_label(current_rule.preview_override), &APP_PREVIEW_OPTIONS, {
-                let c = cfg_c.clone();
-                let app_name = app.name.clone();
-                move |ovr| {
-                    let mut guard = c.borrow_mut();
-                    let mut rule = guard.rule_for_app(&app_name);
-                    rule.preview_override = ovr;
-                    guard.set_rule_for_app(&app_name, rule);
-                    let _ = guard.save();
-                }
-            });
-            prev_row.append(&prev_menu);
-            opts_card.append(&prev_row);
-            opts_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-            // Contadores en el ícono de la app (globo push en el Dock)
-            let badge_row = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .spacing(12)
-                .css_classes(["wifi-pref-row"])
-                .build();
-            badge_row.append(
-                &Label::builder()
-                    .label(t("settings_notifications.badge_app_icon"))
-                    .css_classes(["wifi-row-title"])
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .valign(Align::Center)
-                    .build(),
-            );
-            let badge_sw = Switch::builder()
-                .active(current_rule.badge_icon)
-                .css_classes(["macos-switch"])
-                .valign(Align::Center)
-                .build();
-            {
-                let c = cfg_c.clone();
-                let app_name = app.name.clone();
-                badge_sw.connect_state_set(move |_, active| {
-                    let mut guard = c.borrow_mut();
-                    let mut rule = guard.rule_for_app(&app_name);
-                    rule.badge_icon = active;
-                    guard.set_rule_for_app(&app_name, rule);
-                    let _ = guard.save();
-                    glib::Propagation::Proceed
-                });
-            }
-            badge_row.append(&*badge_sw);
-            opts_card.append(&badge_row);
-            opts_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-            // Notificaciones urgentes / críticas (por implementar)
-            opts_card.append(&make_pending_switch_row(t("settings_notifications.time_sensitive")));
-
-            let opts_card_c = opts_card.clone();
-            {
-                let c = cfg_c.clone();
-                let app_name = app.name.clone();
-                allow_sw.connect_state_set(move |_, active| {
-                    let mut guard = c.borrow_mut();
-                    let mut rule: AppNotificationRule = guard.rule_for_app(&app_name);
-                    rule.enabled = active;
-                    guard.set_rule_for_app(&app_name, rule);
-                    let _ = guard.save();
-                    opts_card_c.set_sensitive(active);
-                    glib::Propagation::Proceed
-                });
-            }
-
-            pane_c.append(&surface::section_card(&opts_card, WIFI_CARD_SQUIRCLE_RADIUS));
-        })
-    };
-
-    (scrolled, rebuild)
+/// Las apps instaladas, y las que no tienen lanzador si han avisado hace poco o se les ha puesto una regla.
+fn listed_apps() -> Vec<SelectedApp> {
+    let mut apps: Vec<SelectedApp> = load_sorted_unique_apps().into_iter().map(|app| SelectedApp { name: app.name, icon: app.icon }).collect();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs() as i64);
+    for name in NotificationsConfig::known_senders(now - RECENT_SECS) {
+        let known = |app: &SelectedApp| NotificationsConfig::normalize_app_key(&app.name) == name;
+        if apps.iter().any(known) || malus_de_common::usage::sender("", &name).is_some() {
+            continue;
+        }
+        let mut letters = name.chars();
+        let shown = letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default();
+        apps.push(SelectedApp { name: shown, icon: "preferences-system-notifications-symbolic".into() });
+    }
+    apps.sort_by_key(|app| app.name.to_lowercase());
+    apps
 }
 
 fn load_sorted_unique_apps() -> Vec<DesktopAppEntry> {
@@ -1038,7 +511,7 @@ fn load_sorted_unique_apps() -> Vec<DesktopAppEntry> {
     apps
 }
 
-fn make_app_icon_image(icon_name: &str, size: i32) -> Image {
+pub fn make_app_icon_image(icon_name: &str, size: i32) -> Image {
     let img = if !icon_name.is_empty() {
         if let Some(path) = resolve_icon_file_path(icon_name) {
             Image::from_file(path)
@@ -1053,80 +526,6 @@ fn make_app_icon_image(icon_name: &str, size: i32) -> Image {
     img
 }
 
-fn make_indented_hairline() -> GtkBox {
-    GtkBox::builder()
-        .css_classes(["wifi-hairline-sep"])
-        .margin_start(18)
-        .build()
-}
-
-fn make_indented_pending_switch_row(title: &str, visual_on: bool) -> GtkBox {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .margin_start(18)
-        .build();
-    row.append(
-        &Label::builder()
-            .label(title)
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .hexpand(true)
-            .valign(Align::Center)
-            .build(),
-    );
-    row.append(&make_pending_badge());
-    let sw = Switch::builder()
-        .active(visual_on)
-        .sensitive(false)
-        .css_classes(["macos-switch"])
-        .valign(Align::Center)
-        .build();
-    row.append(&*sw);
-    row
-}
-
-fn make_pending_switch_row(title: &str) -> GtkBox {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    row.append(
-        &Label::builder()
-            .label(title)
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .hexpand(true)
-            .valign(Align::Center)
-            .build(),
-    );
-    row.append(&make_pending_badge());
-    let sw = Switch::builder()
-        .active(false)
-        .sensitive(false)
-        .css_classes(["macos-switch"])
-        .valign(Align::Center)
-        .build();
-    row.append(&*sw);
-    row
-}
-
-/// Selector de `options` (clave del texto y valor) con `current`, un texto ya traducido, elegido. La
-/// función devuelta lo cambia sin avisar.
-fn build_inline_select<T: Copy + 'static>(
-    current: &str,
-    options: &'static [(&'static str, T)],
-    on_select: impl Fn(T) + 'static,
-) -> (Button, impl Fn(&str)) {
-    let labels: Vec<&'static str> = options.iter().map(|(key, _)| t(key)).collect();
-    let index = move |label: &str| labels.iter().position(|l| *l == label).unwrap_or(0);
-    let labels: Vec<&str> = options.iter().map(|(key, _)| t(key)).collect();
-    let (button, set) = crate::select_row::compact(&labels, index(current), move |i| on_select(options[i].1));
-    (button, move |label: &str| set(index(label)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1135,30 +534,7 @@ mod tests {
     fn notifications_subpanel_ids_and_labels_are_consistent() {
         assert!(is_notifications_subpanel("notifications"));
         assert!(is_notifications_subpanel("notifications-app"));
+        assert!(is_notifications_subpanel("notifications-summary"));
         assert!(!is_notifications_subpanel("sound"));
-        assert_eq!(preview_label(NotificationPreviewMode::Always), "Siempre");
-        assert_eq!(
-            preview_label(NotificationPreviewMode::WhenUnlocked),
-            "Si desbloqueaste"
-        );
-        assert_eq!(preview_label(NotificationPreviewMode::Never), "Nunca");
-        assert_eq!(style_label(NotificationAlertStyle::None), "Ninguno");
-        assert_eq!(style_label(NotificationAlertStyle::Banners), "Tiras");
-        assert_eq!(style_label(NotificationAlertStyle::Alerts), "Alertas");
-    }
-
-    #[test]
-    fn notifications_appearance_slider_conversions_roundtrip_and_clamp() {
-        assert_eq!(notif_opacity_to_transparency_pct(0.95), 0.0);
-        assert_eq!(notif_opacity_to_transparency_pct(0.0), 100.0);
-        assert!((notif_transparency_pct_to_opacity(0.0) - 0.95).abs() < 1e-5);
-        assert!((notif_transparency_pct_to_opacity(100.0) - 0.0).abs() < 1e-5);
-        let mid_opacity = notif_transparency_pct_to_opacity(50.0);
-        assert_eq!(notif_opacity_to_transparency_pct(mid_opacity), 50.0);
-
-        assert_eq!(notif_intensity_to_pct(0.65), 65.0);
-        assert_eq!(notif_intensity_to_pct(3.0), 150.0);
-        assert_eq!(notif_intensity_to_pct(0.0), 10.0);
-        assert!((notif_pct_to_intensity(65.0) - 0.65).abs() < 1e-5);
     }
 }

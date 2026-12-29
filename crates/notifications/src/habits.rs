@@ -1,7 +1,7 @@
 //! Qué apps avisan sin que nadie abra sus avisos, para preguntar «¿Seguir recibiendo
 //! notificaciones de…?» como macOS.
 //!
-//! Por app se guardan solo el nombre, una cuenta y una fecha, en `notification-habits.toml`, junto
+//! Por app se guardan solo el nombre, una cuenta y dos fechas, en `notification-habits.toml`, junto
 //! a la configuración de notificaciones. Nada del contenido de los avisos.
 
 use malus_de_common::config::{write_file_atomic_if_changed, NotificationsConfig};
@@ -22,6 +22,8 @@ struct Habit {
     unopened: u32,
     /// Cuándo llegó el primero de ellos (segundos Unix).
     since: i64,
+    /// Cuándo llegó el último, abierto o no. En Ajustes, quien no tiene lanzador sale mientras avise.
+    last: i64,
     /// Ya se contestó que sí: no se vuelve a preguntar.
     kept: bool,
 }
@@ -34,7 +36,7 @@ pub struct Habits {
 
 impl Habits {
     fn path() -> PathBuf {
-        NotificationsConfig::config_path().with_file_name("notification-habits.toml")
+        NotificationsConfig::habits_path()
     }
 
     pub fn load() -> Self {
@@ -65,6 +67,7 @@ impl Habits {
         if habit.unopened == 0 {
             habit.since = now;
         }
+        habit.last = now;
         habit.unopened = habit.unopened.saturating_add(1);
         if self.apps.len() > MAX_APPS {
             let oldest = self

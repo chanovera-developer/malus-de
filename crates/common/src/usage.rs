@@ -316,6 +316,27 @@ pub fn app(app_id: &str) -> Option<App> {
     Some(found)
 }
 
+/// El lanzador de quien manda un aviso: por su `desktop-entry` o por el nombre que da, que puede ser el de sus
+/// ventanas y no el del lanzador. `None` si no tiene.
+pub fn sender(desktop_entry: &str, app_name: &str) -> Option<App> {
+    static KNOWN: Mutex<BTreeMap<String, Option<App>>> = Mutex::new(BTreeMap::new());
+    let names = [desktop_entry.trim(), app_name.trim()];
+    if let Some(found) = names.into_iter().filter_map(app).find(|app| app.listed) {
+        return Some(found);
+    }
+    names.into_iter().filter(|name| !name.is_empty()).find_map(|name| {
+        let key = name.to_lowercase();
+        if let Some(found) = KNOWN.lock().ok().and_then(|k| k.get(&key).cloned()) {
+            return found;
+        }
+        let found = crate::apps::application_for_wm_class(name).map(App::from_launcher);
+        if let Ok(mut known) = KNOWN.lock() {
+            known.insert(key, found.clone());
+        }
+        found
+    })
+}
+
 pub fn app_key(app_id: &str) -> Option<String> {
     app(app_id).map(|app| app.key)
 }

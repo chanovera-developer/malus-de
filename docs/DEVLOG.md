@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-29] — Notificaciones: cada app, dónde y cómo
+
+- **El panel** ([`notifications_pane.rs`](../crates/settings/src/notifications_pane.rs)) sigue el de macOS: previsualizar, mostrar avisos con la pantalla en reposo, bloqueada o compartida, los resúmenes y la lista de apps. Una app sin lanzador sale en la lista si ha avisado en la última semana o tiene una regla.
+- **La página de cada app** ([`notifications_app.rs`](../crates/settings/src/notifications_app.rs)): si puede avisar; si sale en el escritorio, en el centro y en la pantalla bloqueada, por separado; si el aviso se va solo o se queda; urgentes, contador, sonido, previsualización, agrupación y resumen. El estilo «Ninguno» de antes pasa solo a «sin escritorio».
+- **Dónde sale cada aviso** se decide en un solo sitio ([`delivery.rs`](../crates/notifications/src/delivery.rs)), con sus pruebas. Con la pantalla en reposo no hay luz ni ruido, salvo que se pida: entonces la enciende diez segundos, sin retrasar el bloqueo. Mientras se graba o la ve otro equipo, los avisos van callados al centro, salvo que se permitan.
+- **Avisos en la pantalla bloqueada** ([`notices.rs`](../crates/session-lock/src/notices.rs)): hasta tres tarjetas y cuántos quedan. La ✕ aparta uno; un clic pide la contraseña y lo abre al entrar. Con la previsualización oculta solo se dice de qué app son y cuántos. Los da el servicio de avisos ([`lock.rs`](../crates/notifications/src/lock.rs)), que solo responde al programa de bloqueo de Malus.
+- **Resúmenes** ([`gist.rs`](../crates/notifications/src/gist.rs)): de un mensaje largo queda la frase que más dice, y de un grupo, lo último de cada uno. No hay ningún modelo detrás y el texto no sale del equipo: elige entre las frases del propio aviso y las marca con «↳». Al desplegar el grupo se lee todo. De fábrica están apagados.
+- **Agrupación:** en automático, por conversación o por sitio web dentro de cada app; también solo por app, o sin agrupar.
+- **Su aspecto ya no se elige.** Fuera la sección de apariencia (transparencia, esmerilado, refracción e intensidad): el cristal queda como estaba. Lo guardado antes en `notifications.toml` se ignora.
+- **Botones de las burbujas:** son las mismas cápsulas que en el centro, a 12 px de los bordes y de dos en dos. Un texto largo se corta en vez de ensanchar la burbuja.
+- **Fallos encontrados:** las burbujas se quedaban encima del centro al abrirlo; un aviso sin icono enseñaba una campana aunque la app tuviera el suyo, y la regla de una app podía valer para otra con un nombre parecido. Una app que avisa con el nombre de sus ventanas y no con el de su lanzador se reconoce por su `StartupWMClass`.
+- **Límites:** duplicar la pantalla en otro monitor aún no existe, así que «compartir» es grabar o enseñarla en otro equipo.
+- Pruebas de los crates tocados. En una sesión aislada: el panel en claro y en oscuro, la página de una app, y que lo elegido se guarda; las burbujas, el centro, los resúmenes, los tres sitios, «Persistente», la grabación, el reposo y la pantalla bloqueada con la previsualización visible y oculta. **Sin probar:** que el aviso pulsado se abra al desbloquear, porque la sesión aislada no tiene contraseña, y el reposo en un monitor de verdad.
+
 ## [2026-12-29] — Canopy: cuentas y conversiones al vuelo
 
 - **En la búsqueda:** la respuesta sale a la derecha de lo que se escribe. Con solo una cuenta, la tarjeta se queda en una línea y su pie; `Intro` copia el resultado y `Tab` sigue en el bloc.

@@ -1208,6 +1208,10 @@ label.bt-inline-desc link:hover {
     box-shadow: none;
 }
 
+.notif-app-row .card-section-sub {
+    font-weight: 400;
+}
+
 .net-service-row:hover {
     background-color: alpha(currentColor, 0.045);
 }

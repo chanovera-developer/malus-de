@@ -104,6 +104,8 @@ const EDGE: f64 = 4.0;
 /// Lo que pide el usuario desde la lista. El historial lo lleva quien escucha.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CenterEvent {
+    /// Se despliega o se recoge un grupo: recogido puede enseñar su resumen.
+    Unfolded,
     Activate(u32),
     Action { id: u32, key: String },
     Reply { id: u32, text: String },
@@ -146,7 +148,7 @@ pub fn compositor_glass() -> bool {
 
 /// Los cristales de la lista los pinta ella, y no el compositor.
 pub fn own_glass() -> bool {
-    !COMPOSITOR_GLASS.get() || !crate::NOTIF_REFRACTION_ENABLED.get()
+    !COMPOSITOR_GLASS.get()
 }
 
 /// Lo que contesta el compositor cuando se le anuncia el primer cristal. Devuelve si ha cambiado.
@@ -1278,6 +1280,11 @@ impl Center {
             }
         }
         self.kick();
+        self.emit(CenterEvent::Unfolded);
+    }
+
+    pub fn is_expanded(&self, group: &str) -> bool {
+        self.state.borrow().expanded.contains(group)
     }
 
     fn set_drawer(self: &Rc<Self>, id: Option<u32>) {
@@ -1493,12 +1500,16 @@ impl Center {
                 .build()
         };
         let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-        let heading = [rec.summary.trim(), rec.app_name.trim()]
+        let gist = rec.gist.as_ref();
+        let heading = [gist.map_or("", |g| g.title.trim()), rec.summary.trim(), rec.app_name.trim()]
             .into_iter()
             .find(|s| !s.is_empty())
             .unwrap_or(t("notifications.default_title"));
         let title = line(&one_line(heading), "nc-title");
-        let (sub, text) = split_subtitle(&rec.body);
+        let (sub, text) = match gist {
+            Some(gist) => (None, gist.text.clone()),
+            None => split_subtitle(&rec.body),
+        };
         let subtitle = sub.map(|s| line(&one_line(&s), "nc-title"));
         let text = crate::compact_notification_text(
             &text,
@@ -2105,6 +2116,8 @@ fn same_content(a: &NotificationRecord, b: &NotificationRecord) -> bool {
         && a.actions == b.actions
         && a.app_icon == b.app_icon
         && a.asks_to_keep == b.asks_to_keep
+        && a.group_key == b.group_key
+        && a.gist == b.gist
 }
 
 /// Qué hace la píldora que aparece al pasar el ratón por una tarjeta.

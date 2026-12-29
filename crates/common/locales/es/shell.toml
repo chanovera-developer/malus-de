@@ -1,6 +1,9 @@
 # Catálogo ES: shell
 
 [session_lock]
+notices_left_one = "Queda 1 aviso más"
+notices_left = "Quedan {count} avisos más"
+notice_close = "Quitar el aviso"
 media_play = "Reproducir"
 media_pause = "Pausar"
 media_previous = "Anterior"
@@ -190,6 +193,7 @@ sample_picture = "Playa.jpg"
 banner_window_title = "Notificación"
 default_title = "Notificación"
 hidden_preview_body = "Notificación"
+gist_more = "{text}; y {count} más"
 stack_more = "+{count} más"
 stack_expand_tooltip = "Expandir notificaciones agrupadas"
 close_stack_tooltip = "Cerrar pila de notificaciones"

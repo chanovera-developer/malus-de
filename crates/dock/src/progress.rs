@@ -486,12 +486,7 @@ fn apply_push_notification(
     if identity_list_matches_push_source(active_identities, desktop_entry, app_name, app_icon) {
         return false;
     }
-    let rule_key = if !app_name.trim().is_empty() {
-        app_name
-    } else {
-        desktop_entry
-    };
-    let rule = notif_config.rule_for_app(rule_key);
+    let rule = notif_config.rule_for_sender(&NotificationsConfig::rule_name(app_name, desktop_entry), app_name);
     if !rule.enabled || !rule.badge_icon {
         return false;
     }

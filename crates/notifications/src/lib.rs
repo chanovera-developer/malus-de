@@ -1,9 +1,12 @@
 mod center;
+mod delivery;
 mod desktop;
 mod focus;
 mod gallery;
+mod gist;
 mod habits;
 mod history;
+mod lock;
 mod stage;
 mod shelf_widget;
 mod widget_editor;
@@ -18,13 +21,15 @@ use gtk4::{
     EventControllerMotion, GestureClick, Image, Label, Orientation, Overlay,
 };
 use center::{Center, CenterEvent};
+use delivery::{Delivery, Screen};
+use malus_de_common::config::{AppNotificationRule, NotificationsConfig};
 use malus_de_widgets::paint::Action as WidgetAction;
 use habits::Habits;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use history::{
-    extract_hint_image, format_current_hhmm, notification_group_key, parse_notification_actions,
-    resolve_expire_timeout_ms, should_hide_preview, NotificationAction, NotificationGroup,
-    NotificationHistory, NotificationImage, NotificationRecord, INLINE_REPLY_ACTION,
+    extract_hint_image, format_current_hhmm, grouped, parse_notification_actions, resolve_expire_timeout_ms,
+    should_hide_preview, thread_of, NotificationAction, NotificationGroup, NotificationHistory, NotificationImage,
+    NotificationRecord, INLINE_REPLY_ACTION,
 };
 use libadwaita as adw;
 use malus_de_common::focus::FocusConfig;
@@ -47,6 +52,10 @@ static NOTIFICATION_COUNTER: AtomicU32 = AtomicU32::new(1);
 // 8 px de margen superior/izquierdo reservados para el botón circular ✕ que sobresale de la esquina.
 // El radio (44 px) y exponente squircle (4.2) coinciden exactamente con `NOTIFICATION_CORNER_RADIUS` / `NOTIFICATION_CORNER_EXPONENT` del compositor.
 const CLOSE_OVERHANG_PX: i32 = 8;
+/// De los botones de una burbuja a sus bordes y al divisor.
+const ACTIONS_INSET: i32 = 12;
+/// Del texto al divisor.
+const ACTIONS_GAP: i32 = 8;
 const CARD_SQUIRCLE_RADIUS: f64 = 44.0;
 
 const BANNER_TOP_BASE: i32 = 34;
@@ -98,14 +107,17 @@ thread_local! {
     static NOTIF_GLASS_MONITOR: RefCell<Option<gtk4::gio::FileMonitor>> =
         const { RefCell::new(None) };
     static NOTIF_DARK_ACTIVE: Cell<bool> = const { Cell::new(false) };
-    static NOTIF_OPACITY: Cell<f64> =
-        const { Cell::new(malus_de_common::config::DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY as f64) };
-    static NOTIF_REFRACTION_ENABLED: Cell<bool> = const { Cell::new(false) };
     /// Último cristal de los globos que recibió el compositor.
     static BANNER_GLASS_SENT: RefCell<Vec<NotificationBannerGlass>> = const { RefCell::new(Vec::new()) };
     /// El compositor recibe los avisos: sin él, el globo se quedaría sin fondo.
     static BANNER_GLASS_REACHABLE: Cell<bool> = const { Cell::new(true) };
-    static SESSION_LOCKED: Cell<bool> = const { Cell::new(false) };
+    static SCREEN: Cell<Screen> = const { Cell::new(Screen { locked: false, off: false, shared: false }) };
+    /// Desde cuándo no hay nadie delante (segundos Unix): lo que llega desde entonces está en la pantalla bloqueada.
+    static AWAY_SINCE: Cell<Option<i64>> = const { Cell::new(None) };
+    /// Lo que se enseña en la pantalla bloqueada.
+    static ON_LOCK_SCREEN: lock::Shown = lock::Shown::default();
+    /// El aviso que se tocó con la sesión bloqueada: se abre al desbloquear.
+    static OPEN_LATER: Cell<Option<u32>> = const { Cell::new(None) };
     static ACTIVE_BANNERS: RefCell<Vec<BannerEntry>> = const { RefCell::new(Vec::new()) };
     static NOTIFICATION_HISTORY: RefCell<NotificationHistory> =
         RefCell::new(NotificationHistory::default());
@@ -126,6 +138,8 @@ enum DbusSignalCmd {
     Replied { id: u32, text: String },
     /// Las apps pueden querer saber si hay un enfoque.
     FocusChanged,
+    /// Ha cambiado lo que se enseña en la pantalla bloqueada.
+    LockScreenChanged,
 }
 
 fn build_notification_theme_css(dark: bool) -> String {
@@ -155,6 +169,13 @@ button.notif-close-btn:active {
 }
 button.notif-action-btn {
     color: rgba(255, 255, 255, 0.95);
+    background-color: rgba(255, 255, 255, 0.14);
+}
+button.notif-action-btn:hover {
+    background-color: rgba(255, 255, 255, 0.20);
+}
+button.notif-action-btn:active {
+    background-color: rgba(255, 255, 255, 0.26);
 }
 button.notif-stack-pill {
     background-color: rgba(255, 255, 255, 0.14);
@@ -194,6 +215,13 @@ button.notif-close-btn:active {
 }
 button.notif-action-btn {
     color: rgba(14, 16, 22, 0.92);
+    background-color: rgba(0, 0, 0, 0.15);
+}
+button.notif-action-btn:hover {
+    background-color: rgba(0, 0, 0, 0.20);
+}
+button.notif-action-btn:active {
+    background-color: rgba(0, 0, 0, 0.26);
 }
 button.notif-stack-pill {
     background-color: rgba(14, 18, 28, 0.08);
@@ -212,12 +240,7 @@ button.notif-stack-pill:hover {
 
 fn apply_notification_theme_now(dark_override: Option<bool>) {
     let dark = dark_override.unwrap_or_else(malus_de_common::config::is_dark_mode_active);
-    let notif_cfg = malus_de_common::config::NotificationsConfig::load();
-    let opacity = notif_cfg.clamped_background_opacity() as f64;
-    let refraction_enabled = notif_cfg.effective_refraction_enabled();
     NOTIF_DARK_ACTIVE.with(|c| c.set(dark));
-    NOTIF_OPACITY.with(|c| c.set(opacity));
-    NOTIF_REFRACTION_ENABLED.with(|c| c.set(refraction_enabled));
 
     let css = build_notification_theme_css(dark);
     NOTIF_THEME_PROVIDER.with(|cell| {
@@ -247,7 +270,6 @@ fn redraw_banners() {
 fn compositor_draws_banners() -> bool {
     center::compositor_glass()
         && BANNER_GLASS_REACHABLE.get()
-        && NOTIF_REFRACTION_ENABLED.get()
         && !malus_de_common::config::load_reduce_transparency()
 }
 
@@ -631,11 +653,10 @@ pub struct NotificationServer {
 
 #[derive(Debug, Clone)]
 pub enum NotificationEvent {
-    Show {
+    Arrived {
         msg: NotificationMsg,
         record: NotificationRecord,
     },
-    RecordOnly(NotificationRecord),
     Close(u32),
     ThemeChanged(bool),
     RunningAppsChanged(Vec<String>),
@@ -650,6 +671,12 @@ pub enum NotificationEvent {
     ToggleCenter,
     HideCenter,
     SessionLockChanged(bool),
+    /// No hay nadie delante de las pantallas, o ha vuelto.
+    DisplaysOff(bool),
+    /// Se graba o se comparte la pantalla.
+    ScreenShared(bool),
+    /// Se ha tocado un aviso en la pantalla bloqueada.
+    FromLock(lock::Request),
     LanguageChanged,
     /// Si el compositor dibuja el cristal de las tarjetas.
     CompositorGlass(bool),
@@ -669,6 +696,9 @@ pub struct NotificationMsg {
     pub actions: Vec<NotificationAction>,
     pub image: Option<NotificationImage>,
     pub expire_timeout: i32,
+    /// La app no quiere que quede en la lista.
+    pub transient: bool,
+    pub urgent: bool,
 }
 
 fn has_default_notification_action(actions: &[String]) -> bool {
@@ -964,15 +994,10 @@ impl NotificationServer {
         let has_default_action = has_default_notification_action(&actions);
         let parsed_actions = parse_notification_actions(&actions);
         let image = extract_hint_image(&hints);
-        let group_key = notification_group_key(&desktop_entry, &app_name, &app_icon);
 
-        let notif_cfg = malus_de_common::config::NotificationsConfig::load();
-        let rule_key = if !app_name.trim().is_empty() {
-            app_name.as_str()
-        } else {
-            desktop_entry.as_str()
-        };
-        let rule = notif_cfg.rule_for_app(rule_key);
+        let rule_key = NotificationsConfig::rule_name(&app_name, &desktop_entry);
+        let rule = NotificationsConfig::load().rule_for_sender(&rule_key, &app_name);
+        let urgency = if rule.urgent { urgency } else { urgency.min(1) };
 
         // No registrar `summary` ni `body` en INFO para evitar filtrar códigos 2FA o mensajes
         // privados a `session.log` e informes de fallo (ADR 0024, B8).
@@ -998,6 +1023,7 @@ impl NotificationServer {
             body: &body,
             repeated_call: false,
         };
+        let is_message = notice.is_message();
         let held = self.gate.is_held().await;
         let (focus_silence_banner, focus_silence_badge) = self.gate.silences(notice, held);
 
@@ -1029,9 +1055,17 @@ impl NotificationServer {
                 .await;
         }
 
-        let record = NotificationRecord {
+        // Muchas apps dicen su lanzador y no su icono.
+        let app_icon = if app_icon.trim().is_empty() {
+            let launcher = malus_de_common::usage::sender(&desktop_entry, &app_name);
+            launcher.map_or(app_icon, |app| app.icon)
+        } else {
+            app_icon
+        };
+        let mut record = NotificationRecord {
             id,
-            group_key: group_key.clone(),
+            group_key: String::new(),
+            thread: thread_of(&summary, &body, is_message),
             desktop_entry: desktop_entry.clone(),
             app_name: app_name.clone(),
             app_icon: app_icon.clone(),
@@ -1045,42 +1079,33 @@ impl NotificationServer {
             silenced_by_focus: focus_silence_banner,
             urgency,
             asks_to_keep: false,
+            rule_name: rule_key,
+            is_message,
+            on_lock_screen: false,
+            gist: None,
         };
-
+        record.group_key = record.group_for(rule.grouping);
         if focus_silence_banner {
-            info!(
-                "Notificación silenciada por modo de Enfoque activo para '{}' (archivada en Centro de Notificaciones)",
-                rule_key
-            );
-            if !transient {
-                let _ = self.sender.send(NotificationEvent::RecordOnly(record)).await;
-            }
-            return id;
+            info!("El enfoque activo calla el aviso de '{}': solo está en la lista", record.rule_name());
         }
 
-        if rule.style != malus_de_common::config::NotificationAlertStyle::None {
-            let msg = NotificationMsg {
-                id,
-                group_key,
-                desktop_entry,
-                app_name,
-                app_icon,
-                summary,
-                body,
-                sound: rule.sound && wants_sound(&hints, replaces_id > 0),
-                has_default_action,
-                actions: parsed_actions,
-                image,
-                expire_timeout,
-            };
-
-            let _ = self
-                .sender
-                .send(NotificationEvent::Show { msg, record })
-                .await;
-        } else if !transient {
-            let _ = self.sender.send(NotificationEvent::RecordOnly(record)).await;
-        }
+        let msg = NotificationMsg {
+            id,
+            group_key: record.group_key.clone(),
+            desktop_entry,
+            app_name,
+            app_icon,
+            summary,
+            body,
+            sound: wants_sound(&hints, replaces_id > 0),
+            has_default_action,
+            actions: parsed_actions,
+            image,
+            expire_timeout,
+            transient,
+            urgent: urgency >= 2,
+        };
+        let _ = self.sender.send(NotificationEvent::Arrived { msg, record }).await;
 
         id
     }
@@ -1146,6 +1171,7 @@ pub fn attach(app: &Application) {
 
     // Servidor D-Bus en hilo de fondo
     let s_clone = sender.clone();
+    let lock_screen = lock::LockScreen { shown: ON_LOCK_SCREEN.with(Clone::clone), ask: sender.clone() };
     std::thread::spawn(move || {
         let rt = zbus::block_on(async {
             let gate = focus::Gate::default();
@@ -1156,6 +1182,7 @@ pub fn attach(app: &Application) {
                     NotificationServer { sender: s_clone, gate },
                 )?
                 .serve_at("/org/freedesktop/Notifications", people)?
+                .serve_at("/org/freedesktop/Notifications", lock_screen)?
                 .build()
                 .await?;
 
@@ -1202,6 +1229,10 @@ pub fn attach(app: &Application) {
                                 &(id, text.as_str()),
                             )
                             .await;
+                    }
+                    DbusSignalCmd::LockScreenChanged => {
+                        let ctxt = zbus::SignalContext::new(&connection, "/org/freedesktop/Notifications")?;
+                        let _ = lock::LockScreen::changed(&ctxt).await;
                     }
                     DbusSignalCmd::FocusChanged => {
                         let path = "/org/freedesktop/Notifications";
@@ -1268,6 +1299,12 @@ pub fn attach(app: &Application) {
                             let _ =
                                 ipc_tx.send_blocking(NotificationEvent::SessionLockChanged(locked));
                         }
+                        IpcMessage::DisplaysOffChanged { off } => {
+                            let _ = ipc_tx.send_blocking(NotificationEvent::DisplaysOff(off));
+                        }
+                        IpcMessage::ScreenSharedChanged { shared } => {
+                            let _ = ipc_tx.send_blocking(NotificationEvent::ScreenShared(shared));
+                        }
                         IpcMessage::LanguageChanged { .. } => {
                             malus_de_common::i18n::reload_from_disk();
                             let _ = ipc_tx.send_blocking(NotificationEvent::LanguageChanged);
@@ -1331,23 +1368,14 @@ pub fn attach(app: &Application) {
     glib::MainContext::default().spawn_local(async move {
         while let Ok(ev) = receiver.recv().await {
             match ev {
-                NotificationEvent::Show { msg, record } => {
-                    note_arrival(&record);
-                    NOTIFICATION_HISTORY.with(|cell| cell.borrow_mut().push(record));
-                    display_banner(&app_handle, msg);
-                    refresh_notification_center_if_open(&app_handle);
-                }
-                NotificationEvent::RecordOnly(record) => {
-                    note_arrival(&record);
-                    NOTIFICATION_HISTORY.with(|cell| cell.borrow_mut().push(record));
-                    refresh_notification_center_if_open(&app_handle);
-                }
+                NotificationEvent::Arrived { msg, record } => arrived(&app_handle, msg, record),
                 NotificationEvent::Close(id) => {
                     NOTIFICATION_HISTORY.with(|cell| {
                         cell.borrow_mut().remove(id);
                     });
                     begin_slide_out_close(id);
                     refresh_notification_center_if_open(&app_handle);
+                    refresh_lock_screen();
                 }
                 NotificationEvent::ThemeChanged(is_dark) => {
                     malus_de_common::config::invalidate_appearance_settings_cache();
@@ -1386,10 +1414,24 @@ pub fn attach(app: &Application) {
                 }
                 NotificationEvent::SessionLockChanged(locked) => {
                     malus_de_widgets::view::set_locked(locked);
-                    SESSION_LOCKED.with(|c| c.set(locked));
+                    screen_changed(|screen| screen.locked = locked);
                     if locked {
+                        OPEN_LATER.set(None);
                         hide_notification_center_immediately();
+                    } else if let Some(id) = OPEN_LATER.take() {
+                        handle_center_event(&app_handle, CenterEvent::Activate(id));
                     }
+                }
+                NotificationEvent::DisplaysOff(off) => screen_changed(|screen| screen.off = off),
+                NotificationEvent::ScreenShared(shared) => screen_changed(|screen| screen.shared = shared),
+                NotificationEvent::FromLock(lock::Request::Open(id)) => {
+                    if SCREEN.get().locked {
+                        OPEN_LATER.set(Some(id));
+                    }
+                }
+                NotificationEvent::FromLock(lock::Request::Dismiss(id)) => {
+                    dismiss_from_lock(id);
+                    refresh_lock_screen();
                 }
                 NotificationEvent::LanguageChanged => {
                     malus_de_common::i18n::reload_from_disk();
@@ -1613,7 +1655,6 @@ fn draw_card_glass_rim(
     h: f64,
     radius: f64,
     is_dark: bool,
-    refraction_enabled: bool,
 ) {
     if w <= 4.0 || h <= 4.0 {
         return;
@@ -1629,40 +1670,20 @@ fn draw_card_glass_rim(
     malus_de_ui::shape::squircle(cr, x, y, w, h, effective_r);
     let _ = cr.clip();
 
-    // 1. Velo interior sutil en los bordes superior e inferior (omitido en modo refracción Liquid Glass)
-    if !reduce_transparency && !refraction_enabled {
-        let sheen = gtk4::cairo::LinearGradient::new(x, y, x, y + h);
-        let (ts, bs) = if is_dark { (0.055, 0.03) } else { (0.12, 0.06) };
-        sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, ts);
-        sheen.add_color_stop_rgba((top_stop * 0.68).min(0.45), 1.0, 1.0, 1.0, ts * 0.22);
-        sheen.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.0);
-        sheen.add_color_stop_rgba((1.0 - top_stop * 0.55).max(0.55), 1.0, 1.0, 1.0, bs * 0.25);
-        sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, bs);
-        let _ = cr.set_source(&sheen);
-        cr.rectangle(x, y, w, h);
-        let _ = cr.fill();
-    }
-
-    // 2. Capas emplumadas difuminadas + filo exterior (idéntico al Dock y Centro de Control)
+    // Capas emplumadas difuminadas + filo exterior (idéntico al Dock y Centro de Control)
     let (top_peak, bot_peak) = if reduce_transparency {
         if is_dark {
             (0.14, 0.08)
         } else {
             (0.22, 0.14)
         }
-    } else if refraction_enabled {
-        if is_dark {
-            (0.15, 0.11)
-        } else {
-            (0.20, 0.16)
-        }
     } else if is_dark {
-        (0.24, 0.15)
+        (0.15, 0.11)
     } else {
-        (0.34, 0.22)
+        (0.20, 0.16)
     };
 
-    let feather_layers: &[(f64, f64, f64)] = if refraction_enabled && !reduce_transparency {
+    let feather_layers: &[(f64, f64, f64)] = if !reduce_transparency {
         &[(1.10, 2.2, 0.24), (0.55, 0.85, 0.72)]
     } else {
         &[
@@ -1740,9 +1761,8 @@ fn build_squircle_bg(
         } else if glass {
             if solid.get() { SOLID_FILL } else { 0.0 }
         } else {
-            NOTIF_OPACITY.with(|c| c.get()).clamp(0.0, 0.95)
+            malus_de_common::config::NOTIFICATIONS_BACKGROUND_OPACITY
         };
-        let refraction_enabled = NOTIF_REFRACTION_ENABLED.with(|c| c.get());
 
         // Tarjetas apiladas detrás (de más profunda a más cercana)
         if bg_a > 0.001 {
@@ -1799,7 +1819,6 @@ fn build_squircle_bg(
                 ch,
                 CARD_SQUIRCLE_RADIUS,
                 dark,
-                refraction_enabled,
             );
         }
     });
@@ -1807,29 +1826,135 @@ fn build_squircle_bg(
     bg
 }
 
-fn display_banner(app: &Application, msg: NotificationMsg) {
-    let notif_cfg = malus_de_common::config::NotificationsConfig::load();
-    let app_rule = notif_cfg.rule_for_app(&msg.app_name);
-    if !app_rule.enabled {
-        info!(
-            "Notificación suprimida por preferencias del usuario para '{}'",
-            msg.app_name
-        );
-        return;
+/// Llega un aviso: se apunta y sale donde toque.
+fn arrived(app: &Application, mut msg: NotificationMsg, mut record: NotificationRecord) {
+    let cfg = NotificationsConfig::load();
+    let rule = cfg.rule_for_sender(record.rule_name(), &record.app_name);
+    let screen = SCREEN.get();
+    let place = Delivery::decide(&cfg, &rule, screen, record.silenced_by_focus);
+    if place.wake {
+        let _ = send_ipc_message(&IpcMessage::WakeDisplays);
     }
-
-    if msg.sound && app_rule.sound {
-        if !malus_de_common::alert_sound::play_for_notification() {
-            if let Some(display) = gtk4::gdk::Display::default() {
-                display.beep();
-            }
+    if place.sound && msg.sound && !malus_de_common::alert_sound::play_for_notification() {
+        if let Some(display) = gtk4::gdk::Display::default() {
+            display.beep();
         }
     }
-
-    if app_rule.style == malus_de_common::config::NotificationAlertStyle::None {
+    let seen = place.banner || (place.lock_screen && (screen.locked || screen.off));
+    if msg.transient && !seen {
         return;
     }
+    record.on_lock_screen = place.lock_screen;
+    msg.group_key = presented(&record, &cfg, &rule, false).group_key;
+    note_arrival(&record);
+    NOTIFICATION_HISTORY.with(|cell| cell.borrow_mut().push(record));
+    if place.banner {
+        display_banner(app, msg, &cfg, &rule);
+    }
+    refresh_notification_center_if_open(app);
+    refresh_lock_screen();
+}
 
+fn screen_changed(change: impl FnOnce(&mut Screen)) {
+    let mut screen = SCREEN.get();
+    change(&mut screen);
+    SCREEN.set(screen);
+    let away = screen.locked || screen.off;
+    AWAY_SINCE.set(away.then(|| AWAY_SINCE.get().unwrap_or_else(unix_now)));
+    refresh_lock_screen();
+}
+
+/// Lo que se enseña de `rec` con lo elegido en Ajustes, y en el grupo que le toca.
+fn presented(rec: &NotificationRecord, cfg: &NotificationsConfig, rule: &AppNotificationRule, locked: bool) -> NotificationRecord {
+    let mut rec = rec.clone();
+    rec.group_key = rec.group_for(rule.grouping);
+    if should_hide_preview(cfg.preview_for(rule), locked) {
+        // Sin decir de quién es, separar las conversaciones solo repite la app.
+        rec.thread = None;
+        rec.group_key = rec.group_for(rule.grouping);
+        rec.hide_content();
+    } else if cfg.summarize && rule.summarize {
+        rec.gist = gist::of(&[&rec]);
+    }
+    rec
+}
+
+/// El resumen de un grupo recogido, si toca hacerlo.
+fn group_gist(items: &[NotificationRecord], cfg: &NotificationsConfig, locked: bool) -> Option<gist::Gist> {
+    let front = items.first().filter(|_| cfg.summarize && items.len() > 1)?;
+    let rule = cfg.rule_for_sender(front.rule_name(), &front.app_name);
+    if !rule.summarize || should_hide_preview(cfg.preview_for(&rule), locked) {
+        return None;
+    }
+    gist::of(&items.iter().collect::<Vec<_>>())
+}
+
+/// El icono de la app para la pantalla bloqueada: el de su lanzador o uno del sistema. Una imagen que mande la app
+/// no se abre allí.
+fn lock_icon(rec: &NotificationRecord) -> String {
+    let launcher = malus_de_common::usage::sender(&rec.desktop_entry, &rec.app_name);
+    if let Some(app) = launcher {
+        return app.icon;
+    }
+    let sent = rec.app_icon.trim();
+    let trusted = !sent.contains('/') || is_trusted_system_icon_path(Path::new(sent.trim_start_matches("file://")));
+    if trusted { sent.to_string() } else { String::new() }
+}
+
+/// Pone al día lo que se ve en la pantalla bloqueada.
+fn refresh_lock_screen() {
+    let since = AWAY_SINCE.get().filter(|_| SCREEN.get().locked);
+    let list = since.map(|since| {
+        let cfg = NotificationsConfig::load();
+        let records: Vec<NotificationRecord> = NOTIFICATION_HISTORY.with_borrow(|h| {
+            let waiting = h.records().iter().filter(|r| r.on_lock_screen && r.received_at >= since);
+            waiting.map(|r| presented(r, &cfg, &cfg.rule_for_sender(r.rule_name(), &r.app_name), true)).collect()
+        });
+        grouped(records).iter().filter_map(|group| {
+            let front = group.items.first()?;
+            let gist = group_gist(&group.items, &cfg, true).or_else(|| front.gist.clone());
+            let (title, text) = match gist {
+                Some(gist) => (gist.title, gist.text),
+                None => (front.summary.clone(), history::split_subtitle(&front.body).1),
+            };
+            Some(lock::Notice {
+                id: front.id,
+                icon: lock_icon(front),
+                title: if title.trim().is_empty() { front.shown_name().to_string() } else { title },
+                text: compact_notification_text(&text, 2, 160),
+                more: group.items.len() as u32 - 1,
+            })
+        }).collect::<Vec<_>>()
+    });
+    let list = list.unwrap_or_default();
+    let changed = ON_LOCK_SCREEN.with(|shown| {
+        shown.lock().is_ok_and(|mut shown| {
+            let changed = *shown != list;
+            *shown = list;
+            changed
+        })
+    });
+    if changed {
+        emit_dbus_signal(DbusSignalCmd::LockScreenChanged);
+    }
+}
+
+/// Aparta un aviso desde la pantalla bloqueada, con los de su grupo que se ven detrás de él.
+fn dismiss_from_lock(id: u32) {
+    let Some(since) = AWAY_SINCE.get().filter(|_| SCREEN.get().locked) else { return };
+    let cfg = NotificationsConfig::load();
+    let group = |r: &NotificationRecord| presented(r, &cfg, &cfg.rule_for_sender(r.rule_name(), &r.app_name), true).group_key;
+    let ids: Vec<u32> = NOTIFICATION_HISTORY.with_borrow(|h| {
+        let Some(front) = h.get(id).map(group) else { return Vec::new() };
+        h.records().iter().filter(|r| r.on_lock_screen && r.received_at >= since && group(r) == front).map(|r| r.id).collect()
+    });
+    for id in ids {
+        NOTIFICATION_HISTORY.with_borrow_mut(|h| h.remove(id));
+        emit_dbus_closed(id, 2);
+    }
+}
+
+fn display_banner(app: &Application, mut msg: NotificationMsg, cfg: &NotificationsConfig, app_rule: &AppNotificationRule) {
     // Con el Centro de Notificaciones abierto, la notificación aparece directamente en su lista. El
     // Centro de Control se cierra para que el banner entrante no se solape encima.
     if is_notification_center_open() {
@@ -1840,8 +1965,11 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
     BANNER_GLASS_REACHABLE.set(true);
     apply_notification_theme_now(None);
 
-    let preview_mode = notif_cfg.effective_preview_mode(&msg.app_name);
-    let hide_preview = should_hide_preview(preview_mode, SESSION_LOCKED.get());
+    let hide_preview = should_hide_preview(cfg.preview_for(app_rule), SCREEN.get().locked);
+    if hide_preview {
+        // El título de un mensaje es quien lo manda.
+        msg.summary.clear();
+    }
 
     // Agrupar si ya existe un banner activo visible de la misma aplicación
     let mut grouped_ids: Vec<u32> = Vec::new();
@@ -1865,6 +1993,19 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
         grouped_ids.push(msg.id);
     }
     let stacked_count = grouped_ids.len();
+    if !hide_preview {
+        let gist = NOTIFICATION_HISTORY.with_borrow(|h| {
+            let mut items: Vec<_> = grouped_ids.iter().rev().filter_map(|id| h.get(*id).cloned()).collect();
+            items.dedup_by_key(|r| r.id);
+            match items.as_slice() {
+                [one] if cfg.summarize && app_rule.summarize => gist::of(&[one]),
+                many => group_gist(many, cfg, false),
+            }
+        });
+        if let Some(gist) = gist {
+            (msg.summary, msg.body) = (gist.title, gist.text);
+        }
+    }
 
     close_banner_immediately(msg.id, false);
 
@@ -2063,28 +2204,23 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
             .css_classes(["notif-actions-sep"])
             .height_request(1)
             .hexpand(true)
-            .margin_top(8)
+            .margin_top(ACTIONS_GAP)
             .build();
         footer.append(&actions_sep);
 
-        let actions_row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
+        // Como en la lista: cápsulas de dos en dos, a la misma distancia de los tres bordes.
+        let rows = GtkBox::builder()
+            .orientation(Orientation::Vertical)
             .spacing(8)
-            .css_classes(["notif-actions-row"])
-            .homogeneous(true)
-            .margin_start(16)
-            .margin_end(18)
-            .margin_bottom(10)
+            .margin_start(ACTIONS_INSET)
+            .margin_end(ACTIONS_INSET)
+            .margin_top(ACTIONS_INSET)
+            .margin_bottom(ACTIONS_INSET)
             .build();
-        for action in &msg.actions {
-            let btn = Button::builder()
-                .label(&action.label)
-                .css_classes(["notif-action-btn"])
-                .has_frame(false)
-                .hexpand(true)
-                .valign(Align::Center)
-                .build();
-            malus_de_ui::button::style(&btn, malus_de_ui::button::Look::Soft, 10, 2);
+        for (i, action) in msg.actions.iter().enumerate() {
+            // Un texto largo se corta; no ensancha la burbuja.
+            let label = Label::builder().label(&action.label).ellipsize(gtk4::pango::EllipsizeMode::End).max_width_chars(1).build();
+            let btn = Button::builder().child(&label).css_classes(["notif-action-btn"]).has_frame(false).hexpand(true).build();
             let action_key = action.key.clone();
             let app_c = app.clone();
             btn.connect_clicked(move |_| {
@@ -2103,17 +2239,25 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
                 begin_slide_out_close(notif_id);
                 refresh_notification_center_if_open(&app_c);
             });
-            actions_row.append(&btn);
+            let row = match rows.last_child().and_downcast::<GtkBox>() {
+                Some(row) if i % 2 == 1 => row,
+                _ => {
+                    let row = GtkBox::builder().spacing(8).homogeneous(true).build();
+                    rows.append(&row);
+                    row
+                }
+            };
+            row.append(&btn);
         }
-        footer.append(&actions_row);
+        footer.append(&rows);
         banner.append(&footer);
 
         let fh_c = footer_height.clone();
         let bg_c = bg.clone();
         let footer_c = footer.clone();
         glib::timeout_add_local_once(Duration::from_millis(60), move || {
-            // El divisor tiene 12 px de margen superior; teñimos solo desde el divisor al borde.
-            let h = (footer_c.height() as f64 - 12.0).max(0.0);
+            // Se tiñe del divisor al borde, sin el margen que lleva encima.
+            let h = f64::from(footer_c.height() - ACTIONS_GAP).max(0.0);
             if h > 0.0 {
                 fh_c.set(h);
                 bg_c.queue_draw();
@@ -2246,7 +2390,7 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
     ensure_animation_loop();
     glib::timeout_add_local_once(Duration::from_millis(32), recompute_banner_targets);
 
-    if let Some(timeout_ms) = resolve_expire_timeout_ms(msg.expire_timeout, app_rule.style) {
+    if let Some(timeout_ms) = resolve_expire_timeout_ms(msg.expire_timeout, app_rule.style, msg.urgent) {
         let win_auto = window.clone();
         let hov_auto = is_hovered.clone();
         glib::timeout_add_local(Duration::from_millis(timeout_ms), move || {
@@ -2367,7 +2511,7 @@ fn handle_center_event(app: &Application, event: CenterEvent) {
                 Habits::update(|h| h.keep(rec.rule_name()));
                 if quietly {
                     change_app_rule(&rec, |rule| {
-                        rule.style = malus_de_common::config::NotificationAlertStyle::None;
+                        rule.desktop = false;
                         rule.sound = false;
                     });
                 }
@@ -2375,6 +2519,7 @@ fn handle_center_event(app: &Application, event: CenterEvent) {
         }
         CenterEvent::Dismiss(ids) => ids.into_iter().for_each(forget),
         CenterEvent::ClearAll => NOTIFICATION_HISTORY.with(|h| h.borrow_mut().clear()),
+        CenterEvent::Unfolded => {}
         CenterEvent::EditWidgets => return edit_widgets(app),
         CenterEvent::EditDone => return end_widget_editing(),
         CenterEvent::Widget(action) => return run_widget_action(action),
@@ -2385,8 +2530,8 @@ fn handle_center_event(app: &Application, event: CenterEvent) {
             if let Some(rec) = rec {
                 Habits::update(|h| h.forget(rec.rule_name()));
                 change_app_rule(&rec, |rule| rule.enabled = false);
-                NOTIFICATION_HISTORY.with(|h| h.borrow_mut().remove_group(&rec.group_key));
-                close_banners_for_group(&rec.group_key);
+                let ids = NOTIFICATION_HISTORY.with(|h| h.borrow_mut().remove_app(rec.rule_name()));
+                ids.into_iter().for_each(|id| close_banner_immediately(id, false));
             }
         }
     }
@@ -2466,11 +2611,11 @@ fn open_settings_panel(panel: &str) {
 /// Cambia la regla de la app de `rec`, la misma que se ve en Ajustes.
 fn change_app_rule(
     rec: &NotificationRecord,
-    change: impl FnOnce(&mut malus_de_common::config::AppNotificationRule),
+    change: impl FnOnce(&mut AppNotificationRule),
 ) {
     let name = rec.rule_name();
-    let mut cfg = malus_de_common::config::NotificationsConfig::load();
-    let mut rule = cfg.rule_for_app(name);
+    let mut cfg = NotificationsConfig::load();
+    let mut rule = cfg.rule_for_sender(name, &rec.app_name);
     change(&mut rule);
     cfg.set_rule_for_app(name, rule);
     match cfg.save() {
@@ -2521,14 +2666,13 @@ fn note_opened(id: u32) {
 }
 
 /// Pregunta «¿Seguir recibiendo…?» en el aviso más reciente de una app ignorada; solo una a la vez.
-fn mark_question(groups: &mut [NotificationGroup]) {
-    let (habits, cfg) = (Habits::load(), malus_de_common::config::NotificationsConfig::load());
+fn mark_question(groups: &mut [NotificationGroup], cfg: &NotificationsConfig) {
+    let habits = Habits::load();
     let now = unix_now();
     let asks = |rec: &NotificationRecord| {
         rec.can_ask_to_keep()
             && habits.should_ask(rec.rule_name(), now)
-            && cfg.rule_for_app(rec.rule_name()).style
-                != malus_de_common::config::NotificationAlertStyle::None
+            && cfg.rule_for_sender(rec.rule_name(), &rec.app_name).desktop
     };
     if let Some(rec) = groups.iter_mut().filter_map(|g| g.items.first_mut()).find(|r| asks(r)) {
         rec.asks_to_keep = true;
@@ -2537,8 +2681,25 @@ fn mark_question(groups: &mut [NotificationGroup]) {
 
 /// Lleva el historial y el Enfoque activo a la lista.
 fn sync_notification_center(center: &Rc<Center>) {
-    let mut groups = NOTIFICATION_HISTORY.with(|cell| cell.borrow().grouped());
-    mark_question(&mut groups);
+    let cfg = NotificationsConfig::load();
+    let records: Vec<NotificationRecord> = NOTIFICATION_HISTORY.with_borrow(|h| {
+        h.records()
+            .iter()
+            .map(|r| (r, cfg.rule_for_sender(r.rule_name(), &r.app_name)))
+            .filter(|(_, rule)| rule.center)
+            .map(|(r, rule)| presented(r, &cfg, &rule, false))
+            .collect()
+    });
+    let mut groups = grouped(records);
+    for group in &mut groups {
+        if center.is_expanded(&group.group_key) {
+            // Desplegado se lee todo tal cual.
+            group.items.iter_mut().for_each(|r| r.gist = None);
+        } else if let Some(gist) = group_gist(&group.items, &cfg, false) {
+            group.items[0].gist = Some(gist);
+        }
+    }
+    mark_question(&mut groups, &cfg);
     let focus = FocusConfig::load()
         .active_mode_now()
         .map(|mode| tf("notifications.focus_active", &[("name", mode.display_name())]));
@@ -2561,6 +2722,9 @@ fn show_notification_center(app: &Application) -> Rc<Center> {
     let center = ensure_notification_center(app);
     apply_notification_theme_now(None);
     if !center.is_open() {
+        // Los globos que quedan están también en la lista.
+        let banners: Vec<u32> = ACTIVE_BANNERS.with_borrow(|list| list.iter().map(|b| b.id).collect());
+        banners.into_iter().for_each(begin_slide_out_close);
         sync_center_top_margin(&center.window);
         sync_notification_center(&center);
         center.show();

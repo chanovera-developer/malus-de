@@ -909,7 +909,6 @@ pub struct MalusState {
     pub dock_cfg: DockConfig,
     pub desktop_dock_cfg: malus_de_common::config::DesktopDockConfig,
     pub control_center_cfg: malus_de_common::config::ControlCenterConfig,
-    pub notifications_cfg: malus_de_common::config::NotificationsConfig,
     pub control_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
     /// Tarjetas de la galería de «Editar controles».
     pub control_gallery_glass: crate::cc_glass::GalleryGlass,
@@ -2632,7 +2631,6 @@ impl MalusState {
             dock_cfg: dock_config,
             desktop_dock_cfg,
             control_center_cfg: malus_de_common::config::ControlCenterConfig::load(),
-            notifications_cfg: malus_de_common::config::NotificationsConfig::load(),
             control_center_glass_regions: Vec::new(),
             control_gallery_glass: Default::default(),
             control_gallery_zoom: None,
@@ -2665,21 +2663,6 @@ impl MalusState {
             dock_auto_hide_secondary: HashMap::new(),
             secondary_dock_cache: HashMap::new(),
         }
-    }
-
-    fn reload_notifications_config_fields(&mut self) {
-        let config = malus_de_common::config::NotificationsConfig::load();
-        self.notifications_cfg = config.clone();
-        self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
-        tracing::info!(
-            "🎨 [NotificationsConfig] Recargado: blur={}, refraction={}, effective_blur={}, effective_refraction={}, intensity={:.2}, bg_opacity={:.2}",
-            config.blur_enabled,
-            config.refraction_enabled,
-            config.effective_blur_enabled(),
-            config.effective_refraction_enabled(),
-            config.clamped_refraction_intensity(),
-            config.clamped_background_opacity(),
-        );
     }
 
     /// Dice a la barra superior qué fondo tiene detrás, y a ella y a las notificaciones si aquí se
@@ -3769,6 +3752,7 @@ impl MalusState {
                 | IpcMessage::HideAppSwitcher
                 | IpcMessage::HideNotificationCenter
                 | IpcMessage::HideControlCenter
+                | IpcMessage::WakeDisplays
                 | IpcMessage::ReloadDisplaysConfig
                 | IpcMessage::ReloadDisplayBrightness
                 | IpcMessage::ConfigureUniversalControl { .. }
@@ -3822,6 +3806,7 @@ impl MalusState {
         self.tick_desktop_on_demand();
         self.tick_shelf();
         self.process_spatial_events();
+        self.tell_if_shared();
         while let Some(msg) = self.ipc_broadcaster.try_recv() {
             self.loop_last_activity = Instant::now();
             if self.is_session_locked() && !Self::ipc_message_allowed_when_locked(&msg) {
@@ -4277,7 +4262,6 @@ impl MalusState {
                     tracing::info!(
                         "📥 IPC ReloadNotificationsConfig recibido — retransmitiendo a clientes shell"
                     );
-                    self.reload_notifications_config_fields();
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::ReloadNotificationsConfig);
                 }
@@ -4381,6 +4365,7 @@ impl MalusState {
                 }
                 IpcMessage::ToggleAppExpose => self.toggle_app_expose(),
                 IpcMessage::SleepDisplays => self.idle.sleep_displays(),
+                IpcMessage::WakeDisplays => self.glance_at_displays(),
                 IpcMessage::EditControlCenter => {
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::EditControlCenter);
