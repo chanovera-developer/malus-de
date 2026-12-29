@@ -117,26 +117,47 @@ const CODES: &str = "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BHD BIF
 /// Las que escritas en minúsculas son antes otra palabra.
 const ALSO_WORDS: [&str; 5] = ["ALL", "TOP", "TRY", "SOL", "ADA"];
 
+/// Como se escriben, en minúsculas y sin tildes. Sin código, la de aquí. También van las siglas que se siguen
+/// usando sin ser ya las oficiales, como «MXP».
 const NAMES: &[(&str, &str)] = &[
-    ("$", ""), ("us$", "USD"), ("€", "EUR"), ("£", "GBP"), ("¥", "JPY"), ("₿", "BTC"),
-    ("dolar", "USD"), ("dolares", "USD"), ("dollar", "USD"), ("dollars", "USD"),
+    ("$", ""), ("us$", "USD"), ("mx$", "MXN"), ("€", "EUR"), ("£", "GBP"), ("¥", "JPY"), ("₿", "BTC"),
+    ("dolar", "USD"), ("dolares", "USD"), ("dollar", "USD"), ("dollars", "USD"), ("us", "USD"), ("dls", "USD"),
+    ("dlls", "USD"), ("dll", "USD"), ("dlrs", "USD"), ("buck", "USD"), ("bucks", "USD"),
+    ("dolar americano", "USD"), ("dolares americanos", "USD"), ("dolar estadounidense", "USD"),
+    ("dolares estadounidenses", "USD"), ("us dollar", "USD"), ("us dollars", "USD"), ("american dollars", "USD"),
+    ("dolar canadiense", "CAD"), ("dolares canadienses", "CAD"), ("canadian dollar", "CAD"), ("canadian dollars", "CAD"),
+    ("dolar australiano", "AUD"), ("dolares australianos", "AUD"), ("australian dollar", "AUD"), ("australian dollars", "AUD"),
     ("euro", "EUR"), ("euros", "EUR"),
-    ("peso", ""), ("pesos", ""), ("peso mexicano", "MXN"), ("pesos mexicanos", "MXN"),
-    ("mexican peso", "MXN"), ("mexican pesos", "MXN"), ("pesos argentinos", "ARS"),
-    ("pesos colombianos", "COP"), ("pesos chilenos", "CLP"), ("pesos uruguayos", "UYU"),
-    ("pesos dominicanos", "DOP"), ("dolares canadienses", "CAD"), ("canadian dollars", "CAD"),
-    ("dolares australianos", "AUD"), ("australian dollars", "AUD"),
-    ("libra esterlina", "GBP"), ("libras esterlinas", "GBP"), ("pound sterling", "GBP"),
-    ("british pounds", "GBP"), ("yen", "JPY"), ("yenes", "JPY"), ("yuan", "CNY"), ("yuanes", "CNY"),
-    ("real", "BRL"), ("reales", "BRL"), ("reais", "BRL"), ("franco suizo", "CHF"),
-    ("francos suizos", "CHF"), ("swiss francs", "CHF"), ("sol", "PEN"), ("soles", "PEN"),
-    ("quetzal", "GTQ"), ("quetzales", "GTQ"), ("lempira", "HNL"), ("lempiras", "HNL"),
-    ("colon", "CRC"), ("colones", "CRC"), ("rupia", "INR"), ("rupias", "INR"), ("rupee", "INR"),
-    ("rupees", "INR"), ("won", "KRW"), ("wones", "KRW"), ("bitcoin", "BTC"), ("bitcoins", "BTC"),
+    ("peso", ""), ("pesos", ""), ("mxp", "MXN"), ("mx", "MXN"), ("mex", "MXN"), ("mn", "MXN"), ("moneda nacional", "MXN"),
+    ("varo", "MXN"), ("varos", "MXN"), ("peso mexicano", "MXN"), ("pesos mexicanos", "MXN"), ("mexican peso", "MXN"),
+    ("mexican pesos", "MXN"), ("peso argentino", "ARS"), ("pesos argentinos", "ARS"), ("peso colombiano", "COP"),
+    ("pesos colombianos", "COP"), ("peso chileno", "CLP"), ("pesos chilenos", "CLP"), ("peso uruguayo", "UYU"),
+    ("pesos uruguayos", "UYU"), ("peso dominicano", "DOP"), ("pesos dominicanos", "DOP"), ("peso cubano", "CUP"),
+    ("pesos cubanos", "CUP"), ("peso filipino", "PHP"), ("pesos filipinos", "PHP"),
+    ("libra esterlina", "GBP"), ("libras esterlinas", "GBP"), ("pound sterling", "GBP"), ("pounds sterling", "GBP"),
+    ("british pound", "GBP"), ("british pounds", "GBP"), ("quid", "GBP"), ("yen", "JPY"), ("yenes", "JPY"),
+    ("yuan", "CNY"), ("yuanes", "CNY"), ("rmb", "CNY"), ("renminbi", "CNY"),
+    ("real", "BRL"), ("reales", "BRL"), ("reais", "BRL"), ("franco", "CHF"), ("francos", "CHF"),
+    ("franco suizo", "CHF"), ("francos suizos", "CHF"), ("swiss franc", "CHF"), ("swiss francs", "CHF"),
+    ("sol", "PEN"), ("soles", "PEN"), ("nuevo sol", "PEN"), ("nuevos soles", "PEN"),
+    ("quetzal", "GTQ"), ("quetzales", "GTQ"), ("lempira", "HNL"), ("lempiras", "HNL"), ("cordobas", "NIO"),
+    ("colon", "CRC"), ("colones", "CRC"), ("guarani", "PYG"), ("guaranies", "PYG"), ("boliviano", "BOB"),
+    ("bolivianos", "BOB"), ("bolivar", "VES"), ("bolivares", "VES"), ("rupia", "INR"), ("rupias", "INR"),
+    ("rupee", "INR"), ("rupees", "INR"), ("won", "KRW"), ("wones", "KRW"), ("rublo", "RUB"), ("rublos", "RUB"),
+    ("ruble", "RUB"), ("rubles", "RUB"), ("rur", "RUB"), ("lira", "TRY"), ("liras", "TRY"),
+    ("lira turca", "TRY"), ("liras turcas", "TRY"), ("corona sueca", "SEK"), ("coronas suecas", "SEK"),
+    ("corona noruega", "NOK"), ("coronas noruegas", "NOK"), ("corona danesa", "DKK"), ("coronas danesas", "DKK"),
+    ("bitcoin", "BTC"), ("bitcoins", "BTC"), ("ethereum", "ETH"), ("ether", "ETH"),
 ];
 
 /// Países que escriben «$» o «pesos» para su propia moneda.
 const DOLLAR_SIGN: [&str; 10] = ["MXN", "ARS", "CLP", "COP", "UYU", "DOP", "CAD", "AUD", "NZD", "USD"];
+
+/// «usd100»: si `word` es una sigla a la que le puede seguir la cantidad.
+pub(super) fn is_code(word: &str) -> bool {
+    let code = word.to_ascii_uppercase();
+    word.len() == 3 && (code == "MXP" || CODES.split_whitespace().any(|c| c == code))
+}
 
 impl Context<'_> {
     pub(super) fn currency_by_code(&self, word: &str) -> Option<Unit> {

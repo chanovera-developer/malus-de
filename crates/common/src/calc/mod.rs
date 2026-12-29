@@ -73,7 +73,8 @@ pub fn answer(text: &str, ctx: &Context) -> Option<Answer> {
     if let Some(answer) = clock::answer(&tokens, ctx) {
         return Some(answer);
     }
-    let polite = tokens.iter().take_while(|token| matches!(token, Token::Word(w) if ASKING.contains(&plain(w).as_str())));
+    let all = &tokens[..];
+    let polite = tokens.iter().take_while(|token| is_word(token, &ASKING));
     let tokens = &tokens[polite.count()..];
 
     if let Some(value) = Parser::whole(tokens, ctx) {
@@ -95,14 +96,72 @@ pub fn answer(text: &str, ctx: &Context) -> Option<Answer> {
         }
         let answer = match Parser::only_unit(target, ctx) {
             Some(unit) => convert(&value, unit, ctx),
-            None if is_local(target) && value.unit.dim == MONEY => alone(value, ctx),
+            None if is_local(target) && value.unit.dim == MONEY => {
+                ctx.currency_by_code(ctx.home_currency).and_then(|home| convert(&value, home, ctx))
+            }
             None => Parser::whole(target, ctx).and_then(|rate| at_rate(value, rate, ctx)),
         };
         if answer.is_some() {
             return answer;
         }
     }
-    None
+    side_by_side(tokens, ctx).or_else(|| backwards(tokens, ctx)).or_else(|| exchange_rate(all, ctx))
+}
+
+/// «100 MXN USD»: sin decir «a».
+fn side_by_side(tokens: &[Token], ctx: &Context) -> Option<Answer> {
+    (2..tokens.len()).rev().find_map(|at| {
+        let unit = Parser::only_unit(&tokens[at..], ctx)?;
+        convert(&Parser::whole(&tokens[..at], ctx)?, unit, ctx)
+    })
+}
+
+/// «¿Cuántos dólares son 500 pesos?», «¿cuántos km hay en 5 millas?»: primero a qué, y luego cuánto.
+fn backwards(tokens: &[Token], ctx: &Context) -> Option<Answer> {
+    let links = |token: &Token| is_word(token, &LINKS);
+    let at = tokens.iter().position(links).filter(|at| *at > 0)?;
+    let unit = Parser::only_unit(&tokens[..at], ctx)?;
+    let rest = &tokens[at..];
+    let amount = &rest[rest.iter().take_while(|token| links(token)).count()..];
+    convert(&Parser::whole(amount, ctx)?, unit, ctx)
+}
+
+/// «USD a MXN», «usd/mxn», «dólar hoy», «¿a cuánto está el euro?»: lo que vale una.
+fn exchange_rate(tokens: &[Token], ctx: &Context) -> Option<Answer> {
+    let priced = tokens.iter().any(|token| is_word(token, &PRICE));
+    let mut words: Vec<Token> =
+        tokens.iter().filter(|token| ![&PRICE[..], &ASKING, &FILLER].iter().any(|list| is_word(token, list))).cloned().collect();
+    if words.first().is_some_and(is_connector) {
+        words.remove(0);
+    }
+    // «usd a mxn 100»
+    let number = match words.last() {
+        Some(Token::Number(number)) if words.len() > 2 => {
+            let number = *number;
+            words.pop();
+            number
+        }
+        _ => 1.0,
+    };
+    let coin = |tokens: &[Token]| Parser::only_unit(tokens, ctx).and_then(|unit| as_money(unit, ctx));
+    if let Some(unit) = coin(&words) {
+        return if priced { alone(Value::new(number, unit), ctx) } else { None };
+    }
+    (1..words.len()).find_map(|at| {
+        let from = coin(&words[..at])?;
+        let rest = &words[at..];
+        let split = usize::from(is_connector(&rest[0]) || rest[0] == Token::Op('/'));
+        convert(&Value::new(number, from), coin(&rest[split..])?, ctx)
+    })
+}
+
+/// La moneda que es `unit`; hablando de dinero, las libras son esterlinas.
+fn as_money(unit: Unit, ctx: &Context) -> Option<Unit> {
+    match unit.dim {
+        MONEY => Some(unit),
+        _ if unit.label == "lb" => ctx.currency_by_code("GBP"),
+        _ => None,
+    }
 }
 
 /// Si parece que se está escribiendo una cuenta, aunque todavía no tenga respuesta.
@@ -114,14 +173,30 @@ pub fn looks_like_one(text: &str) -> bool {
     number && text.trim().chars().count() > 1
 }
 
-const ASKING: [&str; 13] = [
-    "cuanto", "cuantos", "cuantas", "es", "son", "what", "is", "how", "much", "convierte", "convertir", "convert",
-    "calcula",
+const ASKING: [&str; 29] = [
+    "cuanto", "cuantos", "cuanta", "cuantas", "es", "son", "vale", "valen", "what", "is", "are", "how", "much", "many",
+    "convierte", "convierteme", "convertir", "convert", "calcula", "cambia", "cambiar", "pasa", "pasar", "pasame",
+    "dame", "de", "from", "seria", "serian",
 ];
+
+/// Entre lo que se pide y la cantidad. «A» no: «usd a mxn 100» son cien dólares.
+const LINKS: [&str; 10] = ["es", "son", "hay", "is", "are", "equivale", "equivalen", "en", "in", "="];
+
+/// Preguntan lo que vale una moneda.
+const PRICE: [&str; 16] = [
+    "precio", "cambio", "cotizacion", "valor", "vale", "cuesta", "esta", "hoy", "price", "rate", "exchange", "value",
+    "worth", "cost", "today", "tasa",
+];
+
+const FILLER: [&str; 11] = ["el", "la", "del", "al", "un", "una", "tipo", "the", "of", "one", "actual"];
+
+fn is_word(token: &Token, list: &[&str]) -> bool {
+    matches!(token, Token::Word(w) if list.contains(&plain(w).as_str()))
+}
 
 fn is_connector(token: &Token) -> bool {
     matches!(token, Token::Word(w)
-        if matches!(plain(w).as_str(), "a" | "en" | "to" | "in" | "as" | "into" | "at" | "@" | "→" | "="))
+        if matches!(plain(w).as_str(), "a" | "en" | "para" | "hacia" | "to" | "in" | "as" | "into" | "at" | "@" | "→" | "="))
 }
 
 fn is_local(tokens: &[Token]) -> bool {
@@ -155,6 +230,10 @@ fn alone(value: Value, ctx: &Context) -> Option<Answer> {
 }
 
 fn convert(value: &Value, unit: Unit, ctx: &Context) -> Option<Answer> {
+    if (value.unit.dim == MONEY) != (unit.dim == MONEY) {
+        let (from, to) = (as_money(value.unit.clone(), ctx)?, as_money(unit, ctx)?);
+        return convert(&Value::new(value.number, from), to, ctx);
+    }
     if value.unit.dim != unit.dim || value.unit.dim == NONE {
         return None;
     }
@@ -481,7 +560,72 @@ mod tests {
             ("100 MXN a BTC", "0.00005 BTC"),
             ("20 USD a local", "400.00 MXN"),
         ]);
-        assert_eq!(ask("249 MXN", |_| ()), None);
+    }
+
+    #[test]
+    fn money_goes_both_ways() {
+        check(&[
+            ("100 mxp a usd", "5.00 USD"),
+            ("100 usd a mxp", "2,000.00 MXN"),
+            ("100 MXP a USD", "5.00 USD"),
+            ("100 mxn a dólares", "5.00 USD"),
+            ("100 pesos a dlls", "5.00 USD"),
+            ("100 pesos mexicanos a dólares americanos", "5.00 USD"),
+            ("$100 m.n. a usd", "5.00 USD"),
+            ("mxn 100 a usd", "5.00 USD"),
+            ("usd100 a mxn", "2,000.00 MXN"),
+            ("100mxp a usd", "5.00 USD"),
+            // La de aquí, sin decir a qué.
+            ("100 MXN", "5.00 USD"),
+            ("100 pesos", "5.00 USD"),
+            ("$100", "5.00 USD"),
+            ("100 mxp a", "5.00 USD"),
+            ("100 dólares", "2,000.00 MXN"),
+        ]);
+        let from_the_states = ask("100 USD", |ctx| ctx.home_currency = "USD").unwrap();
+        assert_eq!(from_the_states.text, "80.00 EUR");
+        assert_eq!(ask("20 USD a local", |_| ()).unwrap().text, "400.00 MXN");
+    }
+
+    #[test]
+    fn money_is_asked_in_many_ways() {
+        check(&[
+            ("100 mxn usd", "5.00 USD"),
+            ("100 pesos en euros", "4.00 EUR"),
+            ("convertir 100 pesos para dólares", "5.00 USD"),
+            ("de 100 mxn a usd", "5.00 USD"),
+            ("¿cuánto son 100 pesos en dólares?", "5.00 USD"),
+            ("¿cuántos dólares son 500 pesos?", "25.00 USD"),
+            ("how many usd is 500 mxn", "25.00 USD"),
+            ("dólares en 500 pesos", "25.00 USD"),
+            ("un dólar en pesos", "20.00 MXN"),
+            ("mil pesos a usd", "50.00 USD"),
+            ("un millón de pesos a usd", "50,000.00 USD"),
+            ("usd a mxn", "20.00 MXN"),
+            ("usd mxn", "20.00 MXN"),
+            ("usd/mxn", "20.00 MXN"),
+            ("mxn a usd", "0.05 USD"),
+            ("usd a mxn 100", "2,000.00 MXN"),
+            ("dólar hoy", "20.00 MXN"),
+            ("precio del dólar", "20.00 MXN"),
+            ("¿a cuánto está el euro?", "25.00 MXN"),
+            ("¿cuánto vale un dólar?", "20.00 MXN"),
+            ("tipo de cambio del dólar", "20.00 MXN"),
+            // Hablando de dinero, las libras no pesan.
+            ("20 libras a dólares", "40.00 USD"),
+            ("100 usd a libras", "50.00 GBP"),
+        ]);
+    }
+
+    #[test]
+    fn units_too_are_asked_in_many_ways() {
+        check(&[
+            ("10 km mi", "6.2137 mi"),
+            ("5 in cm", "12.7 cm"),
+            ("¿cuántos km hay en 5 millas?", "8.0467 km"),
+            ("¿cuántas horas hay en 3 días?", "72 h"),
+            ("una milla en km", "1.6093 km"),
+        ]);
     }
 
     #[test]
@@ -561,7 +705,8 @@ mod tests {
         for text in [
             "", "firefox", "249", "-5", "15%", "MB", "2026-12-29", "29/12/2026", "192.168.1.1", "1 / 0", "5 km a kg",
             "3 peras", "a 5", "hora", "15:00", "25:00 CET", "12 + ", "2 + + ", "c", "5 a 3", "((((", "informe 2 a 3",
-            "80 km/h", "1.2.3 + 4", "v2 * 3",
+            "80 km/h", "1.2.3 + 4", "v2 * 3", "dolar", "usd", "real", "sol", "won", "mil", "un", "all", "top", "precio", "cambio",
+            "hoy", "100 mxn a xyz", "real player", "one drive", "precio de la luz", "us", "mx",
         ] {
             assert_eq!(ask(text, |_| ()), None, "{text}");
         }

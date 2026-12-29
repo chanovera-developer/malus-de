@@ -81,6 +81,7 @@ pub(super) fn tokens(text: &str, comma: bool) -> Option<Vec<Token>> {
         } else if c.is_alphabetic() || matches!(c, '°' | 'º') {
             let mut word = String::new();
             while i < chars.len()
+                && !(chars[i].is_ascii_digit() && super::money::is_code(&word))
                 && (chars[i].is_alphanumeric() || matches!(chars[i], '°' | 'º' | '²' | '³' | '$')
                     // «p.m.», pero no el punto final.
                     || (chars[i] == '.' && chars.get(i + 1).is_some_and(|c| c.is_alphabetic())))
@@ -146,10 +147,22 @@ fn push_word(out: &mut Vec<Token>, word: String) {
                 *value *= many;
                 return;
             }
-            return out.push(Token::Word(word));
+            // «mil pesos», «un millón»; una «k» suelta no son miles.
+            if name == "k" {
+                return out.push(Token::Word(word));
+            }
+            if matches!(out.last(), Some(Token::Word(w)) if is_one(w)) {
+                out.pop();
+            }
+            return out.push(Token::Number(many));
         }
     };
     out.push(Token::Op(op));
+}
+
+/// «un dólar», «una milla»
+fn is_one(word: &str) -> bool {
+    matches!(plain(word).as_str(), "un" | "una" | "one")
 }
 
 /// «1,280.50», «1.280,50», «0,85»… `comma`: los decimales van con coma.
@@ -211,7 +224,7 @@ pub(super) struct Value {
 }
 
 impl Value {
-    fn new(number: f64, unit: Unit) -> Self {
+    pub fn new(number: f64, unit: Unit) -> Self {
         Self { number, unit, percent: false }
     }
 
@@ -379,6 +392,13 @@ impl<'a> Parser<'a> {
                             return None;
                         }
                         Value::new(inner.number.sqrt(), Unit::scalar())
+                    }
+                    _ if is_one(word) => {
+                        let one = self.measured(1.0);
+                        if one.unit.is_scalar() {
+                            return None;
+                        }
+                        one
                     }
                     // «$249»
                     _ => {

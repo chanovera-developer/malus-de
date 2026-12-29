@@ -196,8 +196,13 @@ fn label(label: &'static str) -> &'static str {
 /// A qué se pasa `unit` cuando solo se escribe la cantidad.
 pub(super) fn natural(unit: &Unit, ctx: &Context) -> Option<Unit> {
     if unit.dim == MONEY {
-        let home = ctx.currency_by_code(ctx.home_currency)?;
-        return (unit.currency != home.currency).then_some(home);
+        // La de aquí, a dólares; y si aquí son dólares, a euros.
+        let other = match unit.currency.as_deref() {
+            Some(code) if code != ctx.home_currency => ctx.home_currency,
+            Some("USD") => "EUR",
+            _ => "USD",
+        };
+        return ctx.currency_by_code(other);
     }
     let row = TABLE.iter().find(|row| row.label == unit.label && !row.natural.is_empty())?;
     find(row.natural, ctx)

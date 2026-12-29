@@ -4,6 +4,13 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-29] — Canopy: las monedas, en los dos sentidos
+
+- **La moneda de aquí también se convierte sola:** «100 pesos» da dólares, igual que «100 USD» da pesos. Si aquí son dólares, da euros.
+- **Más nombres:** «MXP», «m.n.», «varos», «dlls», «RMB», y los singulares y gentilicios («peso argentino», «dólares americanos»). El resultado lleva siempre la sigla oficial. Hablando de dinero, las libras son esterlinas.
+- **Más maneras de preguntar** ([`common/calc`](../crates/common/src/calc/mod.rs)): sin «a» («100 mxn usd»), al revés («¿cuántos dólares son 500 pesos?»), solo el tipo («usd a mxn», «dólar hoy», «¿a cuánto está el euro?»), con la sigla pegada («usd100») y con «un» o «mil». Lo de preguntar sin «a» y al revés vale también para las medidas.
+- Pruebas del crate, con lo que no es una cuenta («real», «sol», «one drive») sin respuesta.
+
 ## [2026-12-29] — Notificaciones: cada app, dónde y cómo
 
 - **El panel** ([`notifications_pane.rs`](../crates/settings/src/notifications_pane.rs)) sigue el de macOS: previsualizar, mostrar avisos con la pantalla en reposo, bloqueada o compartida, los resúmenes y la lista de apps. Una app sin lanzador sale en la lista si ha avisado en la última semana o tiene una regla.
