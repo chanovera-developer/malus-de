@@ -183,7 +183,12 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - Historial local de hasta 50 elementos y 50 MiB (10 MiB por elemento), con búsqueda y fijados.
 - Omite por defecto lo que la aplicación marca como contraseña y lo que parece una credencial. El filtro es heurístico: no garantiza detectarlo todo y puede equivocarse.
 - Se abre desde Canopy, el Centro de Control o el menú global. `Super + V` pega, como en macOS.
-- **Pendiente:** decidir si tiene atajo propio.
+- **Bandeja de paso** (`crates/shelf`): un estante flotante donde se dejan archivos, capturas, enlaces y textos mientras se cambia de ventana, de espacio o de pantalla, para sacarlos luego juntos.
+  - Sale junto al puntero al agitarlo mientras se arrastra algo. También con cualquier arrastre, si se elige, y siempre desde la aplicación, el menú de la barra o un atajo de Ajustes → Teclado (sin combinación de fábrica).
+  - Guarda la ruta de los archivos, no una copia: siguen donde estaban. Lo que se arrastra fuera sale de la bandeja, salvo que se elija conservarlo.
+  - Acciones sobre todo o sobre lo elegido: comprimir en ZIP, convertir a JPEG o PNG, juntar en un PDF, enviar con PollenDrop, adjuntar a un correo, copiar y vaciar. Puede vaciarse sola cada día.
+  - Lo mismo se ve en el estante, en una página de la aplicación y en un widget de tres tamaños.
+- **Pendiente:** decidir si el historial tiene atajo propio. Al soltar en Branches un texto o un enlace sueltos no se crea un archivo; junto con archivos, sí.
 
 ### 3.9. Captura y grabación (`crates/screenshot`)
 
@@ -474,6 +479,7 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Usuarios y grupos:** crear una cuenta y entrar en ella, entrar como invitado con SELinux activo y comprobar que al salir no queda nada, el inicio automático con greetd, y cambiar la contraseña y la imagen propias.
 - [ ] **Cuentas de Internet:** instalar GNOME Online Accounts desde el panel, agregar una cuenta real de Google, Microsoft 365 e iCloud, verla en Geary o Calendario de GNOME, y abrir OneDrive o Nextcloud en Branches.
 - [ ] **Portapapeles:** soltar una imagen y un archivo en ZapFast y en Branches.
+- [ ] **Bandeja de paso:** soltar y sacar en un navegador y en un cliente de correo, enviar varios archivos con PollenDrop, usarla con dos pantallas y ver que se vacía al cambiar de día.
 - [ ] **Modales:** en apps GTK 3, Qt, Electron y X11, y con «Reducir movimiento».
 - [ ] **Menú global:** en GIMP y en otras apps GTK y Qt.
 - [ ] **Permisos:** abrir un `.desktop` descargado, y el cuadro de contraseña con huella.

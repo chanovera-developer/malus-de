@@ -8,6 +8,7 @@ members = [
     "crates/dock",
     "crates/canopy",
     "crates/notifications",
+    "crates/shelf",
     "crates/shell",
     "crates/session-lock",
     "crates/polkit-agent",
@@ -42,6 +43,7 @@ publish = false
 [workspace.dependencies]
 # Dependencias internas del Workspace
 malus-de-common = { path = "crates/common" }
+malus-de-shelf = { path = "crates/shelf" }
 malus-de-dialogs = { path = "crates/dialogs" }
 malus-de-ui = { path = "crates/ui" }
 malus-de-widgets = { path = "crates/widgets" }

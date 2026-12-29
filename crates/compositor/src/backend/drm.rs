@@ -7119,9 +7119,13 @@ pub fn run_drm() -> Result<()> {
                         }
                     } else if matches!(
                         surface.namespace(),
-                        "malus-notifications" | "malus-control-center-editor" | "malus-widget-gallery"
+                        "malus-notifications"
+                            | crate::shelf::NAMESPACE
+                            | "malus-control-center-editor"
+                            | "malus-widget-gallery"
                     ) {
-                        let notif_shadow_pad = if surface.namespace() == "malus-notifications" {
+                        let small = matches!(surface.namespace(), "malus-notifications" | crate::shelf::NAMESPACE);
+                        let notif_shadow_pad = if small {
                             notif_shadow_pad
                         } else {
                             (super::EDITOR_SHADOW_PAD * scale).round() as i32
@@ -8193,7 +8197,7 @@ pub fn run_drm() -> Result<()> {
                                                 }
                                                 continue;
                                             }
-                                            if ns == "malus-notifications"
+                                            if matches!(ns.as_ref(), "malus-notifications" | crate::shelf::NAMESPACE)
                                                 && blur.has_control_center_glass()
                                                 && state.notifications_cfg.effective_refraction_enabled()
                                             {

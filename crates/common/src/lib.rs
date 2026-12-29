@@ -34,6 +34,7 @@ pub mod night_shift;
 pub mod pam_auth;
 pub mod paths;
 pub mod sandbox;
+pub mod shelf;
 pub mod shortcuts;
 pub mod screenshot;
 pub mod popup_arrow;

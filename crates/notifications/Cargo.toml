@@ -10,6 +10,7 @@ publish.workspace = true
 malus-de-common.workspace = true
 malus-de-ui.workspace = true
 malus-de-widgets.workspace = true
+malus-de-shelf.workspace = true
 gtk4.workspace = true
 libadwaita.workspace = true
 gtk4-layer-shell.workspace = true

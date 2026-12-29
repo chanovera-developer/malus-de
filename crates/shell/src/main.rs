@@ -5,6 +5,7 @@
 //! - Barra superior y Centro de Control (`malus-de-top-bar`)
 //! - Dock flotante y conmutador de apps (`malus-de-dock`)
 //! - Demonio `org.freedesktop.Notifications` y Centro de Notificaciones (`malus-de-notifications`)
+//! - Estante flotante de la bandeja de paso (`malus-de-shelf`)
 //!
 //! Con `--secondary-output <connector>` arranca exclusivamente el Dock secundario de ese monitor.
 
@@ -117,6 +118,8 @@ fn main() {
         malus_de_dock::attach(app);
         // 4. Demonio org.freedesktop.Notifications y Centro de Notificaciones
         malus_de_notifications::attach(app);
+        // 5. Estante flotante de la bandeja de paso
+        malus_de_shelf::attach(app);
 
         spawn_language_restart_watcher();
 

@@ -1,0 +1,20 @@
+[package]
+name = "malus-de-shelf"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Bandeja de paso de Malus DE: el estante flotante y las piezas que comparte con su widget y con Portapapeles"
+
+[dependencies]
+async-channel.workspace = true
+gio.workspace = true
+glib.workspace = true
+gtk4.workspace = true
+gtk4-layer-shell.workspace = true
+malus-de-common.workspace = true
+malus-de-ui.workspace = true
+pangocairo = "0.20"
+serde_json.workspace = true
+tracing.workspace = true

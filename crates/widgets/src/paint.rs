@@ -5,6 +5,7 @@ mod calendar;
 mod clocks;
 mod media;
 mod scenery;
+mod shelf;
 mod status;
 mod weather;
 
@@ -43,6 +44,8 @@ pub enum Action {
     Media { player: String, method: &'static str },
     NextTip,
     ChooseCity,
+    /// Saca el estante de la bandeja de paso. Arrastrando desde ahí se llevan `take`.
+    Shelf { take: Vec<u64> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -204,6 +207,7 @@ pub fn paint(p: &Pen, item: &WidgetItem, data: &Data, at: &Moment, sample: bool)
         K::WorldClock => s.world(),
         K::Performance => s.performance(),
         K::DailyActivity => s.daily_activity(),
+        K::Shelf => s.shelf(),
     }
     let _ = p.cr.restore();
     s.hits.into_inner()

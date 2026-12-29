@@ -76,8 +76,9 @@ En NixOS no se usa el instalador: Malus se declara en la configuración del sist
 - Decoraciones de ventanas estilo macOS, barra superior de `24 px`, dock flotante con carpetas/pilas (*Stacks*) y switcher de apps.
 - Espacios virtuales, exposé/mission control y soporte multi-monitor.
 - Efectos visuales GPU: esquinas squircle, sombra procedural, desenfoque Dual-Kawase, ventanas de gelatina opcionales y animaciones sincronizadas en un solo pase.
-- **Widgets** en el Centro de Notificaciones y sobre el escritorio: 27 (clima, calendario, relojes, batería, rendimiento, notas, fotos, «Ahora suena»…), con galería, varios tamaños y atenuado mientras se usa una app.
+- **Widgets** en el Centro de Notificaciones y sobre el escritorio: 28 (clima, calendario, relojes, batería, rendimiento, notas, fotos, «Ahora suena»…), con galería, varios tamaños y atenuado mientras se usa una app.
 - **Centro de Control y barra de menús editables**, con una galería de controles que se añaden con un clic o arrastrando.
+- **Bandeja de paso:** agita lo que arrastras y sale un estante donde dejar archivos, imágenes, enlaces y textos, para comprimirlos, convertirlos o soltarlos juntos en otro sitio. También es un widget.
 - Canopy (buscador rápido), portapapeles, captura/grabación arrastrable con OCR (`Super + Shift + O`), fondo de escritorio y configuración nativa bilingüe (`es`/`en`).
 - Explorador de archivos nativo (**Branches**) con 4 vistas (Iconos, Lista, Columnas y Galería), pestañas, Split View, Quick Look Liquid Glass con **Texto en vivo (Live Text)** y servicios de sesión propios.
 - Aplicaciones propias: **Vista Previa** (PDF, imágenes, documentos y modelos 3D), **Terminal**, **Contraseñas** y **Tienda** (Flathub y los paquetes de la distribución).

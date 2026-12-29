@@ -5,6 +5,7 @@
 //! liberando toda la memoria de GTK4, Libadwaita y miniaturas de imágenes.
 
 mod emoji;
+mod shelf_page;
 mod window;
 
 use anyhow::Result;
@@ -157,6 +158,13 @@ fn _keep_clipkind(_: ClipKind) {}
 fn main() {
     init_logging("malus_de_clipboard_ui");
     let _ = malus_de_common::i18n::init();
+    if std::env::args().any(|arg| arg == "--shelf") {
+        // Lo saca el shell: aquí no hay que abrir nada.
+        if let Err(err) = malus_de_common::ipc::send_ipc_message(&malus_de_common::ipc::IpcMessage::ToggleShelf) {
+            warn!("No se pudo sacar el estante: {err}");
+        }
+        return;
+    }
     if std::env::args().any(|arg| arg == "--emoji") {
         emoji::run();
         return;

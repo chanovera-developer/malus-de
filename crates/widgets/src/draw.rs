@@ -97,6 +97,10 @@ pub struct Pen<'a> {
     pub motion: f64,
     /// Dónde se guardan los textos, para no escribirlos otra vez con cada fotograma del cielo.
     pub front: Option<&'a Front>,
+    /// Lo que se arrastra está encima.
+    pub lit: bool,
+    /// Dónde se dibuja. Las pruebas no tienen.
+    pub host: Option<gtk4::Widget>,
     family: String,
     icons: Option<gtk4::IconTheme>,
     context: pango::Context,
@@ -121,7 +125,9 @@ impl<'a> Pen<'a> {
     pub fn new(cr: &'a cairo::Context, widget: &impl IsA<gtk4::Widget>, dark: bool, accent: Rgba, density: f64) -> Self {
         let family = widget.pango_context().font_description().and_then(|f| f.family());
         let icons = gtk4::IconTheme::for_display(&widget.display());
-        Self::build(cr, family.map_or_else(|| "Sans".to_string(), Into::into), Some(icons), dark, accent, density)
+        let mut pen = Self::build(cr, family.map_or_else(|| "Sans".to_string(), Into::into), Some(icons), dark, accent, density);
+        pen.host = Some(widget.clone().upcast());
+        pen
     }
 
     fn build(
@@ -141,7 +147,7 @@ impl<'a> Pen<'a> {
             pangocairo::functions::context_set_font_options(&context, Some(&options));
         }
         context.set_round_glyph_positions(false);
-        Self { cr, dark, accent, density, wash: 1.0, light: !dark, gray: 0.0, motion: 0.0, front: None, family, icons, context }
+        Self { cr, dark, accent, density, wash: 1.0, light: !dark, gray: 0.0, motion: 0.0, front: None, lit: false, host: None, family, icons, context }
     }
 
     #[cfg(test)]

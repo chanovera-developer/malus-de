@@ -33,7 +33,7 @@ fn hidden(path: &Path) -> bool {
 }
 
 fn icon_of(path: &Path) -> String {
-    let (kind, _) = gio::content_type_guess(Some(path), &[]);
+    let kind = malus_de_ui::file_thumb::type_by_name(path);
     gio::content_type_get_generic_icon_name(&kind).map_or_else(|| "text-x-generic".into(), Into::into)
 }
 

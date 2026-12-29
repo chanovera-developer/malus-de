@@ -36,6 +36,7 @@ pub mod recording;
 pub mod screenshot_session;
 pub mod screenshot_ui;
 pub mod shadow;
+mod shelf;
 mod shortcut_actions;
 mod shortcut_table;
 pub mod shortcuts;

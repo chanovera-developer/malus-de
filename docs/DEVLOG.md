@@ -4,6 +4,18 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Bandeja de paso
+
+- **Qué es** ([`crates/shelf`](../crates/shelf/src/lib.rs)): un estante donde dejar un rato archivos, imágenes, enlaces y textos, y sacarlos luego todos juntos. Está en un estante flotante, en una página del Portapapeles ([`shelf_page.rs`](../crates/clipboard-ui/src/shelf_page.rs)) y en un widget ([`paint/shelf.rs`](../crates/widgets/src/paint/shelf.rs)). Los tres enseñan lo mismo al momento.
+- **Sacarlo:** al agitar lo que se arrastra, sale junto al puntero. El gesto lo reconoce el compositor ([`shelf.rs`](../crates/compositor/src/shelf.rs)), así que vale con cualquier aplicación. También desde la app, el menú del portapapeles de la barra o el atajo «Bandeja de paso», que viene sin combinación.
+- **Guardar** ([`common/shelf.rs`](../crates/common/src/shelf.rs)): solo la ruta de los archivos. Una imagen que no viene de un archivo y los resultados de las acciones van a `~/.local/share/malus-de/shelf/files`, y se borran una hora después de salir de la bandeja.
+- **Sacar cosas:** los textos y enlaces que van con archivos se convierten en `.txt`; solos, van como texto. Branches mueve los archivos, como con cualquier arrastre.
+- **Acciones** ([`actions.rs`](../crates/shelf/src/actions.rs)): ZIP, JPEG, PNG, un PDF con las imágenes, PollenDrop, correo (`xdg-email`), copiar y vaciar. El resultado ocupa el sitio de los originales en la bandeja, y los archivos originales no se tocan. `malus-de-branches --share` admite ahora varios archivos.
+- **Ajustes,** en el Portapapeles: cuándo sale (al agitar, siempre o nunca), conservar lo que se saca y vaciarla cada día.
+- **La miniatura de una captura** se puede arrastrar a la bandeja o a otra aplicación.
+- **Fallos encontrados:** GTK da la posición `(0, 0)` al entrar un arrastre en una ventana, y el widget no aceptaba lo soltado si el puntero llegaba de un salto; ahora se pregunta la posición real. `gio::content_type_guess` con datos vacíos dice que todos los archivos están vacíos, y por eso «Recientes» enseñaba iconos equivocados.
+- Pruebas de los crates tocados. En una sesión aislada, en claro y en oscuro: sacudida, soltar desde Branches en el estante y en el widget, plegar y desplegar, mover, ZIP, PNG, PDF, sacar cinco cosas juntas a una carpeta, arrastrar la miniatura de una captura, los menús, los ajustes y la galería. **Sin probar:** la sesión real, un navegador, un cliente de correo, el envío con PollenDrop, dos pantallas y el vaciado diario con el cambio de día.
+
 ## [2026-12-28] — Usuarios y grupos, como en macOS
 
 - **El panel** ([`users_pane.rs`](../crates/settings/src/users_pane.rs), [`users_sheets.rs`](../crates/settings/src/users_sheets.rs)) sigue las hojas de macOS: la ficha de cada cuenta, agregar usuarios y grupos, el invitado, el inicio de sesión automático y los servidores de cuentas.

@@ -161,6 +161,7 @@ impl MalusState {
             }
             A::Lock => self.lock_session_with_reason("shortcut"),
             A::ClipboardHistory => self.ipc_broadcaster.broadcast(&IpcMessage::ToggleClipboardHistory),
+            A::Shelf => self.ipc_broadcaster.broadcast(&IpcMessage::ToggleShelf),
             A::PreviousSource => return self.change_input_source(false),
             A::NextSource => return self.change_input_source(true),
             A::EmojiPicker => self.ipc_broadcaster.broadcast(&IpcMessage::ToggleEmojiPicker),

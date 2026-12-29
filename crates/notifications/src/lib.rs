@@ -4,6 +4,7 @@ mod gallery;
 mod habits;
 mod history;
 mod stage;
+mod shelf_widget;
 mod widget_editor;
 mod widget_menu;
 mod widget_store;
@@ -2378,6 +2379,10 @@ fn run_widget_action(action: WidgetAction) {
         WidgetAction::App(ids) => {
             let Some(app) = ids.iter().find_map(|id| malus_de_common::apps::application_for_window(id)) else { return };
             open_app(ids[0], &app.exec);
+        }
+        WidgetAction::Shelf { .. } => {
+            // El estante sale en la misma pantalla: que el centro no lo tape.
+            let _ = send_ipc_message(&IpcMessage::ToggleShelf);
         }
         // Las resuelve el propio widget.
         WidgetAction::Media { .. } | WidgetAction::NextTip | WidgetAction::ChooseCity => return,

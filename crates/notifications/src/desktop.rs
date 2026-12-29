@@ -26,7 +26,7 @@ use crate::center::{
 };
 use crate::stage::{place, Rect, Spring, Stage};
 use crate::widget_menu::{self, Host};
-use crate::{gallery, widget_store};
+use crate::{gallery, shelf_widget, widget_store};
 
 /// Lo que se separan del borde de la pantalla.
 const MARGIN: f64 = 16.0;
@@ -398,7 +398,9 @@ impl Desk {
         let begun: Rc<Cell<Option<(u32, f64, f64)>>> = Rc::default();
         let (weak, grab) = (Rc::downgrade(self), begun.clone());
         drag.connect_drag_begin(move |_, x, y| {
+            // Del widget de la bandeja se cogen sus cosas; por lo demás se mueve, como todos.
             let found = weak.upgrade().and_then(|d| d.widget_at(x, y));
+            let found = found.filter(|w| EDITING.get() || shelf_widget::grabbed(&w.1, w.2, w.3).is_empty());
             grab.set(found.map(|w| (w.0, w.2, w.3)));
         });
         let (weak, grab) = (Rc::downgrade(self), begun.clone());
@@ -427,6 +429,11 @@ impl Desk {
             true
         });
         self.view.add_controller(drop);
+        let weak = Rc::downgrade(self);
+        shelf_widget::connect(&self.view, move |x, y| {
+            let (_, view, x, y) = weak.upgrade().filter(|_| !EDITING.get())?.widget_at(x, y)?;
+            Some((view, x, y))
+        });
     }
 
     /// Por dónde pueden estar: ni debajo de la barra de menús ni del Dock.

@@ -20,7 +20,7 @@ use super::{
 };
 use crate::stage::{height_for, place, Rect, Spring};
 use crate::widget_menu::{self, Host};
-use crate::{desktop, widget_store};
+use crate::{desktop, shelf_widget, widget_store};
 
 /// Desde la barra superior hasta el primer widget si no hay nada encima.
 const TOP: f64 = 10.0;
@@ -60,6 +60,8 @@ thread_local! {
 pub fn set_carried(carried: Option<Carried>) {
     CARRIED.set(carried);
     crate::desktop::set_receiving(carried.is_some());
+    // Un widget de la galería no es para la bandeja de paso.
+    malus_de_shelf::drag::set_quiet(carried.is_some());
 }
 
 pub fn carried() -> Option<Carried> {
@@ -733,6 +735,11 @@ impl Center {
         let weak = Rc::downgrade(self);
         drop.connect_drop(move |_, _, x, y| weak.upgrade().is_some_and(|c| c.drop_carried(x, y)));
         self.view.add_controller(drop);
+        let weak = Rc::downgrade(self);
+        shelf_widget::connect(&self.view, move |x, y| {
+            let (_, view, x, y) = weak.upgrade().filter(|c| !c.is_editing())?.widget_at(x, y)?;
+            Some((view, x, y))
+        });
     }
 
     /// Desplaza la lista si lo que se arrastra está junto a un borde.

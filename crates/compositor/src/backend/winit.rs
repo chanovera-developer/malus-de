@@ -2453,7 +2453,7 @@ pub fn run_winit() -> Result<()> {
                                         }
                                         continue;
                                     }
-                                    if ns == "malus-notifications"
+                                    if matches!(ns.as_ref(), "malus-notifications" | crate::shelf::NAMESPACE)
                                         && blur.has_control_center_glass()
                                         && state.notifications_cfg.effective_refraction_enabled()
                                     {

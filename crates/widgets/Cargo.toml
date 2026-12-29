@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 malus-de-common.workspace = true
 malus-de-ui.workspace = true
+malus-de-shelf.workspace = true
 gtk4.workspace = true
 gdk-pixbuf.workspace = true
 glib.workspace = true

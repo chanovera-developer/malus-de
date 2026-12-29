@@ -304,6 +304,7 @@ actions! {
     Keyboard => OpenSettings "open_settings" "super+comma" "ctrl+alt+comma";
     Keyboard => Lock "lock" "ctrl+super+q" "ctrl+alt+l";
     Keyboard => ClipboardHistory "clipboard_history" "" "";
+    Keyboard => Shelf "shelf" "" "";
 
     InputSources => PreviousSource "previous_source" "ctrl+space" "super+space";
     InputSources => NextSource "next_source" "ctrl+alt+space" "shift+super+space";

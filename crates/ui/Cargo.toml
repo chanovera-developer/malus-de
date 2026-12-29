@@ -14,6 +14,7 @@ path = "src/lib.rs"
 [dependencies]
 gtk4.workspace = true
 libc = "0.2"
+pangocairo = "0.20"
 sha2 = "0.10"
 malus-de-common.workspace = true
 serde.workspace = true

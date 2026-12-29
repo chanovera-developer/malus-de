@@ -58,9 +58,9 @@ struct Args {
     #[arg(long = "info", value_name = "RUTA")]
     info: Option<PathBuf>,
 
-    /// Abrir diálogo de compartir vía AirDrop / PollenDrop para una ruta
+    /// Abrir diálogo de compartir vía AirDrop / PollenDrop (se puede repetir)
     #[arg(long = "share", value_name = "RUTA")]
-    share: Option<PathBuf>,
+    share: Vec<PathBuf>,
 
     /// Abrir una nueva ventana de Branches aunque ya exista una instancia abierta
     #[arg(long = "new-window")]
@@ -377,7 +377,8 @@ fn main() {
         return;
     }
 
-    if let Some(share_path) = args.share {
+    if !args.share.is_empty() {
+        let share_paths = args.share;
         let app = Application::builder()
             .application_id("dev.malus.Branches.Share")
             .build();
@@ -385,7 +386,7 @@ fn main() {
             load_custom_css();
         });
         app.connect_activate(move |app| {
-            app_window::share_paths_via_malus_link(None, Some(app), vec![share_path.clone()]);
+            app_window::share_paths_via_malus_link(None, Some(app), share_paths.clone());
         });
         app.run_with_args::<&str>(&[]);
         return;

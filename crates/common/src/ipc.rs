@@ -133,6 +133,16 @@ pub struct NotificationBannerGlass {
     pub regions: Vec<GlassRegion>,
 }
 
+/// Qué pasa con lo que se arrastra (ver [`IpcMessage::ShelfDrag`]).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShelfDragPhase {
+    Started,
+    /// Se agita el puntero con ello cogido.
+    Shaken,
+    Ended,
+}
+
 /// De qué está hecha una [`GlassRegion`] del Centro de Control o del de Notificaciones.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -380,6 +390,30 @@ pub enum IpcMessage {
     },
     /// Invocación del Historial Visual del Portapapeles (Super + V)
     ToggleClipboardHistory,
+    /// Saca o guarda el estante de la bandeja de paso.
+    ToggleShelf,
+    /// Compositor → shell: se arrastra algo que cabe en la bandeja de paso. `x` e `y` son del puntero, en
+    /// px lógicos de `output`.
+    ShelfDrag {
+        phase: ShelfDragPhase,
+        output: String,
+        x: f64,
+        y: f64,
+    },
+    /// Shell → compositor: el estante se mueve con el puntero (o ya no). Mientras dure, el compositor
+    /// manda [`Self::ShelfPointer`]: medido desde la propia ventana, que se mueve, temblaría.
+    FollowPointerForShelf {
+        on: bool,
+    },
+    ShelfPointer {
+        output: String,
+        x: f64,
+        y: f64,
+    },
+    /// Cristal del estante, con las mismas reglas que [`Self::SetNotificationBannerGlass`].
+    SetShelfGlass {
+        glass: Option<NotificationBannerGlass>,
+    },
     /// El gestor del portapapeles acaba de poner un elemento en la selección: el compositor
     /// envía Ctrl+V (Ctrl+Mayús+V en terminales) a la ventana activa en cuanto recupere el foco.
     PasteIntoFocusedWindow,

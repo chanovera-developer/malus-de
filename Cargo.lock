@@ -2176,6 +2176,7 @@ dependencies = [
  "libc",
  "malus-de-common",
  "malus-de-dialogs",
+ "malus-de-shelf",
  "malus-de-ui",
  "serde",
  "serde_json",
@@ -2296,6 +2297,7 @@ dependencies = [
  "gtk4-layer-shell",
  "libadwaita",
  "malus-de-common",
+ "malus-de-shelf",
  "malus-de-ui",
  "malus-de-widgets",
  "serde",
@@ -2465,6 +2467,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "malus-de-shelf"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "gio",
+ "glib",
+ "gtk4",
+ "gtk4-layer-shell",
+ "malus-de-common",
+ "malus-de-ui",
+ "pangocairo",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "malus-de-shell"
 version = "0.1.0"
 dependencies = [
@@ -2476,6 +2494,7 @@ dependencies = [
  "malus-de-common",
  "malus-de-dock",
  "malus-de-notifications",
+ "malus-de-shelf",
  "malus-de-top-bar",
  "malus-de-ui",
  "malus-de-wallpaper",
@@ -2569,6 +2588,7 @@ dependencies = [
  "gtk4",
  "libc",
  "malus-de-common",
+ "pangocairo",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2614,6 +2634,7 @@ dependencies = [
  "gtk4",
  "libc",
  "malus-de-common",
+ "malus-de-shelf",
  "malus-de-ui",
  "pangocairo",
  "serde",

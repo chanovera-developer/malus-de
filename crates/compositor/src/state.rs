@@ -928,6 +928,7 @@ pub struct MalusState {
     pub desktop_widgets: crate::desktop_widgets::DesktopWidgets,
     /// Cristal de los globos de notificación que no pintan su relleno.
     pub notification_banner_glass: Vec<malus_de_common::ipc::NotificationBannerGlass>,
+    pub shelf: crate::shelf::ShelfState,
     pub input_cfg: malus_de_common::config::InputConfig,
     pub trackpad: crate::trackpad::Trackpad,
     pub touch_mouse: crate::touch_mouse::TouchMouse,
@@ -2619,6 +2620,7 @@ impl MalusState {
             notification_center_glass_regions: Vec::new(),
             desktop_widgets: Default::default(),
             notification_banner_glass: Vec::new(),
+            shelf: Default::default(),
             input_cfg,
             trackpad: crate::trackpad::Trackpad::new(malus_de_common::config::TrackpadPrefsConfig::load()),
             touch_mouse: crate::touch_mouse::TouchMouse::new(malus_de_common::config::MousePrefsConfig::load()),
@@ -3779,6 +3781,7 @@ impl MalusState {
         self.tick_pending_paste();
         self.tick_pending_text();
         self.tick_desktop_on_demand();
+        self.tick_shelf();
         self.process_spatial_events();
         while let Some(msg) = self.ipc_broadcaster.try_recv() {
             self.loop_last_activity = Instant::now();
@@ -4038,6 +4041,15 @@ impl MalusState {
                 // Edición > Mostrar portapapeles (barra de menús): lo atiende el gestor.
                 IpcMessage::ToggleClipboardHistory => {
                     self.ipc_broadcaster.broadcast(&IpcMessage::ToggleClipboardHistory);
+                }
+                IpcMessage::ToggleShelf => self.ipc_broadcaster.broadcast(&IpcMessage::ToggleShelf),
+                IpcMessage::FollowPointerForShelf { on } => self.follow_pointer_for_shelf(on),
+                IpcMessage::SetShelfGlass { glass } => {
+                    if self.shelf.glass.is_none() {
+                        self.announce_control_center_glass();
+                    }
+                    self.shelf.glass = glass;
+                    self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
                 IpcMessage::PasteIntoFocusedWindow => {
                     self.pending_paste = Some(Instant::now());
@@ -8791,11 +8803,12 @@ impl MalusState {
         }
     }
 
-    /// Tarjetas de cristal que ha anunciado el globo de notificación de `surface`.
+    /// Tarjetas de cristal que ha anunciado `surface`: un globo de notificación o el estante.
     pub fn banner_glass(&self, surface: &WlSurface) -> Option<&[malus_de_common::ipc::GlassRegion]> {
         let id = surface.id().protocol_id();
         self.notification_banner_glass
             .iter()
+            .chain(&self.shelf.glass)
             .find(|b| b.surface == id)
             .map(|b| b.regions.as_slice())
             .filter(|r| !r.is_empty())
@@ -12297,12 +12310,13 @@ impl DataControlHandler for MalusState {
 impl ClientDndGrabHandler for MalusState {
     fn started(
         &mut self,
-        _source: Option<smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource>,
+        source: Option<smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource>,
         icon: Option<WlSurface>,
         _seat: Seat<Self>,
     ) {
         tracing::info!("✨ [DnD] Drag iniciado con icono: {}", icon.is_some());
         self.desktop_drag_changed(true);
+        self.shelf_drag_started(source.as_ref());
         self.dnd_drop_hold = None;
         self.dnd_icon = icon.clone();
         self.dnd_icon_offset = Point::from((0, 0));
@@ -12326,6 +12340,7 @@ impl ClientDndGrabHandler for MalusState {
     fn dropped(&mut self, target: Option<WlSurface>, validated: bool, _seat: Seat<Self>) {
         tracing::info!("✨ [DnD] Drag finalizado");
         self.desktop_drag_changed(false);
+        self.shelf_drag_ended();
         if validated {
             if let (Some(target_surf), true) = (target, self.dnd_icon.is_some()) {
                 // Smithay invoca `dropped` desde PointerGrab::button con PointerInternal bloqueado;

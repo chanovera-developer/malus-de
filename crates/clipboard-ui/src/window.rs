@@ -1,7 +1,7 @@
 //! Ventana del historial del portapapeles, hecha con la plantilla `SidebarWindow`.
 //!
 //! - Barra lateral: el buscador filtra el historial; las filas eligen qué se ve (todo, fijados o
-//!   un tipo de contenido) y la página de ajustes.
+//!   un tipo de contenido), la bandeja de paso y la página de ajustes.
 //! - Contenido: lista de elementos con miniatura, vista previa y estrella para fijar. Doble clic
 //!   o Intro copia; Supr quita; el clic derecho abre el menú del elemento.
 //! - Cerrar la ventana solo la oculta: el gestor sigue en marcha y se abre desde la barra de
@@ -22,6 +22,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use tracing::error;
 
+use crate::shelf_page::{self, ShelfPage};
 use crate::{load_full_history, load_settings, ClipboardClient, ClipboardItem, ClipboardSettings};
 
 pub const APP_ID: &str = "dev.malus.Clipboard";
@@ -138,6 +139,10 @@ impl Entry {
 
 struct Inner {
     sw: SidebarWindow,
+    shelf: ShelfPage,
+    feet: Stack,
+    /// La cápsula de borrar el historial.
+    clear: gtk4::Widget,
     client: ClipboardClient,
     filter: Cell<Filter>,
     list: ListBox,
@@ -189,6 +194,7 @@ impl HistoryWindow {
             sw.add_row(Some(kinds), id, kind.icon_name(), kind.label());
         }
         let manage = sw.add_group(t("clipboard.group_manager"));
+        sw.add_row(Some(manage), "shelf", malus_de_shelf::ICON, t("shelf.title"));
         sw.add_row(Some(manage), "settings", "emblem-system-symbolic", t("clipboard.settings_title"));
 
         // ---- Lista ----
@@ -210,6 +216,8 @@ impl HistoryWindow {
         list_page.append(&list_stack);
         sw.add_page("list", &SidebarWindow::scrolled_page(&list_page));
         sw.add_page("settings", &SidebarWindow::scrolled_page(&settings_page(&client)));
+        let shelf = ShelfPage::new();
+        sw.add_page("shelf", shelf.widget());
 
         // ---- Pie: número de elementos y avisos ----
         let footer = GtkBox::builder().orientation(Orientation::Horizontal).spacing(12).build();
@@ -222,8 +230,12 @@ impl HistoryWindow {
             .build();
         footer.append(&count);
         footer.append(&status);
-        footer.add_css_class("malus-sw-footer-wide");
-        sw.set_footer(&footer);
+        // La bandeja lleva el suyo, con sus acciones.
+        let feet = Stack::builder().vhomogeneous(false).build();
+        feet.add_named(&footer, Some("history"));
+        feet.add_named(shelf.foot(), Some("shelf"));
+        feet.add_css_class("malus-sw-footer-wide");
+        sw.set_footer(&feet);
 
         // ---- Barra de herramientas: borrar el historial ----
         let pill = malus_de_ui::glass::GlassPill::new_box();
@@ -243,6 +255,9 @@ impl HistoryWindow {
         let this = Self {
             inner: Rc::new(Inner {
                 sw,
+                shelf,
+                feet,
+                clear: pill.upcast(),
                 client,
                 filter: Cell::new(Filter::All),
                 list,
@@ -348,7 +363,7 @@ impl HistoryWindow {
             count.push_str(&tf("clipboard.count_pinned", &[("count", &pinned.to_string())]));
         }
         inner.count.set_label(&count);
-        if inner.sw.current().as_deref() != Some("settings") {
+        if !matches!(inner.sw.current().as_deref(), Some("settings" | "shelf")) {
             self.update_subtitle(shown, total);
         }
     }
@@ -360,6 +375,11 @@ impl HistoryWindow {
             Some(tf("clipboard.count_shown", &[("shown", &shown.to_string()), ("total", &total.to_string())]))
         };
         self.inner.sw.set_subtitle(text.as_deref());
+    }
+
+    /// Se está viendo la bandeja de paso.
+    fn on_shelf(&self) -> bool {
+        self.inner.sw.current().as_deref() == Some("shelf")
     }
 
     fn selected_id(&self) -> Option<u64> {
@@ -519,8 +539,10 @@ impl HistoryWindow {
         {
             let this = self.clone();
             inner.sw.connect_selected(move |id| {
-                let page = if id == "settings" { "settings" } else { "list" };
+                let page = if matches!(id, "settings" | "shelf") { id } else { "list" };
                 this.inner.sw.stack().set_visible_child_name(page);
+                this.inner.clear.set_visible(page == "list");
+                this.inner.feet.set_visible_child_name(if page == "shelf" { "shelf" } else { "history" });
                 if let Some(filter) = filter_for_id(id) {
                     this.inner.filter.set(filter);
                     this.refresh();
@@ -533,6 +555,10 @@ impl HistoryWindow {
         if let Some(entry) = inner.sw.search_entry() {
             let this = self.clone();
             entry.connect_search_changed(move |_| {
+                this.inner.shelf.set_query(&this.query());
+                if this.on_shelf() {
+                    return;
+                }
                 // Buscar desde los ajustes vuelve a la lista.
                 if this.inner.sw.current().as_deref() == Some("settings") {
                     this.inner.sw.select("all");
@@ -541,6 +567,9 @@ impl HistoryWindow {
             });
             let this = self.clone();
             entry.connect_activate(move |_| {
+                if this.on_shelf() {
+                    return;
+                }
                 if let Some(id) = this.inner.row_ids.borrow().first().copied() {
                     this.copy(id);
                 }
@@ -590,6 +619,10 @@ impl HistoryWindow {
                         }
                         glib::Propagation::Stop
                     }
+                    gdk::Key::Delete | gdk::Key::KP_Delete if !in_search && this.on_shelf() => {
+                        this.inner.shelf.remove_selected();
+                        glib::Propagation::Stop
+                    }
                     gdk::Key::Delete | gdk::Key::KP_Delete if !in_search => {
                         if let Some(id) = this.selected_id() {
                             if this.inner.client.remove(id).is_ok() {
@@ -598,7 +631,7 @@ impl HistoryWindow {
                         }
                         glib::Propagation::Stop
                     }
-                    gdk::Key::Down if in_search => {
+                    gdk::Key::Down if in_search && !this.on_shelf() => {
                         if let Some(row) = this.inner.list.row_at_index(0) {
                             this.inner.list.select_row(Some(&row));
                             row.grab_focus();
@@ -784,6 +817,7 @@ fn settings_page(client: &ClipboardClient) -> GtkBox {
         ],
     );
     page.append(&card);
+    page.append(&shelf_page::settings_card());
     page.append(
         &Label::builder()
             .label(t("clipboard.privacy_note"))

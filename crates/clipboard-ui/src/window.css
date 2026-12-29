@@ -102,3 +102,9 @@ label.clip-settings-note {
     margin: 2px 7px;
 }
 
+
+label.clip-settings-heading {
+    font-size: 13px;
+    font-weight: 600;
+    margin: 0 7px;
+}

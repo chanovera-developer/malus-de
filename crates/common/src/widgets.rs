@@ -94,6 +94,7 @@ apps! {
     Photos "photos" "org.gnome.Photos",
     Music "music" "org.gnome.Music",
     Notes "notes" "org.gnome.Notes",
+    Clipboard "clipboard" "dev.malus.Clipboard",
     Clock "clock" "org.gnome.clocks",
     System "system" "utilities-system-monitor",
     ScreenTime "screen_time" "hourglass",
@@ -160,6 +161,7 @@ kinds! {
     NowPlaying "now_playing" Music SM;
     NotesFolder "notes_folder" Notes SML;
     Note "note" Notes S;
+    Shelf "shelf" Clipboard SML;
     ClockDigital "clock_digital" Clock S;
     ClockOne "clock_1" Clock S;
     ClockTwo "clock_2" Clock S;

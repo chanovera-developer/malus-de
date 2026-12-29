@@ -94,29 +94,34 @@ fn fill_menu(content: &GtkBox, popover: &Popover) {
             .margin_top(3)
             .build(),
     );
-    let open_btn = Button::builder()
+    content.append(&footer_row(t("shelf.open_shelf"), popover, toggle_shelf));
+    content.append(&footer_row(t("clipboard.tray_open"), popover, open_clipboard_window));
+}
+
+/// Saca el estante de la bandeja de paso, o lo guarda.
+pub fn toggle_shelf() {
+    use malus_de_common::ipc::{send_ipc_message, IpcMessage};
+    if let Err(err) = send_ipc_message(&IpcMessage::ToggleShelf) {
+        warn!("No se pudo sacar el estante: {err}");
+    }
+}
+
+/// Fila del pie del menú: lo cierra y hace `run`.
+fn footer_row(text: &str, popover: &Popover, run: fn()) -> Button {
+    let button = Button::builder()
         .css_classes(["sound-menu-footer-btn"])
         .has_frame(false)
         .halign(Align::Fill)
         .hexpand(true)
         .build();
-    open_btn.set_child(Some(
-        &Label::builder()
-            .label(t("clipboard.tray_open"))
-            .xalign(0.0)
-            .halign(Align::Start)
-            .hexpand(true)
-            .build(),
-    ));
-    crate::ui::system_menu::attach_tray_squircle_button(&open_btn, false, false, 4, 6);
-    {
-        let popover = popover.clone();
-        open_btn.connect_clicked(move |_| {
-            popover.popdown();
-            open_clipboard_window();
-        });
-    }
-    content.append(&open_btn);
+    button.set_child(Some(&Label::builder().label(text).xalign(0.0).halign(Align::Start).hexpand(true).build()));
+    crate::ui::system_menu::attach_tray_squircle_button(&button, false, false, 4, 6);
+    let popover = popover.clone();
+    button.connect_clicked(move |_| {
+        popover.popdown();
+        run();
+    });
+    button
 }
 
 /// Fijados y copiados recientemente, cada grupo con su título; sin los grupos vacíos.

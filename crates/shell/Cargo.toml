@@ -10,6 +10,7 @@ publish.workspace = true
 async-channel.workspace = true
 malus-de-common.workspace = true
 malus-de-ui.workspace = true
+malus-de-shelf.workspace = true
 malus-de-top-bar = { path = "../top-bar" }
 malus-de-dock = { path = "../dock" }
 malus-de-notifications = { path = "../notifications" }

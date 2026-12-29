@@ -770,6 +770,39 @@ fn show_floating_thumbnail(
     }
     frame_box.add_controller(motion);
 
+    // Arrastrarla deja la captura en la bandeja de paso, en un correo o donde se suelte.
+    let drag = gtk4::DragSource::builder().actions(gdk::DragAction::COPY).build();
+    let held = path.clone();
+    drag.connect_prepare(move |_, _, _| {
+        let files = gdk::FileList::from_array(&[gio::File::for_path(&held)]);
+        Some(gdk::ContentProvider::for_value(&files.to_value()))
+    });
+    let (win, on) = (window.clone(), frame_box.downgrade());
+    drag.connect_drag_begin(move |source, _| {
+        if let Some(frame) = on.upgrade() {
+            let icon = gtk4::WidgetPaintable::new(Some(&frame)).current_image();
+            source.set_icon(Some(&icon), frame.width() / 2, frame.height() / 2);
+        }
+        win.set_opacity(0.0);
+    });
+    let (win, dropped) = (window.clone(), Rc::new(Cell::new(true)));
+    let lost = dropped.clone();
+    drag.connect_drag_cancel(move |_, _, _| {
+        lost.set(false);
+        false
+    });
+    let taken = opened_editor.clone();
+    drag.connect_drag_end(move |_, _, _| {
+        // Si no se ha soltado en ningún sitio, vuelve a su esquina.
+        if dropped.replace(true) {
+            taken.set(true);
+            win.close();
+        } else {
+            win.set_opacity(1.0);
+        }
+    });
+    frame_box.add_controller(drag);
+
     window.present();
 
     // Duración de 5 segundos (pausando mientras el puntero esté encima para facilitar el clic)

@@ -6,7 +6,7 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use gtk4::prelude::*;
-use malus_de_common::widgets::WidgetItem;
+use malus_de_common::widgets::{WidgetItem, WidgetKind};
 use malus_de_ui::{glass, tokens};
 
 use crate::data::{self, Job};
@@ -26,6 +26,8 @@ struct Inner {
     /// Ya se ha visto el último fotograma. Con el widget tapado, el compositor no los pide.
     drawn: Cell<bool>,
     hits: RefCell<Vec<Hit>>,
+    /// Se va a soltar algo en él.
+    lit: Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -55,18 +57,27 @@ impl WidgetView {
             moved: Cell::new(None),
             drawn: Cell::new(true),
             hits: RefCell::default(),
+            lit: Cell::new(false),
         });
         let view = Self(inner);
         view.resize();
         let weak = Rc::downgrade(&view.0);
         area.set_draw_func(move |area, cr, _, _| {
             if let Some(inner) = weak.upgrade() {
-                let look = (inner.scale.get(), inner.wash.get(), inner.motion.get());
+                let look = Look { scale: inner.scale.get(), wash: inner.wash.get(), motion: inner.motion.get(), lit: inner.lit.get() };
                 let hits = draw_with(area, cr, &inner.item.borrow(), inner.sample, look, Some(&inner.front));
                 *inner.hits.borrow_mut() = hits;
                 inner.drawn.set(true);
             }
         });
+        if view.item().kind == WidgetKind::Shelf {
+            let weak = Rc::downgrade(&view.0);
+            malus_de_shelf::hub::hub().connect_changed(&area, move || {
+                if let Some(inner) = weak.upgrade() {
+                    inner.redraw();
+                }
+            });
+        }
         VIEWS.with(|v| v.borrow_mut().push(Rc::downgrade(&view.0)));
         area.connect_map(|_| start());
         view
@@ -106,6 +117,13 @@ impl WidgetView {
         }
     }
 
+    /// Hay algo encima que se puede soltar en él.
+    pub fn set_lit(&self, lit: bool) {
+        if self.0.lit.replace(lit) != lit {
+            self.0.redraw();
+        }
+    }
+
     fn resize(&self) {
         let (w, h) = self.0.item.borrow().size.pixels();
         let k = self.0.scale.get();
@@ -122,26 +140,34 @@ impl WidgetView {
 
 /// Dibuja un widget en `cr` a escala `scale`, con los datos que haya ahora.
 pub fn draw(host: &impl IsA<gtk4::Widget>, cr: &gtk4::cairo::Context, item: &WidgetItem, sample: bool, scale: f64) -> Vec<Hit> {
-    draw_with(host, cr, item, sample, (scale, 1.0, 0.0), None)
+    draw_with(host, cr, item, sample, Look { scale, wash: 1.0, motion: 0.0, lit: false }, None)
 }
 
-/// `look` = escala, cuánto se ve el fondo y segundos de animación.
+/// Escala, cuánto se ve el fondo, segundos de animación y si se va a soltar algo en él.
+#[derive(Clone, Copy)]
+struct Look {
+    scale: f64,
+    wash: f64,
+    motion: f64,
+    lit: bool,
+}
+
 fn draw_with(
     host: &impl IsA<gtk4::Widget>,
     cr: &gtk4::cairo::Context,
     item: &WidgetItem,
     sample: bool,
-    look: (f64, f64, f64),
+    look: Look,
     front: Option<&Front>,
 ) -> Vec<Hit> {
-    let (scale, wash, motion) = look;
+    let Look { scale, wash, motion, lit } = look;
     let light = !glass::widget_is_dark(host);
     let dark = wash < 0.6 || !light;
     let density = scale * f64::from(host.scale_factor());
     let _ = cr.save();
     cr.scale(scale, scale);
     let mut pen = Pen::new(cr, host, dark, tokens::accent(), density);
-    (pen.wash, pen.light, pen.motion) = (wash, light, motion);
+    (pen.wash, pen.light, pen.motion, pen.lit) = (wash, light, motion, lit);
     pen.gray = if paint::fades_itself(item.kind) { 1.0 - wash } else { 0.0 };
     // Si no se mueve, no compensa guardarlos.
     pen.front = front.filter(|_| motion > 0.0);

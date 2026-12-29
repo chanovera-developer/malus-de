@@ -15,6 +15,7 @@ libadwaita.workspace = true
 libc = "0.2"
 malus-de-common.workspace = true
 malus-de-ui.workspace = true
+malus-de-shelf.workspace = true
 malus-de-dialogs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
