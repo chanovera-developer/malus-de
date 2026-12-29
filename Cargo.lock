@@ -2118,6 +2118,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "malus-de-biometrics"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "gio",
+ "glib",
+ "malus-de-common",
+ "tracing",
+]
+
+[[package]]
 name = "malus-de-branches"
 version = "0.2.0-beta.1"
 dependencies = [
@@ -2317,6 +2328,7 @@ dependencies = [
  "glib",
  "gtk4",
  "libadwaita",
+ "malus-de-biometrics",
  "malus-de-common",
  "malus-de-dialogs",
  "malus-de-ui",
@@ -2353,11 +2365,11 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "libc",
+ "malus-de-biometrics",
  "malus-de-common",
  "serde",
  "serde_json",
  "tracing",
- "zbus",
 ]
 
 [[package]]
@@ -2430,6 +2442,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "libadwaita",
+ "malus-de-biometrics",
  "malus-de-common",
  "serde",
  "serde_json",
@@ -2451,6 +2464,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "libloading",
+ "malus-de-biometrics",
  "malus-de-common",
  "malus-de-dialogs",
  "malus-de-passwords",

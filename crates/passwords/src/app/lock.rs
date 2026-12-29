@@ -1,5 +1,5 @@
-//! Pantalla «Contraseñas está bloqueada». Se desbloquea con la contraseña del usuario (PAM).
-//! La huella (fprintd) llegará con el agente de polkit.
+//! Pantalla «Contraseñas está bloqueada». Se desbloquea con la contraseña del usuario (PAM)
+//! o con la huella.
 
 use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Image, Label, Orientation, Overlay, PackType, PasswordEntry, Spinner, WindowControls, WindowHandle};
@@ -11,6 +11,7 @@ pub struct LockView {
     entry: PasswordEntry,
     /// Fondo squircle del campo: es lo que se sacude (fondo y texto juntos).
     field: Overlay,
+    body: Label,
     error: Label,
     spinner: Spinner,
 }
@@ -34,7 +35,8 @@ impl LockView {
         icon.add_css_class("pw-lock-icon");
         col.append(&icon);
         col.append(&Label::builder().label(t("passwords.locked_title")).css_classes(["pw-lock-title"]).build());
-        col.append(&Label::builder().label(t("passwords.locked_body")).css_classes(["pw-lock-body"]).build());
+        let body = Label::builder().label(t("passwords.locked_body")).css_classes(["pw-lock-body"]).build();
+        col.append(&body);
 
         let entry = PasswordEntry::builder()
             .placeholder_text(t("passwords.locked_placeholder"))
@@ -78,7 +80,7 @@ impl LockView {
                 on_submit(text);
             });
         }
-        Self { root, entry, field, error, spinner }
+        Self { root, entry, field, body, error, spinner }
     }
 
     pub fn widget(&self) -> &WindowHandle {
@@ -93,6 +95,11 @@ impl LockView {
         self.entry.set_text("");
         self.error.set_visible(false);
         self.set_busy(false);
+    }
+
+    /// Dice si ahora se puede usar la huella.
+    pub fn offer_finger(&self, listening: bool) {
+        self.body.set_label(t(if listening { "passwords.locked_body_finger" } else { "passwords.locked_body" }));
     }
 
     pub fn set_busy(&self, busy: bool) {

@@ -1,0 +1,15 @@
+[package]
+name = "malus-de-biometrics"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Biometría de Malus DE: el lector de huellas (fprintd), para qué se usa y cómo convive con PAM"
+
+[dependencies]
+async-channel.workspace = true
+gio.workspace = true
+glib.workspace = true
+malus-de-common.workspace = true
+tracing.workspace = true

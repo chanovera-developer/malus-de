@@ -201,11 +201,13 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - Extracción de texto (OCR) de cualquier zona, en local con Tesseract.
 - **Pendiente:** ver [5.8](#58-captura-y-continuidad).
 
-### 3.10. Bloqueo, acceso y permisos (`crates/session-lock`, `crates/polkit-agent`)
+### 3.10. Bloqueo, acceso y permisos (`crates/session-lock`, `crates/polkit-agent`, `crates/biometrics`)
 
 - Bloqueo con `ext-session-lock-v1` y PAM. Si el programa de bloqueo falla, la pantalla queda en negro y se relanza: nunca se ve el escritorio.
 - El mismo programa sirve de pantalla de acceso para greetd. La cuenta de invitado entra sin contraseña, y al fallar se enseña la pista de quien la tenga.
 - Diálogo de autorización propio para polkit, con contraseña o huella. Dice qué se va a hacer y quién lo pide, en el idioma de Malus.
+- **Huella:** desbloquea la sesión, Contraseñas y Wallet, y autoriza cambios. Cada uso tiene su interruptor en Ajustes → Biometría y contraseña, y tras cinco huellas equivocadas hace falta la contraseña. Al encender el equipo se entra siempre con ella.
+- **Pendiente:** reconocimiento facial.
 - Se bloquea solo tras un tiempo sin uso, según Ajustes → Pantalla bloqueada.
 - Se bloquea siempre antes de suspender: el equipo no se duerme hasta que ninguna pantalla muestra el escritorio.
 
@@ -234,7 +236,8 @@ Explorador de archivos, inspirado en Finder. Es el predeterminado del sistema y 
 ### 3.14. Contraseñas (`crates/passwords`)
 
 - Contraseñas, códigos de verificación y redes Wi-Fi, guardados en el llavero del sistema ([ADR 0020](docs/decisiones/0020-app-contrasenas.md)).
-- **Pendiente:** desbloqueo con huella, importar y exportar, ventana de configuración, extensión del navegador y autorrelleno.
+- Se desbloquea con la contraseña de la cuenta o con la huella.
+- **Pendiente:** importar y exportar, ventana de configuración, extensión del navegador y autorrelleno.
 
 ### 3.15. Vista Previa (`crates/preview`)
 
@@ -430,7 +433,7 @@ La lista sale de buscar qué preferencias no lee ningún componente. Puede falta
 
 | Módulo | Qué falta | Detalle |
 | :--- | :--- | :--- |
-| **Contraseñas (M28)** | Extensión para Firefox y Chromium, importar y exportar CSV y `.kdbx`, huella, iconos de sitios, ventana de configuración, menú en la barra y llaves de acceso. | [ADR 0020](docs/decisiones/0020-app-contrasenas.md) |
+| **Contraseñas (M28)** | Extensión para Firefox y Chromium, importar y exportar CSV y `.kdbx`, iconos de sitios, ventana de configuración, menú en la barra y llaves de acceso. | [ADR 0020](docs/decisiones/0020-app-contrasenas.md) |
 | **Componentes de interfaz (M30)** | El control deslizante del Centro de Control, como variante del común. Los botones y el reloj de la barra se quedan en cápsula (decidido el 2026-12-27). | [ADR 0022](docs/decisiones/0022-framework-ui-malus.md) |
 | **Panel Abrir/Guardar (M31)** | Aplicaciones X11 (`x11:<xid>`), casillas y desplegables del portal (`choices`), animación de cierre y un fallo: los cambios de la carpeta no siempre se ven al momento. | [ADR 0016](docs/decisiones/0016-file-chooser-pendiente.md) |
 | **Dock (M2)** | Porcentaje de descarga de Brave y Chromium. | [ADR 0013](docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md), [0014](docs/decisiones/0014-dock-beta-pendiente.md) |
@@ -482,7 +485,8 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Bandeja de paso:** soltar y sacar en un navegador y en un cliente de correo, enviar varios archivos con PollenDrop, usarla con dos pantallas y ver que se vacía al cambiar de día.
 - [ ] **Modales:** en apps GTK 3, Qt, Electron y X11, y con «Reducir movimiento».
 - [ ] **Menú global:** en GIMP y en otras apps GTK y Qt.
-- [ ] **Permisos:** abrir un `.desktop` descargado, y el cuadro de contraseña con huella.
+- [ ] **Permisos:** abrir un `.desktop` descargado.
+- [ ] **Huella, con un lector de verdad:** registrar un dedo, desbloquear la sesión, volver de una suspensión, abrir Contraseñas y Wallet, y autorizar la instalación de una app.
 - [ ] **Bloqueo:** la espera tras varios intentos fallidos y el acceso con varios usuarios.
 - [ ] **Almacenamiento:** desinstalar una aplicación.
 - [ ] **Aspecto:** repasar el cristal de menús, Canopy, captura, Quick Look, notificaciones y barras laterales, en claro y en oscuro.

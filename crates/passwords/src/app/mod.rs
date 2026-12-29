@@ -95,6 +95,9 @@ pub struct Ui {
     prefs: RefCell<Prefs>,
     tx: mpsc::Sender<Command>,
     idle_timer: RefCell<Option<glib::SourceId>>,
+    finger: RefCell<Option<malus_de_biometrics::Watch>>,
+    /// Demasiadas huellas equivocadas: hasta que se escriba la contraseña no se vuelve a escuchar.
+    finger_spent: Cell<bool>,
     totp_timer: RefCell<Option<glib::SourceId>>,
     clipboard_timer: RefCell<Option<glib::SourceId>>,
     menu: menu::MenuExport,
@@ -214,6 +217,8 @@ impl Ui {
                 prefs: RefCell::new(prefs),
                 tx,
                 idle_timer: RefCell::new(None),
+                finger: RefCell::new(None),
+                finger_spent: Cell::new(false),
                 totp_timer: RefCell::new(None),
                 clipboard_timer: RefCell::new(None),
                 menu: menu::MenuExport::new(),
@@ -669,6 +674,7 @@ impl Ui {
         self.shell.window.set_child(Some(self.lock.widget()));
         self.lock.reset();
         self.update_menu_state();
+        self.sync_finger();
     }
 
     pub fn lock_now(&self) {
@@ -699,7 +705,7 @@ impl Ui {
             let result = gio::spawn_blocking(move || {
                 let user = malus_de_common::pam_auth::current_username();
                 let mut password = password;
-                let r = malus_de_common::pam_auth::verify_user_password(&user, &password);
+                let r = malus_de_biometrics::verify_password(&user, &password);
                 // SAFETY: se escriben ceros (UTF-8 válido) sobre la copia antes de soltarla.
                 malus_de_common::pam_auth::zeroize_bytes(unsafe { password.as_bytes_mut() });
                 r
@@ -716,8 +722,39 @@ impl Ui {
         });
     }
 
+    /// Escucha la huella mientras la app está bloqueada y a la vista: el lector es uno para todos.
+    fn sync_finger(&self) {
+        if !self.locked.get() || !self.shell.window.is_active() {
+            self.finger.take();
+            self.lock.offer_finger(false);
+            return;
+        }
+        if self.finger.borrow().is_some() || self.finger_spent.get() {
+            return;
+        }
+        let weak = self.me.clone();
+        let watch = malus_de_biometrics::watch(malus_de_biometrics::Purpose::Passwords, move |event| {
+            use malus_de_biometrics::Event;
+            let Some(ui) = weak.upgrade().filter(|ui| ui.locked.get()) else { return };
+            ui.lock.offer_finger(!matches!(event, Event::Away | Event::TooMany));
+            match event {
+                Event::Match => ui.unlock(),
+                Event::NoMatch => ui.lock.show_error(t("passwords.finger_no_match")),
+                Event::Retry(_) => ui.lock.show_error(t("passwords.finger_retry")),
+                Event::TooMany => {
+                    ui.finger_spent.set(true);
+                    ui.lock.show_error(t("passwords.finger_too_many"));
+                }
+                Event::Ready | Event::Away => {}
+            }
+        });
+        *self.finger.borrow_mut() = Some(watch);
+    }
+
     fn unlock(&self) {
         self.locked.set(false);
+        self.finger_spent.set(false);
+        self.sync_finger();
         self.shell.window.set_child(Some(&self.shell.root));
         self.lock.reset();
         self.refresh_all();
@@ -729,6 +766,7 @@ impl Ui {
         let weak = Rc::downgrade(self);
         self.shell.window.connect_is_active_notify(move |w| {
             let Some(ui) = weak.upgrade() else { return };
+            ui.sync_finger();
             if let Some(id) = ui.idle_timer.borrow_mut().take() {
                 id.remove();
             }

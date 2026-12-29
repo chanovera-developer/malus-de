@@ -1,6 +1,10 @@
 # EN catalog: shell
 
 [session_lock]
+touch_or_password = "Fingerprint or password"
+touch_no_match = "That fingerprint isn't registered"
+touch_retry = "Place your finger again"
+touch_too_many = "Too many wrong fingerprints. Enter your password."
 window_title = "Lock Screen"
 default_user = "User"
 password_placeholder = "Enter password"

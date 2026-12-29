@@ -1,7 +1,7 @@
 # ADR 0020 — App Contraseñas
 
 **Fecha:** 2026-12-20
-**Estado:** En curso. La aplicación funciona; faltan la huella, importar y exportar, la ventana de configuración y todo lo del navegador. Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
+**Estado:** En curso. La aplicación funciona; faltan importar y exportar, la ventana de configuración y todo lo del navegador. Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
 **Módulos afectados:**
 - `crates/passwords` (nuevo): biblioteca `passwords-core`, app `malus-de-passwords` y host de mensajería nativa para navegadores.
 - `crates/settings`: Autorrelleno y contraseñas.
@@ -45,7 +45,7 @@ En Ajustes > General > Autorrelleno y contraseñas, el botón «Abrir Contraseñ
 
 ### Piezas que ya existen en Malus
 - **Secret Service** (`org.freedesktop.secrets`, gnome-keyring en Fedora). Ajustes ya lo presenta como «el llavero del sistema» y se desbloquea al iniciar sesión.
-- **Huella:** `fprintd`, configurada en Ajustes > Touch ID (`biometrics_pane.rs`), y agente de polkit propio (`crates/polkit-agent`).
+- **Huella:** `fprintd`, configurada en Ajustes > Biometría y contraseña (`biometrics_pane.rs`), y agente de polkit propio (`crates/polkit-agent`).
 - **Menú global** en la barra (`global_menu.rs`, dbusmenu).
 - **Gestor de portapapeles** (`crates/clipboard`) con historial. Hay que evitar que guarde contraseñas.
 - **IPC del compositor** con `PasteIntoFocusedWindow`, útil para el autorrelleno fuera del navegador (fase 8).
@@ -65,7 +65,7 @@ En Ajustes > General > Autorrelleno y contraseñas, el botón «Abrir Contraseñ
 
 ### 2. Bloqueo de la app
 - **Al abrirla, tras unos minutos sin usarla, al bloquear la pantalla y con «Bloquear Contraseñas»,** la app muestra la pantalla de bloqueo, como la de macOS.
-- **Desbloqueo:** la acción de polkit `org.malus_de.passwords.unlock` (`auth_self`), que atiende el agente de Malus. Si `pam_fprintd` está configurado, pide la huella; si no, la contraseña del usuario. El botón «Usar contraseña…» fuerza la contraseña.
+- **Desbloqueo:** con la contraseña del usuario (PAM) o con la huella, si hay un lector y está activado en Ajustes. La huella se comprueba con `fprintd` por D-Bus (`crates/biometrics`) en la propia pantalla de bloqueo. Se descartó pasar por polkit: abriría un cuadro aparte y dependería de que PAM tuviera `pam_fprintd`.
 - **Lo que este bloqueo es y no es:** protege la *app* (que nadie abra tus contraseñas en tu sesión abierta). El llavero sigue desbloqueado para la sesión, igual que en macOS. Se dice tal cual en la ayuda.
 
 ### 3. Categorías de la barra lateral
@@ -190,7 +190,7 @@ Igual que la de macOS:
 ### Fase 1 — App: ventana, bloqueo y menús 🟡
 - [x] Ventana de tres columnas como la de macOS: barra lateral de cristal con mosaicos (se oculta con su botón o ⌃⌘S, y se recuerda), lista con título, contador y ↑↓/+, y detalle con el buscador «Buscar en {categoría}». Seguridad con aviso y recomendaciones en rojo/gris. Estados vacíos con glifo. Avisos breves («Copiado») sobre el contenido.
 - [x] Pantalla de bloqueo con la contraseña del usuario (PAM, `malus_de_common::pam_auth`); bloqueo tras 5 min en segundo plano, al bloquear la pantalla o suspender (logind) y con «Bloquear Contraseñas».
-- [ ] Huella (fprintd / polkit).
+- [x] Huella con `fprintd` (2026-12-28). Falta probarla con un lector de verdad.
 - [x] Menús Contraseñas, Archivo, Edición, Visualización, Ventana y Ayuda por dbusmenu, con atajos. El primero lleva `x-malus-app-menu` y la barra lo pone en el menú con el nombre de la app. Edición reenvía deshacer/cortar/copiar/pegar/emojis al campo de texto con el foco. Lo que Malus aún no ofrece (importar, exportar, extensión, configuración, grupos compartidos, mosaicos de ventana) sale desactivado.
 - [x] Ajustes: «Abrir Contraseñas» lanza la app.
 - [x] Ajustes de la interfaz (2026-12-20): cabeceras de 53 px con 8 px de margen en los cuatro lados; buscador de 37 px, el alto de la cápsula del botón de la barra lateral; glifo propio de barra lateral; ordenar (solo con dos elementos o más) y «+» en una cápsula de cristal; mosaicos y tarjeta con radio de 32 px; llave del tema de iconos en el detalle vacío; semáforos de la pantalla de bloqueo en el mismo sitio que con la app desbloqueada.

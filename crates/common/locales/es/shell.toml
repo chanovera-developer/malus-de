@@ -1,6 +1,10 @@
 # Catálogo ES: shell
 
 [session_lock]
+touch_or_password = "Huella o contraseña"
+touch_no_match = "No es una huella registrada"
+touch_retry = "Vuelve a colocar el dedo"
+touch_too_many = "Demasiadas huellas equivocadas. Introduce la contraseña."
 window_title = "Bloqueo de sesión"
 default_user = "Usuario"
 password_placeholder = "Introduce la contraseña"

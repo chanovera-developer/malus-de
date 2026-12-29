@@ -146,6 +146,7 @@ El proyecto sigue un monorepo Rust con varios crates especializados:
 - `crates/widgets`: datos y dibujo de cada widget.
 - Aplicaciones: `branches`, `settings`, `terminal`, `passwords`, `preview`, `store`.
 - Servicios: `clipboard`, `screenshot`, `session-lock`, `polkit-agent`, `portal`, `link`, y la línea de comandos `ctl`.
+- `crates/biometrics`: el lector de huellas (`fprintd`), que comparten Ajustes, el bloqueo, Contraseñas y Wallet.
 - `crates/common` y `crates/ui`: librerías compartidas y componentes de interfaz.
 
 La lista completa está en el [PRD](./PRD.md#22-crates).
@@ -199,7 +200,7 @@ La documentación de instalación y soporte para Fedora está en:
   - [0016](./docs/decisiones/0016-file-chooser-pendiente.md) — Panel Abrir/Guardar
   - [0017](./docs/decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md) — Nube (propuesta, sin empezar)
   - [0018](./docs/decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md) y [0019](./docs/decisiones/0019-telefono-android-duplicacion-y-continuidad.md) — Graft y teléfono Android
-  - [0020](./docs/decisiones/0020-app-contrasenas.md) — Contraseñas: navegador, huella e importación
+  - [0020](./docs/decisiones/0020-app-contrasenas.md) — Contraseñas: navegador e importación
   - [0022](./docs/decisiones/0022-framework-ui-malus.md) — Componentes de interfaz
   - [0024](./docs/decisiones/0024-auditoria-seguridad.md) — Seguridad
   - [0027](./docs/decisiones/0027-fluidez-equipos-modestos.md) — Fluidez en equipos modestos

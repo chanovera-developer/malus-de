@@ -67,7 +67,7 @@ pub(crate) fn show(window: &ApplicationWindow, added: impl Fn() + 'static) {
     me.back.connect_clicked(move |_| add.ask_address());
     // Al cerrar se corta lo que estuviera en marcha y se sueltan las referencias de los botones.
     let add = RefCell::new(Some(me.clone()));
-    me.sheet.dialog.connect_unmap(move |_| {
+    me.sheet.body.connect_unrealize(move |_| {
         if let Some(add) = add.take() {
             add.turn_page();
         }

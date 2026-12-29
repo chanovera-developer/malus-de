@@ -4,6 +4,17 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-28] — Biometría y contraseña, con lector de huellas
+
+- **El panel** ([`biometrics_pane.rs`](../crates/settings/src/biometrics_pane.rs)) sigue «Touch ID y contraseña» de macOS: la tira de huellas, a las que se les puede cambiar el nombre, y para qué se usa cada una. Los cinco interruptores hacen algo; antes cuatro estaban «por implementar».
+- **Registrar una huella** ([`biometrics_enroll.rs`](../crates/settings/src/biometrics_enroll.rs)): tras la contraseña sale la hoja con el dedo que se va llenando de color, primero el centro y luego los bordes. El dibujo ([`fingerprint_art.rs`](../crates/settings/src/fingerprint_art.rs)) es propio y se calcula. Ya no se pregunta qué dedo es: se toma el primero libre de los diez que admite `fprintd`.
+- **Un crate para el lector** ([`crates/biometrics`](../crates/biometrics/src/lib.rs)): habla con `fprintd` por D-Bus, sin PAM, y por eso funciona igual en todas las distribuciones. Lo usan la pantalla de bloqueo, Contraseñas y Wallet. Quien lo usa solo recibe «escucha», «no es» o «es», así que un lector de caras se podrá añadir ahí sin tocar lo demás.
+- **Autorizar cambios** es la excepción: decide polkit, que solo entiende de PAM. Si el sistema no pide la huella, el interruptor lo activa con `authselect` o `pam-auth-update`; en otras distribuciones explica cómo hacerlo.
+- **Seguridad:** cinco huellas equivocadas y solo vale la contraseña. Lo que `fprintd` conteste y no se entienda nunca cuenta como acierto. Al encender el equipo se entra con la contraseña, que es la que abre el llavero.
+- **Contraseña sin esperas:** con `pam_fprintd` en el sistema, PAM espera un dedo antes de mirar la contraseña. Mientras se comprueba, Malus reserva el lector y PAM pasa directo a ella. Vale también para la pantalla de inicio de sesión y para cambiar la contraseña.
+- **Fallo encontrado:** la ventana de un modal anclado de Ajustes nunca llega a mostrarse, así que su señal `unmap` no salta. Por eso la cámara seguía encendida al cerrar el editor de la imagen de la cuenta, y agregar una cuenta de Internet no se cortaba al cerrar su hoja. Ahora se mira el contenido.
+- Pruebas de los crates tocados. En una sesión aislada, con el `fprintd` de verdad y el lector virtual de `libfprint`: registrar, cancelar, fallar, cambiar el nombre, borrar, el panel sin lector y en oscuro; y con huellas buenas y equivocadas, el bloqueo, Contraseñas, Wallet y el diálogo de autorización, este con un ayudante de polkit de mentira. **Sin probar:** un lector de verdad, volver de una suspensión, la pantalla de inicio de sesión, activar la huella en el sistema desde el interruptor y el apagado de la cámara.
+
 ## [2026-12-28] — Bandeja de paso
 
 - **Qué es** ([`crates/shelf`](../crates/shelf/src/lib.rs)): un estante donde dejar un rato archivos, imágenes, enlaces y textos, y sacarlos luego todos juntos. Está en un estante flotante, en una página del Portapapeles ([`shelf_page.rs`](../crates/clipboard-ui/src/shelf_page.rs)) y en un widget ([`paint/shelf.rs`](../crates/widgets/src/paint/shelf.rs)). Los tres enseñan lo mismo al momento.

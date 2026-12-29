@@ -7831,16 +7831,18 @@ impl PrivacyConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BiometricsConfig {
-    /// Usar biometría (fprintd / PAM) para desbloquear el equipo.
+    /// Usar biometría para desbloquear el equipo.
     pub unlock_with_biometrics: bool,
-    /// Usar biometría para pagos.
+    /// Usar biometría para ver las tarjetas de Wallet.
     pub biometrics_for_payments: bool,
-    /// Usar biometría para compras en tiendas de apps.
+    /// Usar biometría para instalar apps y autorizar cambios del sistema.
     pub biometrics_for_store_purchases: bool,
-    /// Usar biometría para autorrellenar contraseñas.
+    /// Usar biometría para abrir Contraseñas.
     pub biometrics_for_autofill: bool,
-    /// Usar biometría para el cambio rápido de usuario.
+    /// Usar biometría al volver de un cambio rápido de usuario.
     pub biometrics_for_fast_user_switch: bool,
+    /// Cómo se llama cada huella registrada, por el nombre que le da `fprintd`.
+    pub finger_names: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for BiometricsConfig {
@@ -7851,6 +7853,7 @@ impl Default for BiometricsConfig {
             biometrics_for_store_purchases: true,
             biometrics_for_autofill: true,
             biometrics_for_fast_user_switch: true,
+            finger_names: Default::default(),
         }
     }
 }

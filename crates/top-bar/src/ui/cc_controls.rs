@@ -494,7 +494,7 @@ fn quick_note() -> std::io::Result<()> {
 
 /// Bloquea la sesión y lleva a la pantalla de inicio de sesión, si el gestor de acceso lo permite.
 fn switch_user() {
-    spawn("malus-de-session-lock", &[]);
+    spawn("malus-de-session-lock", &["--user-switch"]);
     glib::MainContext::default().spawn_local(async {
         let Ok(bus) = zbus::Connection::system().await else {
             return;

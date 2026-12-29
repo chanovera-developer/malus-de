@@ -359,7 +359,7 @@ pub(crate) fn set_picture(name: &str, png: &[u8]) -> Outcome {
 
 /// Cambia la contraseña propia. El error viene listo para enseñarse.
 pub(crate) fn change_own_password(old: &str, new: &str, hint: &str) -> Result<(), String> {
-    if !pam_auth::verify_user_password(&me(), old)? {
+    if !malus_de_biometrics::verify_password(&me(), old)? {
         return Err(t("settings_users.err_old_password").to_string());
     }
     // Sin terminal: si no, `passwd` preguntaría en la que lanzó Ajustes.

@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/common",
+    "crates/biometrics",
     "crates/dialogs",
     "crates/compositor",
     "crates/top-bar",
@@ -43,6 +44,7 @@ publish = false
 [workspace.dependencies]
 # Dependencias internas del Workspace
 malus-de-common = { path = "crates/common" }
+malus-de-biometrics = { path = "crates/biometrics" }
 malus-de-shelf = { path = "crates/shelf" }
 malus-de-dialogs = { path = "crates/dialogs" }
 malus-de-ui = { path = "crates/ui" }

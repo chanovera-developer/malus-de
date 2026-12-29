@@ -4,6 +4,7 @@ mod greeter;
 mod intrusion;
 mod lock_protocol;
 mod scale_fade;
+mod touch;
 mod users;
 
 use anyhow::Result;
@@ -75,6 +76,7 @@ struct LockSessionState {
     reveal_login_cb: RefCell<Option<Rc<dyn Fn()>>>,
     protocol_lock: RefCell<Option<lock_protocol::SessionLockGuard>>,
     intrusion: RefCell<intrusion::IntrusionState>,
+    touch: touch::Touch,
 }
 
 impl LockSessionState {
@@ -98,6 +100,7 @@ impl LockSessionState {
             reveal_login_cb: RefCell::new(None),
             protocol_lock: RefCell::new(protocol_lock),
             intrusion: RefCell::new(intrusion),
+            touch: touch::Touch::default(),
         })
     }
 
@@ -122,6 +125,7 @@ impl LockSessionState {
         }
         *self.primary_entry.borrow_mut() = None;
         *self.reveal_login_cb.borrow_mut() = None;
+        self.touch.forget_window();
     }
 }
 
@@ -288,6 +292,9 @@ fn main() -> Result<()> {
             return;
         }
         build_lock_ui(application, &state_act);
+        if state_act.mode == AppMode::Lock {
+            state_act.touch.listen(std::env::args().any(|arg| arg == "--user-switch"));
+        }
     });
 
     app.run_with_args(&["malus-de-session-lock"]);
@@ -1394,6 +1401,13 @@ fn build_lock_window(
             .build();
         bottom_login_box.append(&hint_label);
 
+        let touch_label = Label::builder()
+            .css_classes(["lock-hint-label"])
+            .halign(Align::Center)
+            .visible(false)
+            .build();
+        bottom_login_box.append(&touch_label);
+
         let intrusion_label = Label::builder()
             .css_classes(["lock-intrusion-warning"])
             .halign(Align::Center)
@@ -1706,7 +1720,11 @@ fn build_lock_window(
         let err_clear = is_error.clone();
         let lbl_clear = error_label.clone();
         let shell_clear = entry_shell.clone();
+        let touch_clear = touch_label.clone();
         password_entry.connect_changed(move |entry| {
+            if !entry.text().is_empty() {
+                touch_clear.set_visible(false);
+            }
             // Al fallar se vacía el campo: el aviso se queda hasta que se vuelve a escribir.
             if err_clear.get() && !entry.text().is_empty() {
                 err_clear.set(false);
@@ -1839,6 +1857,56 @@ fn build_lock_window(
         update_intrusion_banner();
         start_cooldown_countdown();
 
+        // Contraseña o huella correctas.
+        let open_session: Rc<dyn Fn()> = {
+            let (app, state, window, ui) = (app.clone(), state.clone(), window.clone(), ui_scale_box.clone());
+            Rc::new(move || {
+                if state.unlocked.get() {
+                    return;
+                }
+                info!("Desbloqueo autenticado; animando salida del lockscreen...");
+                let prev = intrusion::clear_state_at(&intrusion::intrusion_state_path());
+                *state.intrusion.borrow_mut() = intrusion::IntrusionState::default();
+                if prev.failed_attempts > 0 {
+                    gio::spawn_blocking(move || {
+                        intrusion::dispatch_intrusion_alert(prev.failed_attempts, prev.last_failed_local.as_deref());
+                    });
+                }
+                animate_unlock_and_quit(&app, &state, &window, &ui);
+            })
+        };
+        if state.mode == AppMode::Lock {
+            let (state_touch, open, entry, row, label) =
+                (state.clone(), open_session.clone(), pwd_clone.clone(), input_row_clone.clone(), touch_label);
+            let plain = password_placeholder(&auth_user);
+            state.touch.show_in(Rc::new(move |event| {
+                use malus_de_biometrics::Event;
+                if state_touch.unlocked.get() {
+                    return;
+                }
+                let listening = !matches!(event, Event::Away | Event::TooMany | Event::Match);
+                entry.set_placeholder_text(Some(if listening { t("session_lock.touch_or_password") } else { plain }));
+                let said = match event {
+                    Event::Match => return open(),
+                    Event::NoMatch => Some(t("session_lock.touch_no_match")),
+                    Event::TooMany => Some(t("session_lock.touch_too_many")),
+                    Event::Retry(_) => Some(t("session_lock.touch_retry")),
+                    // Vuelve a escuchar tras una huella equivocada: el aviso se queda.
+                    Event::Ready => return,
+                    Event::Away => None,
+                };
+                label.set_visible(said.is_some());
+                let Some(said) = said else { return };
+                label.set_text(said);
+                if let Some(reveal) = state_touch.reveal_login_cb.borrow().as_ref() {
+                    reveal();
+                }
+                if !matches!(event, Event::Retry(_)) {
+                    trigger_shake(&row);
+                }
+            }));
+        }
+
         let attempt_unlock = Rc::new(move || {
             if state_unlock.verifying.get() || state_unlock.unlocked.get() {
                 return;
@@ -1921,6 +1989,7 @@ fn build_lock_window(
             let row_res = input_row_clone.clone();
             let banner_res = update_intrusion_banner.clone();
             let cooldown_res = start_cooldown_countdown.clone();
+            let open_res = open_session.clone();
 
             if let AppMode::Greeter { demo } = state_unlock.mode {
                 let selected_session = state_unlock.selected_greeter_session().cloned();
@@ -1947,6 +2016,8 @@ fn build_lock_window(
                                 desktop_names: Some("Malus;GNOME;".to_string()),
                             });
                             let env = users::build_session_env(&session);
+                            // Sin esto, con `pam_fprintd` la contraseña espera a que caduque la huella.
+                            let _held = malus_de_biometrics::uses_reader("greetd").then(malus_de_biometrics::hold).flatten();
                             greeter::authenticate_and_start_session(
                                 &sock,
                                 &user,
@@ -2028,7 +2099,7 @@ fn build_lock_window(
             glib::MainContext::default().spawn_local(async move {
                 let auth_result = gio::spawn_blocking(move || {
                     let mut password = password;
-                    let res = auth::verify_user_password(&user, &password);
+                    let res = malus_de_biometrics::verify_password(&user, &password);
                     malus_de_common::pam_auth::zeroize_string(&mut password);
                     res
                 })
@@ -2039,22 +2110,7 @@ fn build_lock_window(
                 btn_res.set_child(Some(&arrow_res));
 
                 match auth_result {
-                    Ok(Ok(true)) => {
-                        info!("Desbloqueo autenticado mediante PAM; animando salida del lockscreen...");
-                        let prev = intrusion::clear_state_at(&intrusion::intrusion_state_path());
-                        *state_res.intrusion.borrow_mut() = intrusion::IntrusionState::default();
-                        if prev.failed_attempts > 0 {
-                            let last_ts = prev.last_failed_local.clone();
-                            let count = prev.failed_attempts;
-                            gio::spawn_blocking(move || {
-                                intrusion::dispatch_intrusion_alert(
-                                    count,
-                                    last_ts.as_deref(),
-                                );
-                            });
-                        }
-                        animate_unlock_and_quit(&app_res, &state_res, &win_res, &ui_res);
-                    }
+                    Ok(Ok(true)) => open_res(),
                     Ok(Ok(false)) => {
                         let local_ts = glib::DateTime::now_local()
                             .ok()

@@ -1,811 +1,471 @@
-use malus_de_ui::{button, popover, surface};
-use gtk4::prelude::*;
-use malus_de_common::i18n::{t, tf};
-use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Image, Label, Orientation,
-    PolicyType, Popover, ScrolledWindow, Spinner, StringList, Window,
-};
-use malus_de_common::config::{BiometricsConfig, LockScreenConfig};
-use malus_de_ui::switch::MacSwitch as Switch;
-use std::cell::{Cell, RefCell};
-use std::process::Command;
-use std::rc::Rc;
+//! «Biometría y contraseña»: la contraseña de la cuenta, las huellas registradas y para qué se usan,
+//! con el aspecto de «Touch ID y contraseña» de macOS Tahoe.
 
-use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::biometrics_enroll::{self, show_trouble};
+use crate::mac_dialogs::{show_mac_alert, show_mac_confirm};
+use crate::sharing_pane::in_background;
+use crate::sharing_sheets::Sheet;
+use crate::wifi_pane::WIFI_CARD_SQUIRCLE_RADIUS;
+use gtk4::prelude::*;
+use gtk4::{
+    Align, ApplicationWindow, Box as GtkBox, Button, Entry, EventControllerFocus, EventControllerKey, EventControllerMotion, Image,
+    Label, Orientation, Overlay, PolicyType, Popover, ScrolledWindow, Stack,
+};
+use malus_de_biometrics::{self as biometrics, Reader, Trouble, FINGERS, POLKIT_SERVICE};
+use malus_de_common::config::{BiometricsConfig, LockScreenConfig};
+use malus_de_common::i18n::{t, tf};
+use malus_de_ui::switch::MacSwitch;
+use malus_de_ui::{button, list, popover, surface};
+use std::cell::Cell;
+use std::process::Command;
+use std::rc::{Rc, Weak};
 
 pub const BIOMETRICS_PANEL_ID: &str = "biometrics";
 
-const ENROLL_FINGERS: &[(&str, &str)] = &[
-    ("Índice derecho", "right-index-finger"),
-    ("Índice izquierdo", "left-index-finger"),
-    ("Pulgar derecho", "right-thumb"),
-    ("Pulgar izquierdo", "left-thumb"),
-    ("Medio derecho", "right-middle-finger"),
-    ("Medio izquierdo", "left-middle-finger"),
-    ("Anular derecho", "right-ring-finger"),
-    ("Anular izquierdo", "left-ring-finger"),
+/// Lo que ocupa cada huella de la tira, y cuántas caben en una fila.
+const COLUMN: i32 = 110;
+const PER_ROW: usize = 5;
+const NAME_LENGTH: i32 = 24;
+
+/// Un interruptor y el ajuste que guarda.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Unlock,
+    Wallet,
+    Authorize,
+    Passwords,
+    UserSwitch,
+}
+
+const USES: [(Use, &str); 5] = [
+    (Use::Unlock, "settings_biometrics.toggle_unlock"),
+    (Use::Wallet, "settings_biometrics.toggle_wallet"),
+    (Use::Authorize, "settings_biometrics.toggle_authorize"),
+    (Use::Passwords, "settings_biometrics.toggle_passwords"),
+    (Use::UserSwitch, "settings_biometrics.toggle_fast_switch"),
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FingerprintSnapshot {
-    device_available: bool,
-    status_note: Option<String>,
-    enrolled_fingers: Vec<String>,
-    pam_fingerprint_enabled: Option<bool>,
-}
-
-fn current_username() -> String {
-    std::env::var("USER")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "usuario".to_string())
-}
-
-fn finger_label_es(raw: &str) -> String {
-    match raw.trim() {
-        "right-index-finger" => t("settings_biometrics.finger_right_index").to_string(),
-        "left-index-finger" => t("settings_biometrics.finger_left_index").to_string(),
-        "right-thumb" => t("settings_biometrics.finger_right_thumb").to_string(),
-        "left-thumb" => t("settings_biometrics.finger_left_thumb").to_string(),
-        "right-middle-finger" => t("settings_biometrics.finger_right_middle").to_string(),
-        "left-middle-finger" => t("settings_biometrics.finger_left_middle").to_string(),
-        "right-ring-finger" => t("settings_biometrics.finger_right_ring").to_string(),
-        "left-ring-finger" => t("settings_biometrics.finger_left_ring").to_string(),
-        "right-little-finger" => t("settings_biometrics.finger_right_little").to_string(),
-        "left-little-finger" => t("settings_biometrics.finger_left_little").to_string(),
-        other => other.to_string(),
-    }
-}
-
-fn parse_fprintd_list_output(stdout: &str, stderr: &str) -> (bool, Option<String>, Vec<String>) {
-    let combined = format!("{stdout}\n{stderr}").to_lowercase();
-    if combined.contains("no devices available") || combined.contains("failed to get devices") {
-        return (
-            false,
-            Some(t("settings_biometrics.no_device_detected").to_string()),
-            Vec::new(),
-        );
-    }
-    if combined.contains("failed to connect") || combined.contains("no existe el fichero") {
-        return (
-            false,
-            Some(t("settings_biometrics.fprintd_unavailable").to_string()),
-            Vec::new(),
-        );
-    }
-
-    let mut fingers = Vec::new();
-    for line in stdout.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("- ") {
-            let f = rest.trim();
-            if !f.is_empty() {
-                fingers.push(f.to_string());
-            }
+impl Use {
+    fn slot(self, config: &mut BiometricsConfig) -> &mut bool {
+        match self {
+            Self::Unlock => &mut config.unlock_with_biometrics,
+            Self::Wallet => &mut config.biometrics_for_payments,
+            Self::Authorize => &mut config.biometrics_for_store_purchases,
+            Self::Passwords => &mut config.biometrics_for_autofill,
+            Self::UserSwitch => &mut config.biometrics_for_fast_user_switch,
         }
     }
-    (true, None, fingers)
-}
 
-fn probe_pam_fingerprint_enabled() -> Option<bool> {
-    let out = Command::new("authselect").arg("current").output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    Some(text.contains("with-fingerprint"))
-}
-
-fn probe_fingerprint_snapshot() -> FingerprintSnapshot {
-    let user = current_username();
-    let pam_enabled = probe_pam_fingerprint_enabled();
-    match Command::new("fprintd-list").arg(&user).output() {
-        Ok(out) => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let (device_available, status_note, enrolled_fingers) =
-                parse_fprintd_list_output(&stdout, &stderr);
-            FingerprintSnapshot {
-                device_available,
-                status_note,
-                enrolled_fingers,
-                pam_fingerprint_enabled: pam_enabled,
-            }
-        }
-        Err(_) => FingerprintSnapshot {
-            device_available: false,
-            status_note: Some(t("settings_biometrics.fprintd_not_installed").to_string()),
-            enrolled_fingers: Vec::new(),
-            pam_fingerprint_enabled: pam_enabled,
-        },
+    /// Si está puesto y tiene efecto: autorizar con la huella depende también del sistema.
+    fn is_on(self, config: &mut BiometricsConfig) -> bool {
+        *self.slot(config) && (self != Self::Authorize || biometrics::uses_reader(POLKIT_SERVICE))
     }
 }
 
-fn show_enroll_fingerprint_modal(parent: &ApplicationWindow, on_done: Rc<dyn Fn()>) {
-    let dialog = Window::builder()
-        .transient_for(parent)
-        .modal(true)
-        .decorated(false)
-        .resizable(false)
-        .default_width(420)
-        .css_classes(["macos-settings-window"])
-        .build();
-    crate::attach_modal_scrim(&dialog, parent);
-
-    let root = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_top(22)
-        .margin_bottom(20)
-        .margin_start(22)
-        .margin_end(22)
-        .build();
-
-    let icon = Image::builder()
-        .icon_name("auth-fingerprint-symbolic")
-        .pixel_size(40)
-        .halign(Align::Center)
-        .build();
-    root.append(&icon);
-
-    root.append(
-        &Label::builder()
-            .label(t("settings_biometrics.enroll_title"))
-            .css_classes(["card-section-title"])
-            .halign(Align::Center)
-            .build(),
-    );
-
-    let status_lbl = Label::builder()
-        .label(t("settings_biometrics.enroll_instructions"))
-        .css_classes(["card-section-sub"])
-        .justify(gtk4::Justification::Center)
-        .wrap(true)
-        .build();
-    root.append(&status_lbl);
-
-    let labels: Vec<&str> = ENROLL_FINGERS.iter().map(|(l, _)| *l).collect();
-    let finger_model = StringList::new(&labels);
-    let finger_dd = DropDown::builder()
-        .model(&finger_model)
-        .selected(0)
-        .css_classes(["wifi-compact-dropdown"])
-        .halign(Align::Center)
-        .build();
-    malus_de_ui::dropdown::style(&finger_dd);
-    root.append(&finger_dd);
-
-    let spinner = Spinner::builder()
-        .spinning(false)
-        .visible(false)
-        .halign(Align::Center)
-        .build();
-    root.append(&spinner);
-
-    let actions = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .halign(Align::End)
-        .margin_top(4)
-        .build();
-    let (close_wrap, close_btn) = button::pill(t("common.close"), surface::Pill::Soft);
-    let (start_wrap, start_btn) = button::pill(t("settings_biometrics.enroll_start_btn"), surface::Pill::Accent);
-    actions.append(&close_wrap);
-    actions.append(&start_wrap);
-    root.append(&actions);
-
-    dialog.set_child(Some(&root));
-
-    let dlg_close = dialog.clone();
-    close_btn.connect_clicked(move |_| {
-        crate::close_attached_modal(&dlg_close);
-    });
-
-    {
-        let status_c = status_lbl.clone();
-        let spin_c = spinner.clone();
-        let start_c = start_btn.clone();
-        let dd_c = finger_dd.clone();
-        let dlg_c = dialog.clone();
-        let cb = on_done;
-        start_btn.connect_clicked(move |_| {
-            let finger_id = ENROLL_FINGERS
-                .get(dd_c.selected() as usize)
-                .map(|(_, id)| *id)
-                .unwrap_or("right-index-finger")
-                .to_string();
-            let user = current_username();
-            status_c.set_label(
-                t("settings_biometrics.enroll_capturing"),
-            );
-            spin_c.set_visible(true);
-            spin_c.set_spinning(true);
-            start_c.set_sensitive(false);
-            dd_c.set_sensitive(false);
-
-            let st_res = status_c.clone();
-            let sp_res = spin_c.clone();
-            let sb_res = start_c.clone();
-            let dd_res = dd_c.clone();
-            let dlg_res = dlg_c.clone();
-            let cb_res = cb.clone();
-
-            glib::MainContext::default().spawn_local(async move {
-                let res = gtk4::gio::spawn_blocking(move || -> Result<(), String> {
-                    let out = Command::new("fprintd-enroll")
-                        .args(["-f", &finger_id, &user])
-                        .output()
-                        .map_err(|e| tf("settings_biometrics.err_spawn_enroll", &[("err", &e.to_string())]))?;
-                    if out.status.success() {
-                        Ok(())
-                    } else {
-                        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                        let msg = if err.is_empty() {
-                            String::from_utf8_lossy(&out.stdout).trim().to_string()
-                        } else {
-                            err
-                        };
-                        Err(if msg.is_empty() {
-                            t("settings_biometrics.err_enroll_failed").to_string()
-                        } else {
-                            msg
-                        })
-                    }
-                })
-                .await;
-
-                sp_res.set_spinning(false);
-                sp_res.set_visible(false);
-                sb_res.set_sensitive(true);
-                dd_res.set_sensitive(true);
-
-                match res {
-                    Ok(Ok(())) => {
-                        cb_res();
-                        crate::close_attached_modal(&dlg_res);
-                    }
-                    Ok(Err(err)) => {
-                        st_res.set_label(&err);
-                    }
-                    Err(e) => {
-                        st_res.set_label(&tf("settings_biometrics.err_internal", &[("err", &format!("{e:?}"))]));
-                    }
-                }
-            });
-        });
+/// Cambia la configuración partiendo de lo que haya en disco.
+fn change_config(change: impl FnOnce(&mut BiometricsConfig)) {
+    let mut config = BiometricsConfig::load();
+    change(&mut config);
+    if let Err(err) = config.save() {
+        tracing::warn!("no se pudo guardar la configuración de biometría: {err}");
     }
-
-    crate::present_attached_modal(&dialog, parent);
 }
 
-/// Construye el panel «Biometría y contraseña» estilo macOS Tahoe.
-pub fn create_biometrics_pane(
-    window: &ApplicationWindow,
-) -> (ScrolledWindow, Rc<dyn Fn()>) {
-    let scrolled = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .vscrollbar_policy(PolicyType::Automatic)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-
-    let pane = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .css_classes(["wifi-content-pane"])
-        .valign(Align::Start)
-        .vexpand(false)
-        .build();
-
-    let cfg = Rc::new(RefCell::new(BiometricsConfig::load()));
-    let syncing = Rc::new(Cell::new(false));
-
-    // ========================================================
-    // Sección 1: Contraseña
-    // ========================================================
-    pane.append(
-        &Label::builder()
-            .label(t("settings_biometrics.section_password"))
-            .css_classes(["wifi-section-heading"])
-            .xalign(0.0)
-            .build(),
-    );
-
-    let pwd_card = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
-        .build();
-    let pwd_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    let pwd_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-    pwd_col.append(
-        &Label::builder()
-            .label(t("settings_biometrics.password_set_label"))
-            .css_classes(["wifi-row-title"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    let hint_sub = Label::builder()
-        .css_classes(["card-section-sub"])
-        .xalign(0.0)
-        .visible(false)
-        .build();
-    pwd_col.append(&hint_sub);
-    let (change_wrap, change_btn) = button::pill(t("settings_biometrics.change_btn"), surface::Pill::Soft);
-    pwd_row.append(&pwd_col);
-    pwd_row.append(&change_wrap);
-    pwd_card.append(&pwd_row);
-    pane.append(&surface::section_card(&pwd_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // ========================================================
-    // Sección 2: Biometría (huellas registradas + Agregar huella)
-    // ========================================================
-    let bio_hdr = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(4)
-        .margin_top(6)
-        .build();
-    bio_hdr.append(
-        &Label::builder()
-            .label(t("settings_biometrics.section_biometrics"))
-            .css_classes(["wifi-section-heading"])
-            .xalign(0.0)
-            .build(),
-    );
-    bio_hdr.append(
-        &Label::builder()
-            .label(
-                t("settings_biometrics.biometrics_desc"),
-            )
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    pane.append(&bio_hdr);
-
-    // Tira horizontal centrada de huellas + botón "+" (igual a la captura)
-    let fingers_strip = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(28)
-        .halign(Align::Center)
-        .margin_top(8)
-        .margin_bottom(6)
-        .build();
-    pane.append(&fingers_strip);
-
-    let device_status_lbl = Label::builder()
-        .css_classes(["card-section-sub"])
-        .halign(Align::Center)
-        .justify(gtk4::Justification::Center)
-        .wrap(true)
-        .visible(false)
-        .build();
-    pane.append(&device_status_lbl);
-
-    // ========================================================
-    // Tarjeta de interruptores de uso biométrico (5 filas)
-    // ========================================================
-    let toggles_card = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
-        .build();
-
-    let make_bio_row = |title: &str, pending: bool, active: bool| -> (GtkBox, Switch) {
-        let row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(12)
-            .css_classes(["wifi-pref-row"])
-            .build();
-        let left = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(8)
-            .hexpand(true)
-            .valign(Align::Center)
-            .build();
-        left.append(
-            &Label::builder()
-                .label(title)
-                .css_classes(["wifi-row-title"])
-                .wrap(true)
-                .xalign(0.0)
-                .build(),
-        );
-        if pending {
-            left.append(&make_pending_badge());
-        }
-        let sw = Switch::builder()
-            .valign(Align::Center)
-            .active(active)
-            .build();
-        row.append(&left);
-        row.append(&*sw);
-        (row, sw)
+/// Cómo se llama una huella: el nombre que se le puso o, si se registró fuera de Ajustes, su dedo.
+fn finger_name(finger: &str, config: &BiometricsConfig) -> String {
+    if let Some(name) = config.finger_names.get(finger) {
+        return name.clone();
+    }
+    let key = match finger {
+        "right-index-finger" => "settings_biometrics.finger_right_index",
+        "left-index-finger" => "settings_biometrics.finger_left_index",
+        "right-thumb" => "settings_biometrics.finger_right_thumb",
+        "left-thumb" => "settings_biometrics.finger_left_thumb",
+        "right-middle-finger" => "settings_biometrics.finger_right_middle",
+        "left-middle-finger" => "settings_biometrics.finger_left_middle",
+        "right-ring-finger" => "settings_biometrics.finger_right_ring",
+        "left-ring-finger" => "settings_biometrics.finger_left_ring",
+        "right-little-finger" => "settings_biometrics.finger_right_little",
+        "left-little-finger" => "settings_biometrics.finger_left_little",
+        other => return other.to_string(),
     };
+    t(key).to_string()
+}
 
-    let (unlock_row, unlock_sw) = make_bio_row(
-        t("settings_biometrics.toggle_unlock"),
-        false,
-        cfg.borrow().unlock_with_biometrics,
-    );
-    let (pay_row, pay_sw) = make_bio_row(
-        t("settings_biometrics.toggle_payments"),
-        true,
-        cfg.borrow().biometrics_for_payments,
-    );
-    let (store_row, store_sw) = make_bio_row(
-        t("settings_biometrics.toggle_store"),
-        true,
-        cfg.borrow().biometrics_for_store_purchases,
-    );
-    let (autofill_row, autofill_sw) = make_bio_row(
-        t("settings_biometrics.toggle_autofill"),
-        true,
-        cfg.borrow().biometrics_for_autofill,
-    );
-    let (switch_user_row, switch_user_sw) = make_bio_row(
-        t("settings_biometrics.toggle_fast_switch"),
-        true,
-        cfg.borrow().biometrics_for_fast_user_switch,
-    );
+/// El dedo de `fprintd` que está libre y el primer «Dedo N» que no usa ninguna de las huellas.
+fn next_finger(enrolled: &[String], config: &BiometricsConfig) -> Option<(&'static str, String)> {
+    let free = FINGERS.into_iter().find(|finger| !enrolled.iter().any(|used| used == finger))?;
+    let taken: Vec<String> = enrolled.iter().map(|finger| finger_name(finger, config)).collect();
+    let name = (1..).map(|n: u32| tf("settings_biometrics.finger_numbered", &[("n", &n.to_string())])).find(|name| !taken.contains(name))?;
+    Some((free, name))
+}
 
-    let rows = [unlock_row, pay_row, store_row, autofill_row, switch_user_row];
-    for (idx, r) in rows.into_iter().enumerate() {
-        if idx > 0 {
-            toggles_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-        }
-        toggles_card.append(&r);
-    }
-    pane.append(&surface::section_card(&toggles_card, WIFI_CARD_SQUIRCLE_RADIUS));
+struct Pane {
+    window: ApplicationWindow,
+    hint: Label,
+    fingers: GtkBox,
+    note: Label,
+    switches: Vec<(Use, MacSwitch)>,
+    /// Los interruptores se están poniendo al día: no hay nada que guardar.
+    syncing: Cell<bool>,
+    /// Cuenta las lecturas, para no pintar una que ya no es la última.
+    turn: Cell<u32>,
+}
 
-    // ========================================================
-    // Pie inferior: botón de ayuda ?
-    // ========================================================
-    let footer = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .halign(Align::End)
-        .margin_top(2)
-        .build();
-    let (help_wrap, help_btn) = button::help(t("settings_biometrics.help_tooltip"));
-    let help_popover = Popover::builder().autohide(true).build();
-    let help_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(6)
+/// Construye el panel. La función que devuelve vuelve a leer el lector y la configuración.
+pub fn create_biometrics_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn Fn()>) {
+    let column = GtkBox::builder().orientation(Orientation::Vertical).spacing(12).css_classes(["wifi-content-pane"]).valign(Align::Start).build();
+    let heading = |text: &str| Label::builder().label(text).css_classes(["wifi-section-heading"]).xalign(0.0).build();
+
+    column.append(&heading(t("settings_biometrics.section_password")));
+    let (change_wrap, change) = button::pill(t("settings_biometrics.change_btn"), surface::Pill::Soft);
+    let hint = Label::builder().css_classes(["card-section-sub"]).xalign(0.0).visible(false).build();
+    let texts = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).valign(Align::Center).build();
+    texts.append(&Label::builder().label(t("settings_biometrics.password_set_label")).css_classes(["wifi-row-title"]).wrap(true).xalign(0.0).build());
+    texts.append(&hint);
+    let password = GtkBox::builder().spacing(12).css_classes(["wifi-pref-row"]).build();
+    password.append(&texts);
+    password.append(&change_wrap);
+    column.append(&surface::section_card(&password, WIFI_CARD_SQUIRCLE_RADIUS));
+
+    let about = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).margin_top(14).build();
+    about.append(&heading(t("settings_biometrics.section_biometrics")));
+    let description = Label::builder().css_classes(["card-section-sub", "accounts-link"]).wrap(true).xalign(0.0).build();
+    let escape = |text: &str| glib::markup_escape_text(text).to_string();
+    description.set_markup(&format!(
+        "{} <a href=\"privacy\">{}</a>",
+        escape(t("settings_biometrics.biometrics_desc")),
+        escape(t("settings_biometrics.privacy_link"))
+    ));
+    let parent = window.clone();
+    description.connect_activate_link(move |_, _| {
+        show_privacy(&parent);
+        glib::Propagation::Stop
+    });
+    about.append(&description);
+    column.append(&about);
+
+    let fingers = GtkBox::builder().orientation(Orientation::Vertical).spacing(12).halign(Align::Center).margin_top(8).margin_bottom(8).build();
+    column.append(&fingers);
+    let note = Label::builder().css_classes(["card-section-sub"]).halign(Align::Center).justify(gtk4::Justification::Center).wrap(true).visible(false).build();
+    column.append(&note);
+
+    let switches: Vec<_> = USES.iter().map(|(usage, _)| (*usage, MacSwitch::new(false))).collect();
+    let rows: Vec<GtkBox> = USES.iter().zip(&switches).map(|((_, text), (_, switch))| list::row(t(text), None, switch.widget())).collect();
+    column.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &rows));
+
+    let (help, help_button) = button::help(t("settings_biometrics.help_tooltip"));
+    help.set_halign(Align::End);
+    let help_text = Label::builder()
+        .label(t("settings_biometrics.help_body"))
+        .css_classes(["card-section-sub"])
+        .wrap(true)
+        .max_width_chars(42)
+        .xalign(0.0)
         .margin_top(10)
         .margin_bottom(10)
         .margin_start(12)
         .margin_end(12)
-        .width_request(300)
         .build();
-    help_box.append(
-        &Label::builder()
-            .label(t("settings_biometrics.title"))
-            .css_classes(["card-section-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    help_box.append(
-        &Label::builder()
-            .label(
-                t("settings_biometrics.help_body"),
-            )
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    popover::set_content(&help_popover, &help_box);
-    help_btn.set_popover(Some(&help_popover));
-    footer.append(&help_wrap);
-    pane.append(&footer);
+    let help_popover = Popover::builder().autohide(true).build();
+    popover::set_content(&help_popover, &help_text);
+    help_button.set_popover(Some(&help_popover));
+    column.append(&help);
 
-    // ========================================================
-    // Refresco asíncrono de huellas + estado PAM + pista
-    // ========================================================
-    let refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-
-    let refresh: Rc<dyn Fn()> = {
-        let win_c = window.clone();
-        let cfg_c = cfg.clone();
-        let sync_c = syncing.clone();
-        let strip_c = fingers_strip.clone();
-        let dev_lbl_c = device_status_lbl.clone();
-        let hint_lbl_c = hint_sub.clone();
-        let unlock_c = unlock_sw.clone();
-        let pay_c = pay_sw.clone();
-        let store_c = store_sw.clone();
-        let auto_c = autofill_sw.clone();
-        let fsu_c = switch_user_sw.clone();
-        let self_slot = refresh_slot.clone();
-
-        Rc::new(move || {
-            let loaded = BiometricsConfig::load();
-            *cfg_c.borrow_mut() = loaded.clone();
-
-            let lcfg = LockScreenConfig::load();
-            if !lcfg.password_hint.trim().is_empty() {
-                hint_lbl_c.set_label(&tf("settings_biometrics.configured_hint", &[("hint", lcfg.password_hint.trim())]));
-                hint_lbl_c.set_visible(true);
-            } else {
-                hint_lbl_c.set_visible(false);
+    let pane = Rc::new(Pane { window: window.clone(), hint, fingers, note, switches, syncing: Cell::new(false), turn: Cell::new(0) });
+    for (index, (usage, switch)) in pane.switches.iter().enumerate() {
+        let (me, usage) = (Rc::downgrade(&pane), *usage);
+        switch.connect_state_set(move |_, on| {
+            if let Some(pane) = me.upgrade().filter(|pane| !pane.syncing.get()) {
+                pane.set_use(index, usage, on);
             }
-
-            sync_c.set(true);
-            unlock_c.set_active(loaded.unlock_with_biometrics);
-            pay_c.set_active(loaded.biometrics_for_payments);
-            store_c.set_active(loaded.biometrics_for_store_purchases);
-            auto_c.set_active(loaded.biometrics_for_autofill);
-            fsu_c.set_active(loaded.biometrics_for_fast_user_switch);
-            sync_c.set(false);
-
-            let win_r = win_c.clone();
-            let strip_r = strip_c.clone();
-            let dev_r = dev_lbl_c.clone();
-            let unlock_r = unlock_c.clone();
-            let sync_r = sync_c.clone();
-            let slot_r = self_slot.clone();
-
-            glib::MainContext::default().spawn_local(async move {
-                let Ok(snap) = gtk4::gio::spawn_blocking(probe_fingerprint_snapshot).await else {
-                    return;
-                };
-
-                if let Some(pam_on) = snap.pam_fingerprint_enabled {
-                    sync_r.set(true);
-                    unlock_r.set_active(pam_on);
-                    sync_r.set(false);
-                }
-
-                while let Some(child) = strip_r.first_child() {
-                    strip_r.remove(&child);
-                }
-
-                // Huellas ya registradas
-                for finger in &snap.enrolled_fingers {
-                    let col = GtkBox::builder()
-                        .orientation(Orientation::Vertical)
-                        .halign(Align::Center)
-                        .spacing(6)
-                        .build();
-
-                    let fp_btn = Button::builder()
-                        .icon_name("auth-fingerprint-symbolic")
-                        .width_request(44)
-                        .height_request(44)
-                        .halign(Align::Center)
-                        .css_classes(["circular"])
-                        .tooltip_text(t("settings_biometrics.fp_delete_tooltip"))
-                        .build();
-
-                    let pop = Popover::builder().autohide(true).build();
-                    let pbox = GtkBox::builder()
-                        .orientation(Orientation::Vertical)
-                        .spacing(6)
-                        .margin_top(8)
-                        .margin_bottom(8)
-                        .margin_start(10)
-                        .margin_end(10)
-                        .build();
-                    pbox.append(
-                        &Label::builder()
-                            .label(&finger_label_es(finger))
-                            .css_classes(["card-section-title"])
-                            .build(),
-                    );
-                    let (del_wrap, del_btn) = button::pill(t("settings_biometrics.fp_delete_btn"), surface::Pill::Soft);
-                    pbox.append(&del_wrap);
-                    popover::set_content(&pop, &pbox);
-                    pop.set_parent(&fp_btn);
-
-                    let pop_open = pop.clone();
-                    fp_btn.connect_clicked(move |_| pop_open.popup());
-                    let pop_unroot = pop.clone();
-                    fp_btn.connect_unrealize(move |_| pop_unroot.unparent());
-
-                    let finger_del = finger.clone();
-                    let pop_del = pop;
-                    let slot_del = slot_r.clone();
-                    del_btn.connect_clicked(move |_| {
-                        pop_del.popdown();
-                        let f_id = finger_del.clone();
-                        let user = current_username();
-                        let sl = slot_del.clone();
-                        glib::MainContext::default().spawn_local(async move {
-                            let _ = gtk4::gio::spawn_blocking(move || {
-                                let _ = Command::new("fprintd-delete")
-                                    .args([&user, "-f", &f_id])
-                                    .output();
-                            })
-                            .await;
-                            if let Some(rf) = sl.borrow().as_ref() {
-                                rf();
-                            }
-                        });
-                    });
-
-                    col.append(&fp_btn);
-                    col.append(
-                        &Label::builder()
-                            .label(&finger_label_es(finger))
-                            .css_classes(["card-section-sub"])
-                            .halign(Align::Center)
-                            .build(),
-                    );
-                    strip_r.append(&col);
-                }
-
-                // Botón "+ Agregar huella"
-                let add_col = GtkBox::builder()
-                    .orientation(Orientation::Vertical)
-                    .halign(Align::Center)
-                    .spacing(6)
-                    .build();
-                let add_btn = Button::builder()
-                    .icon_name("list-add-symbolic")
-                    .width_request(44)
-                    .height_request(44)
-                    .halign(Align::Center)
-                    .css_classes(["circular"])
-                    .sensitive(snap.device_available)
-                    .tooltip_text(if snap.device_available {
-                        t("settings_biometrics.add_fp_tooltip")
-                    } else {
-                        t("settings_biometrics.add_fp_no_reader_tooltip")
-                    })
-                    .build();
-
-                let win_enroll = win_r.clone();
-                let slot_enroll = slot_r.clone();
-                add_btn.connect_clicked(move |_| {
-                    let sl = slot_enroll.clone();
-                    show_enroll_fingerprint_modal(
-                        &win_enroll,
-                        Rc::new(move || {
-                            if let Some(rf) = sl.borrow().as_ref() {
-                                rf();
-                            }
-                        }),
-                    );
-                });
-
-                add_col.append(&add_btn);
-                add_col.append(
-                    &Label::builder()
-                        .label(t("settings_biometrics.add_fp_label"))
-                        .css_classes(["card-section-sub"])
-                        .halign(Align::Center)
-                        .build(),
-                );
-                strip_r.append(&add_col);
-
-                if let Some(note) = snap.status_note {
-                    dev_r.set_label(&note);
-                    dev_r.set_visible(true);
-                } else {
-                    dev_r.set_visible(false);
-                }
-            });
-        })
-    };
-    *refresh_slot.borrow_mut() = Some(refresh.clone());
-
-    // ========================================================
-    // Señales interactivas
-    // ========================================================
-    {
-        let win_c = window.clone();
-        let rf_c = refresh.clone();
-        change_btn.connect_clicked(move |_| {
-            crate::users_sheets::show_own_password(&win_c, rf_c.clone());
+            glib::Propagation::Proceed
         });
     }
-    {
-        let cfg_c = cfg.clone();
-        let sync_c = syncing.clone();
-        unlock_sw.connect_state_set(move |sw, active| {
-            if sync_c.get() {
+    let refresh: Rc<dyn Fn()> = {
+        // Los controles del panel lo mantienen vivo; quien lo refresca, no.
+        let pane = pane.clone();
+        Rc::new(move || pane.refresh())
+    };
+    let (parent, again) = (window.clone(), refresh.clone());
+    change.connect_clicked(move |_| crate::users_sheets::show_own_password(&parent, again.clone()));
+    refresh();
+
+    let scrolled = ScrolledWindow::builder().hscrollbar_policy(PolicyType::Never).hexpand(true).vexpand(true).child(&column).build();
+    (scrolled, refresh)
+}
+
+impl Pane {
+    fn refresh(self: &Rc<Self>) {
+        let hint = LockScreenConfig::load().password_hint;
+        self.hint.set_label(&tf("settings_biometrics.configured_hint", &[("hint", hint.trim())]));
+        self.hint.set_visible(!hint.trim().is_empty());
+
+        let mut config = BiometricsConfig::load();
+        self.syncing.set(true);
+        for (usage, switch) in &self.switches {
+            switch.set_active(usage.is_on(&mut config));
+        }
+        self.syncing.set(false);
+
+        self.turn.set(self.turn.get().wrapping_add(1));
+        let (me, turn) = (Rc::downgrade(self), self.turn.get());
+        glib::spawn_future_local(async move {
+            let found = biometrics::fingers("").await;
+            if let Some(pane) = me.upgrade().filter(|pane| pane.turn.get() == turn) {
+                pane.show(found);
+            }
+        });
+    }
+
+    fn show(self: &Rc<Self>, found: Result<Vec<String>, Trouble>) {
+        let config = BiometricsConfig::load();
+        let note = match &found {
+            Ok(_) => None,
+            Err(Trouble::NoService) => Some(t("settings_biometrics.no_service")),
+            Err(Trouble::Other(text)) => Some(text.as_str()),
+            Err(_) => Some(t("settings_biometrics.no_reader")),
+        };
+        self.note.set_label(note.unwrap_or_default());
+        self.note.set_visible(note.is_some());
+
+        while let Some(child) = self.fingers.first_child() {
+            self.fingers.remove(&child);
+        }
+        let enrolled = found.as_deref().unwrap_or_default();
+        let mut cells: Vec<gtk4::Widget> = enrolled.iter().map(|finger| self.finger_cell(finger, &finger_name(finger, &config)).upcast()).collect();
+        if let Some((finger, name)) = next_finger(enrolled, &config) {
+            cells.push(self.add_cell(finger, name, found.is_ok()).upcast());
+        }
+        for cells in cells.chunks(PER_ROW) {
+            let row = GtkBox::builder().halign(Align::Center).build();
+            for cell in cells {
+                cell.set_size_request(COLUMN, -1);
+                row.append(cell);
+            }
+            self.fingers.append(&row);
+        }
+        self.sync_sensitive(!enrolled.is_empty());
+    }
+
+    /// Sin huellas no hay nada que elegir; y el cambio de usuario se vuelve con el desbloqueo.
+    fn sync_sensitive(&self, any: bool) {
+        let unlock = self.switches.iter().any(|(usage, switch)| *usage == Use::Unlock && switch.is_active());
+        for (usage, switch) in &self.switches {
+            switch.set_sensitive(any && (*usage != Use::UserSwitch || unlock));
+        }
+    }
+
+    fn set_use(self: &Rc<Self>, index: usize, usage: Use, on: bool) {
+        change_config(|config| *usage.slot(config) = on);
+        if usage == Use::Unlock {
+            for (usage, switch) in &self.switches {
+                if *usage == Use::UserSwitch {
+                    switch.set_sensitive(on);
+                }
+            }
+        }
+        if usage != Use::Authorize || !on || biometrics::uses_reader(POLKIT_SERVICE) {
+            return;
+        }
+        // La autorización la decide el sistema: también él tiene que pedir la huella.
+        let Some(command) = biometrics::enable_command() else {
+            show_mac_alert(&self.window, t("settings_biometrics.system_title"), t("settings_biometrics.system_body"));
+            return self.put_back(index);
+        };
+        let switch = self.switches[index].1.clone();
+        switch.set_sensitive(false);
+        let me = Rc::downgrade(self);
+        in_background(
+            move || Command::new("pkexec").args(command).status().is_ok_and(|status| status.success()),
+            move |_| {
+                switch.set_sensitive(true);
+                if let Some(pane) = me.upgrade().filter(|_| !biometrics::uses_reader(POLKIT_SERVICE)) {
+                    pane.put_back(index);
+                }
+            },
+        );
+    }
+
+    /// Apaga un interruptor que no se pudo encender. El ajuste se queda guardado: no estorba.
+    fn put_back(self: &Rc<Self>, index: usize) {
+        let me = Rc::downgrade(self);
+        // El interruptor todavía está terminando de encenderse.
+        glib::idle_add_local_once(move || {
+            if let Some(pane) = me.upgrade() {
+                pane.syncing.set(true);
+                pane.switches[index].1.set_active(false);
+                pane.syncing.set(false);
+            }
+        });
+    }
+
+    fn add_cell(self: &Rc<Self>, finger: &'static str, name: String, ready: bool) -> GtkBox {
+        let button = Button::builder()
+            .child(&Image::builder().icon_name("list-add-symbolic").pixel_size(16).build())
+            .has_frame(false)
+            .css_classes(["bio-add"])
+            .halign(Align::Center)
+            .sensitive(ready)
+            .build();
+        let me = Rc::downgrade(self);
+        button.connect_clicked(move |button| {
+            let Some(pane) = me.upgrade() else { return };
+            // Hasta que se acepte la contraseña no se ve nada más: que no se pida dos veces.
+            button.set_sensitive(false);
+            biometrics_enroll::start(&pane.window, finger.to_string(), name.clone(), pane.refresher());
+        });
+        cell(&button, &Label::builder().label(t("settings_biometrics.add_label")).css_classes(["bio-name"]).sensitive(ready).build())
+    }
+
+    /// Una huella: al pasar por encima sale el botón de eliminarla y al pulsar el nombre se cambia.
+    fn finger_cell(self: &Rc<Self>, finger: &str, name: &str) -> GtkBox {
+        let glyph = Overlay::builder().halign(Align::Center).build();
+        glyph.set_child(Some(&Image::builder().icon_name("auth-fingerprint-symbolic").pixel_size(30).css_classes(["bio-glyph"]).build()));
+        let delete = Button::builder()
+            .child(&Image::builder().icon_name("window-close-symbolic").pixel_size(8).build())
+            .has_frame(false)
+            .css_classes(["bio-delete"])
+            .tooltip_text(t("settings_biometrics.delete_tooltip"))
+            .halign(Align::Start)
+            .valign(Align::Start)
+            .opacity(0.0)
+            .build();
+        glyph.add_overlay(&delete);
+
+        let label = Button::builder()
+            .child(&Label::builder().label(name).css_classes(["bio-name"]).ellipsize(gtk4::pango::EllipsizeMode::End).build())
+            .has_frame(false)
+            .css_classes(["bio-rename"])
+            .tooltip_text(t("settings_biometrics.rename_tooltip"))
+            .halign(Align::Center)
+            .build();
+        let entry = Entry::builder().css_classes(["flat", "bio-entry"]).max_length(NAME_LENGTH).xalign(0.5).width_chars(1).max_width_chars(1).build();
+        let names = Stack::builder().hhomogeneous(false).vhomogeneous(true).build();
+        names.add_named(&label, Some("name"));
+        names.add_named(&entry, Some("edit"));
+
+        let (stack, field, current) = (names.downgrade(), entry.clone(), name.to_string());
+        label.connect_clicked(move |_| {
+            if let Some(stack) = stack.upgrade() {
+                field.set_text(&current);
+                stack.set_visible_child_name("edit");
+                field.grab_focus();
+            }
+        });
+        let (stack, me, id, old) = (names.downgrade(), Rc::downgrade(self), finger.to_string(), name.to_string());
+        let accept = Rc::new(move |field: &Entry| {
+            let Some(stack) = stack.upgrade().filter(|stack| stack.visible_child_name().as_deref() == Some("edit")) else { return };
+            stack.set_visible_child_name("name");
+            let new = field.text().trim().to_string();
+            if new.is_empty() || new == old {
+                return;
+            }
+            change_config(|config| {
+                config.finger_names.insert(id.clone(), new);
+            });
+            // Fuera de este aviso: al refrescar desaparece el campo que lo da.
+            refresh_soon(&me);
+        });
+        let done = accept.clone();
+        entry.connect_activate(move |field| done(field));
+        let leave = EventControllerFocus::new();
+        let field = entry.downgrade();
+        leave.connect_leave(move |_| {
+            if let Some(field) = field.upgrade() {
+                accept(&field);
+            }
+        });
+        entry.add_controller(leave);
+        let escape = EventControllerKey::new();
+        let stack = names.downgrade();
+        escape.connect_key_pressed(move |_, key, _, _| {
+            if key != gtk4::gdk::Key::Escape {
                 return glib::Propagation::Proceed;
             }
-            {
-                let mut c = cfg_c.borrow_mut();
-                c.unlock_with_biometrics = active;
-                let _ = c.save();
+            if let Some(stack) = stack.upgrade() {
+                stack.set_visible_child_name("name");
             }
-            let sw_c = sw.clone();
-            let sync_r = sync_c.clone();
-            glib::MainContext::default().spawn_local(async move {
-                let subcmd = if active {
-                    "enable-feature"
-                } else {
-                    "disable-feature"
-                };
-                let ok = gtk4::gio::spawn_blocking(move || {
-                    Command::new("pkexec")
-                        .args(["authselect", subcmd, "with-fingerprint"])
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false)
-                })
-                .await
-                .unwrap_or(false);
-                if !ok {
-                    if let Some(actual) =
-                        gtk4::gio::spawn_blocking(probe_pam_fingerprint_enabled)
-                            .await
-                            .ok()
-                            .flatten()
-                    {
-                        sync_r.set(true);
-                        sw_c.set_active(actual);
-                        sync_r.set(false);
-                    }
-                }
-            });
-            glib::Propagation::Proceed
+            glib::Propagation::Stop
         });
-    }
-    {
-        let cfg_c = cfg.clone();
-        let sync_c = syncing.clone();
-        pay_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                let mut c = cfg_c.borrow_mut();
-                c.biometrics_for_payments = active;
-                let _ = c.save();
+        entry.add_controller(escape);
+
+        let (me, finger, name) = (Rc::downgrade(self), finger.to_string(), name.to_string());
+        let shown = delete.clone();
+        delete.connect_clicked(move |_| {
+            if let Some(pane) = me.upgrade() {
+                pane.ask_delete(&finger, &name);
             }
-            glib::Propagation::Proceed
         });
-    }
-    {
-        let cfg_c = cfg.clone();
-        let sync_c = syncing.clone();
-        store_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                let mut c = cfg_c.borrow_mut();
-                c.biometrics_for_store_purchases = active;
-                let _ = c.save();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-    {
-        let cfg_c = cfg.clone();
-        let sync_c = syncing.clone();
-        autofill_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                let mut c = cfg_c.borrow_mut();
-                c.biometrics_for_autofill = active;
-                let _ = c.save();
-            }
-            glib::Propagation::Proceed
-        });
-    }
-    {
-        let cfg_c = cfg.clone();
-        let sync_c = syncing;
-        switch_user_sw.connect_state_set(move |_, active| {
-            if !sync_c.get() {
-                let mut c = cfg_c.borrow_mut();
-                c.biometrics_for_fast_user_switch = active;
-                let _ = c.save();
-            }
-            glib::Propagation::Proceed
-        });
+        let cell = cell(&glyph, &names);
+        let hover = EventControllerMotion::new();
+        let hidden = shown.clone();
+        hover.connect_enter(move |_, _, _| shown.set_opacity(1.0));
+        hover.connect_leave(move |_| hidden.set_opacity(0.0));
+        cell.add_controller(hover);
+        cell
     }
 
-    refresh();
-    scrolled.set_child(Some(&pane));
-    (scrolled, refresh)
+    fn ask_delete(self: &Rc<Self>, finger: &str, name: &str) {
+        let (me, finger) = (Rc::downgrade(self), finger.to_string());
+        show_mac_confirm(
+            &self.window,
+            &tf("settings_biometrics.delete_title", &[("name", name)]),
+            t("settings_biometrics.delete_body"),
+            t("common.delete"),
+            surface::Pill::Accent,
+            move || {
+                let (me, finger) = (me.clone(), finger.clone());
+                glib::spawn_future_local(async move {
+                    let outcome = match Reader::claim().await {
+                        Ok(reader) => reader.delete(&finger).await,
+                        Err(trouble) => Err(trouble),
+                    };
+                    let Some(pane) = me.upgrade() else { return };
+                    match outcome {
+                        Ok(()) => change_config(|config| {
+                            config.finger_names.remove(&finger);
+                        }),
+                        Err(trouble) => show_trouble(&pane.window, t("settings_biometrics.delete_error"), &trouble),
+                    }
+                    pane.refresh();
+                });
+            },
+        );
+    }
+
+    fn refresher(self: &Rc<Self>) -> Rc<dyn Fn()> {
+        let me = Rc::downgrade(self);
+        Rc::new(move || refresh_soon(&me))
+    }
+}
+
+fn refresh_soon(pane: &Weak<Pane>) {
+    let pane = pane.clone();
+    glib::idle_add_local_once(move || {
+        if let Some(pane) = pane.upgrade() {
+            pane.refresh();
+        }
+    });
+}
+
+/// Un elemento de la tira: el dibujo y debajo su nombre.
+fn cell(picture: &impl IsA<gtk4::Widget>, name: &impl IsA<gtk4::Widget>) -> GtkBox {
+    let cell = GtkBox::builder().orientation(Orientation::Vertical).spacing(5).build();
+    cell.append(picture);
+    cell.append(name);
+    cell
+}
+
+fn show_privacy(window: &ApplicationWindow) {
+    let sheet = Sheet::new(window, t("settings_biometrics.privacy_title"), 480);
+    sheet.body.append(&Label::builder().label(t("settings_biometrics.privacy_title")).css_classes(["mac-alert-title"]).xalign(0.0).build());
+    for text in ["privacy_stays", "privacy_stored", "privacy_password", "privacy_delete"] {
+        let text = t(&format!("settings_biometrics.{text}"));
+        sheet.body.append(&Label::builder().label(text).css_classes(["bio-enroll-body"]).wrap(true).max_width_chars(64).xalign(0.0).build());
+    }
+    sheet.closing_button(t("settings_wifi.ok_short"), surface::Pill::Accent);
+    sheet.present();
 }
 
 #[cfg(test)]
@@ -813,26 +473,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fprintd_parser_handles_enrolled_fingers_and_missing_device() {
-        let sample = "\
-found 1 devices
-Device at /net/reactivated/Fprint/Device/0
-Using device /net/reactivated/Fprint/Device/0
-Fingerprints for user cristian on Goodix Fingerprint Device (press):
- - right-index-finger
- - right-thumb
-";
-        let (avail, note, fingers) = parse_fprintd_list_output(sample, "");
-        assert!(avail);
-        assert!(note.is_none());
-        assert_eq!(fingers, vec!["right-index-finger", "right-thumb"]);
-        assert_eq!(finger_label_es(&fingers[0]), "Índice derecho");
-        assert_eq!(finger_label_es(&fingers[1]), "Pulgar derecho");
-
-        let (avail2, note2, fingers2) =
-            parse_fprintd_list_output("", "list_devices failed: No devices available");
-        assert!(!avail2);
-        assert!(note2.is_some());
-        assert!(fingers2.is_empty());
+    fn a_new_finger_takes_the_first_free_place_and_number() {
+        let mut config = BiometricsConfig::default();
+        let first = next_finger(&[], &config).unwrap();
+        assert_eq!(first.0, "right-index-finger");
+        config.finger_names.insert(first.0.into(), first.1.clone());
+        config.finger_names.insert("right-thumb".into(), "Guitarra".into());
+        let enrolled = ["right-index-finger".to_string(), "right-thumb".to_string()];
+        let second = next_finger(&enrolled, &config).unwrap();
+        assert_eq!(second.0, "left-index-finger");
+        assert_ne!(second.1, first.1);
+        assert_eq!(finger_name("right-thumb", &config), "Guitarra");
+        // El nombre de una huella que ya no está vuelve a quedar libre.
+        assert_eq!(next_finger(&enrolled[1..], &config).unwrap(), first);
+        // Registrada fuera de Ajustes: se llama como su dedo.
+        assert_eq!(finger_name("left-thumb", &config), t("settings_biometrics.finger_left_thumb"));
+        let all: Vec<String> = FINGERS.iter().map(|finger| finger.to_string()).collect();
+        assert!(next_finger(&all, &config).is_none());
     }
 }

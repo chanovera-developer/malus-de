@@ -13,6 +13,7 @@ use gtk4::prelude::*;
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, DrawingArea, Entry, EventControllerFocus, InputPurpose, Label, Orientation, Overlay, PasswordEntry, PolicyType, ScrolledWindow, Stack, Window,
 };
+use malus_de_biometrics::{self as biometrics, Event, Purpose, Watch};
 use malus_de_common::i18n::{t, tf};
 use malus_de_common::pam_auth;
 use malus_de_ui::tokens::Rgba;
@@ -36,6 +37,11 @@ struct Page {
     turn: Cell<u32>,
     idle: RefCell<Option<glib::SourceId>>,
     sheet: glib::WeakRef<Window>,
+    body: Label,
+    /// La huella, mientras la página está bloqueada y a la vista.
+    finger: RefCell<Option<Watch>>,
+    /// Demasiadas huellas equivocadas: hasta que se escriba la contraseña no se vuelve a escuchar.
+    finger_spent: Cell<bool>,
 }
 
 pub(crate) fn create(window: &ApplicationWindow) -> ScrolledWindow {
@@ -43,7 +49,8 @@ pub(crate) fn create(window: &ApplicationWindow) -> ScrolledWindow {
     let error = Label::builder().css_classes(["wallet-lock-error"]).visible(false).build();
     let list = GtkBox::builder().orientation(Orientation::Vertical).spacing(10).css_classes(["wifi-content-pane"]).valign(Align::Start).build();
     let stack = Stack::builder().vhomogeneous(false).vexpand(true).build();
-    stack.add_named(&locked_view(&entry, &error), Some("locked"));
+    let body = Label::builder().css_classes(["wallet-lock-body"]).justify(gtk4::Justification::Center).wrap(true).max_width_chars(44).build();
+    stack.add_named(&locked_view(&body, &entry, &error), Some("locked"));
     stack.add_named(&list, Some("cards"));
     let scrolled = ScrolledWindow::builder().hscrollbar_policy(PolicyType::Never).hexpand(true).vexpand(true).child(&stack).build();
 
@@ -56,7 +63,11 @@ pub(crate) fn create(window: &ApplicationWindow) -> ScrolledWindow {
         turn: Cell::new(0),
         idle: RefCell::new(None),
         sheet: glib::WeakRef::new(),
+        body,
+        finger: RefCell::new(None),
+        finger_spent: Cell::new(false),
     });
+    page.offer_finger(false);
     let me = Rc::downgrade(&page);
     page.entry.connect_activate(move |_| {
         if let Some(page) = me.upgrade() {
@@ -69,6 +80,7 @@ pub(crate) fn create(window: &ApplicationWindow) -> ScrolledWindow {
         let me = me.clone();
         glib::idle_add_local_once(move || {
             if let Some(page) = me.upgrade() {
+                page.sync_finger();
                 page.entry.grab_focus();
             }
         });
@@ -76,6 +88,7 @@ pub(crate) fn create(window: &ApplicationWindow) -> ScrolledWindow {
     let me = Rc::downgrade(&page);
     window.connect_is_active_notify(move |window| {
         let Some(page) = me.upgrade() else { return };
+        page.sync_finger();
         if let Some(id) = page.idle.borrow_mut().take() {
             id.remove();
         }
@@ -97,7 +110,7 @@ pub(crate) fn create(window: &ApplicationWindow) -> ScrolledWindow {
     scrolled
 }
 
-fn locked_view(entry: &PasswordEntry, error: &Label) -> GtkBox {
+fn locked_view(body: &Label, entry: &PasswordEntry, error: &Label) -> GtkBox {
     let view = GtkBox::builder().orientation(Orientation::Vertical).halign(Align::Center).valign(Align::Center).vexpand(true).margin_start(24).margin_end(24).build();
     let padlock = DrawingArea::builder().content_width(64).content_height(72).halign(Align::Center).build();
     padlock.set_draw_func(|area, cr, w, _| {
@@ -116,10 +129,7 @@ fn locked_view(entry: &PasswordEntry, error: &Label) -> GtkBox {
     });
     view.append(&padlock);
     view.append(&Label::builder().label(t("settings_wallet.locked_title")).css_classes(["wallet-lock-title"]).margin_top(14).build());
-    let user = glib::real_name().to_string_lossy().into_owned();
-    let user = if user.is_empty() || user == "Unknown" { crate::sharing_pane::user() } else { user };
-    let body = tf("settings_wallet.locked_body", &[("user", &user)]);
-    view.append(&Label::builder().label(&body).css_classes(["wallet-lock-body"]).justify(gtk4::Justification::Center).wrap(true).max_width_chars(44).build());
+    view.append(body);
     let field = field::wrap(entry, None);
     field.set_halign(Align::Center);
     field.set_margin_top(12);
@@ -129,13 +139,14 @@ fn locked_view(entry: &PasswordEntry, error: &Label) -> GtkBox {
 }
 
 impl Page {
-    fn lock(&self) {
+    fn lock(self: &Rc<Self>) {
         self.turn.set(self.turn.get() + 1);
         self.entry.set_text("");
         self.entry.set_sensitive(true);
         self.error.set_visible(false);
         self.stack.set_visible_child_name("locked");
         self.clear();
+        self.sync_finger();
         if let Some(sheet) = self.sheet.upgrade() {
             crate::close_attached_modal(&sheet);
         }
@@ -157,7 +168,7 @@ impl Page {
         let (me, turn) = (Rc::downgrade(self), self.turn.get());
         in_background(
             move || {
-                let right = pam_auth::verify_user_password(&pam_auth::current_username(), &password);
+                let right = biometrics::verify_password(&pam_auth::current_username(), &password);
                 pam_auth::zeroize_string(&mut password);
                 right
             },
@@ -166,7 +177,7 @@ impl Page {
                 page.entry.set_sensitive(true);
                 page.entry.set_text("");
                 match right {
-                    Ok(true) => page.reload(),
+                    Ok(true) => page.open(),
                     Ok(false) => page.complain(t("settings_wallet.wrong_password")),
                     Err(err) => {
                         tracing::warn!("no se pudo comprobar la contraseña: {err}");
@@ -175,6 +186,51 @@ impl Page {
                 }
             },
         );
+    }
+
+    fn open(self: &Rc<Self>) {
+        self.finger_spent.set(false);
+        self.finger.take();
+        self.offer_finger(false);
+        self.reload();
+    }
+
+    /// Escucha la huella solo con la página bloqueada y a la vista: el lector es uno para todos.
+    fn sync_finger(self: &Rc<Self>) {
+        let locked = self.stack.visible_child_name().as_deref() == Some("locked");
+        if !locked || !self.stack.is_mapped() || !self.window.is_active() {
+            self.finger.take();
+            return self.offer_finger(false);
+        }
+        if self.finger.borrow().is_some() || self.finger_spent.get() {
+            return;
+        }
+        let me = Rc::downgrade(self);
+        let watch = biometrics::watch(Purpose::Wallet, move |event| {
+            let Some(page) = me.upgrade() else { return };
+            page.offer_finger(!matches!(event, Event::Away | Event::TooMany));
+            match event {
+                Event::Match => {
+                    page.error.set_visible(false);
+                    page.open();
+                }
+                Event::NoMatch => page.complain(t("settings_wallet.finger_no_match")),
+                Event::Retry(_) => page.complain(t("settings_wallet.finger_retry")),
+                Event::TooMany => {
+                    page.finger_spent.set(true);
+                    page.complain(t("settings_wallet.finger_too_many"));
+                }
+                Event::Ready | Event::Away => {}
+            }
+        });
+        self.finger.replace(Some(watch));
+    }
+
+    fn offer_finger(&self, listening: bool) {
+        let user = glib::real_name().to_string_lossy().into_owned();
+        let user = if user.is_empty() || user == "Unknown" { crate::sharing_pane::user() } else { user };
+        let text = if listening { "settings_wallet.locked_body_finger" } else { "settings_wallet.locked_body" };
+        self.body.set_label(&tf(text, &[("user", &user)]));
     }
 
     fn complain(&self, text: &str) {

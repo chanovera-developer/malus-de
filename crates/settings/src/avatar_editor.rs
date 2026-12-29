@@ -153,7 +153,7 @@ pub(crate) fn show(window: &ApplicationWindow, user: &User, saved: impl Fn() + '
     cancel.grab_focus();
     // La hoja mantiene viva su lógica, y la cámara, hasta que se cierra.
     let keep = RefCell::new(Some(editor));
-    sheet.dialog.connect_unmap(move |_| {
+    sheet.body.connect_unrealize(move |_| {
         if let Some(editor) = keep.take() {
             editor.turn.set(editor.turn.get() + 1);
             editor.camera.take();

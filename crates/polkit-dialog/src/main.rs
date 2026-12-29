@@ -7,7 +7,6 @@
 //! cancela o cierra la tubería `stdin`.
 
 mod describe;
-mod fprint;
 mod helper;
 mod squircle;
 
@@ -20,6 +19,7 @@ use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Button, Entry, Image, Label, Orientation, Overlay, PasswordEntry};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use helper::{HelperEvent, HelperSession};
+use malus_de_biometrics as biometrics;
 use malus_de_common::i18n::t;
 use serde::{Deserialize, Serialize};
 
@@ -90,11 +90,12 @@ struct Active {
     identity: Identity,
     ui: Ui,
     mode: Mode,
-    has_fingerprint: bool,
+    /// PAM pregunta por la huella: para que pida la contraseña hay que tener el lector reservado.
+    asks_finger: bool,
     helper: Option<HelperSession>,
     awaiting_answer: bool,
     queued_password: Option<String>,
-    claim: Option<fprint::FprintClaim>,
+    held: Option<biometrics::Held>,
 }
 
 impl Drop for Active {
@@ -205,9 +206,12 @@ fn main() {
         glib::spawn_future_local(async move {
             let _hold = hold;
             let user = identity.username.clone();
-            let has_fingerprint = gio::spawn_blocking(move || fprint::has_enrolled_fingerprint(&user))
-                .await
-                .unwrap_or(false);
+            // La huella la comprueba PAM, dentro del ayudante de polkit: si su pila no la pide, aquí no
+            // se ofrece.
+            let asks_finger = biometrics::uses_reader(biometrics::POLKIT_SERVICE);
+            let offers_finger = asks_finger
+                && biometrics::Purpose::Authorize.allowed()
+                && biometrics::fingers(&user).await.is_ok_and(|fingers| !fingers.is_empty());
             let parent = gio::spawn_blocking(|| {
                 malus_de_common::ipc::IpcClient::query_focused_window().ok().flatten()
             })
@@ -218,7 +222,7 @@ fn main() {
                 finish(false);
                 return;
             }
-            let mode = if has_fingerprint { Mode::Biometric } else { Mode::Password };
+            let mode = if offers_finger { Mode::Biometric } else { Mode::Password };
             let ui = build_ui(&app_clone, &request, &identity, mode, parent.as_ref());
             ui.window.present();
             if mode == Mode::Password {
@@ -230,14 +234,15 @@ fn main() {
                     identity,
                     ui,
                     mode,
-                    has_fingerprint,
+                    asks_finger,
                     helper: None,
                     awaiting_answer: false,
                     queued_password: None,
-                    claim: None,
+                    held: None,
                 });
             });
-            start_helper();
+            // Con la huella desactivada en Ajustes, PAM tiene que ir directo a la contraseña.
+            if offers_finger { start_helper() } else { restart_for_password() }
         });
     });
 
@@ -290,13 +295,13 @@ fn start_helper() {
 }
 
 fn restart_for_password() {
-    let need_claim = with_ctrl(|c| {
+    let need_hold = with_ctrl(|c| {
         c.active
             .as_ref()
-            .map(|a| (a.has_fingerprint && a.claim.is_none(), a.identity.username.clone()))
+            .map(|a| a.asks_finger && a.held.is_none())
     });
-    let Some((need_claim, user)) = need_claim else { return };
-    if !need_claim {
+    let Some(need_hold) = need_hold else { return };
+    if !need_hold {
         start_helper();
         return;
     }
@@ -309,10 +314,10 @@ fn restart_for_password() {
         }
     });
     glib::spawn_future_local(async move {
-        let claim = gio::spawn_blocking(move || fprint::claim(&user)).await.ok().flatten();
+        let held = gio::spawn_blocking(biometrics::hold).await.ok().flatten();
         let still_active = with_ctrl(|c| match c.active.as_mut() {
             Some(active) => {
-                active.claim = claim;
+                active.held = held;
                 true
             }
             None => false,
@@ -438,7 +443,7 @@ fn finish(success: bool) {
         if let Some(mut h) = active.helper.take() {
             h.stop();
         }
-        drop(active.claim.take());
+        drop(active.held.take());
         active.ui.window.destroy();
     }
     if let Some(app) = app {

@@ -306,6 +306,11 @@ pub fn verify_user_password(username: &str, password: &str) -> Result<bool, Stri
 /// administrador puede ajustar el bloqueo sin tocar `login`.
 pub const MALUS_PAM_SERVICE: &str = "malus-de";
 
+/// El primer servicio PAM con el que [`verify_user_password`] comprueba la contraseña.
+pub fn password_service() -> &'static str {
+    pam_services(&["/etc/pam.d", "/usr/lib/pam.d"])[0]
+}
+
 /// Servicios PAM que se prueban, en orden: el propio y, de respaldo, los genéricos. Solo los que
 /// tienen archivo: con uno que falta, `pam_start` no falla, sino que usa `other`, y el resultado
 /// dependería de la distribución.
