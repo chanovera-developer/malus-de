@@ -37,7 +37,7 @@ pub(crate) const BLUE: Colors = [(0.20, 0.58, 0.98), (0.09, 0.47, 0.92)];
 pub(crate) const GREEN: Colors = [(0.27, 0.78, 0.42), (0.16, 0.67, 0.32)];
 pub(crate) const ORANGE: Colors = [(0.98, 0.60, 0.22), (0.92, 0.48, 0.12)];
 pub(crate) const RED: Colors = [(0.95, 0.31, 0.30), (0.86, 0.20, 0.21)];
-const PINK: Colors = [(0.94, 0.36, 0.56), (0.85, 0.25, 0.46)];
+pub(crate) const PINK: Colors = [(0.94, 0.36, 0.56), (0.85, 0.25, 0.46)];
 
 pub fn is_screentime_subpanel(id: &str) -> bool {
     screentime_subpanel_title(id).is_some()

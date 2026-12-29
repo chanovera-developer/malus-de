@@ -6,7 +6,8 @@ use gtk4::{
     Align, Box as GtkBox, Button, Label, Orientation, PolicyType, Scale, ScrolledWindow, Stack,
     Window,
 };
-use malus_de_common::config::{next_local_hour_unix, DisplaysConfig, FocusConfig};
+use malus_de_common::config::DisplaysConfig;
+use malus_de_common::focus::{next_local_hour_unix, FocusConfig};
 use malus_de_common::i18n::t;
 use malus_de_common::ipc::{IpcClient, IpcMessage};
 use malus_de_common::night_shift::NightShiftConfig;
@@ -28,7 +29,7 @@ use crate::ui::cc_panel::{
 };
 use crate::ui::cc_tiles::{slider, slider_bar, slider_icon};
 use crate::ui::clipboard_tray;
-use crate::ui::control_center::{build_per_app_mixer_row, set_focus_mode_active, unix_now};
+use crate::ui::control_center::{build_per_app_mixer_row, unix_now};
 use crate::ui::link_panel;
 
 pub type Action = Rc<dyn Fn()>;
@@ -556,9 +557,8 @@ pub fn focus(popover: &Window, on_changed: Action) -> Subview {
         let choose: Rc<dyn Fn(Option<&str>, Option<i64>)> = {
             let (reload, on_changed) = (reload.clone(), on_changed.clone());
             Rc::new(move |mode, until| {
-                set_focus_mode_active(mode, until);
+                crate::services::focus::turn(mode, until);
                 on_changed();
-                super::status_tray::refresh_tray_visibility();
                 // La fila pulsada se destruye al rehacer la lista: después de su señal.
                 let reload = reload.clone();
                 glib::idle_add_local_once(move || reload());

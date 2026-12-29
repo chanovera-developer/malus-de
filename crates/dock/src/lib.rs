@@ -10378,6 +10378,7 @@ fn open_windows_for_dock_app(
                 icon_name: None,
                 is_minimized: true,
                 on_screen: false,
+                fullscreen: false,
             });
         }
     }

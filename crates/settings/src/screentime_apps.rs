@@ -9,7 +9,7 @@ use crate::sharing_sheets::{list_row, note, select_row, separator, title, ListCa
 use crate::users_sheets::show_failure;
 use crate::web_filter::{self, Access, Filter};
 use gtk4::prelude::*;
-use gtk4::{Align, Box as GtkBox, Button, Image, Label, Orientation, Overlay, PolicyType, ScrolledWindow, SearchEntry, SelectionMode};
+use gtk4::{Align, ApplicationWindow, Box as GtkBox, Button, Image, Label, Orientation, Overlay, PolicyType, ScrolledWindow, SearchEntry, SelectionMode};
 use malus_de_common::i18n::{t, tf};
 use malus_de_common::screen_time::{is_exempt, Category, Group, ScreenTimeConfig, ALL};
 use malus_de_common::usage::{duration, App, Log};
@@ -321,7 +321,7 @@ pub(crate) fn fill_always(page: &Page, column: &GtkBox) {
     add.connect_clicked(move |_| {
         let page = here.clone();
         let chosen = ScreenTimeConfig::load().always_allowed;
-        pick_apps(&here, &chosen, move |keys| {
+        pick_apps(&here.window, self::apps(), &chosen, move |keys| {
             page.update(|config| {
                 config.blocked.retain(|key| !keys.contains(key));
                 config.always_allowed = keys;
@@ -332,9 +332,8 @@ pub(crate) fn fill_always(page: &Page, column: &GtkBox) {
 }
 
 /// Hoja para elegir apps, por orden alfabético. Las de `chosen` ya salen marcadas.
-fn pick_apps(page: &Page, chosen: &[String], done: impl Fn(Vec<String>) + 'static) {
-    let sheet = Sheet::new(&page.window, t("settings_screentime.pick_title"), 550);
-    let apps = apps();
+pub(crate) fn pick_apps(window: &ApplicationWindow, apps: Vec<App>, chosen: &[String], done: impl Fn(Vec<String>) + 'static) {
+    let sheet = Sheet::new(window, t("settings_screentime.pick_title"), 550);
     let picked: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(chosen.iter().cloned().collect()));
     let marks: Rc<RefCell<Vec<(String, Image)>>> = Rc::default();
     let column = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -353,7 +352,7 @@ fn pick_apps(page: &Page, chosen: &[String], done: impl Fn(Vec<String>) + 'stati
         row.append(&mark);
         marks.borrow_mut().push((app.key.clone(), mark.clone()));
         let (picked, key) = (picked.clone(), app.key.clone());
-        let line = GtkBox::builder().css_classes(["mui-separator"]).height_request(1).margin_start(45).margin_end(INSET).build();
+        let line = gtk4::Separator::builder().css_classes(["mui-separator"]).margin_start(45).margin_end(INSET).build();
         column.append(&line);
         column.append(&row_button(&row, move || {
             let mut picked = picked.borrow_mut();
@@ -649,7 +648,7 @@ pub(crate) fn show_category(page: &Page, id: &str) {
         let (own, apps) = (id.to_string(), category.apps.clone());
         let choose = Rc::new(move |page: &Page| {
             let (here, own) = (page.clone(), own.clone());
-            pick_apps(page, &apps, move |keys| {
+            pick_apps(&page.window, self::apps(), &apps, move |keys| {
                 here.update(|config| {
                     config.categories.iter_mut().filter(|c| c.id == own).for_each(|c| c.apps.clear());
                     keys.iter().for_each(|key| config.move_to(key, &own));

@@ -333,15 +333,11 @@ impl MalusState {
 }
 
 fn toggle_do_not_disturb() {
-    use malus_de_common::config::FocusConfig;
-    let mut cfg = FocusConfig::load();
-    let active = !cfg.is_active_now();
-    cfg.active_focus_id = active.then(|| "do-not-disturb".to_string());
-    cfg.active_until = None;
-    if let Err(err) = cfg.save() {
+    use malus_de_common::focus::{FocusConfig, DO_NOT_DISTURB};
+    let next = (!FocusConfig::load().is_active_now()).then_some(DO_NOT_DISTURB);
+    if let Err(err) = FocusConfig::turn(next, None) {
         tracing::warn!("no se pudo guardar focus.toml: {err}");
     }
-    set_gsetting("org.gnome.desktop.notifications", "show-banners", !active);
 }
 
 impl MalusState {

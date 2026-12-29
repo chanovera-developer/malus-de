@@ -48,6 +48,7 @@ impl NetworkPacket {
                 "kdeconnect.notification",
                 "kdeconnect.ping",
                 "kdeconnect.share.request",
+                "kdeconnect.telephony",
                 "kdeconnect.mpris"
             ],
             "outgoingCapabilities": [

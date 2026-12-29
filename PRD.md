@@ -174,7 +174,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 
 - Avisos agrupados por aplicación, con acciones, respuesta rápida, miniaturas y Centro de Notificaciones.
 - **Widgets** en el Centro de Notificaciones, con una galería para añadirlos, cambiarles el tamaño y ordenarlos. Los datos del clima son de Open-Meteo, y las ciudades, de una lista propia (GeoNames) que se busca sin internet.
-- **Concentración:** perfiles con horarios, aplicaciones permitidas y excepción para lo urgente.
+- **Enfoque:** «No molestar» y los perfiles que se quieran, con su nombre, color e icono. Cada uno decide de qué personas y apps llegan avisos, qué llamadas, y si pasa lo urgente. Se activa a mano, a una hora, en una red Wi-Fi, al usar una app o a pantalla completa. Mientras dura puede cambiar la apariencia, el modo de energía, los globos del Dock y la pantalla bloqueada. Se comparte con el No molestar de un teléfono Android conectado por `adb`, y las apps pueden saber que hay un enfoque (`Inhibited`).
 - Privacidad: la vista previa puede ocultarse con la sesión bloqueada.
 
 ### 3.8. Portapapeles (`crates/clipboard`, `crates/clipboard-ui`)
@@ -385,11 +385,7 @@ También se bloquea siempre antes de suspender, se pida desde donde se pida y au
 
 ### 5.5. Ajustes que se guardan pero no hacen nada
 
-**Sin ningún aviso.** El usuario las cambia y no pasa nada. Hay que conectarlas o ponerles la etiqueta «por implementar»:
-
-- **Concentración:** atenuar la pantalla bloqueada.
-
-**Con la etiqueta «por implementar».** Ya avisan; falta hacerlas:
+No queda ninguna conocida sin aviso. Las que faltan llevan la etiqueta «por implementar»:
 
 - **Escritorio y Dock:** preguntar al cerrar documentos y cerrar las ventanas al salir de una app.
 - **Mission Control:** espacios separados por pantalla.

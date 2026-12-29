@@ -119,6 +119,7 @@ fn main() {
         malus_de_dock::attach(app);
         // 4. Demonio org.freedesktop.Notifications y Centro de Notificaciones
         malus_de_notifications::attach(app);
+        malus_de_top_bar::services::focus::on_change(malus_de_notifications::focus_changed);
         // 5. Estante flotante de la bandeja de paso
         malus_de_shelf::attach(app);
         // 6. Tiempo en pantalla: apunta el uso y tapa lo que no toca usar

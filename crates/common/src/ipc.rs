@@ -223,6 +223,9 @@ pub struct AppSwitcherItem {
     /// Está en el espacio que se ve ahora.
     #[serde(default)]
     pub on_screen: bool,
+    /// Ocupa toda la pantalla.
+    #[serde(default)]
+    pub fullscreen: bool,
 }
 
 /// Delante del identificador de una ventana, el `app_id` de la pantalla de Tiempo en pantalla que la tapa.
@@ -1864,6 +1867,7 @@ mod tests {
                 icon_name: None,
                 is_minimized: false,
                 on_screen: true,
+                fullscreen: false,
             }],
         };
         let open_json = serde_json::to_string(&open).expect("serializar OpenWindowsChanged");

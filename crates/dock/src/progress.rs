@@ -140,7 +140,7 @@ fn is_generic_uri_segment(seg: &str) -> bool {
     matches!(
         seg,
         "" | "com" | "org" | "net" | "io" | "dev" | "app" | "stable" | "browser" | "mozilla"
-            | "gnome" | "kde" | "linux" | "desktop"
+            | "gnome" | "kde" | "linux" | "desktop" | "malus" | "malus-de"
     )
 }
 
@@ -246,6 +246,9 @@ pub fn entry_matches_dock_app(
         for tok in &uri_tokens {
             if tok == target || norm_uri == *target {
                 return true;
+            }
+            if is_generic_uri_segment(tok) {
+                continue;
             }
             if tok.len() >= 4 && target.len() >= 4 && (tok.contains(target) || target.contains(tok))
             {
@@ -2216,6 +2219,18 @@ fn draw_download_progress_circle(cr: &Context, width: f64, height: f64, vis: Pro
 mod tests {
     use super::*;
     use malus_de_common::config::AppNotificationRule;
+
+    #[test]
+    fn a_malus_app_does_not_put_its_badge_on_the_others() {
+        let matches = |entry: &str| {
+            entry_matches_dock_app(entry, &["dev.malus.Settings".to_string()], "Ajustes", "malus-de-settings", "malus-settings")
+        };
+        assert!(matches("dev.malus.Settings"));
+        assert!(matches("malus-de-settings"));
+        assert!(!matches("dev.malus.Branches"));
+        assert!(!matches("malus-de-branches"));
+        assert!(!matches("malus-de"));
+    }
 
     #[test]
     fn normalizes_unity_launcher_uris_and_matches_browsers_and_apps() {

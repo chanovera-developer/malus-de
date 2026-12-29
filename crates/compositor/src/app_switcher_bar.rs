@@ -742,6 +742,7 @@ mod tests {
             icon_name: None,
             is_minimized: false,
             on_screen: true,
+            fullscreen: false,
         }
     }
 

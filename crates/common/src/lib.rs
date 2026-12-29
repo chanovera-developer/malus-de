@@ -18,6 +18,7 @@ pub mod controls;
 pub mod crash;
 pub mod field_css;
 pub mod file_chooser;
+pub mod focus;
 pub mod graft;
 pub mod phone;
 pub mod spatial;

@@ -6,12 +6,13 @@
 //! - Detección de convivencia: si `kdeconnectd` o GSConnect ocupan el puerto 1716 o `org.kde.kdeconnect`,
 //!   se retira limpiamente sin conflictuar.
 //! - Plugins: batería, Buscar mi teléfono, portapapeles (con filtro anti-bucle/secretos),
-//!   notificaciones con descarte y respuesta rápida (`NotificationReplied`), archivos y MPRIS.
+//!   notificaciones con descarte y respuesta rápida (`NotificationReplied`), llamadas, archivos y MPRIS.
 
 use crate::airdrop::notify_phone;
 use crate::graft::sha256_hex;
 use crate::protocol::NetworkPacket;
 use gio::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use malus_de_common::phone::{
     is_valid_kdeconnect_id, KdeConnectDeviceInfo, KdeConnectStatus, PhoneContinuityPrefs,
 };
@@ -94,6 +95,8 @@ struct KdeConnectShared {
     paired: HashMap<String, StoredKdeConnectDevice>,
     phones: HashMap<String, DiscoveredPhone>,
     notif_map: HashMap<u32, NotificationMapping>,
+    /// El aviso de la llamada que está sonando en cada teléfono.
+    ringing: HashMap<String, u32>,
     last_injected_clip: Option<(String, Instant)>,
 }
 
@@ -141,6 +144,7 @@ impl KdeConnectEngine {
             paired,
             phones: HashMap::new(),
             notif_map: HashMap::new(),
+            ringing: HashMap::new(),
             last_injected_clip: None,
         }));
 
@@ -1042,7 +1046,7 @@ fn handle_kdeconnect_packet(
             let body = text.to_string();
             std::thread::spawn(move || {
                 if let Some(dbus_id) =
-                    post_desktop_notification(&summary, &body, reply_id.is_some())
+                    post_desktop_notification(&summary, &body, reply_id.is_some(), reply_id.as_ref().map(|_| "im.received"), 6000)
                 {
                     sh.lock().unwrap().notif_map.insert(
                         dbus_id,
@@ -1052,6 +1056,34 @@ fn handle_kdeconnect_packet(
                             reply_id,
                         },
                     );
+                }
+            });
+        }
+        "kdeconnect.telephony" => {
+            let phone = {
+                let mut st = shared.lock().unwrap();
+                if !st.paired.contains_key(device_id) || !st.prefs.sync_notifications {
+                    return;
+                }
+                // Otra novedad de la llamada (contestada, colgada): deja de sonar.
+                if let Some(id) = st.ringing.remove(device_id) {
+                    std::thread::spawn(move || close_desktop_notification(id));
+                }
+                if st.session_locked {
+                    return;
+                }
+                st.phones.get(device_id).map(|p| p.name.clone()).unwrap_or_else(|| "Android".to_string())
+            };
+            let Some(call) = Call::read(&pkt.body) else { return };
+            let (sh, device) = (Arc::clone(shared), device_id.to_string());
+            std::thread::spawn(move || {
+                let (body, category, timeout) = match call.missed {
+                    true => ("focus.call_missed", "call.unanswered", 6000),
+                    false => ("focus.call_incoming", "call.incoming", 30_000),
+                };
+                let id = post_desktop_notification(&call.who, &tf(body, &[("phone", &phone)]), false, Some(category), timeout);
+                if let Some(id) = id.filter(|_| !call.missed) {
+                    sh.lock().unwrap().ringing.insert(device, id);
                 }
             });
         }
@@ -1128,14 +1160,43 @@ fn handle_kdeconnect_packet(
     }
 }
 
-fn post_desktop_notification(summary: &str, body: &str, with_reply: bool) -> Option<u32> {
+/// Una llamada que suena en el teléfono o que se ha perdido.
+#[derive(Debug, PartialEq, Eq)]
+struct Call {
+    who: String,
+    missed: bool,
+}
+
+impl Call {
+    fn read(body: &serde_json::Value) -> Option<Self> {
+        let text = |key: &str| body.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty());
+        if body.get("isCancel").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return None;
+        }
+        let missed = match text("event")? {
+            "ringing" => false,
+            "missedCall" => true,
+            _ => return None,
+        };
+        let who = text("contactName").or_else(|| text("phoneNumber")).unwrap_or(t("focus.call_unknown"));
+        Some(Self { who: who.chars().take(120).collect(), missed })
+    }
+}
+
+fn close_desktop_notification(id: u32) {
+    let Ok(conn) = zbus::blocking::Connection::session() else { return };
+    let name = "org.freedesktop.Notifications";
+    let _ = conn.call_method(Some(name), "/org/freedesktop/Notifications", Some(name), "CloseNotification", &id);
+}
+
+fn post_desktop_notification(summary: &str, body: &str, with_reply: bool, category: Option<&str>, timeout: i32) -> Option<u32> {
     let conn = zbus::blocking::Connection::session().ok()?;
     let actions: Vec<&str> = if with_reply {
         vec!["inline-reply", "Responder"]
     } else {
         Vec::new()
     };
-    let hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+    let hints: HashMap<&str, zbus::zvariant::Value<'_>> = category.map(|c| ("category", c.into())).into_iter().collect();
     let reply = conn
         .call_method(
             Some("org.freedesktop.Notifications"),
@@ -1150,7 +1211,7 @@ fn post_desktop_notification(summary: &str, body: &str, with_reply: bool) -> Opt
                 body,
                 actions,
                 hints,
-                6000i32,
+                timeout,
             ),
         )
         .ok()?;
@@ -1619,6 +1680,18 @@ fn unique_flat_path(dir: &Path, name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_that_rings_is_read() {
+        let read = |body: serde_json::Value| Call::read(&body);
+        let ringing = serde_json::json!({ "event": "ringing", "contactName": "Ana", "phoneNumber": "555-0100" });
+        assert_eq!(read(ringing), Some(Call { who: "Ana".into(), missed: false }));
+        let missed = serde_json::json!({ "event": "missedCall", "contactName": "", "phoneNumber": "555-0100" });
+        assert_eq!(read(missed), Some(Call { who: "555-0100".into(), missed: true }));
+        assert_eq!(read(serde_json::json!({ "event": "ringing", "contactName": "Ana", "isCancel": true })), None);
+        assert_eq!(read(serde_json::json!({ "event": "talking", "contactName": "Ana" })), None);
+        assert!(!read(serde_json::json!({ "event": "ringing" })).unwrap().who.is_empty());
+    }
 
     #[test]
     fn verification_key_is_symmetric_and_paired_storage_uses_0600() {

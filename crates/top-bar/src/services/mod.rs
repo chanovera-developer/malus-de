@@ -4,6 +4,8 @@ pub mod bluetooth;
 pub mod brightness;
 pub mod clock;
 pub mod dbusmenu;
+pub mod focus;
+mod focus_phone;
 pub mod gtk_menu;
 pub mod keyboard_light;
 pub mod network;

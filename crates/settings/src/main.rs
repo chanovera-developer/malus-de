@@ -34,6 +34,8 @@ mod cups;
 mod displays_pane;
 mod dock_pane;
 mod focus_pane;
+mod focus_schedule;
+mod focus_sheets;
 mod general_pane;
 mod goa;
 mod goa_sign_in;
@@ -1103,7 +1105,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
     let (load_notifications_pane, notifications_title_fn) =
         notifications_pane::create_notifications_pane_loader(&stack, nav_general.clone());
     let (load_focus_pane, focus_title_fn) =
-        focus_pane::create_focus_pane_loader(&stack, nav_general.clone());
+        focus_pane::create_focus_pane_loader(&window, &stack, nav_general.clone());
     let load_screentime_pane =
         screentime_pane::create_screentime_pane_loader(&window, &stack, nav_general.clone());
     let load_privacy_pane =
@@ -1898,6 +1900,41 @@ pub(crate) fn attached_modal_is_open(dialog: &gtk4::Window) -> bool {
         || SETTINGS_MODAL_STACK.with(|stack| stack.borrow().iter().any(|(w, _, _)| w == dialog))
 }
 
+/// Clase de la capa de cada hoja abierta.
+const MODAL_LAYER_CLASS: &str = "settings-modal-layer";
+
+/// Deja el teclado solo en la hoja de arriba (o en la ventana, si no queda ninguna): sin esto, Intro
+/// volvía a pulsar la fila que había abierto la hoja y el tabulador se paseaba por detrás del velo.
+/// Las hojas que se están yendo ya no admiten clics y no cuentan. Devuelve la capa que se queda con él.
+fn give_keyboard_to_top_sheet(overlay: &Overlay) -> Option<gtk4::Widget> {
+    let base = overlay.child();
+    let mut layers = Vec::new();
+    let mut child = overlay.first_child();
+    while let Some(widget) = child {
+        child = widget.next_sibling();
+        if widget.has_css_class(MODAL_LAYER_CLASS) || base.as_ref() == Some(&widget) {
+            layers.push(widget);
+        }
+    }
+    let top = layers.iter().rev().find(|layer| layer.can_target()).cloned();
+    for layer in &layers {
+        layer.set_can_focus(Some(layer) == top.as_ref());
+    }
+    top
+}
+
+/// Si está a la vista y se va a quedar: mientras dura el paso de una página a otra, la que se va sigue en pantalla.
+fn on_shown_page(widget: &gtk4::Widget) -> bool {
+    let mut child = widget.clone();
+    while let Some(parent) = child.parent() {
+        if parent.downcast_ref::<gtk4::Stack>().is_some_and(|stack| stack.visible_child().as_ref() != Some(&child)) {
+            return false;
+        }
+        child = parent;
+    }
+    widget.is_mapped()
+}
+
 /// Duración de la entrada y la salida de los modales (igual que la transición del CSS).
 const MODAL_TRANSITION_MS: u64 = 200;
 
@@ -2019,12 +2056,17 @@ pub(crate) fn present_attached_modal(dialog: &gtk4::Window, parent: &impl IsA<gt
 
     let backdrop_handle = WindowHandle::builder()
         .child(&backdrop_box)
+        .css_classes([MODAL_LAYER_CLASS])
         .hexpand(true)
         .vexpand(true)
         .build();
 
     let focus_before = gtk4::prelude::GtkWindowExt::focus(parent).map(|w| w.downgrade());
     overlay.add_overlay(&backdrop_handle);
+    give_keyboard_to_top_sheet(&overlay);
+    if gtk4::prelude::GtkWindowExt::focus(parent).is_some_and(|w| !w.is_ancestor(&backdrop_handle)) {
+        gtk4::prelude::GtkWindowExt::set_focus(parent, None::<&gtk4::Widget>);
+    }
 
     // Teardown idempotente al cerrar/destruir `dialog`
     let closed_flag = Rc::new(std::cell::Cell::new(false));
@@ -2040,9 +2082,15 @@ pub(crate) fn present_attached_modal(dialog: &gtk4::Window, parent: &impl IsA<gt
             }
             if handle_c.parent().is_some() {
                 // El foco vuelve a donde estaba o, si eso ya no existe, a nada; si no, GTK lo lleva al buscador.
-                let inside = gtk4::prelude::GtkWindowExt::focus(&parent_c).is_some_and(|w| w.is_ancestor(&handle_c));
-                let returned = || focus_before.as_ref().and_then(|w| w.upgrade()).is_some_and(|before| before.is_mapped() && before.grab_focus());
-                if inside && !returned() {
+                handle_c.set_can_target(false);
+                let top = give_keyboard_to_top_sheet(&overlay_c);
+                let lost = gtk4::prelude::GtkWindowExt::focus(&parent_c).is_none_or(|w| w.is_ancestor(&handle_c));
+                let returned = || {
+                    focus_before.as_ref().and_then(|w| w.upgrade()).is_some_and(|before| {
+                        on_shown_page(&before) && top.as_ref().is_some_and(|top| before.is_ancestor(top)) && before.grab_focus()
+                    })
+                };
+                if lost && !returned() {
                     gtk4::prelude::GtkWindowExt::set_focus(&parent_c, None::<&gtk4::Widget>);
                 }
                 overlay_c.remove_overlay(&handle_c);

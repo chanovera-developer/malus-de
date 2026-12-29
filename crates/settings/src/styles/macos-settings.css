@@ -2347,3 +2347,22 @@ entry.screentime-code, entry.screentime-code:focus-within {
 button.screentime-link, button.screentime-link:hover {
     padding: 0; min-height: 16px; font-size: 11px; font-weight: 400; background: none; border: none; box-shadow: none; color: @accent_color;
 }
+
+/* Enfoque (focus_*.rs). */
+button.screentime-row.focus-tall { min-height: 45px; }
+button.focus-tile, box.focus-tile { padding: 4px 2px; background: none; border: none; box-shadow: none; outline: none; font-weight: 400; }
+button.focus-tile:focus-visible { background: alpha(@accent_color, 0.12); }
+label.focus-tile-name { font-size: 10.5px; font-weight: 400; }
+label.focus-face { font-size: 15px; font-weight: 600; color: white; }
+button.focus-remove {
+    min-width: 16px; min-height: 16px; padding: 0; margin: -3px 0 0 -3px; border: none; border-radius: 8px; box-shadow: none; outline: none;
+    background: #8e8e93; color: white;
+}
+button.focus-day { min-height: 24px; border-radius: 0; font-size: 12px; background: none; outline: none; }
+button.focus-day.on { color: @accent_fg_color; }
+button.focus-day:focus-visible { background: alpha(@window_fg_color, 0.12); }
+button.focus-choice {
+    min-width: 26px; min-height: 26px; padding: 0; border: 2px solid transparent; border-radius: 15px; background: none; box-shadow: none; outline: none;
+}
+button.focus-choice.on { border-color: @accent_color; }
+button.focus-choice:focus-visible { border-color: alpha(@accent_color, 0.5); }

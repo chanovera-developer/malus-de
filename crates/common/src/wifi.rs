@@ -339,26 +339,37 @@ fn same_name(raw: &[u8], shown: &str) -> bool {
     raw == shown.as_bytes() || String::from_utf8_lossy(raw).trim() == shown.trim()
 }
 
+/// Los perfiles Wi-Fi guardados, con el nombre de su red.
+fn wifi_profiles(conn: &Connection) -> Vec<(Vec<u8>, OwnedObjectPath, Settings)> {
+    let list = "/org/freedesktop/NetworkManager/Settings";
+    let reply = conn.call_method(Some(NM), list, Some("org.freedesktop.NetworkManager.Settings"), "ListConnections", &());
+    let paths = reply.ok().and_then(|reply| reply.body().deserialize::<Vec<OwnedObjectPath>>().ok()).unwrap_or_default();
+    let read = |path: OwnedObjectPath| {
+        let reply = conn.call_method(Some(NM), path.as_str(), Some(PROFILE), "GetSettings", &()).ok()?;
+        let settings: Settings = reply.body().deserialize().ok()?;
+        let name = Vec::<u8>::try_from(settings.get("802-11-wireless")?.get("ssid")?.try_clone().ok()?).ok()?;
+        Some((name, path, settings))
+    };
+    paths.into_iter().filter_map(read).collect()
+}
+
+/// Los nombres de las redes guardadas, por orden alfabético.
+pub fn saved_networks() -> Vec<String> {
+    let Ok(conn) = Connection::system() else { return Vec::new() };
+    let mut names: Vec<String> = wifi_profiles(&conn).into_iter().map(|(name, ..)| String::from_utf8_lossy(&name).trim().to_string()).collect();
+    names.retain(|name| !name.is_empty());
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup();
+    names
+}
+
 /// Perfil guardado de `ssid`: el último que se usó, si hay varios.
 fn saved_profile(conn: &Connection, ssid: &str) -> Option<(OwnedObjectPath, Settings)> {
-    let list = "/org/freedesktop/NetworkManager/Settings";
-    let reply = conn.call_method(Some(NM), list, Some("org.freedesktop.NetworkManager.Settings"), "ListConnections", &()).ok()?;
-    let paths: Vec<OwnedObjectPath> = reply.body().deserialize().ok()?;
-    paths
-        .into_iter()
-        .filter_map(|path| {
-            let reply = conn.call_method(Some(NM), path.as_str(), Some(PROFILE), "GetSettings", &()).ok()?;
-            let settings: Settings = reply.body().deserialize().ok()?;
-            let raw = Vec::<u8>::try_from(settings.get("802-11-wireless")?.get("ssid")?.try_clone().ok()?).ok()?;
-            let used = settings
-                .get("connection")
-                .and_then(|c| c.get("timestamp"))
-                .and_then(|v| u64::try_from(v).ok())
-                .unwrap_or(0);
-            same_name(&raw, ssid).then_some((used, path, settings))
-        })
-        .max_by_key(|(used, ..)| *used)
-        .map(|(_, path, settings)| (path, settings))
+    let used = |settings: &Settings| {
+        settings.get("connection").and_then(|c| c.get("timestamp")).and_then(|v| u64::try_from(v).ok()).unwrap_or(0)
+    };
+    let ours = wifi_profiles(conn).into_iter().filter(|(name, ..)| same_name(name, ssid));
+    ours.max_by_key(|(.., settings)| used(settings)).map(|(_, path, settings)| (path, settings))
 }
 
 fn section<const N: usize>(values: [(&str, Value<'_>); N]) -> Result<HashMap<String, OwnedValue>, JoinError> {

@@ -24,6 +24,7 @@ use libadwaita as adw;
 use malus_de_common::accounts;
 use malus_de_common::{
     config::{DisplaysConfig, InputConfig, KeyboardPrefsConfig, LockScreenConfig, LoginWindowMode},
+    focus::FocusConfig,
     keyboard_layouts::InputSource,
     i18n::{t, tf},
     logging::init_logging,
@@ -1005,6 +1006,26 @@ fn animate_lock_enter(
     });
 }
 
+/// Oscurece el fondo mientras el enfoque activo pida atenuar la pantalla bloqueada.
+fn focus_veil() -> DrawingArea {
+    let veil = DrawingArea::builder().hexpand(true).vexpand(true).can_target(false).build();
+    veil.set_draw_func(|_, cr, _, _| {
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.55);
+        let _ = cr.paint();
+    });
+    let dims = || FocusConfig::load().active_mode_now().is_some_and(|mode| mode.dim_lock_screen);
+    veil.set_visible(dims());
+    let weak = veil.downgrade();
+    glib::timeout_add_seconds_local(5, move || match weak.upgrade() {
+        Some(veil) => {
+            veil.set_visible(dims());
+            ControlFlow::Continue
+        }
+        None => ControlFlow::Break,
+    });
+    veil
+}
+
 /// Salida estilo macOS Sequoia: el reloj y el login se elevan y desvanecen (`scale 1.0 → 1.045` + `opacity 1 → 0`),
 /// y el wallpaper hace cross-dissolve puro hacia el escritorio (`opacity 1 → 0`).
 fn animate_unlock_and_quit(
@@ -1213,6 +1234,9 @@ fn build_lock_window(
             .can_shrink(true)
             .build();
         root_overlay.set_child(Some(&bg_pic));
+    }
+    if !is_greeter {
+        root_overlay.add_overlay(&focus_veil());
     }
 
     if is_primary {

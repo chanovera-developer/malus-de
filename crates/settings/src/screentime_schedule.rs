@@ -175,14 +175,14 @@ fn remove_schedule(config: &mut ScreenTimeConfig, index: usize) {
 }
 
 /// Un campo de hora con sus dos flechas.
-struct TimeField {
-    root: Overlay,
+pub(crate) struct TimeField {
+    pub root: Overlay,
     entry: Entry,
     at: Rc<Cell<u16>>,
 }
 
 impl TimeField {
-    fn new(minute: u16) -> Self {
+    pub(crate) fn new(minute: u16) -> Self {
         let at = Rc::new(Cell::new(minute));
         let entry = Entry::builder().text(clock(minute)).has_frame(false).css_classes(["flat", "users-field"]).width_chars(8).max_width_chars(8).xalign(1.0).build();
         let row = GtkBox::builder().spacing(4).margin_start(8).margin_end(3).build();
@@ -220,7 +220,7 @@ impl TimeField {
         Self { root, entry, at }
     }
 
-    fn minute(&self) -> u16 {
+    pub(crate) fn minute(&self) -> u16 {
         read(&self.entry, &self.at)
     }
 }

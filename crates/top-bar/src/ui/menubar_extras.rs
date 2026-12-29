@@ -3,6 +3,7 @@ use gtk4::{
     Align, Box as GtkBox, Button, Image, Label, MenuButton, Orientation, Popover, Scale, Separator,
 };
 use malus_de_common::config::{DisplaysConfig, MenuBarConfig};
+use malus_de_common::focus::FocusConfig;
 use malus_de_common::i18n::{t, tf};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -145,44 +146,10 @@ pub fn battery_icon_name(pct: u8, charging: bool) -> &'static str {
     }
 }
 
-fn notifications_gsettings() -> Option<gtk4::gio::Settings> {
-    let source = gtk4::gio::SettingsSchemaSource::default()?;
-    source.lookup("org.gnome.desktop.notifications", true)?;
-    Some(gtk4::gio::Settings::new("org.gnome.desktop.notifications"))
-}
-
-fn is_focus_active() -> bool {
-    let focus_cfg = malus_de_common::config::FocusConfig::load();
-    if focus_cfg.is_active_now() {
-        return true;
-    }
-    if let Some(settings) = notifications_gsettings() {
-        return !settings.boolean("show-banners");
-    }
-    false
-}
-
 fn active_focus_status_text() -> String {
-    let focus_cfg = malus_de_common::config::FocusConfig::load();
-    if let Some(mode) = focus_cfg.active_mode_now() {
-        return tf("tray.focus_mode_on", &[("mode", mode.display_name())]);
-    }
-    if is_focus_active() {
-        t("tray.focus_dnd_on").to_string()
-    } else {
-        t("tray.focus_off").to_string()
-    }
-}
-
-fn set_focus_mode_active(mode_id: Option<&str>) {
-    let mut focus_cfg = malus_de_common::config::FocusConfig::load();
-    focus_cfg.active_focus_id = mode_id.map(str::to_string);
-    focus_cfg.active_until = None;
-    let _ = focus_cfg.save();
-
-    let active = focus_cfg.is_active_now();
-    if let Some(settings) = notifications_gsettings() {
-        let _ = settings.set_boolean("show-banners", !active);
+    match FocusConfig::load().active_mode_now() {
+        Some(mode) => tf("tray.focus_mode_on", &[("mode", mode.display_name())]),
+        None => t("tray.focus_off").to_string(),
     }
 }
 
@@ -653,9 +620,9 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
                 bat_btn_c.set_visible(false);
             }
 
-            let focus_cfg = malus_de_common::config::FocusConfig::load();
+            let focus_cfg = FocusConfig::load();
             let active_mode = focus_cfg.active_mode_now();
-            let focused = active_mode.is_some() || is_focus_active();
+            let focused = active_mode.is_some();
             focus_ico_c.set_icon_name(Some(
                 active_mode
                     .map(|m| m.icon.as_str())
@@ -736,7 +703,7 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
             while let Some(child) = mb.first_child() {
                 mb.remove(&child);
             }
-            let focus_cfg = malus_de_common::config::FocusConfig::load();
+            let focus_cfg = FocusConfig::load();
             let active_id = focus_cfg.active_mode_now().map(|m| m.id.clone());
             for mode in focus_cfg.modes {
                 let is_active = active_id.as_deref() == Some(mode.id.as_str());
@@ -755,11 +722,7 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
                 let fp_c = fp.clone();
                 let rf_c = rf.clone();
                 item_btn.connect_clicked(move |_| {
-                    if is_active {
-                        set_focus_mode_active(None);
-                    } else {
-                        set_focus_mode_active(Some(&mode_id));
-                    }
+                    crate::services::focus::turn((!is_active).then_some(&mode_id), None);
                     fp_c.popdown();
                     rf_c();
                 });

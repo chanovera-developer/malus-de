@@ -400,6 +400,7 @@ fn build_ui(app: &Application) {
     });
 
     ui::cc_controls::init();
+    services::focus::start();
 
     let lang_restarting = std::rc::Rc::new(std::cell::Cell::new(false));
     glib::spawn_future_local(async move {
@@ -418,6 +419,7 @@ fn build_ui(app: &Application) {
                         pid,
                         x11_window,
                     };
+                    services::focus::see_app(app_id.as_deref());
                     ui::control_center::close_control_center_if_not_editing();
                     sync_all_bars();
                     let display = format_app_name(app_id.as_deref(), title.as_deref());
@@ -578,9 +580,14 @@ fn build_ui(app: &Application) {
                     is_recording,
                     elapsed_secs,
                 } => {
+                    services::focus::see_recording(is_recording);
                     ui::recording_indicator::update_recording_status(is_recording, elapsed_secs);
                 }
+                malus_de_common::ipc::IpcMessage::OpenWindowsChanged { windows } => {
+                    services::focus::see_windows(&windows);
+                }
                 malus_de_common::ipc::IpcMessage::ScreenRecordingFinished { .. } => {
+                    services::focus::see_recording(false);
                     ui::recording_indicator::update_recording_status(false, 0);
                 }
                 malus_de_common::ipc::IpcMessage::ToggleNotificationCenter

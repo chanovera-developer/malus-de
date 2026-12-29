@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-29] — Enfoque, con reglas que se cumplen
+
+- **El panel** ([`focus_pane.rs`](../crates/settings/src/focus_pane.rs)) sigue el de macOS: la lista de enfoques, la página de cada uno, compartir entre dispositivos y el estado de enfoque. Se añaden los de Juegos, Lectura, Personal, Sueño, Trabajo y Ejercicio, o uno propio con nombre, color e icono.
+- **Las reglas** ([`common/focus.rs`](../crates/common/src/focus.rs)) están en un solo sitio, con sus pruebas. Un enfoque permite o silencia personas y apps, deja pasar llamadas de todos o solo de esas personas, y la segunda llamada en tres minutos. Los archivos de antes se convierten solos.
+- **Control inteligente de notificaciones:** deja pasar lo prioritario. No hay ningún modelo detrás: cuenta lo que la app marca como crítico o dice que es urgente, las llamadas, las citas, las alarmas y los códigos de verificación.
+- **Se activa** ([`services/focus.rs`](../crates/top-bar/src/services/focus.rs)) a una hora, con una red Wi-Fi, al usar una app, y a pantalla completa o al grabar la pantalla. La app y la pantalla completa cuentan a los dos segundos, para que pasar de largo no lo encienda ni lo apague. Si se desactiva a mano, no vuelve hasta la próxima vez que toque.
+- **Filtros:** apariencia, modo de bajo consumo, globos del Dock y pantalla bloqueada atenuada. Al terminar vuelve lo que había, también si el shell se reinicia; lo que se cambie a mano mientras tanto se respeta.
+- **Compartir entre dispositivos** ([`services/focus_phone.rs`](../crates/top-bar/src/services/focus_phone.rs)): con un teléfono Android conectado por `adb`, No molestar se enciende y se apaga en los dos lados. No arranca `adb` si no lo está.
+- **Estado de enfoque:** las apps lo ven en la propiedad `Inhibited` del servicio de avisos y en la preferencia de GNOME, y pueden pedir silencio con `Inhibit`. Si una app se cierra sin retirarlo, deja de contar.
+- **Llamadas del teléfono:** las que llegan por KDE Connect se avisan en el equipo, y un enfoque puede dejarlas pasar.
+- **Personas:** no hay agenda de contactos; se escriben por su nombre o se eligen de quienes han escrito hace poco. Esa lista no se guarda en el disco.
+- **Fallos encontrados:** con una hoja de Ajustes abierta, Intro volvía a pulsar la fila de debajo y la abría otra vez; ahora el teclado es solo de la hoja de arriba, en todas las secciones. El aviso de una app de Malus ponía el globo en los iconos de todas las demás.
+- **Límites:** los avisos solo traen el nombre de quien escribe, así que una persona se reconoce si su nombre está en el título. «Ubicación» es la red Wi-Fi, no un punto en el mapa.
+- Pruebas de los crates tocados. En una sesión aislada: todas las páginas y hojas, en claro o en oscuro; qué avisos pasan por persona, app, urgencia y llamada repetida; cada activador salvo el de la Wi-Fi y el de la grabación; desactivar uno programado; los filtros y su vuelta atrás, menos el de energía; los globos, y el teléfono, con un `adb` simulado. **Sin probar:** un teléfono de verdad, las llamadas por KDE Connect, la activación por Wi-Fi y al grabar, y qué apps hacen caso a `Inhibited`.
+
 ## [2026-12-28] — Tiempo en pantalla, con límites que se cumplen
 
 - **El panel** ([`screentime_pane.rs`](../crates/settings/src/screentime_pane.rs)) sigue el de macOS y todo lo que ofrece hace algo. Antes, los límites, el horario y las restricciones se guardaban sin efecto. No están las partes que dependen de una familia o de servicios de Apple: compartir entre dispositivos, contactos permitidos y seguridad en la comunicación.

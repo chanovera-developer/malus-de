@@ -459,6 +459,36 @@ film-strip/fill: screentime-entertainment
 game-controller/fill: screentime-games
 chats-circle/fill: screentime-social
 shapes/fill: screentime-custom
+game-controller/fill: focus-gaming
+book-open/fill: focus-reading
+user/fill: focus-personal
+bed/fill: focus-sleep
+briefcase/fill: focus-work
+barbell/fill: focus-fitness
+pencil/fill: focus-custom
+star/fill: focus-star
+heart/fill: focus-heart
+house/fill: focus-home
+graduation-cap/fill: focus-study
+code/fill: focus-code
+music-notes/fill: focus-music
+paint-brush/fill: focus-paint
+camera/fill: focus-camera
+coffee/fill: focus-coffee
+fork-knife/fill: focus-food
+airplane/fill: focus-travel
+car/fill: focus-drive
+leaf/fill: focus-calm
+users/fill: focus-people
+lightning/fill: focus-energy
+clock/fill: focus-time
+map-pin/fill: focus-place
+app-window/fill: focus-app
+sparkle/fill: focus-smart
+circle-half/fill: focus-look
+battery-low/fill: focus-power
+bell-slash/fill: focus-badges
+lock-simple/fill: focus-lock
 """
 
 # Un dibujo puede ir reflejado: `+x` (de izquierda a derecha), `+y` (de arriba abajo) o `+xy`.

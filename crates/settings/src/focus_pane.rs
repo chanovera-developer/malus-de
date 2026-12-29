@@ -1,1301 +1,399 @@
-use malus_de_ui::{badge, button, popover, surface};
-use gtk4::prelude::*;
-use malus_de_common::i18n::{t, tf};
-use gtk4::{
-    Align, Box as GtkBox, Button, Entry, Image, Label, Orientation, PolicyType,
-    Popover, ScrolledWindow, Stack,
-};
-use malus_de_common::apps::{index_applications, resolve_icon_file_path, DesktopAppEntry};
-use malus_de_common::config::FocusConfig;
-use malus_de_ui::switch::MacSwitch as Switch;
-use std::cell::RefCell;
-use std::rc::Rc;
+//! Enfoque: la lista de perfiles, la página de cada uno y lo que se comparte de ellos. Sus hojas están en
+//! [`crate::focus_sheets`], y las de horarios y filtros, en [`crate::focus_schedule`].
 
-use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::mac_dialogs::{show_mac_alert, show_mac_confirm};
+use crate::privacy_pane::{page, Navigate, Refresh};
+use crate::screentime_pane::{card_of, chevron, footer, footnote, row_button, section, BLUE, GREEN, INDIGO, ORANGE, PINK, RED};
+use crate::sharing_sheets::INSET;
+use crate::{focus_schedule as schedule, focus_sheets as sheets};
+use glib::Propagation;
+use gtk4::prelude::*;
+use gtk4::{Align, ApplicationWindow, Box as GtkBox, Button, Label, Orientation, Overlay, Stack, Widget};
+use malus_de_common::focus::{FocusConfig, FocusList, FocusModeConfig, DO_NOT_DISTURB};
+use malus_de_common::i18n::{t, tf};
+use malus_de_ui::surface::Pill;
+use malus_de_ui::switch::MacSwitch;
+use malus_de_ui::{badge, button, list};
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 pub const FOCUS_PANEL_ID: &str = "focus";
 pub const FOCUS_DETAIL_SUBPANEL_ID: &str = "focus-detail";
 pub const FOCUS_STATUS_SUBPANEL_ID: &str = "focus-status";
 
-const COLOR_PRESETS: [(&str, &str, (f64, f64, f64), (f64, f64, f64)); 6] = [
-    ("indigo", "Índigo", (0.37, 0.36, 0.90), (0.29, 0.27, 0.78)),
-    ("purple", "Púrpura", (0.85, 0.28, 0.94), (0.64, 0.14, 0.75)),
-    ("blue", "Azul", (0.14, 0.54, 1.00), (0.04, 0.42, 0.90)),
-    ("green", "Verde", (0.20, 0.78, 0.35), (0.13, 0.64, 0.25)),
-    ("orange", "Naranja", (1.00, 0.62, 0.04), (0.88, 0.46, 0.02)),
-    ("teal", "Turquesa", (0.19, 0.69, 0.78), (0.10, 0.54, 0.65)),
-];
+pub(crate) type Colors = [(f64, f64, f64); 2];
 
-const QUICK_PRESETS: [(&str, &str, &str); 5] = [
-    ("settings_focus.preset_work", "applications-office-symbolic", "blue"),
-    ("settings_focus.preset_personal", "avatar-default-symbolic", "purple"),
-    ("settings_focus.preset_sleep", "weather-clear-night-symbolic", "teal"),
-    ("settings_focus.preset_reading", "accessories-dictionary-symbolic", "orange"),
-    ("settings_focus.preset_gaming", "input-gaming-symbolic", "green"),
+/// Los colores que puede tener un perfil, en el orden en que se ofrecen.
+pub(crate) const COLORS: [(&str, Colors); 10] = [
+    ("red", RED),
+    ("orange", ORANGE),
+    ("yellow", [(0.98, 0.79, 0.20), (0.92, 0.68, 0.08)]),
+    ("green", GREEN),
+    ("mint", [(0.30, 0.80, 0.72), (0.18, 0.68, 0.61)]),
+    ("teal", [(0.22, 0.70, 0.80), (0.11, 0.56, 0.68)]),
+    ("blue", BLUE),
+    ("indigo", INDIGO),
+    ("purple", [(0.69, 0.40, 0.92), (0.58, 0.28, 0.82)]),
+    ("pink", PINK),
 ];
 
 pub fn is_focus_subpanel(id: &str) -> bool {
-    matches!(
-        id,
-        FOCUS_PANEL_ID | FOCUS_DETAIL_SUBPANEL_ID | FOCUS_STATUS_SUBPANEL_ID
-    )
+    matches!(id, FOCUS_PANEL_ID | FOCUS_DETAIL_SUBPANEL_ID | FOCUS_STATUS_SUBPANEL_ID)
 }
 
-fn palette_for_color(color: &str) -> ((f64, f64, f64), (f64, f64, f64)) {
-    COLOR_PRESETS
-        .iter()
-        .find(|(id, _, _, _)| *id == color)
-        .map(|(_, _, top, bot)| (*top, *bot))
-        .unwrap_or((COLOR_PRESETS[0].2, COLOR_PRESETS[0].3))
+pub(crate) fn colors(name: &str) -> Colors {
+    COLORS.iter().find(|(id, _)| *id == name).map_or(INDIGO, |(_, colors)| *colors)
 }
 
-fn sync_gsettings_dnd(active: bool) {
-    if let Some(source) = gtk4::gio::SettingsSchemaSource::default() {
-        if source
-            .lookup("org.gnome.desktop.notifications", true)
-            .is_some()
-        {
-            let settings = gtk4::gio::Settings::new("org.gnome.desktop.notifications");
-            let _ = settings.set_boolean("show-banners", !active);
-        }
-    }
+pub(crate) fn mode_badge(icon: &str, color: &str, size: i32) -> Overlay {
+    let [top, bottom] = colors(color);
+    let badge = badge::badge(size, icon, size * 3 / 5, f64::from(size) * 0.45, top, bottom);
+    badge.set_valign(Align::Center);
+    badge
 }
 
-/// Devuelve un cargador bajo demanda para «Enfoque», el detalle de cada enfoque (`focus-detail`)
-/// y la subvista «Estado de enfoque» (`focus-status`), junto con su proveedor de título.
-pub fn create_focus_pane_loader(
-    stack: &Stack,
-    navigate: Rc<dyn Fn(&str)>,
-) -> (Rc<dyn Fn(&str)>, Rc<dyn Fn(&str) -> Option<String>>) {
-    let stack_c = stack.clone();
-    let cfg = Rc::new(RefCell::new(FocusConfig::load()));
-    let selected_mode_id: Rc<RefCell<String>> =
-        Rc::new(RefCell::new("do-not-disturb".to_string()));
-    let refresh_main: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let rebuild_detail: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let refresh_status: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-
-    let title_fn: Rc<dyn Fn(&str) -> Option<String>> = {
-        let cfg_t = cfg.clone();
-        let sel_t = selected_mode_id.clone();
-        Rc::new(move |id: &str| match id {
-            FOCUS_PANEL_ID => Some(t("settings_focus.panel_title").to_string()),
-            FOCUS_STATUS_SUBPANEL_ID => Some(t("settings_focus.status_title").to_string()),
-            FOCUS_DETAIL_SUBPANEL_ID => {
-                let target_id = sel_t.borrow().clone();
-                let title = cfg_t
-                    .borrow()
-                    .mode_by_id(&target_id)
-                    .map(|m| m.name.clone())
-                    .unwrap_or_else(|| t("settings_focus.panel_title").to_string());
-                Some(title)
-            }
-            _ => None,
-        })
+/// Devuelve lo que abre cada página y lo que dice su título.
+pub fn create_focus_pane_loader(window: &ApplicationWindow, stack: &Stack, navigate: Navigate) -> (Rc<dyn Fn(&str)>, Rc<dyn Fn(&str) -> Option<String>>) {
+    let shown: Rc<RefCell<String>> = Rc::new(RefCell::new(DO_NOT_DISTURB.to_string()));
+    let of = shown.clone();
+    let title = move |id: &str| match id {
+        FOCUS_PANEL_ID => Some(t("settings_focus.panel_title").to_string()),
+        FOCUS_STATUS_SUBPANEL_ID => Some(t("settings_focus.status_title").to_string()),
+        FOCUS_DETAIL_SUBPANEL_ID => FocusConfig::load().mode_by_id(&of.borrow()).map(|m| m.display_name().to_string()),
+        _ => None,
     };
-
-    let loader: Rc<dyn Fn(&str)> = Rc::new(move |target: &str| {
-        *cfg.borrow_mut() = FocusConfig::load();
-        match target {
-            FOCUS_PANEL_ID => {
-                if stack_c.child_by_name(FOCUS_PANEL_ID).is_none() {
-                    let (pane, rf) = build_focus_main_pane(&cfg, &selected_mode_id, &navigate);
-                    crate::configure_right_pane_widget(pane.upcast_ref());
-                    stack_c.add_named(&pane, Some(FOCUS_PANEL_ID));
-                    *refresh_main.borrow_mut() = Some(rf);
-                }
-                if let Some(rf) = refresh_main.borrow().as_ref() {
-                    rf();
-                }
-            }
-            FOCUS_DETAIL_SUBPANEL_ID => {
-                if stack_c.child_by_name(FOCUS_DETAIL_SUBPANEL_ID).is_none() {
-                    let (pane, rb) =
-                        build_focus_detail_pane(&cfg, &selected_mode_id, &navigate);
-                    crate::configure_right_pane_widget(pane.upcast_ref());
-                    stack_c.add_named(&pane, Some(FOCUS_DETAIL_SUBPANEL_ID));
-                    *rebuild_detail.borrow_mut() = Some(rb);
-                }
-                if let Some(rb) = rebuild_detail.borrow().as_ref() {
-                    rb();
-                }
-            }
-            FOCUS_STATUS_SUBPANEL_ID => {
-                if stack_c.child_by_name(FOCUS_STATUS_SUBPANEL_ID).is_none() {
-                    let (pane, rf) = build_focus_status_pane(&cfg);
-                    crate::configure_right_pane_widget(pane.upcast_ref());
-                    stack_c.add_named(&pane, Some(FOCUS_STATUS_SUBPANEL_ID));
-                    *refresh_status.borrow_mut() = Some(rf);
-                }
-                if let Some(rf) = refresh_status.borrow().as_ref() {
-                    rf();
-                }
-            }
-            _ => {}
-        }
-    });
-
-    (loader, title_fn)
-}
-
-fn build_focus_main_pane(
-    cfg: &Rc<RefCell<FocusConfig>>,
-    selected_mode_id: &Rc<RefCell<String>>,
-    navigate: &Rc<dyn Fn(&str)>,
-) -> (ScrolledWindow, Rc<dyn Fn()>) {
-    let scrolled = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .vscrollbar_policy(PolicyType::Automatic)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-
-    let pane = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .css_classes(["wifi-content-pane"])
-        .valign(Align::Start)
-        .vexpand(false)
-        .build();
-    scrolled.set_child(Some(&pane));
-
-    // 1. Tarjeta superior: lista de modos de Enfoque (No molestar, Menos interrupciones + personalizados)
-    let modes_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    pane.append(&surface::section_card(&modes_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // 2. Botón derecho "Agregar enfoque..." (idéntico a la captura de macOS Tahoe)
-    let add_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .halign(Align::End)
-        .build();
-    let (add_wrap, add_btn) = button::pill(t("settings_focus.add_focus_btn"), surface::Pill::Soft);
-    let add_popover = Popover::builder()
-        .autohide(true)
-        .position(gtk4::PositionType::Bottom)
-        .build();
-    add_popover.set_parent(&add_btn);
-    let add_pop_unroot = add_popover.clone();
-    add_btn.connect_unrealize(move |_| {
-        add_pop_unroot.unparent();
-    });
-    add_row.append(&add_wrap);
-    pane.append(&add_row);
-
-    // 3. Tarjeta "Compartir entre dispositivos" (Por implementar)
-    let share_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let share_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    let share_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-    let share_title_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    share_title_row.append(
-        &Label::builder()
-            .label(t("settings_focus.share_across_devices"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    share_title_row.append(&make_pending_badge());
-    share_col.append(&share_title_row);
-    share_col.append(
-        &Label::builder()
-            .label(t("settings_focus.share_across_devices_desc"))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    share_row.append(&share_col);
-    let share_sw = Switch::new(cfg.borrow().share_across_devices);
-    share_sw.set_valign(Align::Center);
-    {
-        let c = cfg.clone();
-        share_sw.connect_state_set(move |_, active| {
-            c.borrow_mut().share_across_devices = active;
-            let _ = c.borrow().save();
-            glib::Propagation::Proceed
-        });
-    }
-    share_row.append(&*share_sw);
-    share_card.append(&share_row);
-    pane.append(&surface::section_card(&share_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // 4. Tarjeta "Estado de enfoque" (Por implementar, con navegación a subvista)
-    let status_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let status_inner = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .build();
-    let status_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-    let status_title_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    status_title_row.append(
-        &Label::builder()
-            .label(t("settings_focus.status_title"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    status_title_row.append(&make_pending_badge());
-    status_col.append(&status_title_row);
-    status_col.append(
-        &Label::builder()
-            .label(t("settings_focus.status_desc"))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    status_inner.append(&status_col);
-    let status_val_lbl = Label::builder()
-        .label(if cfg.borrow().share_focus_status {
-            t("settings_focus.state_on")
-        } else {
-            t("settings_focus.state_off")
-        })
-        .css_classes(["card-section-sub"])
-        .valign(Align::Center)
-        .build();
-    status_inner.append(&status_val_lbl);
-    status_inner.append(
-        &Image::builder()
-            .icon_name("go-next-symbolic")
-            .pixel_size(14)
-            .css_classes(["net-row-chevron"])
-            .valign(Align::Center)
-            .build(),
-    );
-    let status_btn = Button::builder()
-        .child(&status_inner)
-        .css_classes(["net-service-row"])
-        .has_frame(false)
-        .hexpand(true)
-        .build();
-    {
-        let nav = navigate.clone();
-        status_btn.connect_clicked(move |_| {
-            nav(FOCUS_STATUS_SUBPANEL_ID);
-        });
-    }
-    status_card.append(&status_btn);
-    pane.append(&surface::section_card(&status_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // 5. Botón de ayuda (?) en la esquina inferior derecha
-    let footer = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .halign(Align::End)
-        .margin_top(2)
-        .build();
-    let (help_wrap, _) = button::help(t("settings_focus.help_tooltip"));
-    footer.append(&help_wrap);
-    pane.append(&footer);
-
-    // Refresco reactivo de la lista de enfoques y etiquetas de estado
-    let rebuild_modes: Rc<dyn Fn()> = {
-        let card = modes_card.clone();
-        let cfg_r = cfg.clone();
-        let sel_r = selected_mode_id.clone();
-        let nav_r = navigate.clone();
-        let share_sw_r = share_sw.clone();
-        let status_lbl_r = status_val_lbl.clone();
-        Rc::new(move || {
-            while let Some(child) = card.first_child() {
-                card.remove(&child);
-            }
-            let conf = cfg_r.borrow().clone();
-            share_sw_r.set_active(conf.share_across_devices);
-            status_lbl_r.set_label(if conf.share_focus_status {
-                t("settings_focus.state_on")
-            } else {
-                t("settings_focus.state_off")
-            });
-
-            let active_now_id = conf.active_mode_now().map(|m| m.id.clone());
-
-            for (idx, mode) in conf.modes.iter().enumerate() {
-                if idx > 0 {
-                    card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-                }
-                let row = GtkBox::builder()
-                    .orientation(Orientation::Horizontal)
-                    .spacing(12)
-                    .build();
-
-                let (top, bot) = palette_for_color(&mode.color);
-                row.append(&badge::badge(
-                    28,
-                    &mode.icon,
-                    15,
-                    WIFI_BADGE_SQUIRCLE_RADIUS,
-                    top,
-                    bot,
-                ));
-
-                let text_col = GtkBox::builder()
-                    .orientation(Orientation::Vertical)
-                    .spacing(1)
-                    .hexpand(true)
-                    .valign(Align::Center)
-                    .build();
-                text_col.append(
-                    &Label::builder()
-                        .label(&mode.name)
-                        .css_classes(["wifi-row-title"])
-                        .xalign(0.0)
-                        .build(),
-                );
-                if mode.schedule.enabled {
-                    text_col.append(
-                        &Label::builder()
-                            .label(&tf(
-                                "settings_focus.schedule_prefix",
-                                &[("schedule", &mode.schedule.summary_label())],
-                            ))
-                            .css_classes(["card-section-sub"])
-                            .xalign(0.0)
-                            .build(),
-                    );
-                }
-                row.append(&text_col);
-
-                if active_now_id.as_deref() == Some(mode.id.as_str()) {
-                    row.append(
-                        &Label::builder()
-                            .label(t("settings_focus.state_on"))
-                            .css_classes(["card-section-sub"])
-                            .valign(Align::Center)
-                            .build(),
-                    );
-                }
-
-                row.append(
-                    &Image::builder()
-                        .icon_name("go-next-symbolic")
-                        .pixel_size(14)
-                        .css_classes(["net-row-chevron"])
-                        .valign(Align::Center)
-                        .build(),
-                );
-
-                let btn = Button::builder()
-                    .child(&row)
-                    .css_classes(["net-service-row"])
-                    .has_frame(false)
-                    .hexpand(true)
-                    .build();
-                let mode_id = mode.id.clone();
-                let sel_c = sel_r.clone();
-                let nav_c = nav_r.clone();
-                btn.connect_clicked(move |_| {
-                    *sel_c.borrow_mut() = mode_id.clone();
-                    nav_c(FOCUS_DETAIL_SUBPANEL_ID);
-                });
-                card.append(&btn);
-            }
-        })
-    };
-
-    // Popover de "Agregar enfoque..." (presets rápidos + nombre personalizado)
-    {
-        let pop_box = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(4)
-            .width_request(240)
-            .build();
-        pop_box.append(
-            &Label::builder()
-                .label(t("settings_focus.new_focus"))
-                .css_classes(["wifi-section-title"])
-                .xalign(0.0)
-                .margin_start(6)
-                .margin_top(2)
-                .build(),
-        );
-
-        let name_entry = Entry::builder()
-            .placeholder_text(t("settings_focus.custom_name_placeholder"))
-            .hexpand(true)
-            .margin_start(4)
-            .margin_end(4)
-            .build();
-        pop_box.append(&name_entry);
-
-        let (create_wrap, create_btn) = button::pill(t("settings_focus.create_focus_btn"), surface::Pill::Accent);
-        create_wrap.set_halign(Align::End);
-        create_wrap.set_margin_end(4);
-        create_wrap.set_margin_top(2);
-        {
-            let entry_c = name_entry.clone();
-            let cfg_c = cfg.clone();
-            let sel_c = selected_mode_id.clone();
-            let nav_c = navigate.clone();
-            let pop_c = add_popover.clone();
-            let rf_c = rebuild_modes.clone();
-            create_btn.connect_clicked(move |_| {
-                let text = entry_c.text().trim().to_string();
-                if text.is_empty() {
-                    return;
-                }
-                let new_id = {
-                    let mut guard = cfg_c.borrow_mut();
-                    let id = guard.add_custom_mode(&text, "weather-clear-night-symbolic", "blue");
-                    let _ = guard.save();
-                    id
-                };
-                entry_c.set_text("");
-                pop_c.popdown();
-                rf_c();
-                *sel_c.borrow_mut() = new_id;
-                nav_c(FOCUS_DETAIL_SUBPANEL_ID);
-            });
-        }
-        pop_box.append(&create_wrap);
-
-        pop_box.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-        pop_box.append(
-            &Label::builder()
-                .label(t("settings_focus.suggestions"))
-                .css_classes(["card-section-sub"])
-                .xalign(0.0)
-                .margin_start(6)
-                .margin_top(2)
-                .build(),
-        );
-
-        for &(preset_key, preset_icon, preset_color) in &QUICK_PRESETS {
-            let preset_name = t(preset_key);
-            let item_btn = button::menu_row(preset_name);
-            let cfg_c = cfg.clone();
-            let sel_c = selected_mode_id.clone();
-            let nav_c = navigate.clone();
-            let pop_c = add_popover.clone();
-            let rf_c = rebuild_modes.clone();
-            item_btn.connect_clicked(move |_| {
-                let new_id = {
-                    let mut guard = cfg_c.borrow_mut();
-                    let id = guard.add_custom_mode(preset_name, preset_icon, preset_color);
-                    let _ = guard.save();
-                    id
-                };
-                pop_c.popdown();
-                rf_c();
-                *sel_c.borrow_mut() = new_id;
-                nav_c(FOCUS_DETAIL_SUBPANEL_ID);
-            });
-            pop_box.append(&item_btn);
-        }
-
-        popover::set_content(&add_popover, &pop_box);
-        let pop_open = add_popover.clone();
-        add_btn.connect_clicked(move |_| {
-            pop_open.popup();
-        });
-    }
-
-    rebuild_modes();
-    (scrolled, rebuild_modes)
-}
-
-fn build_focus_detail_pane(
-    cfg: &Rc<RefCell<FocusConfig>>,
-    selected_mode_id: &Rc<RefCell<String>>,
-    navigate: &Rc<dyn Fn(&str)>,
-) -> (ScrolledWindow, Rc<dyn Fn()>) {
-    let scrolled = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .vscrollbar_policy(PolicyType::Automatic)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-
-    let pane = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .css_classes(["wifi-content-pane"])
-        .valign(Align::Start)
-        .vexpand(false)
-        .build();
-    scrolled.set_child(Some(&pane));
-
-    let pane_c = pane.clone();
-    let cfg_c = cfg.clone();
-    let sel_c = selected_mode_id.clone();
-    let nav_c = navigate.clone();
-
-    let rebuild: Rc<dyn Fn()> = Rc::new(move || {
-        while let Some(child) = pane_c.first_child() {
-            pane_c.remove(&child);
-        }
-        let mode_id = sel_c.borrow().clone();
-        let (mode, is_manual_active) = {
-            let guard = cfg_c.borrow();
-            let Some(m) = guard.mode_by_id(&mode_id).cloned() else {
-                return;
+    let (window, stack) = (window.clone(), stack.clone());
+    let built: RefCell<HashMap<String, Refresh>> = RefCell::default();
+    let load = move |id: &str| {
+        let known = built.borrow().get(id).cloned();
+        let refresh = known.unwrap_or_else(|| {
+            let fill = match id {
+                FOCUS_DETAIL_SUBPANEL_ID => fill_detail,
+                FOCUS_STATUS_SUBPANEL_ID => fill_status,
+                _ => fill_main,
             };
-            let manual = guard.active_focus_id.as_deref() == Some(mode_id.as_str());
-            (m, manual)
-        };
-
-        // 1. Tarjeta de cabecera + activación real del modo de Enfoque
-        let hdr_card = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(12)
-            .css_classes(["wifi-card-compact", "wifi-header-section"])
-            .build();
-        let (top, bot) = palette_for_color(&mode.color);
-        hdr_card.append(&badge::badge(
-            34,
-            &mode.icon,
-            18,
-            WIFI_BADGE_SQUIRCLE_RADIUS,
-            top,
-            bot,
-        ));
-        let hdr_col = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(2)
-            .hexpand(true)
-            .valign(Align::Center)
-            .build();
-        hdr_col.append(
-            &Label::builder()
-                .label(&mode.name)
-                .css_classes(["card-section-title"])
-                .xalign(0.0)
-                .build(),
-        );
-        let subtitle_text = if mode.id == "do-not-disturb" {
-            t("settings_focus.subtitle_dnd")
-        } else if mode.id == "reduce-interruptions" {
-            t("settings_focus.subtitle_reduce_interruptions")
-        } else {
-            t("settings_focus.subtitle_custom")
-        };
-        hdr_col.append(
-            &Label::builder()
-                .label(subtitle_text)
-                .css_classes(["card-section-sub"])
-                .wrap(true)
-                .xalign(0.0)
-                .build(),
-        );
-        hdr_card.append(&hdr_col);
-
-        let active_sw = Switch::new(is_manual_active);
-        active_sw.set_valign(Align::Center);
-        {
-            let c = cfg_c.clone();
-            let id_c = mode.id.clone();
-            active_sw.connect_state_set(move |_, on| {
-                {
-                    let mut guard = c.borrow_mut();
-                    guard.active_focus_id = if on { Some(id_c.clone()) } else { None };
-                    guard.active_until = None;
-                    let _ = guard.save();
-                }
-                sync_gsettings_dnd(c.borrow().is_active_now());
-                glib::Propagation::Proceed
-            });
-        }
-        hdr_card.append(&*active_sw);
-        pane_c.append(&surface::section_card(&hdr_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-        // 2. Sección "Permitir notificaciones"
-        pane_c.append(
-            &Label::builder()
-                .label(t("settings_focus.section_allow_notifications"))
-                .css_classes(["wifi-section-title"])
-                .xalign(0.0)
-                .margin_top(4)
-                .build(),
-        );
-        let allow_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-
-        // 2a. Personas permitidas (Por implementar)
-        let people_row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(10)
-            .css_classes(["wifi-pref-row"])
-            .build();
-        people_row.append(
-            &Label::builder()
-                .label(t("settings_focus.allowed_people"))
-                .css_classes(["wifi-row-title"])
-                .xalign(0.0)
-                .hexpand(true)
-                .valign(Align::Center)
-                .build(),
-        );
-        people_row.append(&make_pending_badge());
-        people_row.append(
-            &Label::builder()
-                .label(t("settings_focus.none_allowed"))
-                .css_classes(["card-section-sub"])
-                .valign(Align::Center)
-                .build(),
-        );
-        allow_card.append(&people_row);
-        allow_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-        // 2b. Apps permitidas (REAL)
-        let apps_hdr_row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(10)
-            .css_classes(["wifi-pref-row"])
-            .build();
-        let apps_hdr_col = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(1)
-            .hexpand(true)
-            .build();
-        apps_hdr_col.append(
-            &Label::builder()
-                .label(t("settings_focus.allowed_apps"))
-                .css_classes(["wifi-row-title"])
-                .xalign(0.0)
-                .build(),
-        );
-        apps_hdr_col.append(
-            &Label::builder()
-                .label(t("settings_focus.allowed_apps_desc"))
-                .css_classes(["card-section-sub"])
-                .wrap(true)
-                .xalign(0.0)
-                .build(),
-        );
-        apps_hdr_row.append(&apps_hdr_col);
-
-        let allowed_list_box = GtkBox::builder().orientation(Orientation::Vertical).build();
-        let refresh_allowed_apps: Rc<dyn Fn()> = {
-            let list_b = allowed_list_box.clone();
-            let c = cfg_c.clone();
-            let id_c = mode.id.clone();
-            Rc::new(move || {
-                while let Some(ch) = list_b.first_child() {
-                    list_b.remove(&ch);
-                }
-                let apps = c
-                    .borrow()
-                    .mode_by_id(&id_c)
-                    .map(|m| m.allowed_apps.clone())
-                    .unwrap_or_default();
-                if apps.is_empty() {
-                    let empty = GtkBox::builder()
-                        .orientation(Orientation::Horizontal)
-                        .css_classes(["wifi-pref-row"])
-                        .margin_start(14)
-                        .build();
-                    empty.append(
-                        &Label::builder()
-                            .label(t("settings_focus.no_allowed_apps"))
-                            .css_classes(["card-section-sub"])
-                            .xalign(0.0)
-                            .build(),
-                    );
-                    list_b.append(&empty);
-                    return;
-                }
-                for app_name in apps {
-                    list_b.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-                    let r = GtkBox::builder()
-                        .orientation(Orientation::Horizontal)
-                        .spacing(10)
-                        .css_classes(["wifi-pref-row"])
-                        .margin_start(14)
-                        .build();
-                    r.append(
-                        &Label::builder()
-                            .label(&app_name)
-                            .css_classes(["wifi-row-title"])
-                            .xalign(0.0)
-                            .hexpand(true)
-                            .valign(Align::Center)
-                            .build(),
-                    );
-                    let rm_btn = Button::builder()
-                        .icon_name("window-close-symbolic")
-                        .tooltip_text(t("settings_focus.remove_app_tooltip"))
-                        .has_frame(false)
-                        .css_classes(["flat"])
-                        .valign(Align::Center)
-                        .build();
-                    let c_rm = c.clone();
-                    let id_rm = id_c.clone();
-                    let app_rm = app_name.clone();
-                    let list_rm = list_b.clone();
-                    let r_rm = r.clone();
-                    rm_btn.connect_clicked(move |_| {
-                        {
-                            let mut guard = c_rm.borrow_mut();
-                            if let Some(m) = guard.mode_by_id_mut(&id_rm) {
-                                m.allowed_apps.retain(|x| !x.eq_ignore_ascii_case(&app_rm));
-                            }
-                            let _ = guard.save();
-                        }
-                        if let Some(prev) = r_rm.prev_sibling() {
-                            list_rm.remove(&prev);
-                        }
-                        list_rm.remove(&r_rm);
-                    });
-                    r.append(&rm_btn);
-                    list_b.append(&r);
-                }
-            })
-        };
-
-        let (add_app_wrap, add_app_btn) = button::pill(t("settings_focus.add_app_btn"), surface::Pill::Soft);
-        let apps_pop = Popover::builder()
-            .autohide(true)
-            .position(gtk4::PositionType::Bottom)
-            .build();
-        apps_pop.set_parent(&add_app_btn);
-        let apps_pop_unroot = apps_pop.clone();
-        add_app_btn.connect_unrealize(move |_| {
-            apps_pop_unroot.unparent();
+            let refresh = live_page(&window, &stack, id, &navigate, &shown, fill);
+            built.borrow_mut().insert(id.to_string(), refresh.clone());
+            refresh
         });
-        {
-            let pop_open = apps_pop.clone();
-            let c_pop = cfg_c.clone();
-            let id_pop = mode.id.clone();
-            let rf_apps = refresh_allowed_apps.clone();
-            add_app_btn.connect_clicked(move |_| {
-                let scroll = ScrolledWindow::builder()
-                    .hscrollbar_policy(PolicyType::Never)
-                    .vscrollbar_policy(PolicyType::Automatic)
-                    .max_content_height(280)
-                    .propagate_natural_height(true)
-                    .width_request(230)
-                    .build();
-                let list = GtkBox::builder()
-                    .orientation(Orientation::Vertical)
-                    .spacing(2)
-                    .build();
-                let already = c_pop
-                    .borrow()
-                    .mode_by_id(&id_pop)
-                    .map(|m| m.allowed_apps.clone())
-                    .unwrap_or_default();
-                let installed = load_sorted_unique_apps();
-                let mut added_count = 0usize;
-                for app in installed {
-                    if already.iter().any(|a| a.eq_ignore_ascii_case(&app.name)) {
-                        continue;
-                    }
-                    let row_b = button::menu_row(&app.name);
-                    let c_sel = c_pop.clone();
-                    let id_sel = id_pop.clone();
-                    let name_sel = app.name.clone();
-                    let pop_sel = pop_open.clone();
-                    let rf_sel = rf_apps.clone();
-                    row_b.connect_clicked(move |_| {
-                        {
-                            let mut guard = c_sel.borrow_mut();
-                            if let Some(m) = guard.mode_by_id_mut(&id_sel) {
-                                if !m
-                                    .allowed_apps
-                                    .iter()
-                                    .any(|a| a.eq_ignore_ascii_case(&name_sel))
-                                {
-                                    m.allowed_apps.push(name_sel.clone());
-                                    m.allowed_apps.sort_by_key(|a| a.to_ascii_lowercase());
-                                }
-                            }
-                            let _ = guard.save();
-                        }
-                        pop_sel.popdown();
-                        rf_sel();
-                    });
-                    list.append(&row_b);
-                    added_count += 1;
-                }
-                if added_count == 0 {
-                    list.append(
-                        &Label::builder()
-                            .label(t("settings_focus.all_apps_allowed"))
-                            .css_classes(["card-section-sub"])
-                            .margin_top(6)
-                            .margin_bottom(6)
-                            .margin_start(8)
-                            .margin_end(8)
-                            .build(),
-                    );
-                }
-                scroll.set_child(Some(&list));
-                popover::set_content(&pop_open, &scroll);
-                pop_open.popup();
-            });
-        }
-        apps_hdr_row.append(&add_app_wrap);
-        allow_card.append(&apps_hdr_row);
-        allow_card.append(&allowed_list_box);
-        refresh_allowed_apps();
-        pane_c.append(&surface::section_card(&allow_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-        // 3. Sección "Opciones"
-        pane_c.append(
-            &Label::builder()
-                .label(t("settings_focus.section_options"))
-                .css_classes(["wifi-section-title"])
-                .xalign(0.0)
-                .margin_top(4)
-                .build(),
-        );
-        let opts_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-
-        // 3a. Permitir notificaciones urgentes (REAL)
-        opts_card.append(&make_focus_switch_row(
-            t("settings_focus.allow_urgent"),
-            Some(t("settings_focus.allow_urgent_desc")),
-            mode.allow_urgent,
-            false,
-            {
-                let c = cfg_c.clone();
-                let id_c = mode.id.clone();
-                move |v| {
-                    let mut guard = c.borrow_mut();
-                    if let Some(m) = guard.mode_by_id_mut(&id_c) {
-                        m.allow_urgent = v;
-                    }
-                    let _ = guard.save();
-                }
-            },
-        ));
-        opts_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-        // 3b. Silenciar globos de notificación en el Dock (REAL)
-        opts_card.append(&make_focus_switch_row(
-            t("settings_focus.hide_dock_badges"),
-            Some(t("settings_focus.hide_dock_badges_desc")),
-            mode.silence_badges,
-            false,
-            {
-                let c = cfg_c.clone();
-                let id_c = mode.id.clone();
-                move |v| {
-                    let mut guard = c.borrow_mut();
-                    if let Some(m) = guard.mode_by_id_mut(&id_c) {
-                        m.silence_badges = v;
-                    }
-                    let _ = guard.save();
-                }
-            },
-        ));
-        opts_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-        // 3c. Atenuar pantalla bloqueada (Por implementar)
-        opts_card.append(&make_focus_switch_row(
-            t("settings_focus.dim_lock_screen"),
-            None,
-            mode.dim_lock_screen,
-            true,
-            {
-                let c = cfg_c.clone();
-                let id_c = mode.id.clone();
-                move |v| {
-                    let mut guard = c.borrow_mut();
-                    if let Some(m) = guard.mode_by_id_mut(&id_c) {
-                        m.dim_lock_screen = v;
-                    }
-                    let _ = guard.save();
-                }
-            },
-        ));
-        pane_c.append(&surface::section_card(&opts_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-        // 4. Sección "Establecer horario" (REAL)
-        pane_c.append(
-            &Label::builder()
-                .label(t("settings_focus.section_schedule"))
-                .css_classes(["wifi-section-title"])
-                .xalign(0.0)
-                .margin_top(4)
-                .build(),
-        );
-        let sched_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-        sched_card.append(&make_focus_switch_row(
-            t("settings_focus.enable_schedule"),
-            Some(t("settings_focus.enable_schedule_desc")),
-            mode.schedule.enabled,
-            false,
-            {
-                let c = cfg_c.clone();
-                let id_c = mode.id.clone();
-                move |v| {
-                    {
-                        let mut guard = c.borrow_mut();
-                        if let Some(m) = guard.mode_by_id_mut(&id_c) {
-                            m.schedule.enabled = v;
-                        }
-                        let _ = guard.save();
-                    }
-                    sync_gsettings_dnd(c.borrow().is_active_now());
-                }
-            },
-        ));
-        sched_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-        let times_row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(12)
-            .css_classes(["wifi-pref-row"])
-            .build();
-        times_row.append(
-            &Label::builder()
-                .label(t("settings_focus.schedule_from"))
-                .css_classes(["wifi-row-title"])
-                .valign(Align::Center)
-                .build(),
-        );
-        let start_lbl = Label::builder()
-            .label(&format!(
-                "{:02}:{:02}",
-                mode.schedule.start_hour, mode.schedule.start_minute
-            ))
-            .css_classes(["card-section-sub"])
-            .valign(Align::Center)
-            .build();
-        times_row.append(&build_hour_menu_button(&start_lbl, {
-            let c = cfg_c.clone();
-            let id_c = mode.id.clone();
-            let lbl = start_lbl.clone();
-            move |h, m| {
-                {
-                    let mut guard = c.borrow_mut();
-                    if let Some(mode_mut) = guard.mode_by_id_mut(&id_c) {
-                        mode_mut.schedule.start_hour = h;
-                        mode_mut.schedule.start_minute = m;
-                    }
-                    let _ = guard.save();
-                }
-                lbl.set_label(&format!("{h:02}:{m:02}"));
-                sync_gsettings_dnd(c.borrow().is_active_now());
-            }
-        }));
-
-        times_row.append(
-            &Label::builder()
-                .label(t("settings_focus.schedule_to"))
-                .css_classes(["wifi-row-title"])
-                .margin_start(16)
-                .valign(Align::Center)
-                .build(),
-        );
-        let end_lbl = Label::builder()
-            .label(&format!(
-                "{:02}:{:02}",
-                mode.schedule.end_hour, mode.schedule.end_minute
-            ))
-            .css_classes(["card-section-sub"])
-            .valign(Align::Center)
-            .build();
-        times_row.append(&build_hour_menu_button(&end_lbl, {
-            let c = cfg_c.clone();
-            let id_c = mode.id.clone();
-            let lbl = end_lbl.clone();
-            move |h, m| {
-                {
-                    let mut guard = c.borrow_mut();
-                    if let Some(mode_mut) = guard.mode_by_id_mut(&id_c) {
-                        mode_mut.schedule.end_hour = h;
-                        mode_mut.schedule.end_minute = m;
-                    }
-                    let _ = guard.save();
-                }
-                lbl.set_label(&format!("{h:02}:{m:02}"));
-                sync_gsettings_dnd(c.borrow().is_active_now());
-            }
-        }));
-        sched_card.append(&times_row);
-        pane_c.append(&surface::section_card(&sched_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-        // 5. Filtros de enfoque (Por implementar)
-        let filter_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-        let filter_row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(10)
-            .css_classes(["wifi-pref-row"])
-            .build();
-        let filter_col = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(2)
-            .hexpand(true)
-            .build();
-        let filter_title = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(8)
-            .build();
-        filter_title.append(
-            &Label::builder()
-                .label(t("settings_focus.focus_filters"))
-                .css_classes(["wifi-row-title"])
-                .xalign(0.0)
-                .build(),
-        );
-        filter_title.append(&make_pending_badge());
-        filter_col.append(&filter_title);
-        filter_col.append(
-            &Label::builder()
-                .label(t("settings_focus.focus_filters_desc"))
-                .css_classes(["card-section-sub"])
-                .wrap(true)
-                .xalign(0.0)
-                .build(),
-        );
-        filter_row.append(&filter_col);
-        filter_card.append(&filter_row);
-        pane_c.append(&surface::section_card(&filter_card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-        // 6. Eliminar enfoque (solo para enfoques personalizados)
-        if !mode.builtin {
-            let del_row = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .halign(Align::End)
-                .margin_top(4)
-                .build();
-            let (del_wrap, del_btn) = button::pill(t("settings_focus.delete_focus_btn"), surface::Pill::Soft);
-            let c_del = cfg_c.clone();
-            let id_del = mode.id.clone();
-            let nav_del = nav_c.clone();
-            del_btn.connect_clicked(move |_| {
-                {
-                    let mut guard = c_del.borrow_mut();
-                    guard.remove_custom_mode(&id_del);
-                    let _ = guard.save();
-                }
-                sync_gsettings_dnd(c_del.borrow().is_active_now());
-                nav_del(FOCUS_PANEL_ID);
-            });
-            del_row.append(&del_wrap);
-            pane_c.append(&del_row);
-        }
-    });
-
-    (scrolled, rebuild)
-}
-
-fn build_focus_status_pane(cfg: &Rc<RefCell<FocusConfig>>) -> (ScrolledWindow, Rc<dyn Fn()>) {
-    let scrolled = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .vscrollbar_policy(PolicyType::Automatic)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-
-    let pane = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .css_classes(["wifi-content-pane"])
-        .valign(Align::Start)
-        .vexpand(false)
-        .build();
-    scrolled.set_child(Some(&pane));
-
-    let card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    let col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .build();
-    let title_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    title_row.append(
-        &Label::builder()
-            .label(t("settings_focus.share_focus_status"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    title_row.append(&make_pending_badge());
-    col.append(&title_row);
-    col.append(
-        &Label::builder()
-            .label(t("settings_focus.share_focus_status_desc"))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    row.append(&col);
-    let sw = Switch::new(cfg.borrow().share_focus_status);
-    sw.set_valign(Align::Center);
-    {
-        let c = cfg.clone();
-        sw.connect_state_set(move |_, active| {
-            c.borrow_mut().share_focus_status = active;
-            let _ = c.borrow().save();
-            glib::Propagation::Proceed
-        });
-    }
-    row.append(&*sw);
-    card.append(&row);
-    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    let refresh: Rc<dyn Fn()> = {
-        let c = cfg.clone();
-        let sw_c = sw.clone();
-        Rc::new(move || {
-            sw_c.set_active(c.borrow().share_focus_status);
-        })
+        refresh();
     };
-    (scrolled, refresh)
+    (Rc::new(load), Rc::new(title))
 }
 
-fn make_focus_switch_row<F>(
-    title: &str,
-    subtitle: Option<&str>,
-    initial: bool,
-    pending: bool,
-    on_toggle: F,
-) -> GtkBox
-where
-    F: Fn(bool) + 'static,
-{
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    let col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-    let title_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    title_row.append(
-        &Label::builder()
-            .label(title)
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    if pending {
-        title_row.append(&make_pending_badge());
+/// Lo que necesita una página para trabajar.
+#[derive(Clone)]
+pub(crate) struct Page {
+    pub window: ApplicationWindow,
+    navigate: Navigate,
+    refresh: Refresh,
+    /// El perfil cuya página se ve.
+    shown: Rc<RefCell<String>>,
+}
+
+impl Page {
+    /// Vuelve a llenar la página, cuando acabe lo que se esté haciendo: suele pedirlo uno de sus controles.
+    pub(crate) fn refresh(&self) {
+        let refresh = self.refresh.clone();
+        glib::idle_add_local_once(move || refresh());
     }
-    col.append(&title_row);
-    if let Some(sub) = subtitle {
-        col.append(
-            &Label::builder()
-                .label(sub)
-                .css_classes(["card-section-sub"])
-                .wrap(true)
-                .xalign(0.0)
-                .build(),
-        );
+
+    pub(crate) fn open(&self, mode: &str) {
+        self.shown.replace(mode.to_string());
+        (self.navigate)(FOCUS_DETAIL_SUBPANEL_ID);
     }
-    row.append(&col);
-    let sw = Switch::new(initial);
-    sw.set_valign(Align::Center);
-    sw.connect_state_set(move |_, active| {
-        on_toggle(active);
-        glib::Propagation::Proceed
+
+    /// El perfil de la página, como esté guardado ahora.
+    pub(crate) fn mode(&self) -> FocusModeConfig {
+        FocusConfig::load().mode_by_id(&self.shown.borrow()).cloned().unwrap_or_default()
+    }
+
+    /// Cambia la configuración a partir de la que haya ahora, sin rehacer la página.
+    pub(crate) fn change<T>(&self, edit: impl FnOnce(&mut FocusConfig) -> T) -> T {
+        let mut config = FocusConfig::load();
+        let out = edit(&mut config);
+        if let Err(err) = config.save() {
+            show_mac_alert(&self.window, t("settings_focus.save_error"), &err.to_string());
+        }
+        out
+    }
+
+    pub(crate) fn change_mode(&self, edit: impl FnOnce(&mut FocusModeConfig)) {
+        self.change(|config| {
+            if let Some(mode) = config.mode_by_id_mut(&self.shown.borrow()) {
+                edit(mode);
+            }
+        });
+    }
+
+    /// Lo mismo, y la página se rehace con lo nuevo.
+    pub(crate) fn update_mode(&self, edit: impl FnOnce(&mut FocusModeConfig)) {
+        self.change_mode(edit);
+        self.refresh();
+    }
+}
+
+/// Una página que se vacía y se llena entera cada vez que cambia algo, también si el enfoque se enciende o se
+/// apaga desde otro sitio.
+fn live_page(window: &ApplicationWindow, stack: &Stack, id: &str, navigate: &Navigate, shown: &Rc<RefCell<String>>, fill: fn(&Page, &GtkBox)) -> Refresh {
+    let (scrolled, column) = page();
+    crate::configure_right_pane_widget(scrolled.upcast_ref());
+    stack.add_named(&scrolled, Some(id));
+    let page: Rc<OnceCell<Page>> = Rc::default();
+    let own = page.clone();
+    let refresh: Refresh = Rc::new(move || {
+        while let Some(child) = column.first_child() {
+            column.remove(&child);
+        }
+        if let Some(page) = own.get() {
+            fill(page, &column);
+        }
     });
-    row.append(&*sw);
+    let _ = page.set(Page { window: window.clone(), navigate: navigate.clone(), refresh: refresh.clone(), shown: shown.clone() });
+    if id == FOCUS_PANEL_ID {
+        let active = || FocusConfig::load().active_mode_now().map(|m| m.id.clone());
+        let (seen, again, weak) = (RefCell::new(active()), refresh.clone(), scrolled.downgrade());
+        glib::timeout_add_seconds_local(1, move || {
+            let Some(pane) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if pane.is_mapped() {
+                let now = active();
+                if seen.replace(now.clone()) != now {
+                    again();
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+    refresh
+}
+
+// ---- Piezas ------------------------------------------------------------------------------
+
+pub(crate) fn title_label(text: &str) -> Label {
+    Label::builder().label(text).css_classes(["mui-row-title"]).xalign(0.0).ellipsize(gtk4::pango::EllipsizeMode::End).build()
+}
+
+/// Título y, debajo, un texto gris.
+pub(crate) fn texts(title: &str, about: &str) -> GtkBox {
+    let texts = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).valign(Align::Center).build();
+    texts.append(&title_label(title));
+    if !about.is_empty() {
+        texts.append(&Label::builder().label(about).css_classes(["mui-row-subtitle"]).xalign(0.0).wrap(true).max_width_chars(60).build());
+    }
+    texts
+}
+
+fn value(text: &str) -> Label {
+    Label::builder().label(text).css_classes(["mui-row-value"]).build()
+}
+
+/// Fila que lleva a otro sitio, con lo que se le dé delante.
+pub(crate) fn nav_row(lead: Option<&Overlay>, title: &str, about: &str, state: &str, act: impl Fn() + 'static) -> Button {
+    let row = GtkBox::builder().spacing(9).build();
+    if let Some(lead) = lead {
+        row.append(lead);
+    }
+    row.append(&texts(title, about));
+    if !state.is_empty() {
+        row.append(&value(state));
+    }
+    row.append(&chevron());
+    let button = row_button(&row, act);
+    if !about.is_empty() {
+        button.add_css_class("focus-tall");
+    }
+    button
+}
+
+pub(crate) fn switch_row(title: &str, about: Option<&str>, on: bool, change: impl Fn(bool) + 'static) -> GtkBox {
+    let switch = MacSwitch::new(on);
+    switch.connect_state_set(move |_, on| {
+        change(on);
+        Propagation::Proceed
+    });
+    list::row(title, about, switch.widget())
+}
+
+/// Lo que se ve en una tarjeta en la que todavía no hay nada.
+fn nothing(text: &str) -> GtkBox {
+    let row = list::empty_row();
+    row.append(&Label::builder().label(text).css_classes(["mui-row-subtitle"]).hexpand(true).halign(Align::Center).build());
     row
 }
 
-fn build_hour_menu_button<F>(value_lbl: &Label, on_select: F) -> Button
-where
-    F: Fn(u8, u8) + 'static,
-{
-    let popover = Popover::builder()
-        .autohide(true)
-        .position(gtk4::PositionType::Bottom)
-        .build();
-    let scroll = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .vscrollbar_policy(PolicyType::Automatic)
-        .max_content_height(240)
-        .propagate_natural_height(true)
-        .width_request(110)
-        .build();
-    let list = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .build();
-
-    let cb = Rc::new(on_select);
-    for hour in 0u8..24 {
-        for minute in [0u8, 30u8] {
-            let text = format!("{hour:02}:{minute:02}");
-            let btn = button::menu_row(&text);
-            let cb_c = cb.clone();
-            let pop_c = popover.clone();
-            btn.connect_clicked(move |_| {
-                cb_c(hour, minute);
-                pop_c.popdown();
-            });
-            list.append(&btn);
-        }
-    }
-    scroll.set_child(Some(&list));
-    popover::set_content(&popover, &scroll);
-
-    crate::select_row::dropdown(value_lbl, &popover)
+fn action_row(text: &str, act: impl Fn() + 'static) -> GtkBox {
+    let row = list::empty_row();
+    row.set_halign(Align::End);
+    let (wrap, button) = button::pill(text, Pill::Soft);
+    button.connect_clicked(move |_| act());
+    row.append(&wrap);
+    row
 }
 
-fn load_sorted_unique_apps() -> Vec<DesktopAppEntry> {
-    let mut apps = index_applications();
-    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    apps.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
-    apps.retain(|a| !a.name.trim().is_empty());
-    let _ = resolve_icon_file_path;
-    apps
+fn with_note(column: &GtkBox, title: &str, note: &str) {
+    let block = GtkBox::builder().orientation(Orientation::Vertical).spacing(3).build();
+    block.append(&section(title, None));
+    block.append(&footnote(note));
+    column.append(&block);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+// ---- Lista de perfiles --------------------------------------------------------------------
 
-    #[test]
-    fn focus_subpanel_detection_and_palettes_work() {
-        assert!(is_focus_subpanel(FOCUS_PANEL_ID));
-        assert!(is_focus_subpanel(FOCUS_DETAIL_SUBPANEL_ID));
-        assert!(is_focus_subpanel(FOCUS_STATUS_SUBPANEL_ID));
-        assert!(!is_focus_subpanel("notifications"));
-        assert_eq!(
-            palette_for_color("indigo"),
-            (COLOR_PRESETS[0].2, COLOR_PRESETS[0].3)
-        );
-        assert_eq!(
-            palette_for_color("unknown"),
-            (COLOR_PRESETS[0].2, COLOR_PRESETS[0].3)
-        );
-    }
+fn fill_main(page: &Page, column: &GtkBox) {
+    let config = FocusConfig::load();
+    let active = config.active_mode_now().map(|m| m.id.clone());
+    let row = |mode: &FocusModeConfig| {
+        let state = if active.as_ref() == Some(&mode.id) { t("settings_focus.state_on") } else { "" };
+        let (here, id) = (page.clone(), mode.id.clone());
+        let row = nav_row(Some(&mode_badge(&mode.icon, &mode.color, 24)), mode.display_name(), "", state, move || here.open(&id));
+        row.upcast::<Widget>()
+    };
+    let rows: Vec<Widget> = config.modes.iter().map(row).collect();
+    column.append(&card_of(&rows.iter().collect::<Vec<_>>()));
+    let (wrap, add) = button::pill(t("settings_focus.add_focus"), Pill::Soft);
+    wrap.set_halign(Align::End);
+    let here = page.clone();
+    add.connect_clicked(move |_| sheets::show_add(&here));
+    column.append(&wrap);
 
-    #[test]
-    fn focus_mode_config_defaults_match_tahoe_modes() {
-        let modes = malus_de_common::config::FocusModeConfig::default_modes();
-        assert_eq!(modes.len(), 2);
-        assert_eq!(modes[0].name, "No molestar");
-        assert_eq!(modes[1].name, "Menos interrupciones");
+    let here = page.clone();
+    let share = switch_row(t("settings_focus.share_devices"), Some(t("settings_focus.share_devices_about")), config.share_across_devices, move |on| {
+        here.change(|config| config.share_across_devices = on);
+    });
+    let share = card_of(&[share.upcast_ref()]);
+    share.set_margin_top(10);
+    column.append(&share);
+    let navigate = page.navigate.clone();
+    let state = t(if config.share_focus_status { "settings_focus.state_on" } else { "settings_focus.state_off" });
+    let status = nav_row(None, t("settings_focus.status_title"), t("settings_focus.status_about"), state, move || navigate(FOCUS_STATUS_SUBPANEL_ID));
+    let status = card_of(&[status.upcast_ref()]);
+    status.set_margin_top(10);
+    column.append(&status);
+    column.append(&footer(t("settings_focus.help"), &[]));
+}
+
+// ---- Un perfil -----------------------------------------------------------------------------
+
+/// «Ninguna permitida», «2 silenciadas».
+fn count_text(list: &FocusList) -> String {
+    let (none, one, many) = if list.silence {
+        ("settings_focus.silenced_none", "settings_focus.silenced_one", "settings_focus.silenced_many")
+    } else {
+        ("settings_focus.allowed_none", "settings_focus.allowed_one", "settings_focus.allowed_many")
+    };
+    match list.active().len() {
+        0 => t(none).to_string(),
+        1 => t(one).to_string(),
+        n => tf(many, &[("n", &n.to_string())]),
     }
+}
+
+fn fill_detail(page: &Page, column: &GtkBox) {
+    let mode = page.mode();
+    let name = mode.display_name().to_string();
+
+    let head = list::empty_row();
+    head.set_spacing(9);
+    head.append(&mode_badge(&mode.icon, &mode.color, 24));
+    let label = title_label(&name);
+    label.set_hexpand(true);
+    head.append(&label);
+    if mode.is_custom() {
+        let (wrap, edit) = button::pill(t("settings_focus.edit"), Pill::Soft);
+        wrap.set_valign(Align::Center);
+        let here = page.clone();
+        edit.connect_clicked(move |_| sheets::show_custom(&here, Some(here.mode())));
+        head.append(&wrap);
+    }
+    column.append(&card_of(&[head.upcast_ref()]));
+
+    let here = page.clone();
+    let about = tf("settings_focus.smart_about", &[("name", &name)]);
+    let smart = switch_row(t("settings_focus.smart"), Some(&about), mode.is_smart(), move |on| here.change_mode(|mode| mode.smart = Some(on)));
+    column.append(&card_of(&[smart.upcast_ref()]));
+
+    with_note(column, t("settings_focus.allow_title"), t("settings_focus.allow_about"));
+    let list_row = |list: &FocusList, allowed: &str, silenced: &str, show: fn(&Page)| {
+        let here = page.clone();
+        nav_row(None, t(if list.silence { silenced } else { allowed }), &count_text(list), "", move || show(&here))
+    };
+    let people = list_row(&mode.people, "settings_focus.people_allowed", "settings_focus.people_silenced", sheets::show_people);
+    let apps = list_row(&mode.apps, "settings_focus.apps_allowed", "settings_focus.apps_silenced", sheets::show_apps);
+    column.append(&card_of(&[people.upcast_ref(), apps.upcast_ref()]));
+
+    with_note(column, t("settings_focus.schedule_title"), t("settings_focus.schedule_about"));
+    let mut rows: Vec<Widget> = schedule::rows(page, &mode).into_iter().map(Cast::upcast).collect();
+    if rows.is_empty() {
+        rows.push(nothing(t("settings_focus.schedule_none")).upcast());
+    }
+    let here = page.clone();
+    rows.push(action_row(t("settings_focus.schedule_add"), move || schedule::show_kinds(&here)).upcast());
+    column.append(&card_of(&rows.iter().collect::<Vec<_>>()));
+
+    with_note(column, t("settings_focus.filters_title"), t("settings_focus.filters_about"));
+    let mut rows: Vec<Widget> = schedule::filter_rows(page, &mode).into_iter().map(Cast::upcast).collect();
+    if rows.is_empty() {
+        rows.push(nothing(t("settings_focus.filters_none")).upcast());
+    }
+    let here = page.clone();
+    rows.push(action_row(t("settings_focus.filter_add"), move || schedule::show_filters(&here)).upcast());
+    column.append(&card_of(&rows.iter().collect::<Vec<_>>()));
+
+    let (wrap, delete) = button::pill(t("settings_focus.delete"), Pill::Soft);
+    let here = page.clone();
+    delete.connect_clicked(move |_| {
+        let (page, title) = (here.clone(), tf("settings_focus.delete_title", &[("name", &name)]));
+        show_mac_confirm(&here.window, &title, t("settings_focus.delete_body"), t("settings_focus.delete_ok"), Pill::Destructive, move || {
+            let id = page.shown.borrow().clone();
+            page.change(|config| config.remove(&id));
+            (page.navigate)(FOCUS_PANEL_ID);
+        });
+    });
+    let buttons: &[&Widget] = if mode.id == DO_NOT_DISTURB { &[] } else { &[wrap.upcast_ref()] };
+    column.append(&footer(t("settings_focus.detail_help"), buttons));
+}
+
+// ---- Estado de enfoque -----------------------------------------------------------------------
+
+fn fill_status(page: &Page, column: &GtkBox) {
+    let config = FocusConfig::load();
+    let from = GtkBox::builder().orientation(Orientation::Vertical).spacing(column.spacing()).sensitive(config.share_focus_status).build();
+
+    let body = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).valign(Align::Center).build();
+    body.append(&texts(t("settings_focus.share_status"), t("settings_focus.share_status_about")));
+    let link = Button::builder().label(t("settings_focus.details")).css_classes(["screentime-link"]).halign(Align::Start).build();
+    let parent = page.window.clone();
+    link.connect_clicked(move |_| show_mac_alert(&parent, t("settings_focus.details_title"), t("settings_focus.details_body")));
+    body.append(&link);
+    let switch = MacSwitch::new(config.share_focus_status);
+    let (here, dimmed) = (page.clone(), from.clone());
+    switch.connect_state_set(move |_, on| {
+        here.change(|config| config.share_focus_status = on);
+        dimmed.set_sensitive(on);
+        Propagation::Proceed
+    });
+    switch.widget().set_valign(Align::Start);
+    let row = list::empty_row();
+    row.append(&body);
+    row.append(switch.widget());
+    column.append(&card_of(&[row.upcast_ref()]));
+
+    with_note(&from, t("settings_focus.share_from"), t("settings_focus.share_from_about"));
+    let row = |mode: &FocusModeConfig| {
+        let (here, id) = (page.clone(), mode.id.clone());
+        let row = switch_row(mode.display_name(), None, mode.shares_status, move |on| {
+            here.change(|config| config.mode_by_id_mut(&id).map(|mode| mode.shares_status = on));
+        });
+        row.upcast::<Widget>()
+    };
+    let rows: Vec<Widget> = config.modes.iter().map(row).collect();
+    from.append(&card_of(&rows.iter().collect::<Vec<_>>()));
+    column.append(&from);
+    column.append(&footer(t("settings_focus.details_body"), &[]));
+}
+
+/// La línea que separa dos partes de una hoja, dentro de una tarjeta.
+pub(crate) fn thin_line() -> gtk4::Separator {
+    gtk4::Separator::builder().css_classes(["mui-separator"]).margin_start(INSET).margin_end(INSET).build()
 }

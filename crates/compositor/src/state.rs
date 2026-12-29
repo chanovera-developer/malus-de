@@ -1053,6 +1053,14 @@ pub fn toplevel_is_modal(surface: &WlSurface) -> bool {
     })
 }
 
+/// Si la ventana está a pantalla completa o se le acaba de pedir que lo esté.
+fn is_or_will_be_fullscreen(window: &smithay::desktop::Window) -> bool {
+    match window.toplevel() {
+        Some(toplevel) => toplevel.with_pending_state(|state| state.states.contains(XdgState::Fullscreen)),
+        None => window.x11_surface().is_some_and(|x| x.is_fullscreen()),
+    }
+}
+
 pub fn toplevel_info(surface: &WlSurface) -> (Option<String>, Option<String>) {
     smithay::wayland::compositor::with_states(surface, |states| {
         if let Some(mutex) = states
@@ -3052,6 +3060,7 @@ impl MalusState {
                             icon_name: None,
                             is_minimized: false,
                             on_screen,
+                            fullscreen: is_or_will_be_fullscreen(window),
                         });
                     }
                 }
@@ -3081,6 +3090,7 @@ impl MalusState {
                         icon_name: None,
                         is_minimized: true,
                         on_screen: false,
+                        fullscreen: false,
                     });
                 }
             }
@@ -6299,6 +6309,7 @@ impl MalusState {
             icon_name: Some(icon_name),
             is_minimized,
             on_screen: !is_minimized,
+            fullscreen: false,
         }
     }
 
@@ -12917,6 +12928,7 @@ impl XdgShellHandler for MalusState {
             .map_element(window.clone(), output_geometry.loc, true);
         self.space.raise_element(&window, true);
         toplevel.send_configure();
+        self.notify_running_apps();
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
@@ -12977,6 +12989,7 @@ impl XdgShellHandler for MalusState {
         self.space.map_element(window.clone(), location, true);
         self.space.raise_element(&window, true);
         toplevel.send_configure();
+        self.notify_running_apps();
     }
 
     fn minimize_request(&mut self, surface: ToplevelSurface) {
@@ -15767,6 +15780,7 @@ mod tests {
                     icon_name: None,
                     is_minimized: false,
                     on_screen: true,
+                    fullscreen: false,
                 })
                 .collect();
             state.app_switcher.selected_index = 1;
@@ -15826,6 +15840,7 @@ mod tests {
                     icon_name: None,
                     is_minimized: false,
                     on_screen: true,
+                    fullscreen: false,
                 })
                 .collect();
             state.app_switcher.selected_index = 1;

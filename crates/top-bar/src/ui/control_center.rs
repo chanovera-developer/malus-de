@@ -6,6 +6,7 @@ use gtk4::{
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use malus_de_common::config::{ControlCenterConfig, ControlWidgetKind};
+use malus_de_common::focus::{FocusConfig, DO_NOT_DISTURB};
 use malus_de_common::i18n::t;
 use malus_de_common::ipc::{GlassMaterial, GlassRegion, IpcClient, IpcMessage};
 use std::cell::{Cell, RefCell};
@@ -72,9 +73,8 @@ thread_local! {
     static CC_ANIM_RUNNING: Cell<bool> = const { Cell::new(false) };
     /// Aparición del botón «Editar controles» respecto al resto de tarjetas al abrir.
     static CC_EDIT_REVEAL: Cell<f64> = const { Cell::new(1.0) };
-    /// Fin del Enfoque con duración.
+    /// Pone al día la tarjeta de Enfoque.
     static CC_FOCUS_CHANGED: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
-    static CC_FOCUS_TIMER: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
     /// Botones del Centro de Control de todas las barras de menús. El primero (el de la barra
     /// principal) es el que manda: el panel es uno solo y se abre en la pantalla del botón pulsado.
     static CC_TOGGLES: RefCell<Vec<glib::WeakRef<ToggleButton>>> = const { RefCell::new(Vec::new()) };
@@ -792,11 +792,8 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     let update_focus_ui: Rc<dyn Fn()> = {
         let tile = focus_tile.clone();
         Rc::new(move || {
-            let cfg = malus_de_common::config::FocusConfig::load();
+            let cfg = FocusConfig::load();
             let active = cfg.active_mode_now().map(|m| (m.id.clone(), m.icon.clone()));
-            let active = active.or_else(|| {
-                is_focus_active().then(|| ("do-not-disturb".to_string(), String::new()))
-            });
             let title = match active.as_ref().map(|(id, _)| id.as_str()) {
                 None => t("control_center.focus_title"),
                 Some("do-not-disturb") => t("control_center.focus_dnd_multiline"),
@@ -1783,15 +1780,13 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             if em.get() {
                 return;
             }
-            let next = (!is_focus_active()).then_some("do-not-disturb");
-            set_focus_mode_active(next, None);
+            let next = (!FocusConfig::load().is_active_now()).then_some(DO_NOT_DISTURB);
+            crate::services::focus::turn(next, None);
             uf();
-            crate::ui::status_tray::refresh_tray_visibility();
         });
         focus_tile.button.add_controller(rclick);
     }
     CC_FOCUS_CHANGED.with(|c| *c.borrow_mut() = Some(update_focus_ui.clone()));
-    arm_focus_expiry();
 
     // Pantalla (barra de brillo)
     {
@@ -1962,75 +1957,17 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
 // Constructores de Controles Tahoe Liquid Glass
 // ==========================================
 
-fn is_focus_active() -> bool {
-    let focus_cfg = malus_de_common::config::FocusConfig::load();
-    if focus_cfg.is_active_now() {
-        return true;
-    }
-    let output = Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.notifications", "show-banners"])
-        .output();
-    if let Ok(out) = output {
-        let text = String::from_utf8_lossy(&out.stdout).trim().to_lowercase();
-        text == "false"
-    } else {
-        false
-    }
-}
-
 pub(super) fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Activa un perfil de Enfoque (o ninguno), opcionalmente hasta una hora dada (segundos Unix).
-pub(super) fn set_focus_mode_active(mode_id: Option<&str>, until: Option<i64>) {
-    let mut focus_cfg = malus_de_common::config::FocusConfig::load();
-    focus_cfg.active_focus_id = mode_id.map(str::to_string);
-    focus_cfg.active_until = until.filter(|_| mode_id.is_some());
-    let _ = focus_cfg.save();
-
-    let active = focus_cfg.is_active_now();
-    let val = if active { "false" } else { "true" };
-    let _ = Command::new("gsettings")
-        .args([
-            "set",
-            "org.gnome.desktop.notifications",
-            "show-banners",
-            val,
-        ])
-        .spawn();
-    arm_focus_expiry();
-}
-
-/// Programa el final del Enfoque con duración, si lo hay.
-fn arm_focus_expiry() {
-    if let Some(id) = CC_FOCUS_TIMER.with(|c| c.borrow_mut().take()) {
-        id.remove();
+/// Pone al día la tarjeta de Enfoque, si ya se ha creado.
+pub fn refresh_focus() {
+    if let Some(update) = CC_FOCUS_CHANGED.with(|c| c.borrow().clone()) {
+        update();
     }
-    let cfg = malus_de_common::config::FocusConfig::load();
-    let (Some(_), Some(until)) = (&cfg.active_focus_id, cfg.active_until) else {
-        return;
-    };
-    let wait = (until - unix_now()).clamp(1, i64::from(u32::MAX)) as u32;
-    let id = glib::timeout_add_seconds_local_once(wait, || {
-        CC_FOCUS_TIMER.with(|c| c.borrow_mut().take());
-        let cfg = malus_de_common::config::FocusConfig::load();
-        // Puede haberse cambiado o alargado desde otro sitio mientras tanto.
-        match cfg.active_until {
-            Some(until) if until > unix_now() => arm_focus_expiry(),
-            Some(_) => {
-                set_focus_mode_active(None, None);
-                if let Some(f) = CC_FOCUS_CHANGED.with(|c| c.borrow().clone()) {
-                    f();
-                }
-                crate::ui::status_tray::refresh_tray_visibility();
-            }
-            None => {}
-        }
-    });
-    CC_FOCUS_TIMER.with(|c| *c.borrow_mut() = Some(id));
 }
 
 /// Tarjeta de reproducción (MPRIS D-Bus).

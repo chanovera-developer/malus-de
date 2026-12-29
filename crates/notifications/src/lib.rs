@@ -1,5 +1,6 @@
 mod center;
 mod desktop;
+mod focus;
 mod gallery;
 mod habits;
 mod history;
@@ -26,6 +27,7 @@ use history::{
     NotificationHistory, NotificationImage, NotificationRecord, INLINE_REPLY_ACTION,
 };
 use libadwaita as adw;
+use malus_de_common::focus::FocusConfig;
 use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{
     connect_ipc_socket, send_ipc_message, GlassMaterial, GlassRegion, IpcMessage, NotificationBannerGlass,
@@ -122,6 +124,8 @@ enum DbusSignalCmd {
     NotificationClosed { id: u32, reason: u32 },
     /// Respuesta rápida (extensión `inline-reply` de KDE).
     Replied { id: u32, text: String },
+    /// Las apps pueden querer saber si hay un enfoque.
+    FocusChanged,
 }
 
 fn build_notification_theme_css(dark: bool) -> String {
@@ -622,6 +626,7 @@ fn close_banners_for_group(group_key: &str) {
 
 pub struct NotificationServer {
     sender: async_channel::Sender<NotificationEvent>,
+    gate: focus::Gate,
 }
 
 #[derive(Debug, Clone)]
@@ -984,9 +989,17 @@ impl NotificationServer {
             return id;
         }
 
-        let focus_cfg = malus_de_common::config::FocusConfig::load();
-        let (focus_silence_banner, focus_silence_badge) =
-            focus_cfg.should_silence_notification(rule_key, &desktop_entry, urgency);
+        let notice = malus_de_common::focus::Incoming {
+            app_name: &app_name,
+            desktop_entry: &desktop_entry,
+            category: category.as_deref(),
+            urgency,
+            summary: &summary,
+            body: &body,
+            repeated_call: false,
+        };
+        let held = self.gate.is_held().await;
+        let (focus_silence_banner, focus_silence_badge) = self.gate.silences(notice, held);
 
         if rule.badge_icon
             && !focus_silence_badge
@@ -1078,7 +1091,39 @@ impl NotificationServer {
     }
 
     async fn get_capabilities(&self) -> Vec<&'static str> {
-        vec!["body", "actions", "icon-static", "persistence", "sound", INLINE_REPLY_ACTION]
+        vec!["body", "actions", "icon-static", "persistence", "sound", "inhibitions", INLINE_REPLY_ACTION]
+    }
+
+    /// Una app pide que no se moleste mientras hace algo, como presentar (extensión de KDE).
+    async fn inhibit(
+        &mut self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_context)] ctxt: zbus::SignalContext<'_>,
+        desktop_entry: String,
+        reason: String,
+        _hints: HashMap<String, Value<'_>>,
+    ) -> u32 {
+        info!("'{desktop_entry}' pide que no se moleste: {reason}");
+        let id = self.gate.hold(header.sender().map(|s| s.to_string()).unwrap_or_default(), Some(ctxt.connection()));
+        let _ = self.inhibited_changed(&ctxt).await;
+        id
+    }
+
+    #[zbus(name = "UnInhibit")]
+    async fn un_inhibit(
+        &mut self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_context)] ctxt: zbus::SignalContext<'_>,
+        id: u32,
+    ) {
+        self.gate.release(id, header.sender().map_or("", |s| s.as_str()));
+        let _ = self.inhibited_changed(&ctxt).await;
+    }
+
+    /// Si hay un enfoque que se pueda contar, o una app ha pedido silencio.
+    #[zbus(property)]
+    async fn inhibited(&self) -> bool {
+        self.gate.is_held().await || malus_de_common::focus::FocusConfig::load().shared_mode_now().is_some()
     }
 
     async fn get_server_information(
@@ -1103,11 +1148,14 @@ pub fn attach(app: &Application) {
     let s_clone = sender.clone();
     std::thread::spawn(move || {
         let rt = zbus::block_on(async {
+            let gate = focus::Gate::default();
+            let people = focus::People(gate.recent.clone());
             let connection = zbus::connection::Builder::session()?
                 .serve_at(
                     "/org/freedesktop/Notifications",
-                    NotificationServer { sender: s_clone },
+                    NotificationServer { sender: s_clone, gate },
                 )?
+                .serve_at("/org/freedesktop/Notifications", people)?
                 .build()
                 .await?;
 
@@ -1154,6 +1202,12 @@ pub fn attach(app: &Application) {
                                 &(id, text.as_str()),
                             )
                             .await;
+                    }
+                    DbusSignalCmd::FocusChanged => {
+                        let path = "/org/freedesktop/Notifications";
+                        if let Ok(server) = connection.object_server().interface::<_, NotificationServer>(path).await {
+                            let _ = server.get().await.inhibited_changed(server.signal_context()).await;
+                        }
                     }
                 }
             }
@@ -2428,15 +2482,21 @@ fn change_app_rule(
 }
 
 fn turn_focus_off() {
-    let mut focus_cfg = malus_de_common::config::FocusConfig::load();
-    focus_cfg.active_focus_id = None;
-    let _ = focus_cfg.save();
-    if let Some(source) = gio::SettingsSchemaSource::default() {
-        if source.lookup("org.gnome.desktop.notifications", true).is_some() {
-            let gs = gio::Settings::new("org.gnome.desktop.notifications");
-            let _ = gs.set_boolean("show-banners", true);
-        }
+    if let Err(err) = FocusConfig::turn(None, None) {
+        tracing::warn!("No se pudo apagar el enfoque: {err}");
     }
+}
+
+/// Ha cambiado el enfoque: lo sabe la lista y se les dice a las apps.
+pub fn focus_changed() {
+    if let Some(center) = notification_center() {
+        sync_notification_center(&center);
+    }
+    DBUS_SIGNAL_TX.with_borrow(|tx| {
+        if let Some(tx) = tx {
+            let _ = tx.try_send(DbusSignalCmd::FocusChanged);
+        }
+    });
 }
 
 fn unix_now() -> i64 {
@@ -2479,9 +2539,9 @@ fn mark_question(groups: &mut [NotificationGroup]) {
 fn sync_notification_center(center: &Rc<Center>) {
     let mut groups = NOTIFICATION_HISTORY.with(|cell| cell.borrow().grouped());
     mark_question(&mut groups);
-    let focus = malus_de_common::config::FocusConfig::load()
+    let focus = FocusConfig::load()
         .active_mode_now()
-        .map(|mode| tf("notifications.focus_active", &[("name", &mode.name)]));
+        .map(|mode| tf("notifications.focus_active", &[("name", mode.display_name())]));
     center.sync(&groups, focus);
 }
 
