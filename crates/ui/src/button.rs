@@ -55,8 +55,17 @@ pub fn style(button: &Button, look: Look, pad_x: i32, pad_y: i32) {
     }
     button.add_css_class("mui-button");
     if look == Look::MenuRow {
-        // El texto pasa a blanco sobre el acento (style.css).
+        // El texto pasa a blanco (u oscuro si el acento es claro, como el amarillo de Notas).
         button.add_css_class("mui-menu-row");
+        let sync_ink = |b: &Button| {
+            if paint::is_light(paint::theme_accent(b)) {
+                b.add_css_class("mui-accent-light");
+            } else {
+                b.remove_css_class("mui-accent-light");
+            }
+        };
+        sync_ink(button);
+        button.connect_map(sync_ink);
     }
     if look == Look::Info {
         button.add_css_class("mui-info");

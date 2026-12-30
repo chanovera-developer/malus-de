@@ -10,7 +10,7 @@ pub struct FinderPopover {
 /// Crea un popover estilo Finder de `width` px lógicos con la clase extra `extra_class`.
 pub fn new(extra_class: &str, width: i32) -> FinderPopover {
     use gtk4::prelude::*;
-    let bubble = malus_de_ui::bubble::Bubble::with_arrow();
+    let bubble = malus_de_ui::bubble::Bubble::with_arrow_bordered();
     bubble.set_width(width);
     for class in ["malus-popover-menu", "branches-finder-popover", extra_class] {
         bubble.popover.add_css_class(class);

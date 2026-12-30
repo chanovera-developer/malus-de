@@ -116,6 +116,9 @@ button.mui-menu-row {
 button.mui-menu-row:hover,
 button.mui-menu-row:active,
 button.mui-menu-row:checked { color: #ffffff; }
+button.mui-menu-row.mui-accent-light:hover,
+button.mui-menu-row.mui-accent-light:active,
+button.mui-menu-row.mui-accent-light:checked { color: #1d1d1f; }
 
 /* Lista con selección (list::style): la fila, transparente; aquí solo el color del texto. */
 list.mui-list { background: transparent; }
@@ -304,6 +307,20 @@ scale.mui-range.mui-range-dots marks indicator {
 
 /* Valor de un selector (select::trigger): texto normal, no el de un botón. */
 button.mui-select label.mui-select-value {
+    font-size: 13px;
+    font-weight: 400;
+}
+
+/* Casilla de verificación (checkbox::new): sin relleno ni negrita de botón. */
+button.mui-checkbox,
+button.mui-checkbox:hover,
+button.mui-checkbox:active,
+button.mui-checkbox:checked {
+    min-width: 0;
+    min-height: 18px;
+    color: inherit;
+}
+button.mui-checkbox label.mui-checkbox-label {
     font-size: 13px;
     font-weight: 400;
 }

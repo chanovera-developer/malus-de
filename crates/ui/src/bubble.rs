@@ -44,12 +44,18 @@ pub struct Bubble {
 impl Bubble {
     /// Globo con pico hacia el centro del botón que lo abre, debajo de él.
     pub fn with_arrow() -> Self {
-        Self::build(true)
+        Self::build(true, false)
+    }
+
+    /// Globo con pico y contorno gris nítido alrededor de toda la silueta (cuerpo y delta),
+    /// visible incluso sobre superficies blancas con cristal GPU (Notas, Branches).
+    pub fn with_arrow_bordered() -> Self {
+        Self::build(true, true)
     }
 
     /// Menú de cristal sin pico.
     pub fn menu() -> Self {
-        Self::build(false)
+        Self::build(false, false)
     }
 
     /// Fija el ancho del cuerpo.
@@ -57,7 +63,7 @@ impl Bubble {
         self.body.set_width_request(width);
     }
 
-    fn build(arrow: bool) -> Self {
+    fn build(arrow: bool, bordered: bool) -> Self {
         crate::style::ensure();
         let popover = Popover::builder().has_arrow(false).css_classes(["mui-bubble"]).build();
         popover.set_offset(0, if arrow { ARROW_GAP } else { MENU_GAP });
@@ -67,7 +73,7 @@ impl Bubble {
             content.append(&gtk4::Box::builder().height_request(ARROW_HEIGHT).build());
         }
         content.append(&body);
-        attach(&popover, &content, arrow, None);
+        attach_with_border(&popover, &content, arrow, None, bordered);
         Self { popover, body }
     }
 }
@@ -100,6 +106,10 @@ pub fn heading(text: &str) -> gtk4::Label {
 /// compositor de la forma en cada apertura. `radius` fija el radio del cuerpo; sin él, el
 /// concéntrico con la ventana ([`body_radius`]).
 pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool, radius: Option<f64>) {
+    attach_with_border(pop, content, arrow, radius, false);
+}
+
+fn attach_with_border(pop: &Popover, content: &gtk4::Box, arrow: bool, radius: Option<f64>, bordered: bool) {
     let arrow_h = if arrow { ARROW_HEIGHT as f64 } else { 0.0 };
     // Fondo (relleno) debajo del contenido y reflejo de cristal encima, ambos con el contorno
     // completo cuerpo + pico.
@@ -131,11 +141,15 @@ pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool, radius: Op
     let pop_weak = pop.downgrade();
     let by_compositor = glass.clone();
     rim.set_draw_func(move |area, cr, w, h| {
-        if by_compositor.get().is_some() {
+        let Some(s) = pop_weak.upgrade().and_then(|p| geometry(&p, area, w as f64, h as f64, arrow_h, radius)) else {
             return;
+        };
+        let dark = is_dark();
+        if by_compositor.get().is_none() {
+            paint_rim(cr, &s, w as f64, h as f64, dark);
         }
-        if let Some(s) = pop_weak.upgrade().and_then(|p| geometry(&p, area, w as f64, h as f64, arrow_h, radius)) {
-            paint_rim(cr, &s, w as f64, h as f64, is_dark());
+        if bordered {
+            paint_outline(cr, &s, dark);
         }
     });
 
@@ -371,6 +385,21 @@ fn paint_rim(cr: &Context, g: &Geometry, w: f64, h: f64, dark: bool) {
         let _ = cr.set_source(&grad);
         let _ = cr.stroke();
     }
+    let _ = cr.restore();
+}
+
+/// Contorno gris nítido (1 px) alrededor de todo el globo y su delta, visible también encima del
+/// cristal GPU cuando la ventana de fondo es clara (Notas, Branches).
+fn paint_outline(cr: &Context, g: &Geometry, dark: bool) {
+    let _ = cr.save();
+    contour(cr, g, 0.5);
+    if dark {
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.22);
+    } else {
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.24);
+    }
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
     let _ = cr.restore();
 }
 

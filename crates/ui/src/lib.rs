@@ -13,6 +13,7 @@
 //! - [`shelf`]: estante horizontal con ⟨ ⟩ (App Store).
 //! - [`badge`]: insignia squircle de color con un glifo (filas de Ajustes).
 //! - [`button`]: botones suave, de icono y fila de menú.
+//! - [`checkbox`]: casilla de verificación squircle estilo macOS.
 //! - [`bubble`]: globo de cristal con pico, y menú de cristal sin él.
 //! - [`popover`]: el menú de cristal para un `Popover` ya hecho.
 //! - [`dropdown`]: el menú de un `DropDown` de GTK, como los demás menús.
@@ -36,6 +37,7 @@ pub mod avatar;
 pub mod badge;
 pub mod bubble;
 pub mod button;
+pub mod checkbox;
 pub mod clipboard_drag;
 pub mod desktop_trust;
 pub mod dropdown;

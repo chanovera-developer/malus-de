@@ -55,3 +55,9 @@ pub fn theme_color(widget: &impl IsA<gtk4::Widget>, name: &str) -> Option<Rgba> 
 pub fn theme_accent(widget: &impl IsA<gtk4::Widget>) -> Rgba {
     theme_color(widget, "accent_bg_color").unwrap_or_else(tokens::accent)
 }
+
+/// Si `color` es lo bastante claro (como el amarillo de Notas) como para pedir tinta oscura encima
+/// en lugar de blanca.
+pub fn is_light(color: Rgba) -> bool {
+    0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b > 0.62
+}

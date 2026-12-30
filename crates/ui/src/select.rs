@@ -45,6 +45,8 @@ pub struct Select {
     hidden: RefCell<Vec<bool>>,
     separators_before: RefCell<Vec<usize>>,
     selected: Cell<u32>,
+    align_menu_left: Cell<bool>,
+    match_width: Cell<bool>,
     on_changed: RefCell<Vec<ChangedHandler>>,
 }
 
@@ -57,8 +59,21 @@ impl Select {
 
     /// Selector que ocupa todo el ancho que se le dé, con fondo gris y el valor a la izquierda.
     pub fn wide(items: &[&str], selected: u32) -> Rc<Self> {
+        Self::wide_with_look(items, selected, Look::Soft)
+    }
+
+    /// Selector a todo el ancho sin fondo en reposo (solo aparece al pasar el cursor o abrirlo),
+    /// con el menú emergente alineado a la izquierda y del mismo ancho que el selector.
+    pub fn wide_hover(items: &[&str], selected: u32) -> Rc<Self> {
+        let s = Self::wide_with_look(items, selected, Look::Icon);
+        s.align_menu_left.set(true);
+        s.match_width.set(true);
+        s
+    }
+
+    fn wide_with_look(items: &[&str], selected: u32, look: Look) -> Rc<Self> {
         let value = Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk4::pango::EllipsizeMode::End).build();
-        let widget = trigger_with(None, &value, Size::Regular, Look::Soft);
+        let widget = trigger_with(None, &value, Size::Regular, look);
         widget.set_hexpand(true);
         if let Some(content) = button::content(&widget) {
             content.set_halign(Align::Fill);
@@ -77,6 +92,8 @@ impl Select {
             hidden: RefCell::new(vec![false; items.len()]),
             separators_before: RefCell::new(Vec::new()),
             selected: Cell::new(selected),
+            align_menu_left: Cell::new(false),
+            match_width: Cell::new(false),
             on_changed: RefCell::new(Vec::new()),
         });
 
@@ -116,6 +133,13 @@ impl Select {
     /// Dibuja un separador en el menú antes de la opción `index`.
     pub fn with_separator_before(self: Rc<Self>, index: usize) -> Rc<Self> {
         self.separators_before.borrow_mut().push(index);
+        self
+    }
+
+    /// Alinea el borde izquierdo del menú emergente con el borde izquierdo del selector
+    /// (útil en formularios con etiquetas a la izquierda para no invadirlas).
+    pub fn with_menu_aligned_left(self: Rc<Self>) -> Rc<Self> {
+        self.align_menu_left.set(true);
         self
     }
 
@@ -195,7 +219,17 @@ impl Select {
             let cb = action.on_activate.clone();
             menu.append_action(&action.label, action.enabled, move || cb());
         }
-        menu.popup(&self.widget, &self.value);
+        if self.match_width.get() {
+            let inner = self.widget.width() - bubble::BODY_PADDING as i32 * 2;
+            if inner > 0 {
+                menu.set_min_width(inner);
+            }
+        }
+        if self.align_menu_left.get() {
+            menu.popup_left(&self.widget);
+        } else {
+            menu.popup(&self.widget, &self.value);
+        }
     }
 }
 
@@ -218,10 +252,13 @@ fn trigger_with(leading: Option<&gtk4::Widget>, value: &Label, size: Size, look:
     crate::style::ensure();
     let content = GtkBox::new(Orientation::Horizontal, ROW_SPACING);
     content.append(value);
-    let chevrons = chevrons(match size {
-        Size::Regular => 20,
-        Size::Small => 18,
-    });
+    let chevrons = chevrons(
+        match size {
+            Size::Regular => 20,
+            Size::Small => 18,
+        },
+        look != Look::Soft,
+    );
     content.append(&chevrons);
     let widget = Button::builder().child(&content).has_frame(false).valign(Align::Center).build();
     button::style(&widget, look, 4, 2);
@@ -265,13 +302,13 @@ fn prepend_leading(value: &Label, child: &gtk4::Widget) {
 }
 
 /// El círculo con `⌃⌄`. Con el cursor sobre el botón el círculo desaparece: el fondo lo pone
-/// el botón.
-fn chevrons(diameter: i32) -> DrawingArea {
+/// el botón. En selectores con relleno permanente (`Look::Soft`), no lleva círculo extra.
+fn chevrons(diameter: i32, show_circle: bool) -> DrawingArea {
     let area = DrawingArea::new();
     area.set_content_width(diameter);
     area.set_content_height(diameter);
     area.set_valign(Align::Center);
-    area.set_draw_func(|area, cr, w, h| {
+    area.set_draw_func(move |area, cr, w, h| {
         let (w, h) = (w as f64, h as f64);
         let dark = glass::widget_is_dark(area);
         let fg = area.color();
@@ -279,7 +316,7 @@ fn chevrons(diameter: i32) -> DrawingArea {
         let filled = area
             .ancestor(Button::static_type())
             .is_some_and(|b| b.is_sensitive() && b.state_flags().intersects(StateFlags::PRELIGHT | StateFlags::ACTIVE | StateFlags::CHECKED));
-        if !filled {
+        if show_circle && !filled {
             cr.arc(w / 2.0, h / 2.0, w.min(h) / 2.0, 0.0, std::f64::consts::TAU);
             if dark {
                 cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
@@ -400,6 +437,12 @@ impl Menu {
         self.popup_aligned(anchor, value.as_ref(), inset);
     }
 
+    /// Abre el menú con su borde izquierdo alineado al borde izquierdo de `anchor` y la opción
+    /// marcada encima del botón.
+    pub fn popup_left(self, anchor: &Button) {
+        self.popup_at(anchor, -1);
+    }
+
     /// Como [`Menu::popup`], para un botón que solo muestra el icono de la opción elegida: el icono de
     /// esa fila queda encima de `icon`.
     pub fn popup_on_icon(self, anchor: &Button, icon: &impl IsA<gtk4::Widget>) {
@@ -414,6 +457,14 @@ impl Menu {
 
     /// Abre el menú con lo que está a `text_inset` de su borde justo encima de `value`.
     fn popup_aligned(self, anchor: &Button, value: &gtk4::Widget, text_inset: i32) {
+        let text_x = value
+            .compute_point(anchor, &gtk4::graphene::Point::new(0.0, 0.0))
+            .map(|p| p.x() as i32)
+            .unwrap_or(0);
+        self.popup_at(anchor, text_x - text_inset - 1);
+    }
+
+    fn popup_at(self, anchor: &Button, point_x: i32) {
         let Self { popover, body, checked, .. } = &self;
         popover.set_parent(anchor);
         mark_while_open(anchor, popover);
@@ -436,11 +487,7 @@ impl Menu {
             y += h;
             child = c.next_sibling();
         }
-        let text_x = value
-            .compute_point(anchor, &gtk4::graphene::Point::new(0.0, 0.0))
-            .map(|p| p.x() as i32)
-            .unwrap_or(0);
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(text_x - text_inset - 1, bh / 2, 1, 1)));
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(point_x, bh / 2, 1, 1)));
         // El menú se centra en el botón; se desplaza para que la opción marcada quede encima.
         let dy = y_checked.map(|yc| menu_h / 2 - yc).unwrap_or(0);
         popover.set_offset(0, dy);
