@@ -220,6 +220,8 @@ impl Ui {
         add("draw", Edit, vec![], Box::new(|ui| {
             if draw::is_drawing_mode() {
                 ui.toggle_draw_mode(false);
+            } else if ui.shell.view.blocks().iter().any(|b| matches!(b, notes_core::doc::Block::Drawing(_))) {
+                ui.toggle_draw_mode(true);
             } else {
                 ui.insert_drawing();
             }

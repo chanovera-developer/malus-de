@@ -48,12 +48,14 @@ impl FindBar {
         let next_btn = widgets::tool("next", t("notes.menu_find_next"), None);
         top.append(&widgets::capsule(&[&prev_btn, &next_btn]));
 
-        let replace_check = CheckButton::with_label(t("notes.find_replace_toggle"));
-        replace_check.set_valign(Align::Center);
-        top.append(&replace_check);
-
+        // Orden exacto de macOS (`notas.mov` 09:47): [Buscar] [< >] [OK] [☐ Reemplazar].
         let (done_pill, done_btn) = malus_de_ui::button::pill(t("notes.find_done"), Pill::Soft);
         top.append(&done_pill);
+
+        let replace_check = CheckButton::with_label(t("notes.find_replace_toggle"));
+        replace_check.add_css_class("nt-check");
+        replace_check.set_valign(Align::Center);
+        top.append(&replace_check);
         root.append(&top);
 
         let replace_row = GtkBox::builder().spacing(6).valign(Align::Center).visible(false).build();

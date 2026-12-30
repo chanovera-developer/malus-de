@@ -6,7 +6,7 @@ use super::editor::{Embed, NoteView, Object};
 use super::widgets::{self, Menu};
 use super::{sheets, Ui};
 use gtk4::prelude::*;
-use gtk4::{gdk, glib, Align, Box as GtkBox, Button, DrawingArea, Orientation, Popover};
+use gtk4::{gdk, glib, Align, Box as GtkBox, Button, DrawingArea, Orientation};
 use malus_de_common::i18n::t;
 use malus_de_ui::surface::Pill;
 use malus_de_ui::tokens::Rgba;
@@ -23,17 +23,36 @@ const DEFAULT_HEIGHT: u32 = 300;
 const MIN_HEIGHT: u32 = 160;
 const MAX_HEIGHT: u32 = 1400;
 const WIDTHS: [f64; 5] = [1.8, 3.2, 5.5, 9.5, 16.0];
-const PALETTE: [[u8; 4]; 10] = [
-    [29, 29, 31, 255],
-    [120, 120, 128, 255],
+const ERASER_WIDTHS: [f64; 3] = [6.0, 12.0, 22.0];
+/// 12 colores del inspector rápido de formas (igual que macOS 03:45).
+const INSPECTOR_COLORS: [[u8; 4]; 12] = [
     [255, 255, 255, 255],
+    [160, 160, 166, 255],
+    [29, 29, 31, 255],
+    [52, 211, 185, 255],
+    [236, 72, 153, 255],
+    [124, 58, 237, 255],
+    [239, 68, 68, 255],
+    [249, 115, 22, 255],
+    [250, 204, 21, 255],
+    [34, 197, 94, 255],
+    [56, 189, 248, 255],
+    [37, 99, 235, 255],
+];
+/// 12 tonos base de la fila superior del espectro 12×10 (`notas.mov` 01:50).
+const SPECTRUM_TOP: [[u8; 4]; 12] = [
     [255, 59, 48, 255],
     [255, 149, 0, 255],
-    [240, 174, 39, 255],
+    [255, 204, 0, 255],
     [52, 199, 89, 255],
+    [0, 199, 190, 255],
+    [48, 176, 199, 255],
     [0, 122, 255, 255],
+    [88, 86, 214, 255],
     [175, 82, 222, 255],
     [255, 45, 85, 255],
+    [162, 132, 94, 255],
+    [29, 29, 31, 255],
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +78,7 @@ impl Default for ToolState {
         Self {
             mode: Mode::Draw(Brush::Pen),
             width: WIDTHS[1],
-            color: PALETTE[0],
+            color: SPECTRUM_TOP[11],
             angle: 35.0,
             shape_fill: true,
             shape_stroke: true,
@@ -101,6 +120,7 @@ pub struct DrawBlock {
     canvas: RefCell<Canvas>,
     root: GtkBox,
     area: DrawingArea,
+    inspector: GtkBox,
     selected_shape: Cell<Option<usize>>,
     selected_text: Cell<Option<usize>>,
     drag: RefCell<Option<DragKind>>,
@@ -112,7 +132,17 @@ pub fn make(ui: &Weak<Ui>, view: &NoteView, path: Option<PathBuf>, meta: &Drawin
     let loaded = path.as_ref().and_then(|p| ink::load(p).ok()).unwrap_or_default();
     let root = GtkBox::builder().orientation(Orientation::Vertical).focusable(true).css_classes(["nt-draw-box"]).build();
     let area = DrawingArea::builder().content_height(meta.height.max(MIN_HEIGHT) as i32).hexpand(true).build();
-    root.append(&area);
+    let inspector = GtkBox::builder()
+        .spacing(4)
+        .halign(Align::Start)
+        .valign(Align::Start)
+        .visible(false)
+        .css_classes(["nt-shape-inspector"])
+        .build();
+    let overlay = gtk4::Overlay::new();
+    overlay.set_child(Some(&area));
+    overlay.add_overlay(&inspector);
+    root.append(&overlay);
 
     let block = Rc::new_cyclic(|me| DrawBlock {
         me: me.clone(),
@@ -123,6 +153,7 @@ pub fn make(ui: &Weak<Ui>, view: &NoteView, path: Option<PathBuf>, meta: &Drawin
         canvas: RefCell::new(loaded),
         root,
         area,
+        inspector,
         selected_shape: Cell::new(None),
         selected_text: Cell::new(None),
         drag: RefCell::default(),
@@ -130,6 +161,7 @@ pub fn make(ui: &Weak<Ui>, view: &NoteView, path: Option<PathBuf>, meta: &Drawin
         width: Cell::new(500),
     });
     block.wire();
+    ACTIVE_CANVAS.set(block.me.clone());
     Object { widget: block.root.clone().upcast(), embed: block }
 }
 
@@ -208,6 +240,7 @@ impl DrawBlock {
                     if idx < c.shapes.len() {
                         c.shapes.remove(idx);
                         drop(c);
+                        b.sync_inspector();
                         b.persist();
                         return glib::Propagation::Stop;
                     }
@@ -261,6 +294,7 @@ impl DrawBlock {
                     self.selected_shape.set(None);
                     self.selected_text.set(Some(idx));
                     *self.drag.borrow_mut() = Some(DragKind::MoveText { idx, ox, oy });
+                    self.sync_inspector();
                     self.area.queue_draw();
                     return;
                 }
@@ -269,11 +303,13 @@ impl DrawBlock {
                     self.selected_text.set(None);
                     self.selected_shape.set(Some(idx));
                     *self.drag.borrow_mut() = Some(DragKind::MoveShape { idx, ox, oy });
+                    self.sync_inspector();
                     self.area.queue_draw();
                     return;
                 }
                 self.selected_shape.set(None);
                 self.selected_text.set(None);
+                self.sync_inspector();
                 self.area.queue_draw();
             }
             Mode::Erase { pixel } => {
@@ -287,6 +323,7 @@ impl DrawBlock {
             Mode::Draw(brush) => {
                 self.selected_shape.set(None);
                 self.selected_text.set(None);
+                self.sync_inspector();
                 let seed = (x as u32).wrapping_mul(2654435761) ^ (y as u32).wrapping_mul(40503);
                 let stroke = Stroke {
                     brush,
@@ -368,6 +405,7 @@ impl DrawBlock {
     fn on_end(&self) {
         if self.drag.take().is_some() {
             self.last_pt.set(None);
+            self.sync_inspector();
             self.persist();
         }
     }
@@ -423,6 +461,7 @@ impl DrawBlock {
         drop(c);
         TOOL.with(|t| t.borrow_mut().mode = Mode::Select);
         self.selected_shape.set(Some(idx));
+        self.sync_inspector();
         self.persist();
     }
 
@@ -468,7 +507,266 @@ impl DrawBlock {
         *self.canvas.borrow_mut() = Canvas::default();
         self.selected_shape.set(None);
         self.selected_text.set(None);
+        self.sync_inspector();
         self.persist();
+    }
+
+    /// Cápsula flotante contextual pegada a la forma seleccionada (`notas.mov` 03:27–04:15).
+    fn sync_inspector(&self) {
+        while let Some(child) = self.inspector.first_child() {
+            self.inspector.remove(&child);
+        }
+        let Some(idx) = self.selected_shape.get() else {
+            self.inspector.set_visible(false);
+            return;
+        };
+        let shape = {
+            let c = self.canvas.borrow();
+            let Some(sh) = c.shapes.get(idx) else {
+                self.inspector.set_visible(false);
+                return;
+            };
+            sh.clone()
+        };
+
+        let is_line = matches!(shape.kind, ShapeKind::Line | ShapeKind::Arrow);
+        let cx = shape.x + shape.w * 0.5;
+        let top_y = shape.y.min(shape.y + shape.h);
+        let bot_y = shape.y.max(shape.y + shape.h);
+        let area_w = f64::from(self.area.width().max(400));
+        let area_h = f64::from(self.area.height().max(200));
+        let bar_w = if is_line { 76.0 } else { 132.0 };
+        let mx = (cx - bar_w * 0.5).clamp(8.0, (area_w - bar_w - 8.0).max(8.0));
+        let my = if top_y > 46.0 { top_y - 42.0 } else { (bot_y + 10.0).min((area_h - 42.0).max(8.0)) };
+        self.inspector.set_margin_start(mx as i32);
+        self.inspector.set_margin_top(my as i32);
+
+        // Botón de relleno (solo formas cerradas)
+        if !is_line {
+            let fill_da = swatch_dot(shape.fill, false);
+            let fill_btn = Button::builder()
+                .child(&fill_da)
+                .has_frame(false)
+                .tooltip_text(t("notes.draw_fill"))
+                .css_classes(["nt-tool"])
+                .build();
+            let me = self.me.clone();
+            fill_btn.connect_clicked(move |btn| {
+                if let Some(b) = me.upgrade() {
+                    b.open_shape_color_popover(btn, idx, true);
+                }
+            });
+            self.inspector.append(&fill_btn);
+        }
+
+        // Botón de trazo + grosor
+        let stroke_da = swatch_dot(shape.stroke, true);
+        let stroke_btn = Button::builder()
+            .child(&stroke_da)
+            .has_frame(false)
+            .tooltip_text(t("notes.draw_stroke"))
+            .css_classes(["nt-tool"])
+            .build();
+        let me = self.me.clone();
+        stroke_btn.connect_clicked(move |btn| {
+            if let Some(b) = me.upgrade() {
+                b.open_shape_color_popover(btn, idx, false);
+            }
+        });
+        self.inspector.append(&stroke_btn);
+
+        // Botón de opacidad
+        let op_da = DrawingArea::builder().content_width(18).content_height(18).build();
+        op_da.set_draw_func(|a, cr, w, h| {
+            let c = a.color();
+            cr.set_source_rgba(c.red().into(), c.green().into(), c.blue().into(), 0.75);
+            cr.set_line_width(1.6);
+            cr.set_dash(&[2.5, 2.5], 0.0);
+            cr.arc(f64::from(w) * 0.5, f64::from(h) * 0.5, 6.5, 0.0, 2.0 * PI);
+            let _ = cr.stroke();
+        });
+        let op_btn = Button::builder()
+            .child(&op_da)
+            .has_frame(false)
+            .tooltip_text(t("notes.draw_opacity"))
+            .css_classes(["nt-tool"])
+            .build();
+        let me = self.me.clone();
+        op_btn.connect_clicked(move |btn| {
+            if let Some(b) = me.upgrade() {
+                b.open_shape_opacity_popover(btn, idx);
+            }
+        });
+        self.inspector.append(&op_btn);
+
+        // Botón Aa: texto centrado sobre la forma (formas cerradas)
+        if !is_line {
+            let aa_btn = Button::builder()
+                .label("Aa")
+                .has_frame(false)
+                .tooltip_text(t("notes.draw_text"))
+                .css_classes(["nt-tool", "nt-insp-aa"])
+                .build();
+            let me = self.me.clone();
+            aa_btn.connect_clicked(move |_| {
+                let Some(b) = me.upgrade() else { return };
+                let Some(ui) = b.ui.upgrade() else { return };
+                let me2 = b.me.clone();
+                let (tx, ty, tw) = {
+                    let c = b.canvas.borrow();
+                    c.shapes.get(idx).map(|s| (s.x + 12.0, s.y + s.h * 0.5 - 12.0, (s.w - 24.0).max(80.0))).unwrap_or((80.0, 80.0, 140.0))
+                };
+                sheets::ask_name(&ui.shell.parent(), t("notes.draw_text"), "", move |txt| {
+                    if let Some(b) = me2.upgrade() {
+                        let color = TOOL.with(|t| t.borrow().color);
+                        b.canvas.borrow_mut().texts.push(TextBox {
+                            id: notes_core::new_id(),
+                            x: tx,
+                            y: ty,
+                            w: tw,
+                            text: txt.to_string(),
+                            color,
+                            size: 15.0,
+                        });
+                        b.persist();
+                    }
+                });
+            });
+            self.inspector.append(&aa_btn);
+        }
+
+        self.inspector.set_visible(true);
+    }
+
+    /// Popover de relleno o trazo sobre una forma seleccionada (`notas.mov` 03:37, 03:45, 04:05).
+    fn open_shape_color_popover(&self, anchor: &Button, idx: usize, is_fill: bool) {
+        let current = {
+            let c = self.canvas.borrow();
+            c.shapes.get(idx).and_then(|s| if is_fill { s.fill } else { s.stroke })
+        };
+        let cur_w = self.canvas.borrow().shapes.get(idx).map_or(3.0, |s| s.line_width);
+        let me_all = self.me.clone();
+        widgets::open_bubble(anchor, true, move |pop, body| {
+            let root = GtkBox::builder()
+                .orientation(Orientation::Vertical)
+                .spacing(8)
+                .margin_top(6)
+                .margin_bottom(6)
+                .margin_start(6)
+                .margin_end(6)
+                .build();
+
+            let grid = gtk4::FlowBox::builder()
+                .max_children_per_line(6)
+                .min_children_per_line(6)
+                .column_spacing(6)
+                .row_spacing(6)
+                .selection_mode(gtk4::SelectionMode::None)
+                .build();
+            for col in INSPECTOR_COLORS {
+                let sel = current.is_some_and(|cur| cur[0] == col[0] && cur[1] == col[1] && cur[2] == col[2]);
+                let da = DrawingArea::builder().content_width(24).content_height(24).build();
+                da.set_draw_func(move |_, cr, w, h| {
+                    let (cx, cy) = (f64::from(w) * 0.5, f64::from(h) * 0.5);
+                    cr.arc(cx, cy, 10.0, 0.0, 2.0 * PI);
+                    cr.set_source_rgb(f64::from(col[0]) / 255.0, f64::from(col[1]) / 255.0, f64::from(col[2]) / 255.0);
+                    let _ = cr.fill_preserve();
+                    cr.set_source_rgba(0.5, 0.5, 0.5, 0.35);
+                    cr.set_line_width(1.0);
+                    let _ = cr.stroke();
+                    if sel {
+                        cr.arc(cx, cy, 6.0, 0.0, 2.0 * PI);
+                        cr.set_source_rgb(1.0, 1.0, 1.0);
+                        cr.set_line_width(2.0);
+                        let _ = cr.stroke();
+                    }
+                });
+                let cb = Button::builder().child(&da).has_frame(false).css_classes(["nt-dot"]).build();
+                let (me, p) = (me_all.clone(), pop.clone());
+                cb.connect_clicked(move |_| {
+                    if let Some(b) = me.upgrade() {
+                        if let Some(sh) = b.canvas.borrow_mut().shapes.get_mut(idx) {
+                            if is_fill {
+                                sh.fill = Some([col[0], col[1], col[2], 185]);
+                            } else {
+                                sh.stroke = Some(col);
+                            }
+                        }
+                        b.sync_inspector();
+                        b.persist();
+                    }
+                    p.popdown();
+                });
+                grid.insert(&cb, -1);
+            }
+            root.append(&grid);
+
+            let none_label = t(if is_fill { "notes.draw_no_fill" } else { "notes.draw_no_stroke" });
+            let (none_pill, none_btn) = malus_de_ui::button::pill(none_label, Pill::Soft);
+            none_pill.set_halign(Align::Center);
+            let (me, p) = (me_all.clone(), pop.clone());
+            none_btn.connect_clicked(move |_| {
+                if let Some(b) = me.upgrade() {
+                    if let Some(sh) = b.canvas.borrow_mut().shapes.get_mut(idx) {
+                        if is_fill { sh.fill = None; } else { sh.stroke = None; }
+                    }
+                    b.sync_inspector();
+                    b.persist();
+                }
+                p.popdown();
+            });
+            root.append(&none_pill);
+
+            if !is_fill {
+                let step_row = GtkBox::builder().spacing(8).halign(Align::Center).valign(Align::Center).build();
+                let minus = Button::builder().label("−").has_frame(false).css_classes(["nt-tool"]).build();
+                let pt_lbl = gtk4::Label::builder().label(format!("{} pt", cur_w.round() as i32)).width_chars(5).build();
+                let plus = Button::builder().label("+").has_frame(false).css_classes(["nt-tool"]).build();
+                for (btn, delta) in [(&minus, -1.0), (&plus, 1.0)] {
+                    let (me, lbl) = (me_all.clone(), pt_lbl.clone());
+                    btn.connect_clicked(move |_| {
+                        if let Some(b) = me.upgrade() {
+                            let nw = if let Some(sh) = b.canvas.borrow_mut().shapes.get_mut(idx) {
+                                sh.line_width = (sh.line_width + delta).clamp(1.0, 24.0);
+                                sh.line_width
+                            } else {
+                                return;
+                            };
+                            lbl.set_label(&format!("{} pt", nw.round() as i32));
+                            b.persist();
+                        }
+                    });
+                }
+                step_row.append(&minus);
+                step_row.append(&pt_lbl);
+                step_row.append(&plus);
+                root.append(&step_row);
+            }
+
+            body.append(&root);
+        });
+    }
+
+    fn open_shape_opacity_popover(&self, anchor: &Button, idx: usize) {
+        let cur = self.canvas.borrow().shapes.get(idx).map_or(1.0, |s| s.opacity);
+        let me = self.me.clone();
+        widgets::open_bubble(anchor, true, move |_pop, body| {
+            let box_ = GtkBox::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(8).margin_end(8).build();
+            let scale = gtk4::Scale::with_range(Orientation::Horizontal, 0.15, 1.0, 0.05);
+            scale.set_width_request(150);
+            scale.set_value(cur);
+            let me = me.clone();
+            scale.connect_value_changed(move |sc| {
+                if let Some(b) = me.upgrade() {
+                    if let Some(sh) = b.canvas.borrow_mut().shapes.get_mut(idx) {
+                        sh.opacity = sc.value();
+                    }
+                    b.persist();
+                }
+            });
+            box_.append(&scale);
+            body.append(&box_);
+        });
     }
 
     fn remove(&self) {
@@ -839,20 +1137,175 @@ pub fn render_thumb(canvas: &Canvas, width: i32, height: i32) -> Option<gtk4::ca
     Some(surface)
 }
 
-// ---- Barra flotante de dibujo ----
+// ---- Auxiliares visuales de la barra e inspector ----
+
+fn swatch_dot(color: Option<[u8; 4]>, is_stroke: bool) -> DrawingArea {
+    let da = DrawingArea::builder().content_width(18).content_height(18).build();
+    da.set_draw_func(move |a, cr, w, h| {
+        let (cx, cy) = (f64::from(w) * 0.5, f64::from(h) * 0.5);
+        match color {
+            Some([r, g, b, _]) => {
+                cr.set_source_rgb(f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0);
+                if is_stroke {
+                    cr.set_line_width(2.4);
+                    cr.arc(cx, cy, 6.2, 0.0, 2.0 * PI);
+                    let _ = cr.stroke();
+                } else {
+                    cr.arc(cx, cy, 7.0, 0.0, 2.0 * PI);
+                    let _ = cr.fill_preserve();
+                    cr.set_source_rgba(0.5, 0.5, 0.5, 0.35);
+                    cr.set_line_width(1.0);
+                    let _ = cr.stroke();
+                }
+            }
+            None => {
+                let c = a.color();
+                cr.set_source_rgba(c.red().into(), c.green().into(), c.blue().into(), 0.35);
+                cr.set_line_width(1.2);
+                cr.arc(cx, cy, 6.5, 0.0, 2.0 * PI);
+                let _ = cr.stroke();
+                cr.set_source_rgb(0.92, 0.25, 0.22);
+                cr.set_line_width(1.6);
+                cr.move_to(cx - 5.0, cy + 5.0);
+                cr.line_to(cx + 5.0, cy - 5.0);
+                let _ = cr.stroke();
+            }
+        }
+    });
+    da
+}
+
+/// Dibuja un trazo caligráfico ondulado como los 5 grosores de macOS (`notas.mov` 01:42).
+fn wavy_width_icon(width: f64, selected: bool) -> DrawingArea {
+    let da = DrawingArea::builder().content_width(26).content_height(26).build();
+    da.set_draw_func(move |a, cr, w, h| {
+        let (w, h) = (f64::from(w), f64::from(h));
+        let c = a.color();
+        if selected {
+            malus_de_ui::shape::squircle(cr, 1.0, 1.0, w - 2.0, h - 2.0, 7.0);
+            malus_de_ui::shape::fill(cr, Rgba::new(0.11, 0.11, 0.12, 0.95));
+            cr.set_source_rgb(1.0, 1.0, 1.0);
+        } else {
+            cr.set_source_rgba(c.red().into(), c.green().into(), c.blue().into(), 0.88);
+        }
+        cr.set_line_cap(gtk4::cairo::LineCap::Round);
+        cr.set_line_join(gtk4::cairo::LineJoin::Round);
+        cr.set_line_width((width * 0.34).clamp(1.2, 5.2));
+        cr.move_to(6.0, h * 0.65);
+        cr.curve_to(w * 0.35, h * 0.18, w * 0.62, h * 0.84, w - 6.0, h * 0.36);
+        let _ = cr.stroke();
+    });
+    da
+}
+
+/// Calcula el color RGBA de la celda `(col, row)` de la cuadrícula de espectro 12×10 (`notas.mov` 01:50).
+fn spectrum_color(col: usize, row: usize) -> [u8; 4] {
+    if row == 0 {
+        return SPECTRUM_TOP[col.min(11)];
+    }
+    if col == 11 {
+        // Columna derecha: escala de blancos a negros
+        let v = (255.0 * (1.0 - (row as f64) / 9.0)).round().clamp(0.0, 255.0) as u8;
+        return [v, v, v, 255];
+    }
+    // 11 columnas cromáticas × 9 niveles de luminosidad (de pastel a oscuro)
+    let h = (col as f64) / 11.0 * 360.0;
+    let t = (row as f64) / 9.0; // 0.11 (muy claro) .. 1.0 (muy oscuro)
+    let l = 0.88 - t * 0.68;
+    let s = if t < 0.25 { 0.82 } else if t > 0.78 { 0.78 } else { 0.92 };
+    hsl_to_rgb(h, s, l)
+}
+
+fn hsl_to_rgb(h: f64, s: f64, l: f64) -> [u8; 4] {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c * 0.5;
+    let (r, g, b) = match (h as i32) / 60 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    [
+        ((r + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((g + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((b + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        255,
+    ]
+}
+
+fn draw_shape_glyph(kind: ShapeKind) -> DrawingArea {
+    let da = DrawingArea::builder().content_width(26).content_height(26).build();
+    da.set_draw_func(move |a, cr, w, h| {
+        let (w, h) = (f64::from(w), f64::from(h));
+        let c = a.color();
+        cr.set_source_rgba(c.red().into(), c.green().into(), c.blue().into(), 0.88);
+        cr.set_line_width(1.6);
+        cr.set_line_cap(gtk4::cairo::LineCap::Round);
+        cr.set_line_join(gtk4::cairo::LineJoin::Round);
+        match kind {
+            ShapeKind::Line => {
+                cr.move_to(5.0, h - 5.0);
+                cr.line_to(w - 5.0, 5.0);
+            }
+            ShapeKind::Arrow => {
+                cr.move_to(5.0, h - 5.0);
+                cr.line_to(w - 5.0, 5.0);
+                cr.move_to(w - 11.0, 5.0);
+                cr.line_to(w - 5.0, 5.0);
+                cr.line_to(w - 5.0, 11.0);
+            }
+            ShapeKind::Rect => cr.rectangle(5.0, 6.0, w - 10.0, h - 12.0),
+            ShapeKind::RoundedRect => malus_de_ui::shape::squircle(cr, 5.0, 6.0, w - 10.0, h - 12.0, 4.5),
+            ShapeKind::Oval => cr.arc(w * 0.5, h * 0.5, 8.0, 0.0, 2.0 * PI),
+            ShapeKind::SpeechBubble => {
+                malus_de_ui::shape::squircle(cr, 4.5, 5.0, w - 9.0, h - 13.0, 4.5);
+                cr.move_to(9.0, h - 8.0);
+                cr.line_to(6.0, h - 3.5);
+                cr.line_to(13.5, h - 8.0);
+            }
+            ShapeKind::Star => {
+                let (cx, cy) = (w * 0.5, h * 0.5 + 0.5);
+                for i in 0..10 {
+                    let r = if i % 2 == 0 { 8.8 } else { 3.8 };
+                    let ang = -PI * 0.5 + f64::from(i) * PI / 5.0;
+                    let (px, py) = (cx + ang.cos() * r, cy + ang.sin() * r);
+                    if i == 0 { cr.move_to(px, py); } else { cr.line_to(px, py); }
+                }
+                cr.close_path();
+            }
+            ShapeKind::Polygon => {
+                let (cx, cy) = (w * 0.5, h * 0.5);
+                for i in 0..6 {
+                    let ang = -PI * 0.5 + f64::from(i) * PI / 3.0;
+                    let (px, py) = (cx + ang.cos() * 8.5, cy + ang.sin() * 8.5);
+                    if i == 0 { cr.move_to(px, py); } else { cr.line_to(px, py); }
+                }
+                cr.close_path();
+            }
+        }
+        let _ = cr.stroke();
+    });
+    da
+}
+
+// ---- Barra flotante de dibujo (`notas.mov` 01:15, 01:42) ----
+// Una sola cápsula centrada con 6 controles: Selección · [Útil ⌄] · Color │ Formas · Texto · Firma.
 
 pub struct DrawBar {
     root: GtkBox,
     select_btn: Button,
     brush_btn: Button,
-    eraser_btn: Button,
+    brush_icon: gtk4::Image,
     color_dot: DrawingArea,
 }
 
 impl DrawBar {
     pub fn new(ui: &Weak<Ui>) -> Rc<Self> {
         let root = GtkBox::builder()
-            .spacing(6)
+            .spacing(4)
             .halign(Align::Center)
             .valign(Align::End)
             .margin_bottom(14)
@@ -861,68 +1314,176 @@ impl DrawBar {
             .build();
 
         let select_btn = widgets::tool("select", t("notes.draw_select"), None);
-        let brush_btn = widgets::tool("draw", t("notes.draw_pen"), None);
-        let eraser_btn = widgets::tool("trash", t("notes.draw_eraser"), None);
 
-        let color_dot = DrawingArea::builder().content_width(20).content_height(20).build();
+        // Cápsula negra del útil activo + flecha `⌄`, igual que macOS (`01:42`).
+        let brush_inner = GtkBox::builder().spacing(3).halign(Align::Center).valign(Align::Center).build();
+        let brush_icon = widgets::image("draw", 15);
+        let chev = gtk4::Label::builder().label("⌄").css_classes(["nt-brush-chev"]).build();
+        brush_inner.append(&brush_icon);
+        brush_inner.append(&chev);
+        let brush_btn = Button::builder()
+            .child(&brush_inner)
+            .has_frame(false)
+            .tooltip_text(t("notes.draw_pen"))
+            .css_classes(["nt-brush-pill"])
+            .build();
+        brush_btn.set_focus_on_click(false);
+
+        let color_dot = DrawingArea::builder().content_width(22).content_height(22).build();
         color_dot.set_draw_func(|_, cr, w, h| {
             let [r, g, b, _] = TOOL.with(|t| t.borrow().color);
-            cr.arc(f64::from(w) * 0.5, f64::from(h) * 0.5, 8.0, 0.0, 2.0 * PI);
+            cr.arc(f64::from(w) * 0.5, f64::from(h) * 0.5, 8.5, 0.0, 2.0 * PI);
             cr.set_source_rgb(f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0);
             let _ = cr.fill_preserve();
             cr.set_source_rgba(0.5, 0.5, 0.5, 0.45);
             cr.set_line_width(1.2);
             let _ = cr.stroke();
         });
-        let color_btn = Button::builder().child(&color_dot).has_frame(false).tooltip_text(t("notes.draw_color")).css_classes(["nt-tool"]).build();
+        let color_btn = Button::builder()
+            .child(&color_dot)
+            .has_frame(false)
+            .tooltip_text(t("notes.draw_color"))
+            .css_classes(["nt-tool"])
+            .build();
         color_btn.set_focus_on_click(false);
+
+        let sep = gtk4::Separator::builder()
+            .orientation(Orientation::Vertical)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(4)
+            .margin_end(4)
+            .build();
 
         let shapes_btn = widgets::tool("shapes", t("notes.draw_shapes"), None);
         let text_btn = widgets::tool("textbox", t("notes.draw_text"), None);
         let sig_btn = widgets::tool("signature", t("notes.draw_signature"), None);
-        let (done_pill, done_btn) = malus_de_ui::button::pill(t("notes.draw_done"), Pill::Accent);
 
-        root.append(&widgets::capsule(&[&select_btn, &brush_btn, &eraser_btn, &color_btn, &shapes_btn, &text_btn, &sig_btn]));
-        root.append(&done_pill);
+        root.append(&select_btn);
+        root.append(&brush_btn);
+        root.append(&color_btn);
+        root.append(&sep);
+        root.append(&shapes_btn);
+        root.append(&text_btn);
+        root.append(&sig_btn);
 
-        let bar = Rc::new(Self { root, select_btn: select_btn.clone(), brush_btn: brush_btn.clone(), eraser_btn: eraser_btn.clone(), color_dot: color_dot.clone() });
+        let bar = Rc::new(Self {
+            root,
+            select_btn: select_btn.clone(),
+            brush_btn: brush_btn.clone(),
+            brush_icon,
+            color_dot: color_dot.clone(),
+        });
         bar.sync();
 
         let b = Rc::downgrade(&bar);
         select_btn.connect_clicked(move |_| {
             TOOL.with(|t| t.borrow_mut().mode = Mode::Select);
-            if let Some(bar) = b.upgrade() { bar.sync(); }
+            if let Some(bar) = b.upgrade() {
+                bar.sync();
+            }
         });
 
+        // Popover de útiles + 5 trazos caligráficos + Borrador (Píxel/Objeto) (`01:42`, `02:17`).
         let b = Rc::downgrade(&bar);
         brush_btn.connect_clicked(move |btn| {
-            let pop = Popover::builder().has_arrow(false).css_classes(["mui-menu"]).build();
-            pop.set_parent(btn);
-            let box_ = GtkBox::builder().orientation(Orientation::Vertical).spacing(6).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
-            // 5 grosores
-            let wrow = GtkBox::builder().spacing(6).halign(Align::Center).build();
-            let cur_w = TOOL.with(|t| t.borrow().width);
-            for w in WIDTHS {
-                let da = DrawingArea::builder().content_width(24).content_height(24).build();
-                da.set_draw_func(move |a, cr, ww, hh| {
-                    let c = a.color();
-                    cr.arc(f64::from(ww) * 0.5, f64::from(hh) * 0.5, (w * 0.55).clamp(2.0, 9.0), 0.0, 2.0 * PI);
-                    cr.set_source_rgba(c.red().into(), c.green().into(), c.blue().into(), 0.9);
-                    let _ = cr.fill();
-                });
-                let wb = Button::builder().child(&da).has_frame(false).css_classes(["nt-tool"]).build();
-                if (cur_w - w).abs() < 0.2 { wb.add_css_class("on"); }
-                let (p, b2) = (pop.clone(), b.clone());
-                wb.connect_clicked(move |_| {
-                    TOOL.with(|t| t.borrow_mut().width = w);
-                    if let Some(bar) = b2.upgrade() { bar.sync(); }
-                    p.popdown();
-                });
-                wrow.append(&wb);
-            }
-            box_.append(&wrow);
+            let b = b.clone();
+            widgets::open_bubble(btn, true, move |pop, body| {
+            let box_ = GtkBox::builder()
+                .orientation(Orientation::Vertical)
+                .spacing(4)
+                .margin_top(4)
+                .margin_bottom(4)
+                .margin_start(4)
+                .margin_end(4)
+                .build();
+            let top_slot = GtkBox::builder().orientation(Orientation::Vertical).spacing(6).build();
+            let populate_top = {
+                let (top_slot, pop, b) = (top_slot.clone(), pop.clone(), b.clone());
+                Rc::new(move || {
+                    while let Some(c) = top_slot.first_child() {
+                        top_slot.remove(&c);
+                    }
+                    let (mode, cur_w) = TOOL.with(|t| (t.borrow().mode, t.borrow().width));
+                    match mode {
+                        Mode::Erase { pixel } => {
+                            // 3 tamaños de borrador + Píxel | Objeto (`02:17`).
+                            let dots = GtkBox::builder().spacing(8).halign(Align::Center).build();
+                            for w in ERASER_WIDTHS {
+                                let sel = (cur_w - w).abs() < 2.0;
+                                let da = DrawingArea::builder().content_width(26).content_height(26).build();
+                                da.set_draw_func(move |a, cr, ww, hh| {
+                                    let c = a.color();
+                                    let r = (w * 0.36).clamp(3.0, 9.0);
+                                    cr.arc(f64::from(ww) * 0.5, f64::from(hh) * 0.5, r, 0.0, 2.0 * PI);
+                                    cr.set_source_rgba(c.red().into(), c.green().into(), c.blue().into(), if sel { 0.92 } else { 0.45 });
+                                    let _ = cr.fill();
+                                });
+                                let wb = Button::builder().child(&da).has_frame(false).css_classes(["nt-tool"]).build();
+                                let (p, b2) = (pop.clone(), b.clone());
+                                wb.connect_clicked(move |_| {
+                                    TOOL.with(|t| t.borrow_mut().width = w);
+                                    if let Some(bar) = b2.upgrade() { bar.sync(); }
+                                    p.popdown();
+                                });
+                                dots.append(&wb);
+                            }
+                            top_slot.append(&dots);
+
+                            let seg = GtkBox::builder().spacing(2).homogeneous(true).css_classes(["nt-seg-box"]).build();
+                            for (key, is_px) in [("notes.draw_eraser_pixel", true), ("notes.draw_eraser_object", false)] {
+                                let sb = Button::builder().label(t(key)).has_frame(false).css_classes(["nt-seg-btn"]).build();
+                                if pixel == is_px {
+                                    sb.add_css_class("on");
+                                }
+                                let (p, b2) = (pop.clone(), b.clone());
+                                sb.connect_clicked(move |_| {
+                                    TOOL.with(|t| t.borrow_mut().mode = Mode::Erase { pixel: is_px });
+                                    if let Some(bar) = b2.upgrade() { bar.sync(); }
+                                    p.popdown();
+                                });
+                                seg.append(&sb);
+                            }
+                            top_slot.append(&seg);
+                        }
+                        _ => {
+                            // 5 trazos caligráficos ondulados (`01:42`).
+                            let wrow = GtkBox::builder().spacing(4).halign(Align::Center).build();
+                            for w in WIDTHS {
+                                let sel = (cur_w - w).abs() < 0.4;
+                                let wb = Button::builder()
+                                    .child(&wavy_width_icon(w, sel))
+                                    .has_frame(false)
+                                    .css_classes(["nt-dot"])
+                                    .build();
+                                let (p, b2) = (pop.clone(), b.clone());
+                                wb.connect_clicked(move |_| {
+                                    TOOL.with(|t| t.borrow_mut().width = w);
+                                    if let Some(bar) = b2.upgrade() { bar.sync(); }
+                                    p.popdown();
+                                });
+                                wrow.append(&wb);
+                            }
+                            top_slot.append(&wrow);
+                        }
+                    }
+                })
+            };
+            populate_top();
+            box_.append(&top_slot);
+            box_.append(&gtk4::Separator::builder().orientation(Orientation::Horizontal).margin_top(2).margin_bottom(2).build());
+
+            let cur_mode = TOOL.with(|t| t.borrow().mode);
             for brush in Brush::ALL {
-                let row = Button::builder().label(t(brush.key())).has_frame(false).css_classes(["mui-menu-row"]).build();
+                let row_box = GtkBox::builder().spacing(8).valign(Align::Center).build();
+                let check = gtk4::Label::builder()
+                    .label(if cur_mode == Mode::Draw(brush) { "✓" } else { "" })
+                    .width_request(12)
+                    .build();
+                row_box.append(&check);
+                row_box.append(&widgets::image("draw", 13));
+                row_box.append(&gtk4::Label::builder().label(t(brush.key())).xalign(0.0).hexpand(true).build());
+                let row = Button::builder().child(&row_box).has_frame(false).css_classes(["mui-menu-row"]).build();
                 let (p, b2) = (pop.clone(), b.clone());
                 row.connect_clicked(move |_| {
                     TOOL.with(|t| t.borrow_mut().mode = Mode::Draw(brush));
@@ -931,73 +1492,154 @@ impl DrawBar {
                 });
                 box_.append(&row);
             }
-            pop.set_child(Some(&box_));
-            pop.connect_closed(|p| p.unparent());
-            pop.popup();
-        });
 
-        let b = Rc::downgrade(&bar);
-        eraser_btn.connect_clicked(move |btn| {
-            let m = Menu::new();
-            let cur = TOOL.with(|t| t.borrow().mode);
-            for (key, pixel) in [("notes.draw_eraser_pixel", true), ("notes.draw_eraser_object", false)] {
-                let b2 = b.clone();
-                m.item(t(key), "", cur == Mode::Erase { pixel }, move || {
-                    TOOL.with(|t| t.borrow_mut().mode = Mode::Erase { pixel });
-                    if let Some(bar) = b2.upgrade() { bar.sync(); }
+            // Borrador al final de la lista, igual que macOS (`01:42`, `02:17`).
+            let erase_box = GtkBox::builder().spacing(8).valign(Align::Center).build();
+            let erase_check = gtk4::Label::builder()
+                .label(if matches!(cur_mode, Mode::Erase { .. }) { "✓" } else { "" })
+                .width_request(12)
+                .build();
+            erase_box.append(&erase_check);
+            erase_box.append(&widgets::image("trash", 13));
+            erase_box.append(&gtk4::Label::builder().label(t("notes.draw_eraser")).xalign(0.0).hexpand(true).build());
+            let erase_row = Button::builder().child(&erase_box).has_frame(false).css_classes(["mui-menu-row"]).build();
+            let (b2, repop) = (b.clone(), populate_top.clone());
+            erase_row.connect_clicked(move |_| {
+                TOOL.with(|t| {
+                    let mut st = t.borrow_mut();
+                    if !matches!(st.mode, Mode::Erase { .. }) {
+                        st.mode = Mode::Erase { pixel: true };
+                        st.width = ERASER_WIDTHS[1];
+                    }
                 });
-            }
-            m.popup(btn, None);
+                if let Some(bar) = b2.upgrade() { bar.sync(); }
+                repop();
+            });
+            box_.append(&erase_row);
+
+            body.append(&box_);
+            });
         });
 
-        let b = Rc::downgrade(&bar);
+        // Selector de color: cuadrícula de espectro 12×10 + «Mostrar colores…» (`01:50`).
+        let (b, u_col) = (Rc::downgrade(&bar), ui.clone());
         color_btn.connect_clicked(move |btn| {
-            let pop = Popover::builder().has_arrow(false).css_classes(["mui-menu"]).build();
-            pop.set_parent(btn);
-            let grid = gtk4::FlowBox::builder().max_children_per_line(5).column_spacing(4).row_spacing(4).selection_mode(gtk4::SelectionMode::None).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
-            for col in PALETTE {
-                let da = DrawingArea::builder().content_width(22).content_height(22).build();
-                da.set_draw_func(move |_, cr, w, h| {
-                    cr.arc(f64::from(w) * 0.5, f64::from(h) * 0.5, 9.0, 0.0, 2.0 * PI);
-                    cr.set_source_rgb(f64::from(col[0]) / 255.0, f64::from(col[1]) / 255.0, f64::from(col[2]) / 255.0);
-                    let _ = cr.fill_preserve();
-                    cr.set_source_rgba(0.5, 0.5, 0.5, 0.35);
-                    cr.set_line_width(1.0);
-                    let _ = cr.stroke();
+            let (b, u_col) = (b.clone(), u_col.clone());
+            widgets::open_bubble(btn, true, move |pop, body| {
+            let root = GtkBox::builder()
+                .orientation(Orientation::Vertical)
+                .spacing(8)
+                .margin_top(6)
+                .margin_bottom(6)
+                .margin_start(6)
+                .margin_end(6)
+                .build();
+
+            let cell = 18.0_f64;
+            let cols = 12_usize;
+            let rows = 10_usize;
+            let spec = DrawingArea::builder()
+                .content_width((cols as f64 * cell) as i32)
+                .content_height((rows as f64 * cell) as i32 + 6)
+                .build();
+            spec.set_draw_func(move |_, cr, _, _| {
+                let active = TOOL.with(|t| t.borrow().color);
+                for r in 0..rows {
+                    let y = r as f64 * cell + if r > 0 { 6.0 } else { 0.0 };
+                    for c in 0..cols {
+                        let x = c as f64 * cell;
+                        let col = spectrum_color(c, r);
+                        cr.set_source_rgb(f64::from(col[0]) / 255.0, f64::from(col[1]) / 255.0, f64::from(col[2]) / 255.0);
+                        cr.rectangle(x, y, cell, cell);
+                        let _ = cr.fill();
+                        if col[0] == active[0] && col[1] == active[1] && col[2] == active[2] {
+                            cr.set_source_rgb(1.0, 1.0, 1.0);
+                            cr.set_line_width(2.0);
+                            cr.rectangle(x + 1.0, y + 1.0, cell - 2.0, cell - 2.0);
+                            let _ = cr.stroke();
+                        }
+                    }
+                }
+            });
+            let click = gtk4::GestureClick::builder().button(gdk::BUTTON_PRIMARY).build();
+            let (p, b2) = (pop.clone(), b.clone());
+            click.connect_released(move |_, _, x, y| {
+                let c = (x / cell).floor().clamp(0.0, (cols - 1) as f64) as usize;
+                let r = if y < cell {
+                    0
+                } else {
+                    (((y - 6.0) / cell).floor().clamp(1.0, (rows - 1) as f64)) as usize
+                };
+                TOOL.with(|t| t.borrow_mut().color = spectrum_color(c, r));
+                if let Some(bar) = b2.upgrade() { bar.sync(); }
+                p.popdown();
+            });
+            spec.add_controller(click);
+            root.append(&spec);
+
+            let (more_pill, more_btn) = malus_de_ui::button::pill(t("notes.draw_more_colors"), Pill::Soft);
+            more_pill.set_halign(Align::Center);
+            let (p, b2, u2) = (pop.clone(), b.clone(), u_col.clone());
+            more_btn.connect_clicked(move |_| {
+                p.popdown();
+                let win = u2.upgrade().map(|ui| ui.shell.window.clone().upcast::<gtk4::Window>());
+                let cur = TOOL.with(|t| t.borrow().color);
+                let init = gdk::RGBA::new(f32::from(cur[0]) / 255.0, f32::from(cur[1]) / 255.0, f32::from(cur[2]) / 255.0, 1.0);
+                let dlg = gtk4::ColorDialog::new();
+                let b3 = b2.clone();
+                dlg.choose_rgba(win.as_ref(), Some(&init), gtk4::gio::Cancellable::NONE, move |res| {
+                    if let Ok(rgba) = res {
+                        let col = [
+                            (rgba.red() * 255.0).round() as u8,
+                            (rgba.green() * 255.0).round() as u8,
+                            (rgba.blue() * 255.0).round() as u8,
+                            255,
+                        ];
+                        TOOL.with(|t| t.borrow_mut().color = col);
+                        if let Some(bar) = b3.upgrade() { bar.sync(); }
+                    }
                 });
-                let cb = Button::builder().child(&da).has_frame(false).css_classes(["nt-dot"]).build();
-                let (p, b2) = (pop.clone(), b.clone());
-                cb.connect_clicked(move |_| {
-                    TOOL.with(|t| t.borrow_mut().color = col);
-                    if let Some(bar) = b2.upgrade() { bar.sync(); }
-                    p.popdown();
-                });
-                grid.insert(&cb, -1);
-            }
-            pop.set_child(Some(&grid));
-            pop.connect_closed(|p| p.unparent());
-            pop.popup();
+            });
+            root.append(&more_pill);
+
+            body.append(&root);
+            });
         });
 
-        let u = ui.clone();
+        // Popover de Formas: cuadrícula compacta de 2×4 iconos (`03:42`).
+        let (u, b_sh) = (ui.clone(), Rc::downgrade(&bar));
         shapes_btn.connect_clicked(move |btn| {
-            let m = Menu::new();
-            for kind in ShapeKind::ALL {
-                let u2 = u.clone();
-                m.item(t(kind.key()), "", false, move || {
+            let (u, b_sh) = (u.clone(), b_sh.clone());
+            widgets::open_bubble(btn, true, move |pop, body| {
+            let grid = gtk4::Grid::builder()
+                .column_spacing(4)
+                .row_spacing(4)
+                .margin_top(4)
+                .margin_bottom(4)
+                .margin_start(4)
+                .margin_end(4)
+                .build();
+            for (i, kind) in ShapeKind::ALL.into_iter().enumerate() {
+                let sb = Button::builder()
+                    .child(&draw_shape_glyph(kind))
+                    .has_frame(false)
+                    .tooltip_text(t(kind.key()))
+                    .css_classes(["nt-shape-cell"])
+                    .build();
+                let (u2, p, b2) = (u.clone(), pop.clone(), b_sh.clone());
+                sb.connect_clicked(move |_| {
                     if let Some(canvas) = ACTIVE_CANVAS.with(|c| c.borrow().upgrade()) {
                         canvas.add_shape(kind);
                     } else if let Some(ui) = u2.upgrade() {
                         ui.insert_drawing();
                     }
+                    if let Some(bar) = b2.upgrade() { bar.sync(); }
+                    p.popdown();
                 });
+                grid.attach(&sb, (i % 2) as i32, (i / 2) as i32, 1, 1);
             }
-            m.sep();
-            let fill_on = TOOL.with(|t| t.borrow().shape_fill);
-            m.item(t("notes.draw_fill"), "", fill_on, || TOOL.with(|t| t.borrow_mut().shape_fill = !t.borrow().shape_fill));
-            let stroke_on = TOOL.with(|t| t.borrow().shape_stroke);
-            m.item(t("notes.draw_stroke"), "", stroke_on, || TOOL.with(|t| t.borrow_mut().shape_stroke = !t.borrow().shape_stroke));
-            m.popup(btn, None);
+            body.append(&grid);
+            });
         });
 
         let u = ui.clone();
@@ -1010,39 +1652,11 @@ impl DrawBar {
             });
         });
 
+        // Popover de Firma anclado sobre el botón (`notas.mov` 01:20–01:35).
         let u = ui.clone();
         sig_btn.connect_clicked(move |btn| {
             let Some(ui) = u.upgrade() else { return };
-            let dir = ui.store.borrow().dir().to_path_buf();
-            let sigs = ink::load_signatures(&dir);
-            let m = Menu::new();
-            if sigs.is_empty() {
-                m.heading(t("notes.sig_empty"));
-            } else {
-                for sig in sigs {
-                    let s = sig.clone();
-                    m.item(&sig.label, "signature", false, move || {
-                        if let Some(canvas) = ACTIVE_CANVAS.with(|c| c.borrow().upgrade()) {
-                            canvas.insert_signature(&s);
-                        }
-                    });
-                }
-                m.sep();
-            }
-            let u2 = u.clone();
-            m.item(t("notes.sig_save"), "signature", false, move || {
-                if let Some(ui) = u2.upgrade() {
-                    open_signature_dialog(&ui);
-                }
-            });
-            m.popup(btn, None);
-        });
-
-        let u = ui.clone();
-        done_btn.connect_clicked(move |_| {
-            if let Some(ui) = u.upgrade() {
-                ui.toggle_draw_mode(false);
-            }
+            open_signature_popover(&ui, btn);
         });
 
         bar
@@ -1059,40 +1673,103 @@ impl DrawBar {
 
     fn sync(&self) {
         let mode = TOOL.with(|t| t.borrow().mode);
-        let mark = |btn: &Button, on: bool| if on { btn.add_css_class("on") } else { btn.remove_css_class("on") };
-        mark(&self.select_btn, mode == Mode::Select);
-        mark(&self.brush_btn, matches!(mode, Mode::Draw(_)));
-        mark(&self.eraser_btn, matches!(mode, Mode::Erase { .. }));
+        if mode == Mode::Select {
+            self.select_btn.add_css_class("on");
+        } else {
+            self.select_btn.remove_css_class("on");
+        }
+        if matches!(mode, Mode::Draw(_) | Mode::Erase { .. }) {
+            self.brush_btn.add_css_class("active");
+        } else {
+            self.brush_btn.remove_css_class("active");
+        }
+        let icon = if matches!(mode, Mode::Erase { .. }) { "notes-trash-symbolic" } else { "notes-draw-symbolic" };
+        self.brush_icon.set_icon_name(Some(icon));
         self.color_dot.queue_draw();
     }
 }
 
-fn open_signature_dialog(ui: &Ui) {
-    let parent = ui.shell.parent();
-    let dialog = gtk4::Window::builder()
-        .transient_for(&parent.window)
-        .modal(true)
-        .resizable(false)
-        .decorated(false)
-        .default_width(440)
-        .css_classes(["nt-dialog", "malus-modal"])
+/// Popover de firma anclado a la barra de dibujo, estilo macOS Tahoe (`notas.mov` 01:20–01:35).
+fn open_signature_popover(ui: &Ui, anchor: &Button) {
+    let dir = ui.store.borrow().dir().to_path_buf();
+    let saved = ink::load_signatures(&dir);
+    widgets::open_bubble(anchor, true, move |pop, body| {
+    let root = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(10)
+        .width_request(390)
+        .margin_top(8)
+        .margin_bottom(8)
+        .margin_start(10)
+        .margin_end(10)
         .build();
 
+    // Pestaña superior «Trackpad» en cápsula amarilla (`01:20`)
+    let tab = gtk4::Label::builder()
+        .label(t("notes.draw_sig_trackpad"))
+        .halign(Align::Center)
+        .css_classes(["nt-sig-tab"])
+        .build();
+    root.append(&tab);
+
+    // Firmas guardadas (si existen): clic para insertar directamente
+    if !saved.is_empty() {
+        let saved_row = GtkBox::builder().spacing(6).halign(Align::Start).build();
+        for sig in saved {
+            let (pill, btn) = malus_de_ui::button::pill(&sig.label, Pill::Soft);
+            let (s, p) = (sig.clone(), pop.clone());
+            btn.connect_clicked(move |_| {
+                if let Some(canvas) = ACTIVE_CANVAS.with(|c| c.borrow().upgrade()) {
+                    canvas.insert_signature(&s);
+                }
+                p.popdown();
+            });
+            saved_row.append(&pill);
+        }
+        root.append(&saved_row);
+    }
+
+    // Lienzo de firma con botón «Haz clic aquí para comenzar» que desaparece al firmar (`01:20`–`01:30`)
     let strokes: Rc<RefCell<Vec<Stroke>>> = Rc::default();
-    let pad = DrawingArea::builder().content_width(400).content_height(140).css_classes(["nt-draw-box"]).build();
+    let started: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let pad = DrawingArea::builder().content_width(362).content_height(150).build();
     let st = strokes.clone();
     pad.set_draw_func(move |area, cr, w, h| {
+        let (w, h) = (f64::from(w), f64::from(h));
         let c = area.color();
-        malus_de_ui::shape::squircle(cr, 0.0, 0.0, f64::from(w), f64::from(h), 10.0);
-        malus_de_ui::shape::fill(cr, Rgba::new(c.red().into(), c.green().into(), c.blue().into(), 0.04));
+        malus_de_ui::shape::squircle(cr, 0.0, 0.0, w, h, 10.0);
+        malus_de_ui::shape::fill(cr, Rgba::new(c.red().into(), c.green().into(), c.blue().into(), 0.05));
+        // Línea guía inferior de firma
+        cr.set_source_rgba(c.red().into(), c.green().into(), c.blue().into(), 0.22);
+        cr.set_line_width(1.0);
+        cr.move_to(24.0, h - 32.0);
+        cr.line_to(w - 24.0, h - 32.0);
+        let _ = cr.stroke();
         for s in st.borrow().iter() {
             paint_stroke(cr, s);
         }
-        malus_de_ui::shape::hairline(cr, 0.0, 0.0, f64::from(w), f64::from(h), 10.0, Rgba::new(c.red().into(), c.green().into(), c.blue().into(), 0.16));
+        malus_de_ui::shape::hairline(cr, 0.0, 0.0, w, h, 10.0, Rgba::new(c.red().into(), c.green().into(), c.blue().into(), 0.18));
     });
+
+    let start_btn = Button::builder()
+        .label(t("notes.draw_sig_start"))
+        .has_frame(false)
+        .halign(Align::Center)
+        .valign(Align::End)
+        .margin_bottom(14)
+        .css_classes(["nt-sig-start"])
+        .build();
+    let (sb_hide, st_flag) = (start_btn.clone(), started.clone());
+    start_btn.connect_clicked(move |_| {
+        st_flag.set(true);
+        sb_hide.set_visible(false);
+    });
+
     let drag = gtk4::GestureDrag::new();
-    let (st, p2) = (strokes.clone(), pad.downgrade());
+    let (st, p2, sb_hide, st_flag) = (strokes.clone(), pad.downgrade(), start_btn.clone(), started.clone());
     drag.connect_drag_begin(move |_, x, y| {
+        st_flag.set(true);
+        sb_hide.set_visible(false);
         st.borrow_mut().push(Stroke { brush: Brush::Fountain, width: 2.8, points: vec![Point { x, y, p: 1.0 }], ..Stroke::default() });
         if let Some(p) = p2.upgrade() { p.queue_draw(); }
     });
@@ -1107,28 +1784,51 @@ fn open_signature_dialog(ui: &Ui) {
     });
     pad.add_controller(drag);
 
-    let desc = gtk4::Entry::builder().placeholder_text(t("notes.sig_desc")).text(t("notes.draw_signature")).css_classes(["nt-entry"]).build();
-    let desc_shell = malus_de_ui::glass::input_shell(&desc, 30, None);
+    let pad_overlay = gtk4::Overlay::new();
+    pad_overlay.set_child(Some(&pad));
+    pad_overlay.add_overlay(&start_btn);
+    root.append(&pad_overlay);
 
+    let hint = widgets::label(t("notes.draw_sig_pad_hint"), "nt-dim");
+    hint.set_halign(Align::Center);
+    root.append(&hint);
+
+    // Fila Descripción + campo
+    let desc_row = GtkBox::builder().spacing(8).halign(Align::Center).valign(Align::Center).build();
+    desc_row.append(&widgets::label(&format!("{}:", t("notes.sig_desc")), "nt-dim"));
+    let desc = gtk4::Entry::builder()
+        .placeholder_text(t("notes.draw_signature"))
+        .width_chars(16)
+        .css_classes(["nt-entry"])
+        .build();
+    desc_row.append(&malus_de_ui::glass::input_shell(&desc, 28, None));
+    root.append(&desc_row);
+
+    // Pie: Borrar a la izquierda; Cancelar y OK a la derecha (`01:20`–`01:35`)
     let (clear_pill, clear_btn) = malus_de_ui::button::pill(t("notes.draw_clear"), Pill::Soft);
     let (cancel_pill, cancel_btn) = malus_de_ui::button::pill(t("common.cancel"), Pill::Soft);
     let (ok_pill, ok_btn) = malus_de_ui::button::pill(t("notes.find_done"), Pill::Accent);
 
-    let (st, p2) = (strokes.clone(), pad.downgrade());
+    let (st, p2, sb_show, st_flag) = (strokes.clone(), pad.downgrade(), start_btn.clone(), started.clone());
     clear_btn.connect_clicked(move |_| {
         st.borrow_mut().clear();
+        st_flag.set(false);
+        sb_show.set_visible(true);
         if let Some(p) = p2.upgrade() { p.queue_draw(); }
     });
-    let d = dialog.clone();
-    cancel_btn.connect_clicked(move |_| d.close());
+    let p = pop.clone();
+    cancel_btn.connect_clicked(move |_| p.popdown());
 
-    let dir = ui.store.borrow().dir().to_path_buf();
-    let (d, st) = (dialog.clone(), strokes.clone());
+    let (p, st) = (pop.clone(), strokes.clone());
     ok_btn.connect_clicked(move |_| {
         let drawn = st.borrow().clone();
         if !drawn.is_empty() {
             let label = desc.text().trim().to_string();
-            let sig = Signature { id: notes_core::new_id(), label: if label.is_empty() { t("notes.draw_signature").into() } else { label }, strokes: drawn };
+            let sig = Signature {
+                id: notes_core::new_id(),
+                label: if label.is_empty() { t("notes.draw_signature").into() } else { label },
+                strokes: drawn,
+            };
             let mut all = ink::load_signatures(&dir);
             all.push(sig.clone());
             let _ = ink::save_signatures(&dir, &all);
@@ -1136,22 +1836,19 @@ fn open_signature_dialog(ui: &Ui) {
                 canvas.insert_signature(&sig);
             }
         }
-        d.close();
+        p.popdown();
     });
 
-    let buttons = GtkBox::builder().spacing(8).halign(Align::End).build();
-    buttons.append(&clear_pill);
-    buttons.append(&cancel_pill);
-    buttons.append(&ok_pill);
+    let foot = GtkBox::builder().spacing(8).build();
+    foot.append(&clear_pill);
+    let sp = GtkBox::builder().hexpand(true).build();
+    foot.append(&sp);
+    foot.append(&cancel_pill);
+    foot.append(&ok_pill);
+    root.append(&foot);
 
-    let root = GtkBox::builder().orientation(Orientation::Vertical).spacing(12).margin_top(18).margin_bottom(18).margin_start(20).margin_end(20).build();
-    root.append(&widgets::label(t("notes.sig_title"), "nt-dialog-title"));
-    root.append(&widgets::label(t("notes.sig_hint"), "nt-dim"));
-    root.append(&pad);
-    root.append(&desc_shell);
-    root.append(&buttons);
-    dialog.set_child(Some(&root));
-    parent.scrim.present(&dialog);
+    body.append(&root);
+    });
 }
 
 impl Ui {

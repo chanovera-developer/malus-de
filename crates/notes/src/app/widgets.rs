@@ -150,10 +150,6 @@ impl Menu {
         self.body.append(&bubble::separator());
     }
 
-    pub fn heading(&self, text: &str) {
-        self.body.append(&bubble::heading(text));
-    }
-
     pub fn add(&self, w: &impl IsA<gtk4::Widget>) {
         self.body.append(w);
     }
@@ -237,6 +233,33 @@ fn later(slot: &Later, ms: u64, f: impl FnOnce() + 'static) {
         f();
     });
     *slot.borrow_mut() = Some(id);
+}
+
+/// Abre un globo Liquid Glass (`Bubble::menu`) encima o debajo de `anchor`, con limpieza segura al cerrar.
+pub fn open_bubble(anchor: &impl IsA<gtk4::Widget>, above: bool, build: impl FnOnce(&Popover, &GtkBox)) {
+    let bubble = Bubble::menu();
+    let pop = bubble.popover;
+    build(&pop, &bubble.body);
+    pop.set_parent(anchor);
+    pop.set_position(if above { PositionType::Top } else { PositionType::Bottom });
+    let window = anchor.root().and_downcast::<gtk4::Window>();
+    let focus = window.as_ref().and_then(GtkWindowExt::focus).map(|w| w.downgrade());
+    pop.connect_closed(move |p| {
+        let (p, window, focus) = (p.clone(), window.clone(), focus.clone());
+        glib::idle_add_local_once(move || {
+            let inside = window
+                .as_ref()
+                .and_then(GtkWindowExt::focus)
+                .is_none_or(|w| w.is_ancestor(&p) || p.parent().is_some_and(|a| w == a));
+            if p.parent().is_some() {
+                p.unparent();
+            }
+            if let Some(w) = focus.and_then(|w| w.upgrade()).filter(|w| inside && w.is_mapped()) {
+                w.grab_focus();
+            }
+        });
+    });
+    pop.popup();
 }
 
 /// Abre un popover bajo `anchor` (o en un punto suyo) y lo suelta al cerrarse.

@@ -243,19 +243,43 @@ impl Ui {
             sub.action(&self.app, t("notes.view_attachments_small"), "", "attachments-small");
         });
         let recent = self.recent();
-        if recent.len() > 1 {
-            m.sub(t("notes.recent"), "", false, |sub| {
+        let can_back = self.can_go_back();
+        let can_fwd = self.can_go_forward();
+        m.sub(t("notes.recent"), "", false, |sub| {
+            let me = self.me.clone();
+            let b = sub.item(t("notes.recent_prev"), "", false, move || {
+                if let Some(ui) = me.upgrade() {
+                    ui.go_history(-1);
+                }
+            });
+            b.set_sensitive(can_back);
+            let me = self.me.clone();
+            let b = sub.item(t("notes.recent_next"), "", false, move || {
+                if let Some(ui) = me.upgrade() {
+                    ui.go_history(1);
+                }
+            });
+            b.set_sensitive(can_fwd);
+            if !recent.is_empty() {
+                sub.sep();
                 for (note, title) in recent {
                     let me = self.me.clone();
                     let on = note == id;
-                    sub.item(&title, "", on, move || {
+                    sub.item(&title, "list", on, move || {
                         if let Some(ui) = me.upgrade() {
                             ui.reveal(&note);
                         }
                     });
                 }
+            }
+            sub.sep();
+            let me = self.me.clone();
+            sub.item(t("notes.recent_clear"), "", false, move || {
+                if let Some(ui) = me.upgrade() {
+                    ui.clear_history();
+                }
             });
-        }
+        });
         m.sep();
         self.note_items(&m, &id);
         m.popup(anchor, None);

@@ -21,7 +21,7 @@ use malus_de_common::i18n::t;
 use malus_de_ui::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
 
 const SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
-const LIST_WIDTH: i32 = 262;
+const LIST_WIDTH: i32 = 282;
 const INSET: i32 = 8;
 const HEADER: i32 = 53;
 
@@ -128,10 +128,14 @@ impl Shell {
         });
 
         // ---- Lista ----
-        let collapsed = GtkBox::builder().spacing(10).visible(false).build();
+        // Al ocultar la barra lateral, en macOS (`09:30`) pasan tanto Nueva carpeta como Mostrar barra.
+        let collapsed = GtkBox::builder().spacing(8).visible(false).build();
         collapsed.append(&controls());
-        collapsed.append(&widgets::capsule(&[&tool("sidebar", t("notes.menu_show_sidebar"), Some("toggle-sidebar"))]));
-        let titles = GtkBox::builder().orientation(Orientation::Vertical).valign(Align::Center).hexpand(true).margin_start(8).build();
+        collapsed.append(&widgets::capsule(&[
+            &tool("new-folder", t("notes.menu_new_folder"), Some("new-folder")),
+            &tool("sidebar", t("notes.menu_show_sidebar"), Some("toggle-sidebar")),
+        ]));
+        let titles = GtkBox::builder().orientation(Orientation::Vertical).valign(Align::Center).hexpand(true).margin_start(4).build();
         let title = widgets::line("", "nt-title");
         let subtitle = widgets::line("", "nt-subtitle");
         titles.append(&title);
@@ -270,6 +274,12 @@ impl Shell {
         }
         self.sidebar.set_reveal_child(on);
         self.collapsed.set_visible(!on);
+        // Sin barra lateral sobra espacio en la barra de herramientas: el buscador se abre entero (`09:30`).
+        if !on {
+            self.set_search(true);
+        } else if self.search.text().is_empty() {
+            self.set_search(false);
+        }
     }
 
     /// Abre o cierra el buscador, que ocupa el sitio de su botón.

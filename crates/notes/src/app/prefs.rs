@@ -1,9 +1,13 @@
 //! Ventana de Configuración de Notas (`⌘,`) y hoja de Bienvenida de la primera vez (Fase 6, ADR 0029).
+//! Sigue la distribución exacta de Notas de macOS 26 Tahoe (`notas.mov` 00:00 y 07:37).
 
 use super::settings::{self, MathMode};
 use super::{lock, widgets, Ui};
 use gtk4::prelude::*;
-use gtk4::{Align, Box as GtkBox, DropDown, Orientation, Scale, StringList, Switch};
+use gtk4::{
+    Align, Box as GtkBox, CheckButton, DropDown, Label, Orientation, PackType, Scale, SizeGroup, SizeGroupMode,
+    StringList, WindowControls, WindowHandle,
+};
 use malus_de_common::i18n::t;
 use malus_de_ui::surface::Pill;
 use notes_core::crypto;
@@ -30,119 +34,155 @@ const MATH_MODES: [(MathMode, &str); 3] = [
     (MathMode::Off, "notes.menu_math_off"),
 ];
 
-fn row(label: &str, control: &impl IsA<gtk4::Widget>) -> GtkBox {
-    let r = GtkBox::builder().spacing(12).valign(Align::Center).build();
-    let l = widgets::label(label, "nt-dialog-text");
-    l.set_hexpand(true);
-    l.set_xalign(0.0);
+fn form_row(group: &SizeGroup, label: &str, control: &impl IsA<gtk4::Widget>) -> GtkBox {
+    let r = GtkBox::builder().spacing(12).valign(Align::Start).build();
+    let l = Label::builder().label(label).xalign(1.0).valign(Align::Center).css_classes(["nt-pref-label"]).build();
+    group.add_widget(&l);
     r.append(&l);
     r.append(control);
     r
 }
 
+fn check_row(group: &SizeGroup, title: &str, desc: &str, active: bool) -> (GtkBox, CheckButton) {
+    let col = GtkBox::builder().orientation(Orientation::Vertical).spacing(3).hexpand(true).build();
+    let check = CheckButton::builder().label(title).active(active).css_classes(["nt-check"]).build();
+    let sub = widgets::para(desc, "nt-pref-desc", 44);
+    sub.set_margin_start(24);
+    col.append(&check);
+    col.append(&sub);
+    (form_row(group, "", &col), check)
+}
+
+/// Ventana independiente de Configuración de Notas (`⌘,`), estilo macOS Tahoe (`07:37`).
 pub fn show_settings(ui: &Rc<Ui>) {
-    let parent = ui.shell.parent();
     let dialog = gtk4::Window::builder()
-        .transient_for(&parent.window)
-        .modal(true)
+        .transient_for(&ui.shell.window)
         .resizable(false)
         .decorated(false)
-        .default_width(470)
-        .css_classes(["nt-dialog", "malus-modal"])
+        .default_width(540)
+        .title(t("notes.settings_title"))
+        .css_classes(["nt-dialog", "nt-prefs-window"])
         .build();
 
+    let header = gtk4::CenterBox::builder().css_classes(["nt-prefs-header"]).build();
+    let controls = WindowControls::builder().side(PackType::Start).valign(Align::Center).build();
+    let head_title = Label::builder().label(t("notes.settings_title")).css_classes(["nt-prefs-title"]).build();
+    header.set_start_widget(Some(&controls));
+    header.set_center_widget(Some(&head_title));
+    let handle = WindowHandle::builder().child(&header).build();
+
     let s = settings::get();
-    let root = GtkBox::builder()
+    let group = SizeGroup::new(SizeGroupMode::Horizontal);
+    let body = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(12)
         .margin_top(18)
-        .margin_bottom(18)
-        .margin_start(22)
-        .margin_end(22)
+        .margin_bottom(22)
+        .margin_start(24)
+        .margin_end(28)
         .build();
-    root.append(&widgets::label(t("notes.settings_title"), "nt-dialog-title"));
 
-    // Ordenar por
+    // Ordenar notas por:
     let sort_names: Vec<&str> = SORT_BYS.iter().map(|(_, k)| t(k)).collect();
     let sort_dd = DropDown::new(Some(StringList::new(&sort_names)), gtk4::Expression::NONE);
+    sort_dd.set_hexpand(true);
     sort_dd.set_selected(SORT_BYS.iter().position(|(b, _)| *b == s.order.by).unwrap_or(0) as u32);
     let me = Rc::downgrade(ui);
     sort_dd.connect_selected_notify(move |dd| {
         if let Some((by, _)) = SORT_BYS.get(dd.selected() as usize) {
             settings::change(|s| s.order = Order { by: *by, ..s.order });
-            if let Some(ui) = me.upgrade() { ui.rearranged(); }
+            if let Some(ui) = me.upgrade() {
+                ui.rearranged();
+            }
         }
     });
-    root.append(&row(t("notes.sort_by"), &sort_dd));
+    body.append(&form_row(&group, t("notes.settings_sort_label"), &sort_dd));
 
-    // Las notas nuevas comienzan con
+    // Las notas nuevas comienzan con:
     let style_names: Vec<&str> = NEW_STYLES.iter().map(|(_, k)| t(k)).collect();
     let style_dd = DropDown::new(Some(StringList::new(&style_names)), gtk4::Expression::NONE);
+    style_dd.set_hexpand(true);
     style_dd.set_selected(NEW_STYLES.iter().position(|(st, _)| *st == s.new_style).unwrap_or(0) as u32);
     style_dd.connect_selected_notify(|dd| {
         if let Some((st, _)) = NEW_STYLES.get(dd.selected() as usize) {
             settings::change(|s| s.new_style = *st);
         }
     });
-    root.append(&row(t("notes.settings_new_style"), &style_dd));
+    body.append(&form_row(&group, t("notes.settings_new_style"), &style_dd));
 
-    // Agrupar por fecha
-    let group_sw = Switch::builder().active(s.by_date).valign(Align::Center).build();
-    let me = Rc::downgrade(ui);
-    group_sw.connect_state_set(move |_, on| {
-        settings::change(|s| s.by_date = on);
-        if let Some(ui) = me.upgrade() { ui.rearranged(); }
-        gtk4::glib::Propagation::Proceed
-    });
-    root.append(&row(t("notes.group_by_date"), &group_sw));
-
-    // Reanudar siempre la última nota rápida
-    let quick_sw = Switch::builder().active(s.resume_quick).valign(Align::Center).build();
-    quick_sw.connect_state_set(|_, on| {
-        settings::change(|s| s.resume_quick = on);
-        gtk4::glib::Propagation::Proceed
-    });
-    root.append(&row(t("notes.settings_resume_quick"), &quick_sw));
-
-    // Ordenar automáticamente elementos marcados
-    let checked_sw = Switch::builder().active(s.sort_checked).valign(Align::Center).build();
-    checked_sw.connect_state_set(|_, on| {
-        settings::change(|s| s.sort_checked = on);
-        gtk4::glib::Propagation::Proceed
-    });
-    root.append(&row(t("notes.settings_sort_checked"), &checked_sw));
-
-    // Resultados de cálculos
+    // Resultados de los cálculos:
     let math_names: Vec<&str> = MATH_MODES.iter().map(|(_, k)| t(k)).collect();
     let math_dd = DropDown::new(Some(StringList::new(&math_names)), gtk4::Expression::NONE);
+    math_dd.set_hexpand(true);
     math_dd.set_selected(MATH_MODES.iter().position(|(m, _)| *m == s.math_mode).unwrap_or(1) as u32);
     let me = Rc::downgrade(ui);
     math_dd.connect_selected_notify(move |dd| {
         if let Some((mode, _)) = MATH_MODES.get(dd.selected() as usize) {
             settings::change(|s| s.math_mode = *mode);
-            if let Some(ui) = me.upgrade() { ui.refresh_state(); }
+            if let Some(ui) = me.upgrade() {
+                ui.refresh_state();
+            }
         }
     });
-    root.append(&row(t("notes.menu_math"), &math_dd));
+    body.append(&form_row(&group, t("notes.settings_math_label"), &math_dd));
 
-    // Tamaño de texto
+    // Casillas con descripción gris debajo (como en macOS 07:37)
+    let (group_r, group_cb) = check_row(&group, t("notes.group_by_date"), t("notes.settings_group_desc"), s.by_date);
+    let me = Rc::downgrade(ui);
+    group_cb.connect_toggled(move |cb| {
+        settings::change(|s| s.by_date = cb.is_active());
+        if let Some(ui) = me.upgrade() {
+            ui.rearranged();
+        }
+    });
+    body.append(&group_r);
+
+    let (quick_r, quick_cb) =
+        check_row(&group, t("notes.settings_resume_quick"), t("notes.settings_quick_desc"), s.resume_quick);
+    quick_cb.connect_toggled(|cb| {
+        settings::change(|s| s.resume_quick = cb.is_active());
+    });
+    body.append(&quick_r);
+
+    let (checked_r, checked_cb) = check_row(
+        &group,
+        t("notes.settings_sort_checked"),
+        t("notes.settings_sort_checked_desc"),
+        s.sort_checked,
+    );
+    checked_cb.connect_toggled(|cb| {
+        settings::change(|s| s.sort_checked = cb.is_active());
+    });
+    body.append(&checked_r);
+
+    // Tamaño de texto predeterminado: A ───●─── A
+    let size_box = GtkBox::builder().spacing(8).valign(Align::Center).hexpand(true).build();
+    let a_small = Label::builder().label("A").css_classes(["nt-size-small"]).build();
     let size_scale = Scale::with_range(Orientation::Horizontal, 0.8, 2.0, 0.1);
     size_scale.set_value(s.text_size);
-    size_scale.set_width_request(180);
+    size_scale.set_hexpand(true);
+    size_scale.add_mark(1.0, gtk4::PositionType::Bottom, None);
     let me = Rc::downgrade(ui);
     size_scale.connect_value_changed(move |sc| {
         if let Some(ui) = me.upgrade() {
             ui.set_text_size(sc.value());
         }
     });
-    root.append(&row(t("notes.settings_text_size"), &size_scale));
+    let a_big = Label::builder().label("A").css_classes(["nt-size-big"]).build();
+    size_box.append(&a_small);
+    size_box.append(&size_scale);
+    size_box.append(&a_big);
+    body.append(&form_row(&group, t("notes.settings_text_size"), &size_box));
 
-    root.append(&gtk4::Separator::new(Orientation::Horizontal));
+    body.append(&gtk4::Separator::builder().orientation(Orientation::Horizontal).margin_top(4).margin_bottom(4).build());
 
-    // Notas bloqueadas: contraseña + huella
+    // Notas bloqueadas: botón contraseña + casilla huella
     let dir = ui.store.borrow().dir().to_path_buf();
     let has_pwd = crypto::has_password(&dir);
-    let (pwd_pill, pwd_btn) = malus_de_ui::button::pill(t(if has_pwd { "notes.lock_change" } else { "notes.lock_set" }), Pill::Soft);
+    let lock_col = GtkBox::builder().orientation(Orientation::Vertical).spacing(8).hexpand(true).build();
+    let (pwd_pill, pwd_btn) =
+        malus_de_ui::button::pill(t(if has_pwd { "notes.lock_change" } else { "notes.lock_set" }), Pill::Soft);
+    pwd_pill.set_halign(Align::Start);
     let (u, d) = (Rc::downgrade(ui), dialog.clone());
     pwd_btn.connect_clicked(move |_| {
         d.close();
@@ -156,29 +196,33 @@ pub fn show_settings(ui: &Rc<Ui>) {
             });
         }
     });
-    root.append(&row(t("notes.settings_locked"), &pwd_pill));
+    lock_col.append(&pwd_pill);
 
-    let bio_sw = Switch::builder().active(s.lock_biometrics).valign(Align::Center).build();
-    bio_sw.connect_state_set(|_, on| {
-        settings::change(|s| s.lock_biometrics = on);
-        gtk4::glib::Propagation::Proceed
+    let bio_cb = CheckButton::builder()
+        .label(t("notes.lock_biometrics"))
+        .active(s.lock_biometrics)
+        .css_classes(["nt-check"])
+        .build();
+    bio_cb.connect_toggled(|cb| {
+        settings::change(|s| s.lock_biometrics = cb.is_active());
     });
-    root.append(&row(t("notes.lock_biometrics"), &bio_sw));
-    root.append(&widgets::para(t("notes.lock_biometrics_note"), "nt-dim", 54));
+    let bio_desc = widgets::para(t("notes.lock_biometrics_note"), "nt-pref-desc", 44);
+    bio_desc.set_margin_start(24);
+    lock_col.append(&bio_cb);
+    lock_col.append(&bio_desc);
+    body.append(&form_row(&group, &format!("{}:", t("notes.settings_locked")), &lock_col));
 
-    let (ok_pill, ok_btn) = malus_de_ui::button::pill(t("notes.find_done"), Pill::Accent);
-    let d = dialog.clone();
-    ok_btn.connect_clicked(move |_| d.close());
-    let foot = GtkBox::builder().halign(Align::End).margin_top(6).build();
-    foot.append(&ok_pill);
-    root.append(&foot);
+    let shell = GtkBox::new(Orientation::Vertical, 0);
+    shell.append(&handle);
+    shell.append(&gtk4::Separator::new(Orientation::Horizontal));
+    shell.append(&body);
 
-    dialog.set_child(Some(&root));
-    malus_de_ui::modal::keys(&dialog, Some(&ok_btn));
-    parent.scrim.present(&dialog);
+    dialog.set_child(Some(&shell));
+    malus_de_ui::modal::keys(&dialog, None);
+    dialog.present();
 }
 
-/// Hoja de bienvenida la primera vez que se abre Notas.
+/// Hoja de bienvenida la primera vez que se abre Notas, estilo macOS Tahoe (`00:00`).
 pub fn show_welcome(ui: &Rc<Ui>) {
     let parent = ui.shell.parent();
     let dialog = gtk4::Window::builder()
@@ -186,42 +230,54 @@ pub fn show_welcome(ui: &Rc<Ui>) {
         .modal(true)
         .resizable(false)
         .decorated(false)
-        .default_width(420)
-        .css_classes(["nt-dialog", "malus-modal"])
+        .default_width(390)
+        .css_classes(["nt-dialog", "malus-modal", "nt-welcome"])
         .build();
 
     let root = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(14)
-        .margin_top(24)
+        .spacing(16)
+        .margin_top(28)
         .margin_bottom(22)
-        .margin_start(26)
-        .margin_end(26)
+        .margin_start(28)
+        .margin_end(28)
         .build();
-    let title = widgets::label(t("notes.welcome_title"), "nt-dialog-title");
-    title.set_halign(Align::Center);
-    root.append(&title);
+
+    let header = GtkBox::builder().orientation(Orientation::Vertical).spacing(6).margin_bottom(6).build();
+    header.append(&widgets::para(t("notes.welcome_title"), "nt-welcome-title", 32));
+    header.append(&widgets::para(t("notes.welcome_subtitle"), "nt-welcome-sub", 42));
+    root.append(&header);
 
     for (icon, head, body) in [
         ("draw", "notes.welcome_p1_title", "notes.welcome_p1_body"),
         ("write", "notes.welcome_p2_title", "notes.welcome_p2_body"),
         ("locked", "notes.welcome_p3_title", "notes.welcome_p3_body"),
     ] {
-        let item = GtkBox::builder().spacing(12).valign(Align::Start).build();
-        let ic = widgets::image(icon, 24);
-        ic.add_css_class("nt-folder-icon");
-        ic.set_margin_top(2);
+        let item = GtkBox::builder().spacing(14).valign(Align::Start).build();
+        let badge = GtkBox::builder()
+            .width_request(40)
+            .height_request(40)
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .css_classes(["nt-welcome-badge"])
+            .build();
+        let ic = widgets::image(icon, 20);
+        ic.set_hexpand(true);
+        ic.set_vexpand(true);
+        ic.set_halign(Align::Center);
+        ic.set_valign(Align::Center);
+        badge.append(&ic);
         let texts = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).build();
         texts.append(&widgets::line(t(head), "nt-note-title"));
-        texts.append(&widgets::para(t(body), "nt-dim", 44));
-        item.append(&ic);
+        texts.append(&widgets::para(t(body), "nt-dim", 38));
+        item.append(&badge);
         item.append(&texts);
         root.append(&item);
     }
 
     let (go_pill, go_btn) = malus_de_ui::button::pill(t("notes.welcome_continue"), Pill::Accent);
-    go_pill.set_halign(Align::Center);
-    go_pill.set_margin_top(8);
+    go_pill.set_halign(Align::End);
+    go_pill.set_margin_top(16);
     let d = dialog.clone();
     go_btn.connect_clicked(move |_| {
         settings::change(|s| s.welcomed = true);

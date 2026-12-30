@@ -85,8 +85,9 @@ button.nt-row-handle image { transform: rotate(90deg); }
 
 /* ---- Menús ---- */
 /* Sobre el amarillo, el texto oscuro se lee mejor que el blanco. */
+button.mui-menu-row { background: transparent; border: none; box-shadow: none; padding: 5px 10px; border-radius: 7px; }
 button.mui-menu-row:hover,
-button.mui-menu-row:active { color: #1d1d1f; }
+button.mui-menu-row:active { background: @accent_bg_color; color: #1d1d1f; }
 label.nt-menu-note { padding: 6px 10px; color: alpha(currentColor, 0.6); }
 box.nt-marks { padding: 1px 2px 3px; }
 button.nt-mark, button.nt-mark:hover {
@@ -149,3 +150,116 @@ button.nt-tab.on, button.nt-tab.on:hover { background: @accent_bg_color; color: 
 box.nt-attach-card, box.nt-gallery-card { padding: 6px; border-radius: 12px; }
 box.nt-attach-card:hover, box.nt-gallery-card:hover { background: alpha(@view_fg_color, 0.05); }
 .nt-thumb { border-radius: 7px; }
+
+/* ---- Configuración de Notas y Bienvenida estilo macOS Tahoe ---- */
+window.nt-prefs-window { border-radius: 14px; }
+.nt-prefs-header { min-height: 40px; padding: 0 12px; }
+label.nt-prefs-title { font-weight: 700; font-size: 13.5px; }
+label.nt-pref-label { font-size: 13px; color: @window_fg_color; padding-top: 4px; }
+label.nt-pref-desc { font-size: 11.5px; color: alpha(@window_fg_color, 0.54); }
+label.nt-size-small { font-size: 11px; color: alpha(@window_fg_color, 0.6); }
+label.nt-size-big { font-size: 17px; font-weight: 500; color: alpha(@window_fg_color, 0.78); }
+checkbutton.nt-check > check:checked {
+    background-color: @accent_bg_color;
+    border-color: @accent_bg_color;
+    color: #ffffff;
+}
+label.nt-welcome-title { font-size: 21px; font-weight: 700; }
+label.nt-welcome-sub { font-size: 13px; color: alpha(@window_fg_color, 0.65); }
+box.nt-welcome-badge {
+    border-radius: 999px;
+    background: @accent_bg_color;
+    color: #ffffff;
+}
+
+/* ---- Herramientas de escritura (`notas.mov` 06:22) ---- */
+box.nt-write-prompt {
+    min-height: 32px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgba(255, 110, 150, 0.18), rgba(210, 115, 255, 0.18));
+    border: 1px solid rgba(235, 105, 165, 0.34);
+}
+image.nt-write-spark { color: #d9468f; }
+button.nt-write-tile, button.nt-write-tile:hover {
+    padding: 9px 6px;
+    border-radius: 12px;
+    border: none;
+    box-shadow: none;
+    background: alpha(@window_fg_color, 0.06);
+    color: @window_fg_color;
+}
+button.nt-write-tile:hover { background: alpha(@window_fg_color, 0.11); }
+label.nt-write-tile-label { font-size: 12px; font-weight: 500; }
+
+/* ---- Barra de dibujo, inspector de formas y firma (`notas.mov` 01:15–04:15) ---- */
+button.nt-brush-pill, button.nt-brush-pill:hover {
+    min-height: 29px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: none;
+    box-shadow: none;
+    background: alpha(@window_fg_color, 0.10);
+    color: @window_fg_color;
+}
+button.nt-brush-pill.active, button.nt-brush-pill.active:hover {
+    background: #1d1d1f;
+    color: #ffffff;
+}
+label.nt-brush-chev { font-size: 11px; margin-top: -3px; }
+box.nt-seg-box {
+    padding: 2px;
+    border-radius: 8px;
+    background: alpha(@window_fg_color, 0.08);
+}
+button.nt-seg-btn, button.nt-seg-btn:hover {
+    min-height: 24px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    color: @window_fg_color;
+    font-size: 12px;
+}
+button.nt-seg-btn.on, button.nt-seg-btn.on:hover {
+    background: @window_bg_color;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+    font-weight: 600;
+}
+box.nt-shape-inspector {
+    padding: 3px 6px;
+    border-radius: 999px;
+    background: alpha(@window_bg_color, 0.94);
+    border: 1px solid alpha(@window_fg_color, 0.14);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+}
+button.nt-insp-aa { font-weight: 600; font-size: 12.5px; min-width: 28px; }
+button.nt-shape-cell, button.nt-shape-cell:hover {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 2px;
+    border-radius: 8px;
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    color: @window_fg_color;
+}
+button.nt-shape-cell:hover { background: alpha(@window_fg_color, 0.09); }
+label.nt-sig-tab {
+    padding: 3px 14px;
+    border-radius: 999px;
+    background: @accent_bg_color;
+    color: #1d1d1f;
+    font-size: 12px;
+    font-weight: 600;
+}
+button.nt-sig-start, button.nt-sig-start:hover {
+    padding: 5px 14px;
+    border-radius: 8px;
+    border: 1px solid alpha(@window_fg_color, 0.12);
+    background: alpha(@window_bg_color, 0.92);
+    color: @window_fg_color;
+    font-size: 12.5px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}

@@ -78,6 +78,9 @@ pub struct Ui {
     bio_key: RefCell<Option<MasterKey>>,
     in_browser: Cell<bool>,
     quick_mode: Cell<bool>,
+    history: RefCell<Vec<String>>,
+    history_pos: Cell<usize>,
+    navigating: Cell<bool>,
 }
 
 pub type UiRc = Rc<Ui>;
@@ -202,6 +205,9 @@ impl Ui {
                 bio_key: RefCell::default(),
                 in_browser: Cell::new(false),
                 quick_mode: Cell::new(quick),
+                history: RefCell::default(),
+                history_pos: Cell::new(0),
+                navigating: Cell::new(false),
             }
         });
         ui.shell.set_sidebar(!quick && saved.sidebar);
@@ -906,7 +912,63 @@ impl Ui {
         self.load_note();
         self.mark_note();
         self.flush();
+        if let Some(id) = id {
+            self.record_visit(id);
+        }
         settings::change(|s| s.note = id.map(str::to_string));
+    }
+
+    fn record_visit(&self, id: &str) {
+        if self.navigating.get() {
+            return;
+        }
+        let mut h = self.history.borrow_mut();
+        let pos = self.history_pos.get();
+        if h.get(pos).map(String::as_str) == Some(id) {
+            return;
+        }
+        if !h.is_empty() && pos + 1 < h.len() {
+            h.truncate(pos + 1);
+        }
+        h.push(id.to_string());
+        if h.len() > 24 {
+            h.remove(0);
+        }
+        self.history_pos.set(h.len().saturating_sub(1));
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.history_pos.get() > 0 && self.history.borrow().len() > 1
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        let len = self.history.borrow().len();
+        len > 1 && self.history_pos.get() + 1 < len
+    }
+
+    pub fn go_history(&self, delta: isize) {
+        let target = {
+            let h = self.history.borrow();
+            let pos = self.history_pos.get() as isize + delta;
+            if pos < 0 || pos as usize >= h.len() {
+                return;
+            }
+            self.history_pos.set(pos as usize);
+            h[pos as usize].clone()
+        };
+        self.navigating.set(true);
+        self.reveal(&target);
+        self.navigating.set(false);
+    }
+
+    pub fn clear_history(&self) {
+        let cur = self.note.borrow().clone();
+        let mut h = self.history.borrow_mut();
+        h.clear();
+        if let Some(id) = cur {
+            h.push(id);
+        }
+        self.history_pos.set(0);
     }
 
     /// Carga una miniatura pequeña (40×40) para la fila de la lista si la nota tiene imagen, video o dibujo.
