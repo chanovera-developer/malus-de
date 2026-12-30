@@ -8,13 +8,14 @@ use cairo::{Format, ImageSurface};
 use malus_de_common::canopy::{History, QuickKeys};
 use malus_de_common::clipboard::{read_history, HistoryEntry};
 use malus_de_common::config::CanopyConfig;
+use malus_de_common::icon_tile::Paper;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::warn;
 
 /// Tamaños a los que Canopy pide iconos: cuadrícula, filas, arrastre y «puff» del Dock.
-const ICON_SIZES: [i32; 4] = [48, 52, 44, 34];
+const ICON_SIZES: [i32; 4] = [50, 52, 44, 34];
 
 /// Un icono decodificado. `ImageSurface` no puede pasar de un hilo a otro; sus píxeles, sí.
 pub(crate) struct IconPixels {
@@ -32,7 +33,7 @@ impl IconPixels {
 }
 
 enum Request {
-    Icon { name: String, size: i32 },
+    Icon { name: String, size: i32, dark: bool, theme_gen: u64 },
     Settings,
     /// Apunta en el historial que buscando algo se eligió un resultado.
     Remember { query: String, target: Option<String> },
@@ -41,7 +42,7 @@ enum Request {
 }
 
 enum Loaded {
-    Icon { name: String, size: i32, pixels: Option<IconPixels> },
+    Icon { name: String, size: i32, theme_gen: u64, pixels: Option<IconPixels> },
     Settings(Box<Settings>),
     Saved,
 }
@@ -240,6 +241,9 @@ pub(crate) struct CanopyLoader {
     icons: HashMap<(String, i32), Slot>,
     /// Cambia cada vez que llega algo que se ve.
     version: u64,
+    dark: bool,
+    last_paper: Option<Paper>,
+    theme_gen: u64,
 }
 
 impl CanopyLoader {
@@ -259,7 +263,27 @@ impl CanopyLoader {
         if let Err(err) = spawned {
             warn!("⚠️ [Canopy] No se pudo iniciar el hilo de lecturas: {err}");
         }
-        Self { requests, loaded, icons: HashMap::new(), version: 0 }
+        Self {
+            requests,
+            loaded,
+            icons: HashMap::new(),
+            version: 0,
+            dark: false,
+            last_paper: None,
+            theme_gen: 0,
+        }
+    }
+
+    /// Si cambia el tema claro/oscuro o el estilo de iconos en Ajustes › Aspecto,
+    /// invalida las baldosas en caché para regenerarlas con el nuevo contenedor.
+    pub(crate) fn sync_theme(&mut self, dark: bool) {
+        let paper = Paper::current(dark);
+        if self.last_paper != Some(paper) || self.dark != dark {
+            self.dark = dark;
+            self.last_paper = Some(paper);
+            self.theme_gen = self.theme_gen.wrapping_add(1);
+            self.mark_stale(|_, _| true);
+        }
     }
 
     pub(crate) fn version(&self) -> u64 {
@@ -301,7 +325,12 @@ impl CanopyLoader {
         if slot.stale && !slot.loading {
             slot.stale = false;
             slot.loading = true;
-            let _ = self.request(Request::Icon { name: key.0.clone(), size });
+            let _ = self.request(Request::Icon {
+                name: key.0.clone(),
+                size,
+                dark: self.dark,
+                theme_gen: self.theme_gen,
+            });
         }
         let icon = self.icons[&key].icon.clone();
         if !matches!(icon, Icon::Pending) {
@@ -332,12 +361,16 @@ impl CanopyLoader {
     fn accept(&mut self, loaded: Loaded) -> Option<Settings> {
         self.version += 1;
         match loaded {
-            Loaded::Icon { name, size, pixels } => {
+            Loaded::Icon { name, size, theme_gen, pixels } => {
                 if let Some(slot) = self.icons.get_mut(&(name, size)) {
-                    slot.icon = pixels
-                        .and_then(IconPixels::into_surface)
-                        .map_or(Icon::Missing, Icon::Ready);
                     slot.loading = false;
+                    if theme_gen == self.theme_gen {
+                        slot.icon = pixels
+                            .and_then(IconPixels::into_surface)
+                            .map_or(Icon::Missing, Icon::Ready);
+                    } else {
+                        slot.stale = true;
+                    }
                 }
                 None
             }
@@ -349,9 +382,9 @@ impl CanopyLoader {
 
 fn load(request: Request) -> Loaded {
     match request {
-        Request::Icon { name, size } => {
-            let pixels = crate::canopy_visual::load_icon_pixels(&name, size);
-            Loaded::Icon { name, size, pixels }
+        Request::Icon { name, size, dark, theme_gen } => {
+            let pixels = crate::canopy_visual::load_icon_pixels_themed(&name, size, dark);
+            Loaded::Icon { name, size, theme_gen, pixels }
         }
         Request::Settings => Loaded::Settings(Box::new(Settings::load())),
         // Se lee antes de guardar: Ajustes puede haberlo vaciado.

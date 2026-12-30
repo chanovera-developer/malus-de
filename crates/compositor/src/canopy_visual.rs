@@ -3,6 +3,7 @@ use gio::prelude::AppInfoExt;
 use malus_de_common::canopy::{fold, likeness, word_starts_with, FileKind, History, QuickKeys};
 use malus_de_common::clipboard::{ClipKind, ClipboardCommand, HistoryEntry};
 use malus_de_common::i18n::{current_language, t, tf, Language};
+use malus_de_common::icon_tile::{is_predominantly_light, solid_tile, Paper};
 use malus_de_common::ipc::MenuItemInfo;
 use smithay::{
     backend::{
@@ -68,6 +69,12 @@ const CHIP_H: f64 = 26.0;
 const CHIP_GAP: f64 = 8.0;
 const RESULTS_TOP: f64 = 102.0;
 const ROW_H: f64 = 56.0;
+const APPS_GRID_COLS: usize = 7;
+const APPS_GRID_MARGIN_X: f64 = 18.0;
+const APPS_CELL_H: f64 = 92.0;
+const APPS_ICON_SIZE: i32 = 50;
+const APPS_SUGGESTED_DIVIDER_H: f64 = 18.0;
+const APPS_CARD_MAX_H: f64 = 480.0;
 /// Cuántos resultados de cada cosa caben en «Todo».
 const MAX_APPS: usize = 6;
 const MAX_MENU_ITEMS: usize = 4;
@@ -1137,9 +1144,9 @@ impl CanopyState {
         } else if self.is_only_sum() {
             CAPSULE_H + SUM_FOOTER_H
         } else if self.mode == CanopyMode::Applications {
-            let apps = self.filtered_apps();
-            let rows = apps.len().div_ceil(5).clamp(1, 3);
-            (116.0 + rows as f64 * 98.0 + 18.0).clamp(220.0, 430.0)
+            let (suggested, all) = self.applications_grid_entries();
+            let total_h = apps_total_height(suggested.len(), all.len());
+            (RESULTS_TOP + total_h + 18.0).clamp(220.0, APPS_CARD_MAX_H)
         } else {
             let rows = self.current_rows();
             let count = rows.len();
@@ -1274,11 +1281,13 @@ impl CanopyState {
         }
         let rel_y = ly - top + self.scroll_offset;
         let (idx, count) = if self.mode == CanopyMode::Applications {
-            let col = ((lx - (cap_x + 18.0)) / ((cap_w - 36.0) / 5.0)).floor();
-            if !(0.0..5.0).contains(&col) {
+            let (suggested, all) = self.applications_grid_entries();
+            let col_w = (cap_w - APPS_GRID_MARGIN_X * 2.0) / APPS_GRID_COLS as f64;
+            let rel_x = lx - (cap_x + APPS_GRID_MARGIN_X);
+            let Some(hit) = apps_hit_index(rel_x, rel_y, col_w, suggested.len(), all.len()) else {
                 return (None, None);
-            }
-            ((rel_y / 98.0).floor() as usize * 5 + col as usize, self.filtered_apps().len())
+            };
+            (hit, suggested.len() + all.len())
         } else {
             if !(cap_x + 14.0..=cap_x + cap_w - 14.0).contains(&lx) {
                 return (None, None);
@@ -1412,7 +1421,7 @@ impl CanopyState {
         if let Some(idx) = self.hovered_row {
             self.selected_index = idx;
             if self.mode == CanopyMode::Applications {
-                let apps = self.filtered_apps();
+                let (_, apps) = self.applications_flat_entries();
                 if let Some(app) = apps.get(idx) {
                     let drag_app = CanopyDragApp::from_desktop_entry(
                         &app.name,
@@ -1544,8 +1553,10 @@ impl CanopyState {
             return true;
         }
         let max_scroll = if self.mode == CanopyMode::Applications {
-            let rows = self.filtered_apps().len().div_ceil(5);
-            ((rows as f64) * 98.0 - 290.0).max(0.0)
+            let (suggested, all) = self.applications_grid_entries();
+            let total_h = apps_total_height(suggested.len(), all.len());
+            let visible_h = (self.height.target() - RESULTS_TOP - 12.0).max(120.0);
+            (total_h - visible_h).max(0.0)
         } else {
             let rows = self.current_rows().len();
             ((rows as f64) * 56.0 - 320.0).max(0.0)
@@ -1782,6 +1793,11 @@ impl CanopyState {
             }
             if !self.query.is_empty() {
                 self.query.pop();
+                self.selected_index = 0;
+                self.scroll_offset = 0.0;
+                self.sync_transitions(now);
+            } else if self.mode == CanopyMode::Applications && self.active_filter > 0 {
+                self.active_filter = 0;
                 self.selected_index = 0;
                 self.scroll_offset = 0.0;
                 self.sync_transitions(now);
@@ -2042,24 +2058,20 @@ impl CanopyState {
 
     fn move_selection(&mut self, delta: isize) {
         if self.mode == CanopyMode::Applications {
-            let count = self.filtered_apps().len();
+            let (suggested_len, apps) = self.applications_flat_entries();
+            let count = apps.len();
             if count == 0 {
                 self.selected_index = 0;
                 return;
             }
-            let step = if delta > 0 && delta == 1 && false {
-                1
-            } else {
-                delta
-            };
-            let next = (self.selected_index as isize + step).clamp(0, count as isize - 1) as usize;
+            let next = (self.selected_index as isize + delta).clamp(0, count as isize - 1) as usize;
             self.selected_index = next;
-            let row = next / 5;
-            let row_top = row as f64 * 98.0;
+            let row_top = apps_entry_top(next, suggested_len);
+            let visible_h = (self.height.target() - RESULTS_TOP - 12.0).max(120.0);
             if row_top < self.scroll_offset {
                 self.scroll_offset = row_top;
-            } else if row_top + 98.0 > self.scroll_offset + 280.0 {
-                self.scroll_offset = (row_top + 98.0 - 280.0).max(0.0);
+            } else if row_top + APPS_CELL_H > self.scroll_offset + visible_h {
+                self.scroll_offset = (row_top + APPS_CELL_H - visible_h).max(0.0);
             }
         } else {
             let count = self.current_rows().len();
@@ -2086,7 +2098,7 @@ impl CanopyState {
         }
 
         if self.mode == CanopyMode::Applications {
-            let apps = self.filtered_apps();
+            let (_, apps) = self.applications_flat_entries();
             if let Some(app) = apps.get(self.selected_index) {
                 launch_desktop_app(&app.desktop_file, &app.exec);
                 self.close();
@@ -2255,6 +2267,58 @@ impl CanopyState {
             })
             .cloned()
             .collect()
+    }
+
+    /// Devuelve `(sugeridas, todas)` para la cuadrícula de Aplicaciones estilo Spotlight:
+    /// sin búsqueda ni filtro activo, la fila superior destaca hasta 7 apps frecuentes/nativas
+    /// separadas por una línea fina del listado alfabético completo.
+    fn applications_grid_entries(&self) -> (Vec<AppEntry>, Vec<AppEntry>) {
+        let all = self.filtered_apps();
+        if !self.query.is_empty() || self.active_filter != 0 || all.len() <= APPS_GRID_COLS {
+            return (Vec::new(), all);
+        }
+        const PREFERRED: [&str; 8] = [
+            "dev.malus.settings",
+            "dev.malus.notes",
+            "dev.malus.branches",
+            "dev.malus.terminal",
+            "dev.malus.preview",
+            "dev.malus.store",
+            "dev.malus.clipboard",
+            "dev.malus.passwords",
+        ];
+        let mut suggested = Vec::with_capacity(APPS_GRID_COLS);
+        for pref in PREFERRED {
+            if suggested.len() >= APPS_GRID_COLS {
+                break;
+            }
+            if let Some(app) = all.iter().find(|a| {
+                a.icon.eq_ignore_ascii_case(pref)
+                    || a.desktop_file.to_ascii_lowercase().contains(pref)
+            }) {
+                if !suggested.iter().any(|s: &AppEntry| s.desktop_file == app.desktop_file) {
+                    suggested.push(app.clone());
+                }
+            }
+        }
+        for app in &all {
+            if suggested.len() >= APPS_GRID_COLS {
+                break;
+            }
+            if !suggested.iter().any(|s| s.desktop_file == app.desktop_file) {
+                suggested.push(app.clone());
+            }
+        }
+        (suggested, all)
+    }
+
+    fn applications_flat_entries(&self) -> (usize, Vec<AppEntry>) {
+        let (suggested, all) = self.applications_grid_entries();
+        let suggested_len = suggested.len();
+        let mut flat = Vec::with_capacity(suggested_len + all.len());
+        flat.extend(suggested);
+        flat.extend(all);
+        (suggested_len, flat)
     }
 
     /// Las apps que se parecen a lo buscado, de la que más a la que menos. Sin nada escrito, todas.
@@ -2544,6 +2608,7 @@ impl CanopyState {
         }
 
         self.poll_reactive_updates();
+        self.loader.sync_theme(is_dark_theme);
         self.repeat_key(now);
         self.sync_transitions(now);
 
@@ -2817,6 +2882,7 @@ impl CanopyState {
                     ctx.set_source_rgba(1.0, 1.0, 1.0, if is_dark { 0.25 } else { 0.65 });
                     let _ = ctx.stroke();
 
+                    self.loader.sync_theme(is_dark);
                     self.draw_app_icon(&ctx, &app_icon, &app_name, center, center, (44, 44.0), 0.98);
                 }
                 surface.flush();
@@ -3136,6 +3202,8 @@ impl CanopyState {
         let sum = self.sum();
         if self.mode == CanopyMode::Assistant {
             draw_mode_button_icon(ctx, ICON_SPARKLE, icon_cx, center_y, fg_muted, 1.0);
+        } else if self.mode == CanopyMode::Applications {
+            draw_mode_button_icon(ctx, 0, icon_cx, center_y, fg_muted, 0.92);
         } else if sum.is_some() {
             canopy_notepad::draw_equals(ctx, icon_cx, center_y, ink);
         } else {
@@ -3222,10 +3290,29 @@ impl CanopyState {
         }
 
         if self.query.is_empty() {
-            let placeholder = self.mode.placeholder();
-            ctx.set_source_rgba(fg_muted[0], fg_muted[1], fg_muted[2], 0.78);
-            ctx.move_to(text_x, text_y);
-            let _ = ctx.show_text(placeholder);
+            if self.mode == CanopyMode::Applications && self.active_filter > 0 {
+                if let Some(cat_label) = self.mode.filter_chips().get(self.active_filter).copied() {
+                    let adv = ctx.text_extents(cat_label).map_or(72.0, |e| e.x_advance());
+                    let pill_w = adv + 18.0;
+                    let pill_h = 28.0;
+                    path_squircle_rect(ctx, text_x - 6.0, center_y - pill_h * 0.5, pill_w, pill_h, 9.0);
+                    ctx.set_source_rgba(
+                        fg_main[0],
+                        fg_main[1],
+                        fg_main[2],
+                        if is_dark { 0.16 } else { 0.11 },
+                    );
+                    let _ = ctx.fill();
+                    ctx.set_source_rgba(fg_main[0], fg_main[1], fg_main[2], 0.94);
+                    ctx.move_to(text_x + 3.0, text_y);
+                    let _ = ctx.show_text(cat_label);
+                }
+            } else {
+                let placeholder = self.mode.placeholder();
+                ctx.set_source_rgba(fg_muted[0], fg_muted[1], fg_muted[2], 0.78);
+                ctx.move_to(text_x, text_y);
+                let _ = ctx.show_text(placeholder);
+            }
         } else {
             // Lo escrito llega hasta la respuesta; si no cabe, se ve el final, que es donde se escribe.
             let mut right = cap_x + cap_w - if self.mode.button_index().is_none() { 24.0 } else { 60.0 };
@@ -3297,18 +3384,20 @@ impl CanopyState {
 
         let alpha = ((expand_t - 0.12) / 0.88).clamp(0.0, 1.0);
 
-        // Línea divisoria sutil bajo la barra de entrada
-        let sep_y = cap_y + 54.0;
-        ctx.set_source_rgba(
-            fg_main[0],
-            fg_main[1],
-            fg_main[2],
-            (if is_dark { 0.09 } else { 0.08 }) * alpha,
-        );
-        ctx.set_line_width(1.0);
-        ctx.move_to(cap_x + 18.0, sep_y);
-        ctx.line_to(cap_x + cap_w - 18.0, sep_y);
-        let _ = ctx.stroke();
+        // En Aplicaciones (estilo Spotlight) el cristal fluye continuo sin línea bajo el encabezado.
+        if self.mode != CanopyMode::Applications {
+            let sep_y = cap_y + 54.0;
+            ctx.set_source_rgba(
+                fg_main[0],
+                fg_main[1],
+                fg_main[2],
+                (if is_dark { 0.09 } else { 0.08 }) * alpha,
+            );
+            ctx.set_line_width(1.0);
+            ctx.move_to(cap_x + 18.0, sep_y);
+            ctx.line_to(cap_x + cap_w - 18.0, sep_y);
+            let _ = ctx.stroke();
+        }
 
         if self.is_only_sum() {
             let ink = Ink { main: fg_main, muted: fg_muted, dark: is_dark, alpha };
@@ -3337,8 +3426,24 @@ impl CanopyState {
             let is_active = self.active_filter == idx;
             let is_hovered = self.hovered_filter == Some(idx);
 
-            path_squircle_rect(ctx, chip_x, chip_y, chip_w, CHIP_H, 10.0);
-            if is_active {
+            let spotlight_apps = self.mode == CanopyMode::Applications;
+            let chip_r = if spotlight_apps { CHIP_H * 0.48 } else { 10.0 };
+            path_squircle_rect(ctx, chip_x, chip_y, chip_w, CHIP_H, chip_r);
+            if spotlight_apps {
+                if is_hovered || (is_active && idx > 0) {
+                    ctx.set_source_rgba(0.10, 0.49, 0.98, (if is_hovered { 0.96 } else { 0.86 }) * alpha);
+                    let _ = ctx.fill();
+                    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.98 * alpha);
+                } else {
+                    if is_dark {
+                        ctx.set_source_rgba(1.0, 1.0, 1.0, (if is_active { 0.16 } else { 0.10 }) * alpha);
+                    } else {
+                        ctx.set_source_rgba(1.0, 1.0, 1.0, (if is_active { 0.46 } else { 0.30 }) * alpha);
+                    }
+                    let _ = ctx.fill();
+                    ctx.set_source_rgba(fg_main[0], fg_main[1], fg_main[2], 0.88 * alpha);
+                }
+            } else if is_active {
                 ctx.set_source_rgba(0.24, 0.53, 0.97, (if is_hovered { 0.94 } else { 0.82 }) * alpha);
                 let _ = ctx.fill();
                 ctx.set_source_rgba(1.0, 1.0, 1.0, 0.96 * alpha);
@@ -3361,13 +3466,13 @@ impl CanopyState {
 
         // Recorte para el área desplazable de resultados
         let content_top = cap_y + RESULTS_TOP;
-        let content_h = (cap_h - 114.0).max(0.0);
+        let content_h = (cap_h - RESULTS_TOP - 12.0).max(0.0);
         ctx.rectangle(cap_x + 10.0, content_top, cap_w - 20.0, content_h);
         ctx.clip();
 
         if self.mode == CanopyMode::Applications {
-            let apps = self.filtered_apps();
-            if apps.is_empty() {
+            let (suggested, all) = self.applications_grid_entries();
+            if suggested.is_empty() && all.is_empty() {
                 draw_empty_state(
                     ctx,
                     cap_x + cap_w * 0.5,
@@ -3377,52 +3482,103 @@ impl CanopyState {
                     alpha,
                 );
             } else {
-                let col_w = (cap_w - 36.0) / 5.0;
-                let cell_h = 98.0;
-                for (idx, app) in apps.iter().enumerate() {
-                    let col = idx % 5;
-                    let row = idx / 5;
-                    let cell_x = cap_x + 18.0 + col as f64 * col_w;
-                    let cell_y = content_top + row as f64 * cell_h - self.scroll_offset;
-                    if cell_y + cell_h < content_top || cell_y > content_top + content_h {
-                        continue;
+                let col_w = (cap_w - APPS_GRID_MARGIN_X * 2.0) / APPS_GRID_COLS as f64;
+                let icon_sz = f64::from(APPS_ICON_SIZE);
+                let draw_cell = |this: &mut Self, app: &AppEntry, col: usize, cell_y: f64| {
+                    if cell_y + APPS_CELL_H < content_top || cell_y > content_top + content_h {
+                        return;
                     }
-
-                    let is_selected = idx == self.selected_index;
-                    if is_selected {
-                        path_squircle_rect(
-                            ctx,
-                            cell_x + 4.0,
-                            cell_y + 2.0,
-                            col_w - 8.0,
-                            cell_h - 4.0,
-                            18.0,
-                        );
-                        ctx.set_source_rgba(
-                            fg_main[0],
-                            fg_main[1],
-                            fg_main[2],
-                            (if is_dark { 0.14 } else { 0.11 }) * alpha,
-                        );
-                        let _ = ctx.fill();
-                    }
-
+                    let cell_x = cap_x + APPS_GRID_MARGIN_X + col as f64 * col_w;
                     let icon_cx = cell_x + col_w * 0.5;
-                    let icon_cy = cell_y + 34.0;
-                    self.draw_app_icon(ctx, &app.icon, &app.name, icon_cx, icon_cy, (48, 48.0), alpha);
+                    let icon_cy = cell_y + 31.0;
+
+                    // Sombra sutil de elevación solo bajo la silueta del icono (sin recuadro al pasar el cursor).
+                    let icon_r = icon_sz * (22.0 / 48.0);
+                    path_squircle_rect(
+                        ctx,
+                        icon_cx - icon_sz * 0.5,
+                        icon_cy - icon_sz * 0.5 + 2.0,
+                        icon_sz,
+                        icon_sz,
+                        icon_r,
+                    );
+                    ctx.set_source_rgba(0.0, 0.0, 0.0, (if is_dark { 0.24 } else { 0.13 }) * alpha);
+                    let _ = ctx.fill();
+
+                    this.draw_app_icon(
+                        ctx,
+                        &app.icon,
+                        &app.name,
+                        icon_cx,
+                        icon_cy,
+                        (APPS_ICON_SIZE, icon_sz),
+                        alpha,
+                    );
 
                     ctx.select_font_face(
                         "Inter",
                         cairo::FontSlant::Normal,
                         cairo::FontWeight::Normal,
                     );
-                    ctx.set_font_size(12.0);
+                    ctx.set_font_size(11.5);
                     ctx.set_source_rgba(fg_main[0], fg_main[1], fg_main[2], 0.92 * alpha);
-                    let label = truncate_str(&app.name, 14);
+                    let label = truncate_str(&app.name, 13);
                     if let Ok(ext) = ctx.text_extents(&label) {
-                        ctx.move_to(icon_cx - ext.width() * 0.5, cell_y + 78.0);
+                        ctx.move_to(icon_cx - ext.width() * 0.5, cell_y + 73.0);
                         let _ = ctx.show_text(&label);
                     }
+                };
+
+                if !suggested.is_empty() {
+                    let row_y = content_top - self.scroll_offset;
+                    for (col, app) in suggested.iter().enumerate() {
+                        draw_cell(self, app, col, row_y);
+                    }
+                    let div_y = content_top + APPS_CELL_H + APPS_SUGGESTED_DIVIDER_H * 0.5 - self.scroll_offset;
+                    if div_y >= content_top && div_y <= content_top + content_h {
+                        ctx.set_source_rgba(
+                            fg_main[0],
+                            fg_main[1],
+                            fg_main[2],
+                            (if is_dark { 0.14 } else { 0.12 }) * alpha,
+                        );
+                        ctx.set_line_width(1.0);
+                        ctx.move_to(cap_x + 22.0, div_y);
+                        ctx.line_to(cap_x + cap_w - 22.0, div_y);
+                        let _ = ctx.stroke();
+                    }
+                }
+
+                let grid_y0 = if suggested.is_empty() {
+                    content_top - self.scroll_offset
+                } else {
+                    content_top + APPS_CELL_H + APPS_SUGGESTED_DIVIDER_H - self.scroll_offset
+                };
+                for (idx, app) in all.iter().enumerate() {
+                    let col = idx % APPS_GRID_COLS;
+                    let row = idx / APPS_GRID_COLS;
+                    draw_cell(self, app, col, grid_y0 + row as f64 * APPS_CELL_H);
+                }
+
+                // Barra de desplazamiento fina estilo macOS en el borde derecho
+                let total_h = apps_total_height(suggested.len(), all.len());
+                let max_scroll = (total_h - content_h).max(0.0);
+                if max_scroll > 1.0 && content_h > 40.0 {
+                    let track_pad = 6.0;
+                    let track_h = (content_h - track_pad * 2.0).max(24.0);
+                    let thumb_h = (track_h * (content_h / total_h)).clamp(28.0, track_h);
+                    let progress = (self.scroll_offset / max_scroll).clamp(0.0, 1.0);
+                    let thumb_y = content_top + track_pad + (track_h - thumb_h) * progress;
+                    let thumb_w = 5.0;
+                    let thumb_x = cap_x + cap_w - 13.0;
+                    path_squircle_rect(ctx, thumb_x, thumb_y, thumb_w, thumb_h, thumb_w * 0.5);
+                    ctx.set_source_rgba(
+                        fg_main[0],
+                        fg_main[1],
+                        fg_main[2],
+                        (if is_dark { 0.30 } else { 0.28 }) * alpha,
+                    );
+                    let _ = ctx.fill();
                 }
             }
         } else {
@@ -3785,6 +3941,59 @@ pub(crate) fn path_superellipse_rect(ctx: &Context, x: f64, y: f64, w: f64, h: f
         ctx.line_to(px, py);
     }
     ctx.close_path();
+}
+
+fn apps_total_height(suggested_len: usize, all_len: usize) -> f64 {
+    let grid_rows = all_len.div_ceil(APPS_GRID_COLS) as f64;
+    if suggested_len > 0 {
+        APPS_CELL_H + APPS_SUGGESTED_DIVIDER_H + grid_rows * APPS_CELL_H
+    } else {
+        grid_rows * APPS_CELL_H
+    }
+}
+
+fn apps_entry_top(index: usize, suggested_len: usize) -> f64 {
+    if suggested_len > 0 {
+        if index < suggested_len {
+            0.0
+        } else {
+            let grid_row = (index - suggested_len) / APPS_GRID_COLS;
+            APPS_CELL_H + APPS_SUGGESTED_DIVIDER_H + grid_row as f64 * APPS_CELL_H
+        }
+    } else {
+        (index / APPS_GRID_COLS) as f64 * APPS_CELL_H
+    }
+}
+
+fn apps_hit_index(
+    rel_x: f64,
+    rel_y: f64,
+    col_w: f64,
+    suggested_len: usize,
+    all_len: usize,
+) -> Option<usize> {
+    if rel_x < 0.0 || rel_y < 0.0 || col_w <= 0.0 {
+        return None;
+    }
+    let col = (rel_x / col_w).floor();
+    if !(0.0..APPS_GRID_COLS as f64).contains(&col) {
+        return None;
+    }
+    let col = col as usize;
+    if suggested_len > 0 {
+        if rel_y < APPS_CELL_H {
+            return (col < suggested_len).then_some(col);
+        }
+        if rel_y < APPS_CELL_H + APPS_SUGGESTED_DIVIDER_H {
+            return None;
+        }
+        let grid_row = ((rel_y - APPS_CELL_H - APPS_SUGGESTED_DIVIDER_H) / APPS_CELL_H).floor() as usize;
+        let idx = grid_row * APPS_GRID_COLS + col;
+        return (idx < all_len).then_some(suggested_len + idx);
+    }
+    let grid_row = (rel_y / APPS_CELL_H).floor() as usize;
+    let idx = grid_row * APPS_GRID_COLS + col;
+    (idx < all_len).then_some(idx)
 }
 
 fn path_squircle_rect(ctx: &Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
@@ -4183,7 +4392,15 @@ pub(crate) fn load_icon_surface(icon_name: &str, target_size: i32) -> Option<Ima
 }
 
 pub(crate) fn load_icon_pixels(icon_name: &str, target_size: i32) -> Option<IconPixels> {
-    if icon_name.is_empty() {
+    load_icon_pixels_themed(icon_name, target_size, false)
+}
+
+pub(crate) fn load_icon_pixels_themed(
+    icon_name: &str,
+    target_size: i32,
+    dark: bool,
+) -> Option<IconPixels> {
+    if icon_name.is_empty() || target_size <= 0 {
         return None;
     }
     let candidates = resolve_icon_candidates(icon_name);
@@ -4191,9 +4408,12 @@ pub(crate) fn load_icon_pixels(icon_name: &str, target_size: i32) -> Option<Icon
         tracing::debug!("Canopy: no se encontró archivo de icono para '{icon_name}'");
         return None;
     }
+    // Decodificar al menos a 128 px para que `solid_tile` e `is_predominantly_light` analicen
+    // el icono con la misma precisión que el Dock.
+    let load_px = target_size.max(128);
     let mut pixbuf = None;
     for path in candidates {
-        match gdk_pixbuf::Pixbuf::from_file_at_scale(&path, target_size, target_size, true) {
+        match gdk_pixbuf::Pixbuf::from_file_at_scale(&path, load_px, load_px, true) {
             Ok(pb) => {
                 pixbuf = Some(pb);
                 break;
@@ -4213,35 +4433,108 @@ pub(crate) fn load_icon_pixels(icon_name: &str, target_size: i32) -> Option<Icon
     let h = pixbuf.height();
     let stride = pixbuf.rowstride() as usize;
     let n_channels = pixbuf.n_channels() as usize;
+    let has_alpha = pixbuf.has_alpha();
     let pixels = unsafe { pixbuf.pixels() };
 
-    let dst_stride = Format::ARgb32.stride_for_width(w as u32).ok()? as usize;
-    let mut dst = vec![0u8; dst_stride * h as usize];
+    let mut surface = ImageSurface::create(Format::ARgb32, target_size, target_size).ok()?;
     {
-        for y in 0..h as usize {
-            let src_row = &pixels[y * stride..];
-            let dst_row = &mut dst[y * dst_stride..];
-            for x in 0..w as usize {
-                let r = src_row[x * n_channels] as u32;
-                let g = src_row[x * n_channels + 1] as u32;
-                let b = src_row[x * n_channels + 2] as u32;
-                let a = if n_channels >= 4 {
-                    src_row[x * n_channels + 3] as u32
-                } else {
-                    255
-                };
-                let pr = (r * a + 127) / 255;
-                let pg = (g * a + 127) / 255;
-                let pb = (b * a + 127) / 255;
-                let di = x * 4;
-                dst_row[di] = pb as u8;
-                dst_row[di + 1] = pg as u8;
-                dst_row[di + 2] = pr as u8;
-                dst_row[di + 3] = a as u8;
+        let ctx = Context::new(&surface).ok()?;
+        let s = f64::from(target_size);
+        let radius = s * (22.0 / 48.0);
+        ctx.save().ok()?;
+        path_squircle_rect(&ctx, 0.0, 0.0, s, s, radius);
+        if let Some(tile) = solid_tile(pixels, w as usize, h as usize, n_channels, stride, has_alpha)
+        {
+            let (tw, th) = (tile.width as i32, tile.height as i32);
+            let image =
+                ImageSurface::create_for_data(tile.bgra, Format::ARgb32, tw, th, tw * 4).ok()?;
+            ctx.clip();
+            ctx.scale(s / f64::from(tw), s / f64::from(th));
+            ctx.set_source_surface(&image, 0.0, 0.0).ok()?;
+            ctx.source().set_extend(cairo::Extend::Pad);
+            ctx.source().set_filter(cairo::Filter::Good);
+            ctx.paint().ok()?;
+        } else {
+            let predominantly_light = is_predominantly_light(
+                pixels,
+                w as usize,
+                h as usize,
+                n_channels,
+                stride,
+                has_alpha,
+            );
+            let paper = Paper::for_app_icon(icon_name, dark, predominantly_light);
+            let fill = LinearGradient::new(0.0, 0.0, 0.0, s);
+            for (at, [r, g, b, a]) in [0.0, 1.0].into_iter().zip(paper.fill) {
+                fill.add_color_stop_rgba(at, r, g, b, a);
             }
+            ctx.set_source(&fill).ok()?;
+            ctx.fill_preserve().ok()?;
+            if let Some(top) = paper.sheen {
+                let sheen = LinearGradient::new(0.0, 0.0, 0.0, s);
+                for (at, a) in [(0.0, top), (0.5, 0.04), (1.0, 0.0)] {
+                    sheen.add_color_stop_rgba(at, 1.0, 1.0, 1.0, a);
+                }
+                ctx.set_source(&sheen).ok()?;
+                ctx.fill_preserve().ok()?;
+            }
+            if let Some(alpha) = paper.border {
+                ctx.set_source_rgba(1.0, 1.0, 1.0, alpha);
+                ctx.set_line_width(1.0);
+                ctx.stroke_preserve().ok()?;
+            }
+            ctx.new_path();
+
+            let src_stride = Format::ARgb32.stride_for_width(w as u32).ok()? as usize;
+            let mut premul = vec![0u8; src_stride * h as usize];
+            for y in 0..h as usize {
+                let src_row = &pixels[y * stride..];
+                let dst_row = &mut premul[y * src_stride..];
+                for x in 0..w as usize {
+                    let r = src_row[x * n_channels] as u32;
+                    let g = src_row[x * n_channels + 1] as u32;
+                    let b = src_row[x * n_channels + 2] as u32;
+                    let a = if has_alpha && n_channels >= 4 {
+                        src_row[x * n_channels + 3] as u32
+                    } else {
+                        255
+                    };
+                    let di = x * 4;
+                    dst_row[di] = ((b * a + 127) / 255) as u8;
+                    dst_row[di + 1] = ((g * a + 127) / 255) as u8;
+                    dst_row[di + 2] = ((r * a + 127) / 255) as u8;
+                    dst_row[di + 3] = a as u8;
+                }
+            }
+            let glyph_surf =
+                ImageSurface::create_for_data(premul, Format::ARgb32, w, h, src_stride as i32)
+                    .ok()?;
+            let scale = s * 0.80 / f64::from(w.max(h).max(1));
+            ctx.translate(
+                (s - f64::from(w) * scale) * 0.5,
+                (s - f64::from(h) * scale) * 0.5,
+            );
+            ctx.scale(scale, scale);
+            ctx.set_source_surface(&glyph_surf, 0.0, 0.0).ok()?;
+            ctx.source().set_filter(cairo::Filter::Good);
+            ctx.paint().ok()?;
         }
+        ctx.restore().ok()?;
+
+        // Filo sutil de 1 px para separar baldosas claras sobre cristal claro.
+        path_squircle_rect(&ctx, 0.5, 0.5, (s - 1.0).max(1.0), (s - 1.0).max(1.0), radius);
+        if dark {
+            ctx.set_source_rgba(1.0, 1.0, 1.0, 0.10);
+        } else {
+            ctx.set_source_rgba(0.0, 0.0, 0.0, 0.09);
+        }
+        ctx.set_line_width(1.0);
+        let _ = ctx.stroke();
     }
-    Some(IconPixels { data: dst, width: w, height: h, stride: dst_stride as i32 })
+    surface.flush();
+    let dst_stride = surface.stride() as usize;
+    let data = surface.data().ok()?.to_vec();
+    Some(IconPixels { data, width: target_size, height: target_size, stride: dst_stride as i32 })
 }
 
 fn resolve_icon_candidates(icon_name: &str) -> Vec<PathBuf> {
