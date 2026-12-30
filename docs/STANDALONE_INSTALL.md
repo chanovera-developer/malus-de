@@ -54,6 +54,7 @@ Con Malus DE no necesitas aplicaciones pesadas de GNOME, pues ya dispones de her
 | **Explorador de Archivos (Finder)** | **Branches** | `malus-de-branches` (Vistas en iconos, lista, columnas Miller y Quick Look con barra espaciadora) |
 | **Ajustes del Sistema** | **Malus Settings** | `malus-de-settings` (Pantallas, Dock, Fondo, Teclado, Sonido, Canopy, etc.) |
 | **Vista Previa** | **Vista Previa** | `malus-de-preview` (PDF, imágenes, RAW, documentos y modelos 3D: ver, anotar, firmar y unir) |
+| **Notas** | **Notas** | `malus-de-notes` (Carpetas, listas de control, tablas, dibujos, adjuntos y notas bloqueadas) |
 | **Terminal macOS** | **Terminal de Malus** | `malus-de-terminal` (Liquid Glass, pestañas con marquesina, autosugerencias y resaltado de sintaxis) |
 
 ---

@@ -81,7 +81,7 @@ En NixOS no se usa el instalador: Malus se declara en la configuración del sist
 - **Bandeja de paso:** agita lo que arrastras y sale un estante donde dejar archivos, imágenes, enlaces y textos, para comprimirlos, convertirlos o soltarlos juntos en otro sitio. También es un widget.
 - Canopy (buscador rápido), portapapeles, captura/grabación arrastrable con OCR (`Super + Shift + O`), fondo de escritorio y configuración nativa bilingüe (`es`/`en`).
 - Explorador de archivos nativo (**Branches**) con 4 vistas (Iconos, Lista, Columnas y Galería), pestañas, Split View, Quick Look Liquid Glass con **Texto en vivo (Live Text)** y servicios de sesión propios.
-- Aplicaciones propias: **Vista Previa** (PDF, imágenes, documentos y modelos 3D), **Terminal**, **Contraseñas** y **Tienda** (Flathub y los paquetes de la distribución).
+- Aplicaciones propias: **Vista Previa** (PDF, imágenes, documentos y modelos 3D), **Terminal**, **Contraseñas**, **Notas** (editor rico, tablas, adjuntos, dibujo, cifrado con huella, cálculos, galería y nota rápida) y **Tienda** (Flathub y los paquetes de la distribución).
 - Continuidad: **PollenDrop** para enviar archivos a cualquier dispositivo con LocalSend, **Graft** entre equipos con Malus DE y duplicación de teléfonos Android.
 - Los nombres de las carpetas personales XDG estándar siguen el idioma de la interfaz y se actualizan en el siguiente inicio de sesión tras cambiarlo desde **Ajustes → General → Idioma y región**; se conservan las ubicaciones personalizadas y las carpetas existentes si hay conflictos de nombre.
 
@@ -205,6 +205,7 @@ La documentación de instalación y soporte para Fedora está en:
   - [0022](./docs/decisiones/0022-framework-ui-malus.md) — Componentes de interfaz
   - [0024](./docs/decisiones/0024-auditoria-seguridad.md) — Seguridad
   - [0027](./docs/decisiones/0027-fluidez-equipos-modestos.md) — Fluidez en equipos modestos
+  - [0029](./docs/decisiones/0029-app-notas.md) — Notas
 
 ## Licencia
 

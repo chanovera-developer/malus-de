@@ -302,7 +302,7 @@ Estos son los de fábrica. En Ajustes > Teclado > «Atajos de teclado…» se ca
 
 ## 4. Hitos
 
-M1–M25 conservan su número original. M26–M35 recogen lo que se añadió después o tenía ADR sin hito.
+M1–M25 conservan su número original. M26–M37 recogen lo que se añadió después o tenía ADR sin hito.
 
 | Hito | Módulo | Estado | Situación |
 | :--- | :--- | :---: | :--- |
@@ -342,6 +342,7 @@ M1–M25 conservan su número original. M26–M35 recogen lo que se añadió des
 | **M34** | Nube | 📋 | Propuesta: Google Drive y OneDrive con archivos a demanda ([ADR 0017](docs/decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md)). |
 | **M35** | Vista Previa | 🟡 | Hecha y probada en un entorno aislado; falta usarla en la sesión real ([ADR 0007](docs/decisiones/0007-preview-app-pendiente.md)). |
 | **M36** | Tienda | 🟡 | Hecha, y probada al instalar un paquete de Fedora. Falta el resto en una sesión real, y todo en las de Debian, Ubuntu y Arch, probadas en contenedores ([ADR 0028](docs/decisiones/0028-tienda.md)). |
+| **M37** | Notas | 🟡 | Fases 0–6 hechas (editor rico, tablas, adjuntos, audio, dibujo/formas/firmas, cifrado AES-256-GCM + huella, cálculos, herramientas de escritura, galería, exportar/importar/imprimir, widgets, Canopy y nota rápida); falta prueba en sesión real y la Fase 7 futura ([ADR 0029](docs/decisiones/0029-app-notas.md)). |
 
 ---
 
