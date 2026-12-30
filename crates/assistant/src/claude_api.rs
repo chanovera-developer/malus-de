@@ -109,7 +109,7 @@ mod tests {
 
     fn sent(model: &str) -> serde_json::Value {
         let before = vec![Turn { question: "Hola".into(), answer: "Buenas".into() }];
-        let ask = Ask { service: Service::ClaudeApi, model: model.into(), before, question: "¿Y tú?".into() };
+        let ask = Ask { service: Service::ClaudeApi, model: model.into(), before, question: "¿Y tú?".into(), system: None };
         serde_json::to_value(params(&ask)).unwrap()
     }
 

@@ -12,15 +12,21 @@ mod http;
 mod ollama;
 mod secrets;
 
-use malus_de_common::assistant::{Ask, Failure, Model, Problem, Reply, Service, Setup, MAX_QUESTION};
+use malus_de_common::assistant::{Ask, Failure, Model, Problem, Reply, Service, Setup, MAX_QUESTION, MAX_WRITING};
 use serde::Serialize;
 use std::io::{Read, Write};
+use std::sync::OnceLock;
+
+static CUSTOM_SYSTEM: OnceLock<String> = OnceLock::new();
 
 /// Lo que devuelve cada servicio: si acabó o se quedó a medias.
 type Outcome = Result<bool, Failure>;
 
 /// Lo que se le pide a cualquier servicio antes de la pregunta.
 pub(crate) fn instructions() -> String {
+    if let Some(custom) = CUSTOM_SYSTEM.get() {
+        return custom.clone();
+    }
     let language = match malus_de_common::i18n::current_language() {
         malus_de_common::i18n::Language::Es => "Spanish",
         malus_de_common::i18n::Language::En => "English",
@@ -54,7 +60,13 @@ pub(crate) fn say_text(text: &str) {
 
 fn ask(input: &str) -> Outcome {
     let mut ask: Ask = serde_json::from_str(input).map_err(|err| Failure::other(err.to_string()))?;
-    ask.question = ask.question.chars().take(MAX_QUESTION).collect();
+    let limit = if let Some(sys) = ask.system.take() {
+        let _ = CUSTOM_SYSTEM.set(sys);
+        MAX_WRITING
+    } else {
+        MAX_QUESTION
+    };
+    ask.question = ask.question.chars().take(limit).collect();
     match ask.service {
         Service::Claude => claude_code::ask(&ask),
         Service::ClaudeApi => claude_api::ask(&ask),

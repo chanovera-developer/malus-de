@@ -7,8 +7,10 @@ use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 pub const BINARY: &str = "malus-de-assistant";
-/// Lo más largo que se envía, en caracteres.
+/// Lo más largo que se envía en Canopy, en caracteres.
 pub const MAX_QUESTION: usize = 4000;
+/// Lo más largo que se envía desde las herramientas de escritura de Notas.
+pub const MAX_WRITING: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -128,6 +130,9 @@ pub struct Ask {
     #[serde(default)]
     pub before: Vec<Turn>,
     pub question: String,
+    /// Instrucciones propias (por ejemplo, herramientas de escritura de Notas).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
 }
 
 /// Cada línea que escribe `ask`. La última es `Done` o `Failed`.

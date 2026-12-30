@@ -116,7 +116,7 @@ impl Assistant {
             return;
         }
         let before = self.answered().map(|one| Turn { question: one.question.clone(), answer: one.answer.clone() }).collect();
-        let ask = Ask { service, model: model.to_string(), before, question: question.clone() };
+        let ask = Ask { service, model: model.to_string(), before, question: question.clone(), system: None };
         self.begin(service, question);
         match start(ask) {
             Ok(running) => self.running = Some(running),
