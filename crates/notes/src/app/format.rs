@@ -45,7 +45,7 @@ fn dot(h: Highlight, on: bool) -> DrawingArea {
 }
 
 pub fn show(view: &NoteView, anchor: &Button) {
-    let menu = Menu::new();
+    let menu = Menu::with_arrow();
     menu.set_width(226);
     let now = view.format();
 

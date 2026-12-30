@@ -5,10 +5,13 @@ use super::settings::{self, MathMode};
 use super::{lock, widgets, Ui};
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, CheckButton, DropDown, Label, Orientation, PackType, Scale, SizeGroup, SizeGroupMode,
-    StringList, WindowControls, WindowHandle,
+    Align, Box as GtkBox, Label, Orientation, SizeGroup, SizeGroupMode, ToggleButton, WindowHandle,
 };
 use malus_de_common::i18n::t;
+use malus_de_ui::checkbox;
+use malus_de_ui::lights::{self, Lights};
+use malus_de_ui::range;
+use malus_de_ui::select::Select;
 use malus_de_ui::surface::Pill;
 use notes_core::crypto;
 use notes_core::doc::Style;
@@ -43,11 +46,11 @@ fn form_row(group: &SizeGroup, label: &str, control: &impl IsA<gtk4::Widget>) ->
     r
 }
 
-fn check_row(group: &SizeGroup, title: &str, desc: &str, active: bool) -> (GtkBox, CheckButton) {
+fn check_row(group: &SizeGroup, title: &str, desc: &str, active: bool) -> (GtkBox, ToggleButton) {
     let col = GtkBox::builder().orientation(Orientation::Vertical).spacing(3).hexpand(true).build();
-    let check = CheckButton::builder().label(title).active(active).css_classes(["nt-check"]).build();
+    let check = checkbox::new(title, active);
     let sub = widgets::para(desc, "nt-pref-desc", 44);
-    sub.set_margin_start(24);
+    sub.set_margin_start(checkbox::LABEL_OFFSET);
     col.append(&check);
     col.append(&sub);
     (form_row(group, "", &col), check)
@@ -64,11 +67,21 @@ pub fn show_settings(ui: &Rc<Ui>) {
         .css_classes(["nt-dialog", "nt-prefs-window"])
         .build();
 
-    let header = gtk4::CenterBox::builder().css_classes(["nt-prefs-header"]).build();
-    let controls = WindowControls::builder().side(PackType::Start).valign(Align::Center).build();
-    let head_title = Label::builder().label(t("notes.settings_title")).css_classes(["nt-prefs-title"]).build();
-    header.set_start_widget(Some(&controls));
-    header.set_center_widget(Some(&head_title));
+    let header = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(6)
+        .valign(Align::Center)
+        .css_classes(["nt-prefs-header"])
+        .build();
+    let controls = lights::traffic_lights(Lights::CloseWithDimmed);
+    let head_title = Label::builder()
+        .label(t("notes.settings_title"))
+        .xalign(0.0)
+        .valign(Align::Center)
+        .css_classes(["nt-prefs-title"])
+        .build();
+    header.append(&controls);
+    header.append(&head_title);
     let handle = WindowHandle::builder().child(&header).build();
 
     let s = settings::get();
@@ -84,47 +97,44 @@ pub fn show_settings(ui: &Rc<Ui>) {
 
     // Ordenar notas por:
     let sort_names: Vec<&str> = SORT_BYS.iter().map(|(_, k)| t(k)).collect();
-    let sort_dd = DropDown::new(Some(StringList::new(&sort_names)), gtk4::Expression::NONE);
-    sort_dd.set_hexpand(true);
-    sort_dd.set_selected(SORT_BYS.iter().position(|(b, _)| *b == s.order.by).unwrap_or(0) as u32);
+    let sort_idx = SORT_BYS.iter().position(|(b, _)| *b == s.order.by).unwrap_or(0) as u32;
+    let sort_select = Select::wide_hover(&sort_names, sort_idx);
     let me = Rc::downgrade(ui);
-    sort_dd.connect_selected_notify(move |dd| {
-        if let Some((by, _)) = SORT_BYS.get(dd.selected() as usize) {
+    sort_select.connect_changed(move |idx| {
+        if let Some((by, _)) = SORT_BYS.get(idx as usize) {
             settings::change(|s| s.order = Order { by: *by, ..s.order });
             if let Some(ui) = me.upgrade() {
                 ui.rearranged();
             }
         }
     });
-    body.append(&form_row(&group, t("notes.settings_sort_label"), &sort_dd));
+    body.append(&form_row(&group, t("notes.settings_sort_label"), sort_select.widget()));
 
     // Las notas nuevas comienzan con:
     let style_names: Vec<&str> = NEW_STYLES.iter().map(|(_, k)| t(k)).collect();
-    let style_dd = DropDown::new(Some(StringList::new(&style_names)), gtk4::Expression::NONE);
-    style_dd.set_hexpand(true);
-    style_dd.set_selected(NEW_STYLES.iter().position(|(st, _)| *st == s.new_style).unwrap_or(0) as u32);
-    style_dd.connect_selected_notify(|dd| {
-        if let Some((st, _)) = NEW_STYLES.get(dd.selected() as usize) {
+    let style_idx = NEW_STYLES.iter().position(|(st, _)| *st == s.new_style).unwrap_or(0) as u32;
+    let style_select = Select::wide_hover(&style_names, style_idx);
+    style_select.connect_changed(|idx| {
+        if let Some((st, _)) = NEW_STYLES.get(idx as usize) {
             settings::change(|s| s.new_style = *st);
         }
     });
-    body.append(&form_row(&group, t("notes.settings_new_style"), &style_dd));
+    body.append(&form_row(&group, t("notes.settings_new_style"), style_select.widget()));
 
     // Resultados de los cálculos:
     let math_names: Vec<&str> = MATH_MODES.iter().map(|(_, k)| t(k)).collect();
-    let math_dd = DropDown::new(Some(StringList::new(&math_names)), gtk4::Expression::NONE);
-    math_dd.set_hexpand(true);
-    math_dd.set_selected(MATH_MODES.iter().position(|(m, _)| *m == s.math_mode).unwrap_or(1) as u32);
+    let math_idx = MATH_MODES.iter().position(|(m, _)| *m == s.math_mode).unwrap_or(1) as u32;
+    let math_select = Select::wide_hover(&math_names, math_idx);
     let me = Rc::downgrade(ui);
-    math_dd.connect_selected_notify(move |dd| {
-        if let Some((mode, _)) = MATH_MODES.get(dd.selected() as usize) {
+    math_select.connect_changed(move |idx| {
+        if let Some((mode, _)) = MATH_MODES.get(idx as usize) {
             settings::change(|s| s.math_mode = *mode);
             if let Some(ui) = me.upgrade() {
                 ui.refresh_state();
             }
         }
     });
-    body.append(&form_row(&group, t("notes.settings_math_label"), &math_dd));
+    body.append(&form_row(&group, t("notes.settings_math_label"), math_select.widget()));
 
     // Casillas con descripción gris debajo (como en macOS 07:37)
     let (group_r, group_cb) = check_row(&group, t("notes.group_by_date"), t("notes.settings_group_desc"), s.by_date);
@@ -155,20 +165,22 @@ pub fn show_settings(ui: &Rc<Ui>) {
     });
     body.append(&checked_r);
 
-    // Tamaño de texto predeterminado: A ───●─── A
+    // Tamaño de texto predeterminado: A ───●─── A (rango estándar de malus-de-ui con lente de cristal)
     let size_box = GtkBox::builder().spacing(8).valign(Align::Center).hexpand(true).build();
-    let a_small = Label::builder().label("A").css_classes(["nt-size-small"]).build();
-    let size_scale = Scale::with_range(Orientation::Horizontal, 0.8, 2.0, 0.1);
+    let a_small = Label::builder().label("A").valign(Align::Center).css_classes(["nt-size-small"]).build();
+    let size_scale = range::new(0.8, 2.0, 0.1);
+    size_scale.add_css_class("mui-range-dots");
     size_scale.set_value(s.text_size);
     size_scale.set_hexpand(true);
-    size_scale.add_mark(1.0, gtk4::PositionType::Bottom, None);
+    range::add_marks(&size_scale, &[(1.0, None)]);
     let me = Rc::downgrade(ui);
     size_scale.connect_value_changed(move |sc| {
         if let Some(ui) = me.upgrade() {
             ui.set_text_size(sc.value());
         }
     });
-    let a_big = Label::builder().label("A").css_classes(["nt-size-big"]).build();
+    let a_big = Label::builder().label("A").valign(Align::Center).css_classes(["nt-size-big"]).build();
+    range::bounce_ends(&size_scale, &a_small, &a_big);
     size_box.append(&a_small);
     size_box.append(&size_scale);
     size_box.append(&a_big);
@@ -198,16 +210,12 @@ pub fn show_settings(ui: &Rc<Ui>) {
     });
     lock_col.append(&pwd_pill);
 
-    let bio_cb = CheckButton::builder()
-        .label(t("notes.lock_biometrics"))
-        .active(s.lock_biometrics)
-        .css_classes(["nt-check"])
-        .build();
+    let bio_cb = checkbox::new(t("notes.lock_biometrics"), s.lock_biometrics);
     bio_cb.connect_toggled(|cb| {
         settings::change(|s| s.lock_biometrics = cb.is_active());
     });
     let bio_desc = widgets::para(t("notes.lock_biometrics_note"), "nt-pref-desc", 44);
-    bio_desc.set_margin_start(24);
+    bio_desc.set_margin_start(checkbox::LABEL_OFFSET);
     lock_col.append(&bio_cb);
     lock_col.append(&bio_desc);
     body.append(&form_row(&group, &format!("{}:", t("notes.settings_locked")), &lock_col));

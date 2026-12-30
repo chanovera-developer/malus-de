@@ -60,7 +60,9 @@ fn menu_row(icon: &str, label: &str) -> Button {
     inner.append(&widgets::image(icon, 14));
     let l = Label::builder().label(label).xalign(0.0).hexpand(true).build();
     inner.append(&l);
-    Button::builder().child(&inner).has_frame(false).css_classes(["mui-menu-row"]).build()
+    let b = Button::builder().child(&inner).has_frame(false).build();
+    malus_de_ui::button::style_menu_row(&b, 8, 5);
+    b
 }
 
 pub fn show(ui: &Rc<Ui>, anchor: &Button) {

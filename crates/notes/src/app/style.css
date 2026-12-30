@@ -7,6 +7,8 @@ window.nt-dialog { font-size: 13px; }
 /* ---- Cápsulas y botones ---- */
 box.nt-side-header { min-height: 53px; padding: 0; }
 box.nt-header { min-height: 53px; padding: 0 8px; }
+box.nt-quick-header { min-height: 52px; padding: 0 10px 0 10px; }
+label.nt-quick-title { font-weight: 700; font-size: 13.5px; color: @window_fg_color; }
 box.nt-pill { padding: 4px; min-height: 29px; border-radius: 0; background: none; border: none; box-shadow: none; }
 button.nt-tool,
 button.nt-tool:hover,
@@ -37,14 +39,14 @@ box.nt-folder { padding: 0 8px; min-height: 30px; }
 image.nt-folder-icon { color: @accent_bg_color; }
 label.nt-folder-name { font-weight: 500; }
 label.nt-folder-count { color: alpha(@window_fg_color, 0.45); font-feature-settings: "tnum"; }
-list.nt-folders:focus-within > row:selected image.nt-folder-icon,
-list.nt-folders:focus-within > row:selected label { color: #ffffff; }
+list.nt-folders:focus-within > row:selected box.nt-folder image.nt-folder-icon,
+list.nt-folders:focus-within > row:selected box.nt-folder label { color: @accent_fg_color; }
 button.nt-row-more, button.nt-row-more:hover {
     min-width: 20px; min-height: 20px; padding: 0; border: none; border-radius: 999px; box-shadow: none;
     background: alpha(@window_fg_color, 0.10); color: alpha(@window_fg_color, 0.7);
 }
 button.nt-row-more:hover { background: alpha(@window_fg_color, 0.17); }
-list.nt-folders:focus-within > row:selected button.nt-row-more { color: #ffffff; background: rgba(255, 255, 255, 0.25); }
+list.nt-folders:focus-within > row:selected box.nt-folder button.nt-row-more { color: @accent_fg_color; background: alpha(@accent_fg_color, 0.14); }
 list.nt-folders > row.nt-drop { background: alpha(@accent_bg_color, 0.30); border-radius: 12px; }
 
 /* ---- Lista ---- */
@@ -64,9 +66,9 @@ label.nt-note-title { font-weight: 700; font-size: 13px; }
 label.nt-note-time { font-size: 12px; }
 label.nt-note-summary { font-size: 12px; color: alpha(@view_fg_color, 0.55); }
 image.nt-note-badge { color: alpha(@view_fg_color, 0.5); }
-list.nt-list:focus-within > row:selected label.nt-note-summary { color: rgba(255, 255, 255, 0.85); }
-list.nt-list:focus-within > row:selected label,
-list.nt-list:focus-within > row:selected image.nt-note-badge { color: #ffffff; }
+list.nt-list:focus-within > row:selected box.nt-note label.nt-note-summary { color: alpha(@accent_fg_color, 0.72); }
+list.nt-list:focus-within > row:selected box.nt-note label,
+list.nt-list:focus-within > row:selected box.nt-note image.nt-note-badge { color: @accent_fg_color; }
 
 /* ---- Editor ---- */
 textview.nt-text,
@@ -84,11 +86,10 @@ button.nt-handle.on, button.nt-handle.on:hover { background: @accent_bg_color; c
 button.nt-row-handle image { transform: rotate(90deg); }
 
 /* ---- Menús ---- */
-/* Sobre el amarillo, el texto oscuro se lee mejor que el blanco. */
-button.mui-menu-row { background: transparent; border: none; box-shadow: none; padding: 5px 10px; border-radius: 7px; }
-button.mui-menu-row:hover,
-button.mui-menu-row:active { background: @accent_bg_color; color: #1d1d1f; }
 label.nt-menu-note { padding: 6px 10px; color: alpha(currentColor, 0.6); }
+label.nt-menu-shortcut { color: alpha(currentColor, 0.48); font-size: 12.5px; }
+label.nt-share-title { font-weight: 700; font-size: 13px; }
+label.nt-share-sub { font-size: 12px; color: alpha(currentColor, 0.56); }
 box.nt-marks { padding: 1px 2px 3px; }
 button.nt-mark, button.nt-mark:hover {
     min-height: 27px; min-width: 38px; padding: 0; border: none; border-radius: 9px; box-shadow: none; background: transparent; color: inherit;
@@ -104,15 +105,54 @@ label.nt-style-subheading { font-size: 14px; font-weight: 700; }
 label.nt-style-mono { font-family: monospace; }
 
 /* ---- Hojas ---- */
-window.nt-dialog { background-color: @window_bg_color; color: @window_fg_color; }
-label.nt-dialog-title { font-weight: 700; font-size: 15px; }
+window.nt-dialog { background-color: @view_bg_color; color: @window_fg_color; }
+label.nt-dialog-title { font-weight: 700; font-size: 14px; }
 label.nt-dialog-text { color: alpha(@window_fg_color, 0.7); }
-label.nt-dim { font-size: 12px; color: alpha(@window_fg_color, 0.55); }
+label.nt-dim { font-size: 12px; color: alpha(@window_fg_color, 0.54); }
 label.nt-error { color: #ff3b30; font-size: 12px; }
 entry.nt-entry, entry.nt-entry:focus-within {
     min-height: 28px; padding: 0 9px; background: none; border: none; border-radius: 0; box-shadow: none; outline: none; caret-color: @accent_bg_color;
 }
+entry.nt-entry > text > selection { background-color: alpha(@accent_bg_color, 0.36); color: inherit; }
+window.nt-dialog button.mui-pill {
+    min-height: 28px;
+    min-width: 74px;
+    padding: 0 16px;
+    font-size: 13px;
+}
 box.nt-filter { min-height: 30px; }
+button.nt-choice-btn,
+button.nt-choice-btn:hover,
+button.nt-choice-btn:active,
+button.nt-choice-btn:checked {
+    min-height: 28px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    outline: none;
+    font-weight: 400;
+    font-size: 13px;
+    color: @window_fg_color;
+}
+label.nt-choice-empty { color: alpha(@window_fg_color, 0.42); font-weight: 400; }
+button.nt-filter-round,
+button.nt-filter-round:hover,
+button.nt-filter-round:active,
+button.nt-filter-round:disabled {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 999px;
+    background: none;
+    box-shadow: none;
+    outline: none;
+    color: alpha(@window_fg_color, 0.72);
+}
+button.nt-filter-round:disabled { color: alpha(@window_fg_color, 0.28); }
 
 /* ---- Adjuntos, audio, buscar, dibujo y galería ---- */
 .nt-media { margin: 4px 0; }
@@ -153,23 +193,18 @@ box.nt-attach-card:hover, box.nt-gallery-card:hover { background: alpha(@view_fg
 
 /* ---- Configuración de Notas y Bienvenida estilo macOS Tahoe ---- */
 window.nt-prefs-window { border-radius: 14px; }
-.nt-prefs-header { min-height: 40px; padding: 0 12px; }
+.nt-prefs-header { min-height: 40px; padding: 0 14px 0 4px; }
 label.nt-prefs-title { font-weight: 700; font-size: 13.5px; }
 label.nt-pref-label { font-size: 13px; color: @window_fg_color; padding-top: 4px; }
 label.nt-pref-desc { font-size: 11.5px; color: alpha(@window_fg_color, 0.54); }
 label.nt-size-small { font-size: 11px; color: alpha(@window_fg_color, 0.6); }
 label.nt-size-big { font-size: 17px; font-weight: 500; color: alpha(@window_fg_color, 0.78); }
-checkbutton.nt-check > check:checked {
-    background-color: @accent_bg_color;
-    border-color: @accent_bg_color;
-    color: #ffffff;
-}
 label.nt-welcome-title { font-size: 21px; font-weight: 700; }
 label.nt-welcome-sub { font-size: 13px; color: alpha(@window_fg_color, 0.65); }
 box.nt-welcome-badge {
     border-radius: 999px;
     background: @accent_bg_color;
-    color: #ffffff;
+    color: @accent_fg_color;
 }
 
 /* ---- Herramientas de escritura (`notas.mov` 06:22) ---- */

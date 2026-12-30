@@ -175,7 +175,7 @@ impl Ui {
                 ui.store.borrow_mut().restore(id);
                 ui.after_leaving(id, next);
             }));
-            self.move_items(m, id, "");
+            self.move_items(m, id, "", "folder");
             m.sep();
             m.item(t("notes.erase"), "trash", false, run(|ui, id| ui.trash_note(id)));
             return;
@@ -191,14 +191,14 @@ impl Ui {
             }
         });
         m.item(t("notes.duplicate"), "", false, run(|ui, id| ui.duplicate(id)));
-        self.move_items(m, id, &folder);
+        self.move_items(m, id, &folder, "folder");
         m.sep();
         m.item(t("notes.menu_delete_note"), "trash", false, run(|ui, id| ui.trash_note(id)));
     }
 
-    fn move_items(&self, m: &Menu, id: &str, now: &str) {
+    fn move_items(&self, m: &Menu, id: &str, now: &str, icon: &str) {
         let folders = self.real_folders();
-        m.sub(t("notes.move_to"), "folder", false, |sub| {
+        m.sub(t("notes.move_to"), icon, false, |sub| {
             for (folder, name) in folders {
                 let (me, id, to) = (self.me.clone(), id.to_string(), folder.clone());
                 let b = sub.item(&name, "folder", folder == now, move || {
@@ -218,11 +218,151 @@ impl Ui {
         });
     }
 
-    /// El «…» de la barra de la nota.
+    /// El «…» de la barra de la nota, con la estructura exacta de macOS 26 Tahoe:
+    /// Fijar / Bloquear arriba, separador, y luego Buscar (único con lupa), Mover a ▸,
+    /// Notas recientes ▸, Resultados de los cálculos ▸, Visualización de adjuntos ▸ y Eliminar.
     pub fn note_menu(&self, anchor: &gtk4::Button) {
         let Some(id) = self.note.borrow().clone() else { return };
         let m = Menu::new();
+        m.set_width(244);
+        self.fill_note_actions(&m, &id, false);
+        m.popup(anchor, None);
+    }
+
+    /// Menú `»` de desbordamiento en Nota rápida cuando la ventana es estrecha:
+    /// Herramientas de escritura, Compartir… y Acciones de la nota ▸.
+    pub fn quick_overflow_menu(&self, anchor: &gtk4::Button) {
+        let Some(id) = self.note.borrow().clone() else { return };
+        let edit = self.store.borrow().note(&id).is_some_and(|n| n.deleted.is_none()) && self.shell.view.is_editable();
+        let m = Menu::new();
+        m.set_width(226);
+
+        let me = self.me.clone();
+        let b = m.item(t("notes.write_title"), "write", false, move || {
+            if let Some(ui) = me.upgrade() {
+                let target = ui.quick_tool_anchor(&ui.shell.tools.write);
+                super::write::show(&ui, &target);
+            }
+        });
+        b.set_sensitive(edit);
+
+        let me = self.me.clone();
+        m.item(t("notes.menu_share"), "share", false, move || {
+            if let Some(ui) = me.upgrade() {
+                let target = ui.quick_tool_anchor(&ui.shell.tools.share);
+                ui.share_menu(&target);
+            }
+        });
+
+        m.sub(t("notes.quick_note_actions"), "more", false, |sub| {
+            sub.set_width(248);
+            self.fill_note_actions(sub, &id, true);
+        });
+        m.popup(anchor, None);
+    }
+
+    fn fill_note_actions(&self, m: &Menu, id: &str, quick: bool) {
+        let Some((pinned, locked, deleted, folder, has_attachments)) = self.store.borrow().note(id).map(|n| {
+            let has_att = n.blocks().iter().any(|b| matches!(b, notes_core::doc::Block::Attachment(_)));
+            (n.pinned, n.locked, n.deleted.is_some(), n.folder.clone(), has_att)
+        }) else {
+            return;
+        };
+
+        if deleted {
+            self.note_items(m, id);
+            return;
+        }
+
+        let run = |f: fn(&Ui, &str)| {
+            let (me, id) = (self.me.clone(), id.to_string());
+            move || {
+                if let Some(ui) = me.upgrade() {
+                    f(&ui, &id);
+                }
+            }
+        };
+
+        m.item(
+            t(if pinned { "notes.unpin" } else { "notes.pin" }),
+            if quick { "pinned" } else { "" },
+            false,
+            run(|ui, id| ui.toggle_pin(id)),
+        );
+        m.item(
+            t(if locked { "notes.unlock_note" } else { "notes.lock_note" }),
+            if quick {
+                if locked { "unlocked" } else { "locked" }
+            } else {
+                ""
+            },
+            false,
+            {
+                let (me, id) = (self.me.clone(), id.to_string());
+                move || {
+                    if let Some(ui) = me.upgrade() {
+                        ui.toggle_lock_note(&id);
+                    }
+                }
+            },
+        );
+        m.sep();
+
         m.action(&self.app, t("notes.menu_find_note"), "search", "find");
+
+        if !quick {
+            let folders = self.real_folders();
+            m.sub(t("notes.move_to"), "", false, |sub| {
+                for (f_id, name) in folders {
+                    let (me, nid, to) = (self.me.clone(), id.to_string(), f_id.clone());
+                    let b = sub.item(&name, "", false, move || {
+                        if let Some(ui) = me.upgrade() {
+                            ui.move_note(&nid, &to);
+                        }
+                    });
+                    b.set_sensitive(f_id != folder);
+                }
+            });
+        }
+
+        let recent = self.recent();
+        let can_back = self.can_go_back();
+        let can_fwd = self.can_go_forward();
+        m.sub(t("notes.recent"), "", false, |sub| {
+            let me = self.me.clone();
+            let b = sub.item_with_shortcut(t("notes.recent_prev"), "⌥⌘{", move || {
+                if let Some(ui) = me.upgrade() {
+                    ui.go_history(-1);
+                }
+            });
+            b.set_sensitive(can_back);
+            let me = self.me.clone();
+            let b = sub.item_with_shortcut(t("notes.recent_next"), "⌥⌘}", move || {
+                if let Some(ui) = me.upgrade() {
+                    ui.go_history(1);
+                }
+            });
+            b.set_sensitive(can_fwd);
+            if !recent.is_empty() {
+                sub.sep();
+                for (note, title) in recent {
+                    let me = self.me.clone();
+                    sub.item(&title, "list", false, move || {
+                        if let Some(ui) = me.upgrade() {
+                            ui.reveal(&note);
+                        }
+                    });
+                }
+            }
+            sub.sep();
+            let me = self.me.clone();
+            sub.item(t("notes.recent_clear"), "", false, move || {
+                if let Some(ui) = me.upgrade() {
+                    ui.clear_history();
+                }
+            });
+        });
+
         let math_mode = settings::get().math_mode;
         m.sub(t("notes.menu_math"), "", false, |sub| {
             for (key, act, mode) in [
@@ -238,51 +378,21 @@ impl Ui {
                 });
             }
         });
-        m.sub(t("notes.file_size"), "", false, |sub| {
-            sub.action(&self.app, t("notes.view_attachments_large"), "", "attachments-large");
+
+        let att_sub = m.sub(t("notes.file_size"), "", false, |sub| {
             sub.action(&self.app, t("notes.view_attachments_small"), "", "attachments-small");
+            sub.action(&self.app, t("notes.view_attachments_large"), "", "attachments-large");
         });
-        let recent = self.recent();
-        let can_back = self.can_go_back();
-        let can_fwd = self.can_go_forward();
-        m.sub(t("notes.recent"), "", false, |sub| {
-            let me = self.me.clone();
-            let b = sub.item(t("notes.recent_prev"), "", false, move || {
-                if let Some(ui) = me.upgrade() {
-                    ui.go_history(-1);
-                }
-            });
-            b.set_sensitive(can_back);
-            let me = self.me.clone();
-            let b = sub.item(t("notes.recent_next"), "", false, move || {
-                if let Some(ui) = me.upgrade() {
-                    ui.go_history(1);
-                }
-            });
-            b.set_sensitive(can_fwd);
-            if !recent.is_empty() {
-                sub.sep();
-                for (note, title) in recent {
-                    let me = self.me.clone();
-                    let on = note == id;
-                    sub.item(&title, "list", on, move || {
-                        if let Some(ui) = me.upgrade() {
-                            ui.reveal(&note);
-                        }
-                    });
-                }
-            }
-            sub.sep();
-            let me = self.me.clone();
-            sub.item(t("notes.recent_clear"), "", false, move || {
-                if let Some(ui) = me.upgrade() {
-                    ui.clear_history();
-                }
-            });
-        });
-        m.sep();
-        self.note_items(&m, &id);
-        m.popup(anchor, None);
+        if quick && !has_attachments {
+            att_sub.set_sensitive(false);
+        }
+
+        m.item(
+            t("notes.menu_delete_note"),
+            if quick { "trash" } else { "" },
+            false,
+            run(|ui, id| ui.trash_note(id)),
+        );
     }
 
     /// Las últimas notas editadas.

@@ -14,16 +14,20 @@ use super::editor::NoteView;
 use super::widgets::{self, tool};
 use gtk4::prelude::*;
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, Label, ListBox, Orientation, PackType, PolicyType, Revealer, RevealerTransitionType,
+    Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Label, ListBox, Orientation, PackType, PolicyType, Revealer, RevealerTransitionType,
     ScrolledWindow, SearchEntry, Stack, WindowControls, WindowHandle,
 };
 use malus_de_common::i18n::t;
 use malus_de_ui::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
+use std::cell::Cell;
+use std::rc::Rc;
 
 const SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
 const LIST_WIDTH: i32 = 282;
 const INSET: i32 = 8;
 const HEADER: i32 = 53;
+/// Ancho a partir del cual Nota rápida muestra todas las herramientas en línea sin `»`.
+const QUICK_WIDE_THRESHOLD: i32 = 560;
 
 /// Botones de la barra que dependen de la nota.
 pub struct Tools {
@@ -36,6 +40,7 @@ pub struct Tools {
     pub share: Button,
     pub more: Button,
     pub search: Button,
+    pub overflow: Button,
 }
 
 pub struct Shell {
@@ -47,6 +52,7 @@ pub struct Shell {
     pub folders: ListBox,
     pub title: Label,
     pub subtitle: Label,
+    pub quick_title: Label,
     pub list_more: Button,
     pub list: ListBox,
     pub list_scroll: ScrolledWindow,
@@ -64,6 +70,7 @@ pub struct Shell {
     pub search_pill: GtkBox,
     /// Entre la barra y la nota: buscar y reemplazar.
     pub under_bar: GtkBox,
+    quick: bool,
 }
 
 fn controls() -> WindowControls {
@@ -74,6 +81,38 @@ fn spacer() -> GtkBox {
     GtkBox::builder().hexpand(true).build()
 }
 
+/// Botón `»` de desbordamiento en Nota rápida cuando la ventana es estrecha.
+fn overflow_button() -> Button {
+    let da = DrawingArea::builder().content_width(16).content_height(16).can_target(false).build();
+    da.set_draw_func(|area, cr, w, h| {
+        let c = area.color();
+        cr.set_source_rgba(f64::from(c.red()), f64::from(c.green()), f64::from(c.blue()), f64::from(c.alpha()));
+        cr.set_line_width(1.55);
+        cr.set_line_cap(gtk4::cairo::LineCap::Round);
+        cr.set_line_join(gtk4::cairo::LineJoin::Round);
+        let cx = f64::from(w) * 0.5;
+        let cy = f64::from(h) * 0.5;
+        let dx = 3.3;
+        let dy = 3.4;
+        for ox in [-2.5, 2.3] {
+            let x = cx + ox;
+            cr.move_to(x - dx * 0.5, cy - dy);
+            cr.line_to(x + dx * 0.5, cy);
+            cr.line_to(x - dx * 0.5, cy + dy);
+            let _ = cr.stroke();
+        }
+    });
+    let b = Button::builder()
+        .child(&da)
+        .tooltip_text(t("notes.quick_overflow_tip"))
+        .has_frame(false)
+        .valign(Align::Center)
+        .css_classes(["nt-tool"])
+        .build();
+    b.set_focus_on_click(false);
+    b
+}
+
 fn frosted(content: &impl IsA<gtk4::Widget>, header: &impl IsA<gtk4::Widget>) -> FrostedHeaderOverlay {
     let f = FrostedHeaderOverlay::new(content, header, 24.0, 6.0, FrostedHeaderKind::Content);
     f.add_css_class("nt-frosted");
@@ -82,16 +121,20 @@ fn frosted(content: &impl IsA<gtk4::Widget>, header: &impl IsA<gtk4::Widget>) ->
 }
 
 impl Shell {
-    pub fn new(app: &gtk4::Application) -> Self {
+    pub fn new(app: &gtk4::Application, quick: bool) -> Self {
         malus_de_ui::sidebar_window::install_css();
+        let mut win_classes = vec!["malus-sidebar-window", "malus-notes-window"];
+        if quick {
+            win_classes.push("nt-quick-window");
+        }
         let window = ApplicationWindow::builder()
             .application(app)
-            .title(t("notes.app_name"))
-            .default_width(1000)
-            .default_height(660)
-            .width_request(700)
-            .height_request(400)
-            .css_classes(["malus-sidebar-window", "malus-notes-window"])
+            .title(t(if quick { "notes.quick_note_title" } else { "notes.app_name" }))
+            .default_width(if quick { 480 } else { 1000 })
+            .default_height(if quick { 450 } else { 660 })
+            .width_request(if quick { 440 } else { 700 })
+            .height_request(if quick { 340 } else { 400 })
+            .css_classes(win_classes)
             .build();
         window.set_titlebar(Some(&GtkBox::builder().visible(false).build()));
 
@@ -191,23 +234,83 @@ impl Shell {
             share: tool("share", t("notes.tool_share"), None),
             more: tool("more", t("notes.tool_more"), None),
             search: tool("search", t("notes.tool_search"), Some("find-list")),
+            overflow: overflow_button(),
         };
+        let quick_title = widgets::line(t("notes.menu_new"), "nt-quick-title");
+        quick_title.set_hexpand(true);
+        quick_title.set_valign(Align::Center);
+        quick_title.set_margin_start(6);
         let search = SearchEntry::builder().placeholder_text(t("common.search")).hexpand(true).css_classes(["nt-search"]).build();
         let search_box = malus_de_ui::glass::input_shell(&search, 37, None);
         search_box.set_visible(false);
         search_box.set_width_request(190);
         let search_pill = widgets::capsule(&[&tools.search]);
-        let bar = GtkBox::builder().spacing(8).css_classes(["nt-header"]).build();
-        bar.append(&widgets::capsule(&[&tool("new", t("notes.menu_new"), Some("new"))]));
-        bar.append(&spacer());
-        bar.append(&widgets::capsule(&[&tools.format, &tools.check, &tools.table, &tools.attach, &tools.draw, &tools.write]));
-        bar.append(&spacer());
-        bar.append(&widgets::capsule(&[&tools.share, &tools.more]));
-        bar.append(&search_pill);
-        bar.append(&search_box);
         let under_bar = GtkBox::new(Orientation::Vertical, 0);
         let head = GtkBox::new(Orientation::Vertical, 0);
-        head.append(&WindowHandle::builder().child(&bar).build());
+
+        if quick {
+            let bar = GtkBox::builder().spacing(8).css_classes(["nt-quick-header"]).build();
+            bar.append(&controls());
+            bar.append(&quick_title);
+            let tools_pill = widgets::capsule(&[
+                &tools.format,
+                &tools.check,
+                &tools.table,
+                &tools.attach,
+                &tools.draw,
+                &tools.write,
+                &tools.share,
+                &tools.more,
+            ]);
+            let overflow_pill = widgets::capsule(&[&tools.overflow]);
+            tools.write.set_visible(false);
+            tools.share.set_visible(false);
+            tools.more.set_visible(false);
+            bar.append(&tools_pill);
+            bar.append(&overflow_pill);
+
+            let bar_wrap = gtk4::Overlay::new();
+            bar_wrap.set_child(Some(&bar));
+            let probe = DrawingArea::builder().can_target(false).build();
+            bar_wrap.add_overlay(&probe);
+            let (w_btn, s_btn, m_btn, ov_pill) = (
+                tools.write.downgrade(),
+                tools.share.downgrade(),
+                tools.more.downgrade(),
+                overflow_pill.downgrade(),
+            );
+            let last_wide: Rc<Cell<Option<bool>>> = Rc::new(Cell::new(Some(false)));
+            probe.connect_resize(move |_, width, _| {
+                if width <= 0 {
+                    return;
+                }
+                let wide = width >= QUICK_WIDE_THRESHOLD;
+                if last_wide.get() == Some(wide) {
+                    return;
+                }
+                last_wide.set(Some(wide));
+                let (w_btn, s_btn, m_btn, ov_pill) = (w_btn.clone(), s_btn.clone(), m_btn.clone(), ov_pill.clone());
+                gtk4::glib::idle_add_local_once(move || {
+                    if let (Some(w), Some(s), Some(m), Some(ov)) = (w_btn.upgrade(), s_btn.upgrade(), m_btn.upgrade(), ov_pill.upgrade()) {
+                        w.set_visible(wide);
+                        s.set_visible(wide);
+                        m.set_visible(wide);
+                        ov.set_visible(!wide);
+                    }
+                });
+            });
+            head.append(&WindowHandle::builder().child(&bar_wrap).build());
+        } else {
+            let bar = GtkBox::builder().spacing(8).css_classes(["nt-header"]).build();
+            bar.append(&widgets::capsule(&[&tool("new", t("notes.menu_new"), Some("new"))]));
+            bar.append(&spacer());
+            bar.append(&widgets::capsule(&[&tools.format, &tools.check, &tools.table, &tools.attach, &tools.draw, &tools.write]));
+            bar.append(&spacer());
+            bar.append(&widgets::capsule(&[&tools.share, &tools.more]));
+            bar.append(&search_pill);
+            bar.append(&search_box);
+            head.append(&WindowHandle::builder().child(&bar).build());
+        }
         head.append(&under_bar);
         let editor_col = frosted(&editor_overlay, &head);
         {
@@ -221,6 +324,12 @@ impl Shell {
         }
 
         let list_sep = gtk4::Separator::builder().orientation(Orientation::Vertical).css_classes(["nt-col-sep"]).build();
+        if quick {
+            sidebar.set_visible(false);
+            sidebar.set_reveal_child(false);
+            list_box.set_visible(false);
+            list_sep.set_visible(false);
+        }
         let row = GtkBox::new(Orientation::Horizontal, 0);
         row.append(&sidebar);
         row.append(&list_box);
@@ -243,6 +352,7 @@ impl Shell {
             folders,
             title,
             subtitle,
+            quick_title,
             list_more,
             list,
             list_scroll,
@@ -258,6 +368,7 @@ impl Shell {
             search,
             search_pill,
             under_bar,
+            quick,
         }
     }
 
@@ -266,6 +377,9 @@ impl Shell {
     }
 
     pub fn set_sidebar(&self, on: bool) {
+        if self.quick {
+            return;
+        }
         if on {
             self.sidebar.set_visible(true);
         } else if !self.sidebar.is_mapped() {
@@ -284,6 +398,9 @@ impl Shell {
 
     /// Abre o cierra el buscador, que ocupa el sitio de su botón.
     pub fn set_search(&self, on: bool) {
+        if self.quick {
+            return;
+        }
         self.search_box.set_visible(on);
         self.search_pill.set_visible(!on);
         // En una ventana estrecha, además, el de compartir.

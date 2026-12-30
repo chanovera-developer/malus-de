@@ -48,12 +48,48 @@ const SAVE_AFTER: Duration = Duration::from_millis(500);
 /// Filas que se hacen de una vez; el resto, al llegar al final de la lista.
 const PAGE: usize = 150;
 
+pub(super) struct SharedApp {
+    pub main: Option<UiRc>,
+    pub quick: Option<UiRc>,
+    store: Option<Rc<RefCell<Store>>>,
+    writer: Option<Rc<worker::Writer>>,
+    menu: Option<Rc<menu::MenuExport>>,
+    actions_installed: bool,
+    css_installed: bool,
+}
+
+impl Default for SharedApp {
+    fn default() -> Self {
+        Self {
+            main: None,
+            quick: None,
+            store: None,
+            writer: None,
+            menu: None,
+            actions_installed: false,
+            css_installed: false,
+        }
+    }
+}
+
+pub(super) fn active_ui(shared: &Rc<RefCell<SharedApp>>) -> Option<UiRc> {
+    let s = shared.borrow();
+    if let Some(q) = s.quick.as_ref().filter(|u| u.shell.window.is_active()) {
+        return Some(q.clone());
+    }
+    if let Some(m) = s.main.as_ref().filter(|u| u.shell.window.is_active()) {
+        return Some(m.clone());
+    }
+    s.main.clone().or_else(|| s.quick.clone())
+}
+
 pub struct Ui {
     me: Weak<Ui>,
     app: gtk4::Application,
+    shared: Rc<RefCell<SharedApp>>,
     shell: Shell,
-    store: RefCell<Store>,
-    writer: worker::Writer,
+    store: Rc<RefCell<Store>>,
+    writer: Rc<worker::Writer>,
     place: RefCell<Place>,
     note: RefCell<Option<String>>,
     query: RefCell<String>,
@@ -67,7 +103,7 @@ pub struct Ui {
     /// La fecha de encima de la nota es la de creación.
     show_created: Cell<bool>,
     copied_style: RefCell<Option<Marks>>,
-    menu: menu::MenuExport,
+    menu: Rc<menu::MenuExport>,
     find_bar: Rc<find::FindBar>,
     math_bar: Rc<math::MathBar>,
     draw_bar: Rc<draw::DrawBar>,
@@ -97,35 +133,81 @@ pub fn run() -> glib::ExitCode {
         .application_id(APP_ID)
         .flags(gtk4::gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
-    let slot: Rc<RefCell<Option<UiRc>>> = Rc::default();
-    let s = slot.clone();
+    let shared: Rc<RefCell<SharedApp>> = Rc::default();
+    let s = shared.clone();
     app.connect_command_line(move |app, cmd| {
         let args: Vec<String> = cmd.arguments().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let (quick, open) = parse_cli(&args);
-        if let Some(ui) = s.borrow().as_ref() {
-            if quick {
-                ui.open_quick_note();
-            } else if let Some(id) = open.as_deref() {
-                ui.reveal(id);
+
+        if quick {
+            let existing_quick = s.borrow().quick.clone();
+            if let Some(ui) = existing_quick {
+                if ui.note.borrow().is_none() {
+                    ui.open_quick_note();
+                }
+                ui.shell.window.present();
+                ui.shell.view.grab_focus();
+                return 0.into();
             }
-            ui.shell.window.present();
-            return 0.into();
+            if let Some(main) = s.borrow().main.clone() {
+                main.save();
+                main.flush();
+            }
+        } else {
+            let existing_main = s.borrow().main.clone();
+            if let Some(ui) = existing_main {
+                if let Some(id) = open.as_deref() {
+                    ui.reveal(id);
+                }
+                ui.shell.window.present();
+                return 0.into();
+            }
+            if let Some(q) = s.borrow().quick.clone() {
+                q.save();
+                q.flush();
+            }
         }
-        if let Err(e) = libadwaita::init() {
-            tracing::warn!("No se pudo iniciar libadwaita: {e}");
+
+        if !s.borrow().css_installed {
+            if let Err(e) = libadwaita::init() {
+                tracing::warn!("No se pudo iniciar libadwaita: {e}");
+            }
+            gtk4::Window::set_default_icon_name(APP_ID);
+            install_css();
+            s.borrow_mut().css_installed = true;
         }
-        gtk4::Window::set_default_icon_name(APP_ID);
-        let ui = Ui::build(app, quick, open.as_deref());
+        let ui = Ui::build(app, &s, quick, open.as_deref());
+        {
+            let mut slot = s.borrow_mut();
+            if quick {
+                slot.quick = Some(ui.clone());
+            } else {
+                slot.main = Some(ui.clone());
+            }
+        }
+        if !s.borrow().actions_installed {
+            Ui::install_actions(app, &s);
+            s.borrow_mut().actions_installed = true;
+        }
+        ui.refresh_state();
         ui.shell.window.present();
-        *s.borrow_mut() = Some(ui);
+        if quick {
+            ui.shell.view.grab_focus();
+        }
         0.into()
     });
-    let s = slot.clone();
+    let s = shared.clone();
     app.connect_shutdown(move |_| {
-        if let Some(ui) = s.borrow_mut().take() {
+        let (main, quick, writer) = {
+            let mut slot = s.borrow_mut();
+            (slot.main.take(), slot.quick.take(), slot.writer.take())
+        };
+        for ui in [quick, main].into_iter().flatten() {
             ui.leave_note();
             ui.flush();
-            ui.writer.finish();
+        }
+        if let Some(writer) = writer {
+            writer.finish();
         }
     });
     app.run()
@@ -141,8 +223,8 @@ fn install_css() {
         let c = look::accent(dark);
         malus_de_common::config::set_accent_override(Some((f64::from(c >> 16 & 255) / 255.0, f64::from(c >> 8 & 255) / 255.0, f64::from(c & 255) / 255.0)));
         provider.load_from_string(&format!(
-            "@define-color accent_bg_color #{c:06x};\n@define-color accent_color #{c:06x};\n@define-color accent_fg_color #ffffff;\n\
-             :root {{ --accent-bg-color: #{c:06x}; --accent-color: #{c:06x}; --accent-fg-color: #ffffff; }}\n{CSS}"
+            "@define-color accent_bg_color #{c:06x};\n@define-color accent_color #{c:06x};\n@define-color accent_fg_color #1d1d1f;\n\
+             :root {{ --accent-bg-color: #{c:06x}; --accent-color: #{c:06x}; --accent-fg-color: #1d1d1f; }}\n{CSS}"
         ));
         malus_de_ui::paint::accent_changed();
         look::set(look::Look { dark, zoom: settings::get().text_size });
@@ -152,17 +234,34 @@ fn install_css() {
 }
 
 impl Ui {
-    fn build(app: &gtk4::Application, quick: bool, open_id: Option<&str>) -> UiRc {
-        install_css();
-        let shell = Shell::new(app);
+    fn build(app: &gtk4::Application, shared: &Rc<RefCell<SharedApp>>, quick: bool, open_id: Option<&str>) -> UiRc {
+        let shell = Shell::new(app, quick);
         look::start(&shell.window);
-        let (failed, failures) = async_channel::unbounded();
-        let dir = store::default_dir();
-        let store = Store::load(dir.clone(), when::now()).unwrap_or_else(|e| {
-            tracing::error!("No se pueden leer las notas de {}: {e}", dir.display());
-            let _ = failed.try_send(e.to_string());
-            Store::empty(dir)
-        });
+        let (store, writer, menu, failures) = {
+            let mut slot = shared.borrow_mut();
+            let mut rx = None;
+            if slot.store.is_none() {
+                let (failed, failures) = async_channel::unbounded();
+                let dir = store::default_dir();
+                let store = Store::load(dir.clone(), when::now()).unwrap_or_else(|e| {
+                    tracing::error!("No se pueden leer las notas de {}: {e}", dir.display());
+                    let _ = failed.try_send(e.to_string());
+                    Store::empty(dir)
+                });
+                slot.store = Some(Rc::new(RefCell::new(store)));
+                slot.writer = Some(Rc::new(worker::Writer::new(failed)));
+                let m = Rc::new(menu::MenuExport::new());
+                m.start(app);
+                slot.menu = Some(m);
+                rx = Some(failures);
+            }
+            (
+                slot.store.clone().unwrap(),
+                slot.writer.clone().unwrap(),
+                slot.menu.clone().unwrap(),
+                rx,
+            )
+        };
         let saved = settings::get();
         let ui = Rc::new_cyclic(|me| {
             let find_bar = find::FindBar::new(me);
@@ -180,9 +279,10 @@ impl Ui {
             Ui {
                 me: me.clone(),
                 app: app.clone(),
+                shared: shared.clone(),
                 shell,
-                store: RefCell::new(store),
-                writer: worker::Writer::new(failed),
+                store,
+                writer,
                 place: RefCell::new(Place::Folder(DEFAULT_FOLDER.into())),
                 note: RefCell::default(),
                 query: RefCell::default(),
@@ -194,7 +294,7 @@ impl Ui {
                 save_timer: RefCell::default(),
                 show_created: Cell::new(false),
                 copied_style: RefCell::default(),
-                menu: menu::MenuExport::new(),
+                menu,
                 find_bar,
                 math_bar,
                 draw_bar,
@@ -210,23 +310,17 @@ impl Ui {
                 navigating: Cell::new(false),
             }
         });
-        ui.shell.set_sidebar(!quick && saved.sidebar);
-        if quick {
-            ui.shell.window.set_title(Some(t("notes.quick_note_title")));
-            ui.shell.window.set_default_size(520, 440);
-            ui.shell.list_box.set_visible(false);
-            ui.shell.list_sep.set_visible(false);
+        if !quick {
+            ui.shell.set_sidebar(saved.sidebar);
         }
         *ui.place.borrow_mut() = match saved.folder.as_deref() {
             Some("all") => Place::All,
             Some(id) if ui.store.borrow().folder(id).is_some() => Place::Folder(id.into()),
             _ => Place::Folder(DEFAULT_FOLDER.into()),
         };
-        ui.install_actions();
         ui.wire();
         ui.wire_folders();
         ui.wire_list();
-        ui.menu.start(app);
         ui.refresh_folders();
         ui.refresh_list();
         if quick {
@@ -249,13 +343,16 @@ impl Ui {
             }
         }
         ui.flush();
-        let me = ui.me.clone();
-        glib::spawn_future_local(async move {
-            while let Ok(error) = failures.recv().await {
-                let Some(ui) = me.upgrade() else { break };
-                ui.shell.toast.show(&tf("notes.save_failed", &[("error", &error)]));
-            }
-        });
+        if let Some(failures) = failures {
+            let shared_err = shared.clone();
+            glib::spawn_future_local(async move {
+                while let Ok(error) = failures.recv().await {
+                    if let Some(ui) = active_ui(&shared_err) {
+                        ui.shell.toast.show(&tf("notes.save_failed", &[("error", &error)]));
+                    }
+                }
+            });
+        }
         ui
     }
 
@@ -292,6 +389,9 @@ impl Ui {
     }
 
     pub fn set_gallery(&self, on: bool) {
+        if self.quick_mode.get() {
+            return;
+        }
         settings::change(|s| s.gallery = on);
         if on {
             self.save();
@@ -312,13 +412,17 @@ impl Ui {
         self.refresh_state();
     }
 
+    pub fn quick_tool_anchor(&self, primary: &gtk4::Button) -> gtk4::Button {
+        if primary.is_visible() { primary.clone() } else { self.shell.tools.overflow.clone() }
+    }
+
     pub fn open_quick_note(&self) {
         let resume = settings::get().resume_quick;
         let existing = if resume {
             let store = self.store.borrow();
             store
                 .notes()
-                .filter(|n| n.quick && n.deleted.is_none() && !n.locked)
+                .filter(|n| n.deleted.is_none() && !n.locked)
                 .max_by_key(|n| n.modified)
                 .map(|n| n.id.clone())
         } else {
@@ -333,6 +437,47 @@ impl Ui {
                 self.flush();
             }
         }
+        self.refresh_quick_title();
+    }
+
+    fn live_title(&self) -> String {
+        let buf = self.shell.view.buffer();
+        let mut iter = buf.start_iter();
+        loop {
+            let mut line_end = iter;
+            if !line_end.ends_line() {
+                line_end.forward_to_line_end();
+            }
+            let text = buf.text(&iter, &line_end, false);
+            let clean = text.replace('\u{FFFC}', "");
+            let trimmed = clean.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+            if !iter.forward_line() {
+                break;
+            }
+        }
+        t("notes.menu_new").to_string()
+    }
+
+    pub fn refresh_quick_title(&self) {
+        if !self.quick_mode.get() {
+            return;
+        }
+        let title = if self.note.borrow().as_ref().is_some_and(|id| self.store.borrow().note(id).is_some_and(|n| n.locked))
+            && self.master_key.borrow().is_none()
+        {
+            self.note
+                .borrow()
+                .as_ref()
+                .and_then(|id| self.store.borrow().note(id).map(rows::title_of))
+                .unwrap_or_else(|| t("notes.menu_new").to_string())
+        } else {
+            self.live_title()
+        };
+        self.shell.quick_title.set_label(&title);
+        self.shell.window.set_title(Some(&title));
     }
 
     /// Lanza una orden con la app: para las señales.
@@ -405,20 +550,38 @@ impl Ui {
         shell.tools.share.connect_clicked(move |_| f());
         let f = self.with(|ui| ui.note_menu(&ui.shell.tools.more));
         shell.tools.more.connect_clicked(move |_| f());
+        let f = self.with(|ui| ui.quick_overflow_menu(&ui.shell.tools.overflow));
+        shell.tools.overflow.connect_clicked(move |_| f());
         let f = self.with(|ui| ui.list_menu(&ui.shell.list_more));
         shell.list_more.connect_clicked(move |_| f());
         let f = self.with(|ui| ui.refresh_state());
         let window = shell.window.clone();
         window.connect_notify_local(Some("focus-widget"), move |_, _| f());
-        let f = self.with(|ui| {
-            ui.save();
-            ui.flush();
-        });
-        // Al pasar a otra app, lo escrito ya está en el disco.
+        let me = self.me.clone();
+        // Al pasar a otra app, lo escrito ya está en el disco; al volver, el menú sigue a esta ventana.
         shell.window.connect_is_active_notify(move |w| {
-            if !w.is_active() {
-                f();
+            let Some(ui) = me.upgrade() else { return };
+            if w.is_active() {
+                ui.refresh_state();
+            } else {
+                ui.save();
+                ui.flush();
             }
+        });
+        let me = self.me.clone();
+        shell.window.connect_close_request(move |_| {
+            if let Some(ui) = me.upgrade() {
+                let is_quick = ui.quick_mode.get();
+                ui.leave_note();
+                ui.flush();
+                let mut slot = ui.shared.borrow_mut();
+                if is_quick {
+                    slot.quick = None;
+                } else {
+                    slot.main = None;
+                }
+            }
+            glib::Propagation::Proceed
         });
         // Los grupos por fecha cambian a medianoche.
         let me = self.me.clone();
@@ -435,10 +598,30 @@ impl Ui {
 
     // ---- Guardar ----
 
-    /// Manda al disco lo que haya pendiente.
+    /// Manda al disco lo que haya pendiente y sincroniza la otra ventana si también está abierta.
     fn flush(&self) {
         let ops = self.store.borrow_mut().take_ops();
+        let had_ops = !ops.is_empty();
         self.writer.send(ops);
+        if had_ops {
+            let shared = self.shared.clone();
+            let is_quick = self.quick_mode.get();
+            let edited_note = self.note.borrow().clone();
+            glib::idle_add_local_once(move || {
+                let peer = {
+                    let slot = shared.borrow();
+                    if is_quick { slot.main.clone() } else { slot.quick.clone() }
+                };
+                if let Some(peer) = peer {
+                    peer.refresh_folders();
+                    peer.refresh_list();
+                    if !peer.dirty.get() && peer.note.borrow().as_ref() == edited_note.as_ref() {
+                        peer.load_note();
+                    }
+                    peer.refresh_quick_title();
+                }
+            });
+        }
     }
 
     /// La nota ha cambiado: se guarda dentro de un momento.
@@ -456,6 +639,7 @@ impl Ui {
             }
         });
         *self.save_timer.borrow_mut() = Some(id);
+        self.refresh_quick_title();
         self.refresh_state();
     }
 
@@ -915,7 +1099,9 @@ impl Ui {
         if let Some(id) = id {
             self.record_visit(id);
         }
-        settings::change(|s| s.note = id.map(str::to_string));
+        if !self.quick_mode.get() {
+            settings::change(|s| s.note = id.map(str::to_string));
+        }
     }
 
     fn record_visit(&self, id: &str) {
@@ -1048,6 +1234,7 @@ impl Ui {
                 }
                 self.show_created.set(false);
                 self.refresh_date();
+                self.refresh_quick_title();
                 self.refresh_state();
                 return;
             }
@@ -1057,7 +1244,7 @@ impl Ui {
         self.dirty.set(false);
         view.set_editable(note.as_ref().is_some_and(|n| n.deleted.is_none()));
         view.set_cursor_visible(view.is_editable());
-        if !self.in_browser.get() && !settings::get().gallery {
+        if self.quick_mode.get() || (!self.in_browser.get() && !settings::get().gallery) {
             self.shell.editor.set_visible_child_name(if note.is_some() { "note" } else { "nothing" });
         }
         if let Some(a) = view.vadjustment() {
@@ -1067,6 +1254,7 @@ impl Ui {
         self.math_bar.hide();
         self.find_bar.refresh();
         self.refresh_date();
+        self.refresh_quick_title();
         self.refresh_state();
     }
 

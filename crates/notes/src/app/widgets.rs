@@ -4,7 +4,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib, Align, Box as GtkBox, Button, DrawingArea, Label, Orientation, Overlay, Popover, PositionType};
 use malus_de_ui::bubble::{self, Bubble};
 use malus_de_ui::tokens::Rgba;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -47,25 +47,61 @@ pub fn para(text: &str, class: &str, chars: i32) -> Label {
     Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(gtk4::pango::WrapMode::WordChar).max_width_chars(chars).css_classes([class]).build()
 }
 
-/// Campo gris que no se resalta al elegirlo: solo aparece el cursor.
-pub fn framed(content: &impl IsA<gtk4::Widget>) -> Overlay {
+/// Campo de texto de diálogo estilo macOS: fondo limpio (`@view_bg_color`), esquinas squircle y
+/// halo dorado de foco al activarse.
+pub fn sheet_entry(text: &str, chars: i32) -> (Overlay, gtk4::Entry) {
+    const RING: f64 = 3.0;
+    const RADIUS: f64 = 7.0;
+    let e = gtk4::Entry::builder()
+        .text(text)
+        .width_chars(chars)
+        .has_frame(false)
+        .margin_top(RING as i32)
+        .margin_bottom(RING as i32)
+        .margin_start(RING as i32)
+        .margin_end(RING as i32)
+        .css_classes(["flat", "nt-entry"])
+        .build();
     let bg = DrawingArea::builder().can_target(false).build();
-    bg.set_draw_func(|area, cr, w, h| {
-        let c = area.color();
-        let fg = Rgba::new(f64::from(c.red()), f64::from(c.green()), f64::from(c.blue()), 1.0);
-        malus_de_ui::shape::squircle(cr, 0.0, 0.0, f64::from(w), f64::from(h), 9.0);
-        malus_de_ui::shape::fill(cr, fg.with_alpha(0.06));
-        malus_de_ui::shape::hairline(cr, 0.0, 0.0, f64::from(w), f64::from(h), 9.0, fg.with_alpha(0.10));
+    let weak = e.downgrade();
+    bg.set_draw_func(move |area, cr, w, h| {
+        let Some(field) = weak.upgrade() else { return };
+        let (w, h) = (f64::from(w), f64::from(h));
+        let (iw, ih) = (w - 2.0 * RING, h - 2.0 * RING);
+        if iw <= 2.0 || ih <= 2.0 {
+            return;
+        }
+        let r = RADIUS.min(ih * 0.5);
+        let focused = field.state_flags().contains(gtk4::StateFlags::FOCUS_WITHIN);
+        let fg = malus_de_ui::paint::foreground(area);
+        let fill = malus_de_ui::paint::theme_color(area, "view_bg_color")
+            .unwrap_or_else(|| if malus_de_ui::glass::widget_is_dark(area) { Rgba::new(0.16, 0.16, 0.17, 1.0) } else { Rgba::new(1.0, 1.0, 1.0, 1.0) });
+        let accent = malus_de_ui::paint::theme_accent(area);
+        if focused {
+            if cr.save().is_ok() {
+                malus_de_ui::shape::squircle(cr, RING, RING, iw, ih, r);
+                cr.rectangle(0.0, 0.0, w, h);
+                cr.set_fill_rule(gtk4::cairo::FillRule::EvenOdd);
+                cr.clip();
+                malus_de_ui::shape::squircle(cr, 0.0, 0.0, w, h, r + RING);
+                malus_de_ui::shape::fill(cr, accent.with_alpha(0.42));
+                let _ = cr.restore();
+            }
+            malus_de_ui::shape::squircle(cr, RING, RING, iw, ih, r);
+            malus_de_ui::shape::fill(cr, fill);
+            malus_de_ui::shape::hairline(cr, RING, RING, iw, ih, r, accent.with_alpha(0.95));
+        } else {
+            malus_de_ui::shape::squircle(cr, RING, RING, iw, ih, r);
+            malus_de_ui::shape::fill(cr, fill);
+            malus_de_ui::shape::hairline(cr, RING, RING, iw, ih, r, fg.with_alpha(0.16));
+        }
     });
-    let root = Overlay::builder().child(&bg).build();
-    root.add_overlay(content);
-    root.set_measure_overlay(content, true);
-    root
-}
-
-pub fn entry(text: &str, chars: i32) -> (Overlay, gtk4::Entry) {
-    let e = gtk4::Entry::builder().text(text).width_chars(chars).has_frame(false).css_classes(["flat", "nt-entry"]).build();
-    (framed(&e), e)
+    let bg_ref = bg.clone();
+    e.connect_state_flags_changed(move |_, _| bg_ref.queue_draw());
+    let root = Overlay::builder().child(&bg).hexpand(true).build();
+    root.add_overlay(&e);
+    root.set_measure_overlay(&e, true);
+    (root, e)
 }
 
 type Later = Rc<RefCell<Option<glib::SourceId>>>;
@@ -79,21 +115,51 @@ pub struct Menu {
     top: glib::WeakRef<Popover>,
     children: Rc<RefCell<Vec<glib::WeakRef<Popover>>>>,
     hover: Later,
+    /// Solo reserva la columna de `✓` si al menos una fila de este nivel está marcada.
+    has_checks: Rc<Cell<bool>>,
+    check_slots: Rc<RefCell<Vec<Label>>>,
 }
 
 impl Menu {
     pub fn new() -> Self {
-        let pop = Bubble::menu();
-        Self { top: pop.popover.downgrade(), popover: pop.popover, body: pop.body, children: Rc::default(), hover: Rc::default() }
+        Self::from_bubble(Bubble::menu())
+    }
+
+    /// Menú en globo con pico y borde gris nítido apuntando al botón de la barra (Compartir, Formato…).
+    pub fn with_arrow() -> Self {
+        Self::from_bubble(Bubble::with_arrow_bordered())
+    }
+
+    fn from_bubble(pop: Bubble) -> Self {
+        Self {
+            top: pop.popover.downgrade(),
+            popover: pop.popover,
+            body: pop.body,
+            children: Rc::default(),
+            hover: Rc::default(),
+            has_checks: Rc::new(Cell::new(false)),
+            check_slots: Rc::default(),
+        }
     }
 
     pub fn set_width(&self, width: i32) {
         self.body.set_width_request(width);
     }
 
-    fn content(text: &str, icon: &str, on: bool) -> GtkBox {
+    fn content(&self, text: &str, icon: &str, on: bool) -> GtkBox {
         let row = GtkBox::new(Orientation::Horizontal, 7);
-        row.append(&Label::builder().label(if on { "✓" } else { "" }).width_request(12).build());
+        let mark = Label::builder()
+            .label(if on { "✓" } else { "" })
+            .width_request(12)
+            .visible(self.has_checks.get() || on)
+            .build();
+        if on && !self.has_checks.replace(true) {
+            for slot in self.check_slots.borrow().iter() {
+                slot.set_visible(true);
+            }
+        }
+        self.check_slots.borrow_mut().push(mark.clone());
+        row.append(&mark);
         if !icon.is_empty() {
             row.append(&image(icon, 15));
         }
@@ -103,7 +169,40 @@ impl Menu {
 
     /// Orden. `icon` es uno de la app, o nada.
     pub fn item(&self, text: &str, icon: &str, on: bool, f: impl Fn() + 'static) -> Button {
-        self.row(&Self::content(text, icon, on), f)
+        let content = self.content(text, icon, on);
+        self.row(&content, f)
+    }
+
+    /// Orden con etiqueta de atajo atenuada a la derecha (ej. `⌥⌘{`).
+    pub fn item_with_shortcut(&self, text: &str, shortcut: &str, f: impl Fn() + 'static) -> Button {
+        let content = self.content(text, "", false);
+        if !shortcut.is_empty() {
+            let hint = Label::builder()
+                .label(shortcut)
+                .xalign(1.0)
+                .margin_start(18)
+                .css_classes(["nt-menu-shortcut"])
+                .build();
+            content.append(&hint);
+        }
+        self.row(&content, f)
+    }
+
+    /// Orden con un icono simbólico estándar del tema (ej. `edit-copy-symbolic`).
+    pub fn themed_item(&self, text: &str, icon_name: &str, f: impl Fn() + 'static) -> Button {
+        let row = GtkBox::new(Orientation::Horizontal, 9);
+        if !icon_name.is_empty() {
+            row.append(&gtk4::Image::builder().icon_name(icon_name).pixel_size(15).build());
+        }
+        row.append(&Label::builder().label(text).xalign(0.0).hexpand(true).build());
+        self.row(&row, f)
+    }
+
+    /// Orden de la app con un icono simbólico estándar del tema.
+    pub fn themed_action(&self, app: &gtk4::Application, text: &str, icon_name: &str, action: &str) {
+        let (a, name) = (app.clone(), action.to_string());
+        let b = self.themed_item(text, icon_name, move || a.activate_action(&name, None));
+        b.set_sensitive(app.is_action_enabled(action));
     }
 
     pub fn row(&self, content: &impl IsA<gtk4::Widget>, f: impl Fn() + 'static) -> Button {
@@ -123,7 +222,7 @@ impl Menu {
 
     fn button(&self, content: &impl IsA<gtk4::Widget>) -> Button {
         let b = Button::builder().child(content).has_frame(false).build();
-        malus_de_ui::button::style_menu_row(&b, 6, 4);
+        malus_de_ui::button::style_menu_row(&b, 8, 4);
         self.body.append(&b);
         b
     }
@@ -155,8 +254,8 @@ impl Menu {
     }
 
     /// Submenú: se abre al pasar por su fila o con un clic.
-    pub fn sub(&self, text: &str, icon: &str, on: bool, build: impl FnOnce(&Menu)) {
-        let content = Self::content(text, icon, on);
+    pub fn sub(&self, text: &str, icon: &str, on: bool, build: impl FnOnce(&Menu)) -> Button {
+        let content = self.content(text, icon, on);
         content.append(&gtk4::Image::builder().icon_name("go-next-symbolic").pixel_size(11).build());
         let b = self.button(&content);
         let bubble = Bubble::menu();
@@ -168,7 +267,16 @@ impl Menu {
         // Después del cristal, que fija su propio desplazamiento.
         pop.set_offset(-4, -5);
         pop.set_parent(&b);
-        let sub = Menu { popover: pop.clone(), body: bubble.body, top: self.top.clone(), children: Rc::default(), hover: self.hover.clone() };
+        malus_de_ui::select::mark_while_open(&b, &pop);
+        let sub = Menu {
+            popover: pop.clone(),
+            body: bubble.body,
+            top: self.top.clone(),
+            children: Rc::default(),
+            hover: self.hover.clone(),
+            has_checks: Rc::new(Cell::new(false)),
+            check_slots: Rc::default(),
+        };
         build(&sub);
         // Dentro del submenú ya no hay nada que cerrar en el de fuera.
         let stay = gtk4::EventControllerMotion::new();
@@ -178,8 +286,11 @@ impl Menu {
         self.children.borrow_mut().push(pop.downgrade());
 
         let open = {
-            let (children, pop) = (self.children.clone(), pop.downgrade());
+            let (children, pop, btn) = (self.children.clone(), pop.downgrade(), b.downgrade());
             Rc::new(move || {
+                if !btn.upgrade().is_some_and(|w| w.is_sensitive()) {
+                    return;
+                }
                 let Some(pop) = pop.upgrade().filter(|p| !p.is_visible()) else { return };
                 children.borrow().iter().filter_map(glib::WeakRef::upgrade).filter(|p| *p != pop).for_each(|p| p.popdown());
                 pop.popup();
@@ -199,6 +310,7 @@ impl Menu {
                 p.popdown();
             }
         });
+        b
     }
 
     pub fn popup(self, anchor: &impl IsA<gtk4::Widget>, at: Option<(f64, f64)>) {
@@ -235,9 +347,10 @@ fn later(slot: &Later, ms: u64, f: impl FnOnce() + 'static) {
     *slot.borrow_mut() = Some(id);
 }
 
-/// Abre un globo Liquid Glass (`Bubble::menu`) encima o debajo de `anchor`, con limpieza segura al cerrar.
+/// Abre un globo Liquid Glass encima (`Bubble::menu`) o debajo (`Bubble::with_arrow`) de `anchor`,
+/// con limpieza segura al cerrar.
 pub fn open_bubble(anchor: &impl IsA<gtk4::Widget>, above: bool, build: impl FnOnce(&Popover, &GtkBox)) {
-    let bubble = Bubble::menu();
+    let bubble = if above { Bubble::menu() } else { Bubble::with_arrow_bordered() };
     let pop = bubble.popover;
     build(&pop, &bubble.body);
     pop.set_parent(anchor);

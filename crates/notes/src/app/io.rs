@@ -131,19 +131,57 @@ impl Ui {
 
     pub fn share_menu(&self, anchor: &Button) {
         let Some(id) = self.note.borrow().clone() else { return };
-        let m = widgets::Menu::new();
-        let me = self.me.clone();
-        m.item(t("notes.share_copy_text"), "", false, move || {
-            if let Some(ui) = me.upgrade() {
-                let text = doc::plain_text(&ui.shell.view.blocks());
-                ui.shell.view.clipboard().set_text(&text);
-                ui.shell.toast.show(t("notes.copied"));
-            }
-        });
-        m.action(&self.app, t("notes.share_copy_md"), "", "copy-markdown");
+        let title = self.store.borrow().note(&id).map(rows::title_of).unwrap_or_default();
+        let m = widgets::Menu::with_arrow();
+        m.set_width(276);
+
+        // Cabecera estilo globo de Compartir de macOS: icono de Notas + título + subtítulo.
+        let head = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(10)
+            .margin_top(4)
+            .margin_bottom(4)
+            .margin_start(6)
+            .margin_end(6)
+            .build();
+        let icon_img = gtk4::Image::builder()
+            .pixel_size(38)
+            .valign(gtk4::Align::Center)
+            .build();
+        if let Some(tex) = share_notes_icon_texture(38) {
+            icon_img.set_paintable(Some(&tex));
+        } else {
+            icon_img.set_icon_name(Some("dev.malus.Notes"));
+        }
+        let titles = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(1)
+            .valign(gtk4::Align::Center)
+            .hexpand(true)
+            .build();
+        let title_lbl = gtk4::Label::builder()
+            .label(&title)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk4::pango::WrapMode::WordChar)
+            .lines(2)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .css_classes(["nt-share-title"])
+            .build();
+        let sub_lbl = gtk4::Label::builder()
+            .label(t("notes.app_name"))
+            .xalign(0.0)
+            .css_classes(["nt-share-sub"])
+            .build();
+        titles.append(&title_lbl);
+        titles.append(&sub_lbl);
+        head.append(&icon_img);
+        head.append(&titles);
+        m.add(&head);
         m.sep();
+
         let (me, nid) = (self.me.clone(), id.clone());
-        m.item(t("notes.share_mail"), "", false, move || {
+        m.themed_item(t("notes.share_mail"), "mail-send-symbolic", move || {
             if let Some(ui) = me.upgrade() {
                 let title = ui.store.borrow().note(&nid).map(rows::title_of).unwrap_or_default();
                 let body = doc::plain_text(&ui.shell.view.blocks());
@@ -156,7 +194,7 @@ impl Ui {
             }
         });
         let (me, nid) = (self.me.clone(), id);
-        m.item(t("notes.share_open_copy"), "", false, move || {
+        m.themed_item(t("notes.share_open_copy"), "document-send-symbolic", move || {
             if let Some(ui) = me.upgrade() {
                 let title = ui.store.borrow().note(&nid).map(rows::title_of).unwrap_or_else(|| "nota".into());
                 let safe: String = title.chars().map(|c| if c == '/' || c == '\0' { '-' } else { c }).collect();
@@ -171,10 +209,32 @@ impl Ui {
             }
         });
         m.sep();
-        m.action(&self.app, t("notes.menu_export_pdf"), "", "export-pdf");
-        m.action(&self.app, t("notes.menu_export_markdown"), "", "export-markdown");
+        let me = self.me.clone();
+        m.themed_item(t("notes.share_copy_text"), "edit-copy-symbolic", move || {
+            if let Some(ui) = me.upgrade() {
+                let text = doc::plain_text(&ui.shell.view.blocks());
+                ui.shell.view.clipboard().set_text(&text);
+                ui.shell.toast.show(t("notes.copied"));
+            }
+        });
+        m.themed_action(&self.app, t("notes.share_copy_md"), "edit-copy-symbolic", "copy-markdown");
+        m.themed_action(&self.app, t("notes.menu_export_pdf"), "document-save-symbolic", "export-pdf");
+        m.themed_action(&self.app, t("notes.menu_export_markdown"), "document-save-symbolic", "export-markdown");
+        m.themed_action(&self.app, t("notes.menu_print"), "printer-symbolic", "print");
         m.popup(anchor, None);
     }
+}
+
+fn share_notes_icon_texture(pixel_size: i32) -> Option<gtk4::gdk::Texture> {
+    use gtk4::gdk_pixbuf::prelude::PixbufLoaderExt;
+    let loader = gtk4::gdk_pixbuf::PixbufLoader::new();
+    loader.set_size(128, 128);
+    loader.write(include_str!("../../../../data/icons/notes-logo.svg").as_bytes()).ok()?;
+    loader.close().ok()?;
+    let pb = loader.pixbuf()?;
+    let dark = libadwaita::StyleManager::default().is_dark();
+    let pad = 2;
+    malus_de_ui::app_icon::tile_for_app(&pb, "dev.malus.Notes", pixel_size - pad * 2, pad, dark)
 }
 
 /// Convierte HTML sencillo a bloques de nota quitando etiquetas y respetando saltos de párrafo.

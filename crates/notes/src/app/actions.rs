@@ -109,7 +109,10 @@ impl Ui {
         add("duplicate", Note, command("d"), open(|ui, id| ui.duplicate(id)));
         add("delete", Note, command("BackSpace"), open(|ui, id| ui.trash_note(id)));
         add("settings", Nothing, command("comma"), Box::new(|ui| prefs::show_settings(ui)));
-        add("share", Note, vec![], Box::new(|ui| ui.share_menu(&ui.shell.tools.share)));
+        add("share", Note, vec![], Box::new(|ui| {
+            let anchor = ui.quick_tool_anchor(&ui.shell.tools.share);
+            ui.share_menu(&anchor);
+        }));
         add("import", Nothing, vec![], Box::new(|ui| ui.import_notes(false)));
         add("import-markdown", Nothing, vec![], Box::new(|ui| ui.import_notes(true)));
         add("export-pdf", Note, vec![], Box::new(|ui| ui.export_note(ExportKind::Pdf)));
@@ -226,7 +229,10 @@ impl Ui {
                 ui.insert_drawing();
             }
         }));
-        add("write", Edit, vec![], Box::new(|ui| write::show(ui, &ui.shell.tools.write)));
+        add("write", Edit, vec![], Box::new(|ui| {
+            let anchor = ui.quick_tool_anchor(&ui.shell.tools.write);
+            write::show(ui, &anchor);
+        }));
         add("find", Note, command("f"), Box::new(|ui| ui.find_bar.open(false)));
         add("find-replace", Edit, command("<Shift>f"), Box::new(|ui| ui.find_bar.open(true)));
         add("find-next", Note, command("g"), Box::new(|ui| ui.find_bar.step(true)));
@@ -309,18 +315,18 @@ impl Ui {
         out
     }
 
-    pub fn install_actions(self: &Rc<Self>) {
+    pub fn install_actions(app: &gtk4::Application, shared: &Rc<std::cell::RefCell<super::SharedApp>>) {
         for (name, _, keys, f) in Self::all_actions() {
             let action = gio::SimpleAction::new(name, None);
-            let me = self.me.clone();
+            let shared = shared.clone();
             action.connect_activate(move |_, _| {
-                if let Some(ui) = me.upgrade() {
+                if let Some(ui) = super::active_ui(&shared) {
                     f(&ui);
                 }
             });
-            self.app.add_action(&action);
+            app.add_action(&action);
             let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-            self.app.set_accels_for_action(&format!("app.{name}"), &keys);
+            app.set_accels_for_action(&format!("app.{name}"), &keys);
         }
     }
 
@@ -412,7 +418,7 @@ impl Ui {
         for b in [&self.shell.tools.format, &self.shell.tools.write, &self.shell.tools.attach] {
             b.set_sensitive(edit);
         }
-        for b in [&self.shell.tools.share, &self.shell.tools.more] {
+        for b in [&self.shell.tools.share, &self.shell.tools.more, &self.shell.tools.overflow] {
             b.set_sensitive(open);
         }
 
