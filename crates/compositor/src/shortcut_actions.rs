@@ -42,7 +42,7 @@ fn set_gsetting(schema: &str, key: &str, value: bool) {
 }
 
 impl MalusState {
-    fn run_malus_app(&self, binary: &str, args: &[&str]) {
+    pub(crate) fn run_malus_app(&self, binary: &str, args: &[&str]) {
         let mut command = Command::new(malus_de_common::paths::binary(binary));
         command.args(args).env("WAYLAND_DISPLAY", &self.socket_name);
         malus_de_common::config::apply_isolated_environment(&mut command);

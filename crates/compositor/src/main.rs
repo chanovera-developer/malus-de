@@ -33,6 +33,7 @@ mod mission_keys;
 pub mod nv12;
 pub mod output_view;
 pub mod popup_motion;
+pub mod quick_note_peek;
 pub mod quicklook_zoom;
 pub mod recording;
 mod room_light;

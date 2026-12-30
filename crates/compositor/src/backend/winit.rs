@@ -619,6 +619,9 @@ pub fn run_winit() -> Result<()> {
                     if state.handle_screenshot_pointer_button(point, event.button_code(), event.state()) {
                         return;
                     }
+                    if state.handle_quick_note_peek_pointer_button(point, event.button_code(), is_pressed) {
+                        return;
+                    }
                     if is_pressed {
                         if state.canopy.is_open() {
                             let output_geo = state.space.output_geometry(&output).unwrap_or_default();
@@ -1818,6 +1821,21 @@ pub fn run_winit() -> Result<()> {
                             glass_ready,
                         ),
                         now,
+                    )
+                } else {
+                    None
+                };
+                state.tick_pending_hot_corner();
+                let quick_note_peek_frame = if state
+                    .quick_note_peek
+                    .should_render_on_output(&output.name())
+                {
+                    state.quick_note_peek.prepare_frame(
+                        renderer,
+                        &output.name(),
+                        output_geo,
+                        1.0,
+                        is_dark_theme,
                     )
                 } else {
                     None
@@ -3495,6 +3513,10 @@ pub fn run_winit() -> Result<()> {
                                 shadow_pipeline.as_ref(),
                                 osd,
                             );
+                        }
+
+                        if let Some(peek) = &quick_note_peek_frame {
+                            crate::quick_note_peek::render_peek_frame(&mut frame, &[damage], peek);
                         }
 
                         // Renderizar Selector Visual App Switcher estilo Deck (sin blur global en el fondo)

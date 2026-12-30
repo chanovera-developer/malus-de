@@ -2863,6 +2863,9 @@ pub(crate) fn pointer_button(state: &mut MalusState, event: ButtonInput) {
         if state.handle_screenshot_pointer_button(point, event.button_code(), event.state()) {
             return;
         }
+        if state.handle_quick_note_peek_pointer_button(point, event.button_code(), is_pressed) {
+            return;
+        }
         if state.handle_expose_pointer_button(point, event.button_code(), is_pressed) {
             return;
         }
@@ -4707,6 +4710,7 @@ pub fn run_drm() -> Result<()> {
             || state.pending_text.is_some()
             || state.desktop_on_demand.is_waiting()
             || state.hot_corner_hover.is_some()
+            || state.quick_note_peek.needs_tick()
             || state.dnd_drop_hold.is_some()
             || state.ssd.grab_active
             || state.canopy.is_visible()
@@ -4747,6 +4751,7 @@ pub fn run_drm() -> Result<()> {
         let expose_was_active = state.expose.active;
         let expose_animating = state.expose.tick();
         let expose_just_closed = expose_was_active && !state.expose.active;
+        let quick_note_peek_just_closed = state.quick_note_peek.take_just_closed();
 
         for output in state.space.outputs() {
             let mut map = smithay::desktop::layer_map_for_output(output);
@@ -5931,6 +5936,20 @@ pub fn run_drm() -> Result<()> {
                 } else {
                     None
                 };
+                let quick_note_peek_frame = if state
+                    .quick_note_peek
+                    .should_render_on_output(&out_surface.output.name())
+                {
+                    state.quick_note_peek.prepare_frame(
+                        &mut renderer,
+                        &out_surface.output.name(),
+                        output_geo,
+                        scale,
+                        is_dark_theme,
+                    )
+                } else {
+                    None
+                };
                 let snap_layouts_preview = state
                     .snap_layouts
                     .hovered_preview_rect(&out_surface.output.name())
@@ -6714,6 +6733,8 @@ pub fn run_drm() -> Result<()> {
                     || screenshot_ui_frame.is_some()
                     || snap_layouts_frame.is_some()
                     || media_osd_frame.is_some()
+                    || quick_note_peek_frame.is_some()
+                    || quick_note_peek_just_closed
                     || app_switcher_deck_frame.is_some()
                     || app_switcher_bar_closing
                     || state.show_desktop.is_animating()
@@ -7109,6 +7130,8 @@ pub fn run_drm() -> Result<()> {
                     || screenshot_ui_frame.is_some()
                     || snap_layouts_frame.is_some()
                     || media_osd_frame.is_some()
+                    || quick_note_peek_frame.is_some()
+                    || quick_note_peek_just_closed
                     || app_switcher_deck_frame.is_some()
                     || app_switcher_bar_frame.is_some()
                 {
@@ -9888,6 +9911,10 @@ pub fn run_drm() -> Result<()> {
                                     shadow_pipeline.as_deref(),
                                     osd,
                                 );
+                            }
+
+                            if let Some(peek) = &quick_note_peek_frame {
+                                crate::quick_note_peek::render_peek_frame(&mut frame, damage, peek);
                             }
 
                             // Selector Visual App Switcher estilo Deck (sin blur global en el fondo)

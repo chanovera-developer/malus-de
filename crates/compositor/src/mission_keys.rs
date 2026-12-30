@@ -89,6 +89,7 @@ impl MalusState {
                 .ipc_broadcaster
                 .broadcast(&malus_de_common::ipc::IpcMessage::ToggleNotificationCenter),
             HotCornerAction::Apps => self.toggle_canopy_apps(),
+            HotCornerAction::QuickNote => self.run_malus_app("malus-de-notes", &["--quick"]),
             HotCornerAction::DisplaySleep => self.idle.sleep_displays(),
             HotCornerAction::LockScreen => self.lock_session_with_reason("mission-action"),
             HotCornerAction::None => {}

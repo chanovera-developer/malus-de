@@ -5007,10 +5007,9 @@ pub struct HotCornersConfig {
     pub bottom_right: HotCornerAction,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HotCornerAction {
-    None,
     MissionControl,
     /// Las ventanas de la app activa.
     AppWindows,
@@ -5018,9 +5017,14 @@ pub enum HotCornerAction {
     ShowDesktop,
     /// La lista de aplicaciones.
     Apps,
+    /// Nota rápida (abre la última nota en una ventana compacta).
+    QuickNote,
     /// Apaga las pantallas.
     DisplaySleep,
     LockScreen,
+    #[default]
+    #[serde(other)]
+    None,
 }
 
 impl Default for HotCornersConfig {
@@ -5079,12 +5083,25 @@ impl InputConfig {
     pub fn load() -> Self {
         let path = Self::config_path();
         if path.exists() {
-            if let Ok(content) = std::fs::read_to_string(&path) {
-                if let Ok(mut cfg) = toml::from_str::<InputConfig>(&content) {
-                    if cfg.keyboard_layout.trim().is_empty() {
-                        cfg.keyboard_layout = "latam".to_string();
+            match std::fs::read_to_string(&path) {
+                Ok(content) => match toml::from_str::<InputConfig>(&content) {
+                    Ok(mut cfg) => {
+                        if cfg.keyboard_layout.trim().is_empty() {
+                            cfg.keyboard_layout = "latam".to_string();
+                        }
+                        return cfg;
                     }
-                    return cfg;
+                    Err(err) => {
+                        tracing::warn!(
+                            "No se pudo interpretar {}: {err}; se conserva el archivo sin sobrescribir",
+                            path.display()
+                        );
+                        return Self::default();
+                    }
+                },
+                Err(err) => {
+                    tracing::warn!("No se pudo leer {}: {err}", path.display());
+                    return Self::default();
                 }
             }
         }
@@ -10017,6 +10034,29 @@ apps = []
         assert_eq!(cfg.top_right, HotCornerAction::None);
         assert_eq!(cfg.bottom_left, HotCornerAction::None);
         assert_eq!(cfg.bottom_right, HotCornerAction::None);
+    }
+
+    #[test]
+    fn hot_corners_quick_note_and_unknown_actions_deserialize_safely() {
+        let raw = r#"
+keyboard_layout = "latam"
+[hot_corners]
+enabled = true
+delay_ms = 250
+top_left = "mission_control"
+top_right = "quick_note"
+bottom_left = "future_unknown_action"
+bottom_right = "none"
+"#;
+        let parsed: InputConfig = toml::from_str(raw).expect("debe tolerar acciones desconocidas");
+        assert!(parsed.hot_corners.enabled);
+        assert_eq!(parsed.hot_corners.top_left, HotCornerAction::MissionControl);
+        assert_eq!(parsed.hot_corners.top_right, HotCornerAction::QuickNote);
+        assert_eq!(parsed.hot_corners.bottom_left, HotCornerAction::None);
+        assert_eq!(parsed.hot_corners.bottom_right, HotCornerAction::None);
+        let serialized = toml::to_string(&parsed.hot_corners).expect("serializar hot_corners");
+        assert!(serialized.contains("top_right = \"quick_note\""));
+        assert!(serialized.contains("bottom_right = \"none\""));
     }
 
     #[test]

@@ -65,18 +65,19 @@ const SWITCHER_OPTION_KEYS: [&str; 3] = [
     "settings_dock.switcher_row",
 ];
 
-const HOT_CORNER_LABELS: [(HotCornerAction, &str); 8] = [
+const HOT_CORNER_LABELS: [(HotCornerAction, &str); 9] = [
     (HotCornerAction::MissionControl, "settings_dock.hc_mission_control"),
     (HotCornerAction::AppWindows, "settings_dock.hc_app_windows"),
     (HotCornerAction::ShowDesktop, "settings_dock.hc_desktop"),
     (HotCornerAction::NotificationCenter, "settings_dock.hc_notif_center"),
     (HotCornerAction::Apps, "settings_dock.hc_apps"),
+    (HotCornerAction::QuickNote, "settings_dock.hc_quick_note"),
     (HotCornerAction::DisplaySleep, "settings_dock.hc_display_sleep"),
     (HotCornerAction::LockScreen, "settings_dock.hc_lock_screen"),
     (HotCornerAction::None, "settings_dock.hc_none"),
 ];
 /// Opciones con una línea delante en el menú.
-const HOT_CORNER_SEPARATORS: [usize; 4] = [4, 5, 6, 7];
+const HOT_CORNER_SEPARATORS: [usize; 5] = [4, 5, 6, 7, 8];
 
 fn localized_options(keys: &[&str]) -> Vec<&'static str> {
     keys.iter().map(|k| t(k)).collect()

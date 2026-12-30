@@ -951,6 +951,7 @@ pub struct MalusState {
     pub stage: crate::stage_manager::StageManager,
     pub jelly: crate::jelly::JellyWindows,
     pub hot_corner_hover: Option<(String, &'static str, Instant, bool)>,
+    pub quick_note_peek: crate::quick_note_peek::QuickNotePeek,
     /// Última entrada del usuario, mensaje IPC o commit de un cliente. El bucle DRM sigue
     /// despertando a ritmo de fotograma durante un rato después, por los retardos cortos que
     /// se resuelven por sondeo (esquina activa, autoocultado del Dock, pegado pendiente).
@@ -2670,6 +2671,7 @@ impl MalusState {
             stage: Default::default(),
             jelly: Default::default(),
             hot_corner_hover: None,
+            quick_note_peek: Default::default(),
             loop_last_activity: Instant::now(),
             idle: crate::idle::IdleState::new(),
             sleep: Default::default(),
@@ -9470,6 +9472,7 @@ impl MalusState {
     /// Evalúa las esquinas activas (`InputConfig.hot_corners`) al mover el puntero.
     pub fn check_hot_corners(&mut self, point: Point<f64, Logical>) {
         use malus_de_common::config::HotCornerAction;
+        let now = Instant::now();
         if !self.input_cfg.hot_corners.enabled
             || self.is_session_locked()
             || self.ssd.grab_active
@@ -9479,8 +9482,32 @@ impl MalusState {
             || self.screenshot_ui.is_open()
         {
             self.hot_corner_hover = None;
+            self.quick_note_peek.hide_immediate();
             return;
         }
+
+        // Si la esquina flotante de Nota rápida está asomada, mantenerla visible mientras el
+        // puntero siga en su zona de permanencia; al alejarse, replegarla suavemente.
+        if let Some((peek_out, peek_corner)) = self
+            .quick_note_peek
+            .active_target()
+            .map(|(o, c)| (o.to_string(), c))
+        {
+            let peek_output = self.space.outputs().find(|o| o.name() == peek_out).cloned();
+            if let Some(out) = peek_output {
+                if self.has_fullscreen_window_on_output(&out) {
+                    self.quick_note_peek.hide_immediate();
+                } else if let Some(geo) = self.space.output_geometry(&out) {
+                    if self.quick_note_peek.update_pointer(geo, point, now) {
+                        self.hot_corner_hover = Some((peek_out, peek_corner.tag(), now, true));
+                        return;
+                    }
+                }
+            } else {
+                self.quick_note_peek.hide_immediate();
+            }
+        }
+
         let Some(output) = self
             .space
             .outputs()
@@ -9502,32 +9529,44 @@ impl MalusState {
             self.hot_corner_hover = None;
             return;
         };
-        let thr = 4.0;
-        let near_l = (point.x - geo.loc.x as f64) <= thr;
-        let near_r = ((geo.loc.x + geo.size.w) as f64 - point.x) <= thr;
-        let near_t = (point.y - geo.loc.y as f64) <= thr;
-        let near_b = ((geo.loc.y + geo.size.h) as f64 - point.y) <= thr;
+        const DEFAULT_THR: f64 = 4.0;
+        const QUICK_NOTE_THR: f64 = 32.0;
 
-        let hit: Option<(&'static str, HotCornerAction)> = if near_l && near_t {
-            Some(("tl", self.input_cfg.hot_corners.top_left))
-        } else if near_r && near_t {
-            Some(("tr", self.input_cfg.hot_corners.top_right))
-        } else if near_l && near_b {
-            Some(("bl", self.input_cfg.hot_corners.bottom_left))
-        } else if near_r && near_b {
-            Some(("br", self.input_cfg.hot_corners.bottom_right))
-        } else {
-            None
+        let dx_l = point.x - geo.loc.x as f64;
+        let dx_r = (geo.loc.x + geo.size.w) as f64 - point.x;
+        let dy_t = point.y - geo.loc.y as f64;
+        let dy_b = (geo.loc.y + geo.size.h) as f64 - point.y;
+
+        let corner_matches = |dx: f64, dy: f64, action: HotCornerAction| -> bool {
+            if action == HotCornerAction::None {
+                return false;
+            }
+            let thr = if action == HotCornerAction::QuickNote {
+                QUICK_NOTE_THR
+            } else {
+                DEFAULT_THR
+            };
+            dx <= thr && dy <= thr
         };
+
+        let hc = &self.input_cfg.hot_corners;
+        let hit: Option<(&'static str, HotCornerAction)> =
+            if corner_matches(dx_l, dy_t, hc.top_left) {
+                Some(("tl", hc.top_left))
+            } else if corner_matches(dx_r, dy_t, hc.top_right) {
+                Some(("tr", hc.top_right))
+            } else if corner_matches(dx_l, dy_b, hc.bottom_left) {
+                Some(("bl", hc.bottom_left))
+            } else if corner_matches(dx_r, dy_b, hc.bottom_right) {
+                Some(("br", hc.bottom_right))
+            } else {
+                None
+            };
 
         let Some((tag, action)) = hit else {
             self.hot_corner_hover = None;
             return;
         };
-        if action == HotCornerAction::None {
-            self.hot_corner_hover = None;
-            return;
-        }
 
         let out_name = output.name();
         let other_outputs: Vec<Rectangle<i32, Logical>> = self
@@ -9536,13 +9575,12 @@ impl MalusState {
             .filter(|o| o.name() != out_name)
             .filter_map(|o| self.space.output_geometry(o))
             .collect();
-        if !is_outer_hot_corner(geo, &other_outputs, tag) {
+        if action != HotCornerAction::QuickNote && !is_outer_hot_corner(geo, &other_outputs, tag) {
             self.hot_corner_hover = None;
             return;
         }
 
         let delay = Duration::from_millis(self.input_cfg.hot_corners.delay_ms.max(50) as u64);
-        let now = Instant::now();
         match self.hot_corner_hover.as_mut() {
             Some((prev_out, prev_tag, entered, fired))
                 if *prev_out == out_name && *prev_tag == tag =>
@@ -9558,7 +9596,13 @@ impl MalusState {
                         delay.as_millis(),
                         action
                     );
-                    self.run_mission_action(action);
+                    if action == HotCornerAction::QuickNote {
+                        if let Some(corner) = crate::quick_note_peek::Corner::from_tag(tag) {
+                            self.quick_note_peek.show(&out_name, corner, now);
+                        }
+                    } else {
+                        self.run_mission_action(action);
+                    }
                 }
             }
             _ => {
@@ -9568,13 +9612,51 @@ impl MalusState {
     }
 
     /// Reevalúa una esquina activa pendiente de temporizador (`delay_ms`) aunque el puntero
-    /// permanezca inmóvil en la esquina.
+    /// permanezca inmóvil en la esquina, y avanza la animación de la esquina de Nota rápida.
     pub fn tick_pending_hot_corner(&mut self) {
         if matches!(self.hot_corner_hover, Some((_, _, _, false))) {
             if let Some(point) = self.last_pointer_location {
                 self.check_hot_corners(point);
             }
         }
+        self.quick_note_peek.tick(Instant::now());
+    }
+
+    /// Atiende el clic sobre la esquina asomada de Nota rápida (consume la pulsación y abre Notas).
+    pub fn handle_quick_note_peek_pointer_button(
+        &mut self,
+        point: Point<f64, Logical>,
+        button: u32,
+        is_pressed: bool,
+    ) -> bool {
+        if !is_pressed {
+            return self.quick_note_peek.take_swallow_release();
+        }
+        if button != 0x110 {
+            return false;
+        }
+        let Some((out_name, corner)) = self
+            .quick_note_peek
+            .active_target()
+            .map(|(o, c)| (o.to_string(), c))
+        else {
+            return false;
+        };
+        let out_geo = self
+            .space
+            .outputs()
+            .find(|o| o.name() == out_name)
+            .and_then(|o| self.space.output_geometry(o));
+        if let Some(geo) = out_geo {
+            if self.quick_note_peek.hit_test(geo, point) {
+                self.quick_note_peek.hide_immediate();
+                self.quick_note_peek.set_swallow_release(true);
+                self.hot_corner_hover = Some((out_name, corner.tag(), Instant::now(), true));
+                self.run_malus_app("malus-de-notes", &["--quick"]);
+                return true;
+            }
+        }
+        false
     }
 }
 
