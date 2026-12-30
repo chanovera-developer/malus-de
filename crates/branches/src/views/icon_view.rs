@@ -1434,7 +1434,7 @@ impl IconView {
             if !cfg.icon_show_preview {
                 for data_rc in self.item_widgets.borrow().values() {
                     let d = data_rc.borrow();
-                    d.image.set_from_gicon(&d.item.gicon);
+                    crate::views::apply_item_gicon_or_tinted_folder(&d.image, &d.item, icon_px);
                     d.image.set_pixel_size(icon_px);
                     d.image.remove_css_class("branches-item-thumb");
                     d.image.set_widget_name("thumb:pending");
@@ -1578,7 +1578,11 @@ impl IconView {
                     );
                     d.image.set_widget_name("");
                     d.image.set_pixel_size(metrics.icon_size);
-                    d.image.set_from_gicon(&d.item.gicon);
+                    crate::views::apply_item_gicon_or_tinted_folder(
+                        &d.image,
+                        &d.item,
+                        metrics.icon_size,
+                    );
                 }
                 d.widget.set_width_request(metrics.box_width);
                 d.widget.set_height_request(metrics.box_height);
@@ -1612,7 +1616,11 @@ impl IconView {
                 malus_de_ui::icon_selection::update_icon_slot_size(&d.widget, metrics.icon_size);
                 d.image.set_widget_name("");
                 d.image.set_pixel_size(metrics.icon_size);
-                d.image.set_from_gicon(&d.item.gicon);
+                crate::views::apply_item_gicon_or_tinted_folder(
+                    &d.image,
+                    &d.item,
+                    metrics.icon_size,
+                );
             }
             d.widget.set_width_request(metrics.box_width);
             d.widget.set_height_request(metrics.box_height);

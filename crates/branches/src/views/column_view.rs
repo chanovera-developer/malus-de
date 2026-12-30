@@ -235,7 +235,9 @@ impl ColumnView {
                                 {
                                     img.set_visible(cfg.column_show_icons);
                                     if !cfg.column_show_icon_preview {
-                                        img.set_from_gicon(&item.gicon);
+                                        crate::views::apply_item_gicon_or_tinted_folder(
+                                            &img, item, 16,
+                                        );
                                         img.set_pixel_size(16);
                                         img.remove_css_class("branches-row-thumb");
                                         img.set_widget_name("thumb:pending");

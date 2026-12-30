@@ -418,7 +418,6 @@ impl AppSwitcherBar {
             self.apps.clear();
         }
         let paper = Paper::current(dark);
-        let light_paper = Paper::for_icon(dark, true);
         if self.paper != Some(paper) || self.icons.len() > MAX_CACHED {
             self.paper = Some(paper);
             self.icons.clear();
@@ -448,7 +447,7 @@ impl AppSwitcherBar {
                 .map(|keys| {
                     scope.spawn(move || {
                         keys.iter()
-                            .map(|k| draw_icon(k, unit, &paper, &light_paper))
+                            .map(|k| draw_icon(k, unit, &paper, dark))
                             .collect::<Vec<_>>()
                     })
                 })
@@ -541,7 +540,7 @@ fn bgra_surface(data: Vec<u8>, width: i32, height: i32) -> Option<ImageSurface> 
 }
 
 /// Un icono con su baldosa y su sombra. Devuelve los píxeles y el lado de la imagen.
-fn draw_icon(key: &IconKey, unit: f64, paper: &Paper, light_paper: &Paper) -> Option<(Vec<u8>, i32)> {
+fn draw_icon(key: &IconKey, unit: f64, paper: &Paper, dark: bool) -> Option<(Vec<u8>, i32)> {
     let pad = (ICON_PAD * unit).ceil() as i32;
     let size = key.side + pad * 2;
     let side = key.side as f64;
@@ -586,9 +585,9 @@ fn draw_icon(key: &IconKey, unit: f64, paper: &Paper, light_paper: &Paper) -> Op
                         *channels >= 4,
                     )
                 });
-                let icon_paper = if predominantly_light { light_paper } else { paper };
+                let icon_paper = Paper::for_app_icon(&key.icon, dark, predominantly_light);
                 apple_path(&cr, origin, origin, side, radius);
-                paint_paper(&cr, icon_paper, origin, side).ok()?;
+                paint_paper(&cr, &icon_paper, origin, side).ok()?;
             }
             if let Some((px, channels, stride)) = raw {
                 let image = bgra_surface(premultiplied(&px, w as usize, h as usize, channels, stride), w, h)?;
@@ -830,7 +829,7 @@ mod tests {
     fn icons_carry_their_shadow_and_apple_corners() {
         let paper = Paper { fill: [[1.0; 4]; 2], sheen: None, border: None };
         let key = IconKey { icon: String::new(), initial: Some('m'), appearance: 0, side: 104 };
-        let (px, size) = draw_icon(&key, 1.0, &paper, &paper).unwrap();
+        let (px, size) = draw_icon(&key, 1.0, &paper, false).unwrap();
         assert_eq!((size, px.len()), (120, 120 * 120 * 4));
         let at = |x: usize, y: usize| [0, 1, 2, 3].map(|c| px[(y * 120 + x) * 4 + c]);
         assert_eq!(at(60, 12), [255; 4]);

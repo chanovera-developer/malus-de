@@ -7,7 +7,7 @@ use gtk4::cairo::{Context, Extend, Filter, Format, ImageSurface, LinearGradient}
 use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::prelude::*;
 use gtk4::{gdk, glib};
-use malus_de_common::icon_tile::{solid_tile, Paper};
+use malus_de_common::icon_tile::{is_predominantly_light, solid_tile, Paper};
 
 /// Radio de la baldosa respecto a su lado, el del Dock.
 const RADIUS: f64 = 22.0 / 48.0;
@@ -17,6 +17,32 @@ const GLYPH: f64 = 0.80;
 /// La baldosa de `pixbuf`, de `side` píxeles, con `pad` más a cada lado para su sombra. Se puede
 /// llamar desde cualquier hilo.
 pub fn tile(pixbuf: &Pixbuf, side: i32, pad: i32, paper: &Paper, dark: bool) -> Option<gdk::Texture> {
+    render_tile(pixbuf, side, pad, dark, |_, _, _, _, _, _| *paper)
+}
+
+/// Igual que [`tile`], pero calcula automáticamente el fondo del contenedor igual que el Dock
+/// (azul Malus para iconos claros en modo claro, amarillo ámbar para Notas, oscuro en modo oscuro
+/// y estilos de Ajustes › Aspecto).
+pub fn tile_for_app(
+    pixbuf: &Pixbuf,
+    icon_name: &str,
+    side: i32,
+    pad: i32,
+    dark: bool,
+) -> Option<gdk::Texture> {
+    render_tile(pixbuf, side, pad, dark, |pixels, w, h, channels, stride, has_alpha| {
+        let predominantly_light = is_predominantly_light(pixels, w, h, channels, stride, has_alpha);
+        Paper::for_app_icon(icon_name, dark, predominantly_light)
+    })
+}
+
+fn render_tile(
+    pixbuf: &Pixbuf,
+    side: i32,
+    pad: i32,
+    dark: bool,
+    paper_for: impl FnOnce(&[u8], usize, usize, usize, usize, bool) -> Paper,
+) -> Option<gdk::Texture> {
     let surface = ImageSurface::create(Format::ARgb32, side + 2 * pad, side + 2 * pad).ok()?;
     {
         let cr = Context::new(&surface).ok()?;
@@ -29,8 +55,10 @@ pub fn tile(pixbuf: &Pixbuf, side: i32, pad: i32, paper: &Paper, dark: bool) -> 
         let pixels = pixbuf.read_pixel_bytes();
         let (w, h) = (pixbuf.width(), pixbuf.height());
         let channels = pixbuf.n_channels() as usize;
+        let stride = pixbuf.rowstride() as usize;
+        let has_alpha = pixbuf.has_alpha();
         shape::squircle(&cr, 0.0, 0.0, s, s, s * RADIUS);
-        if let Some(t) = solid_tile(&pixels, w as usize, h as usize, channels, pixbuf.rowstride() as usize, pixbuf.has_alpha()) {
+        if let Some(t) = solid_tile(&pixels, w as usize, h as usize, channels, stride, has_alpha) {
             let (tw, th) = (t.width as i32, t.height as i32);
             let image = ImageSurface::create_for_data(t.bgra, Format::ARgb32, tw, th, tw * 4).ok()?;
             cr.clip();
@@ -40,7 +68,8 @@ pub fn tile(pixbuf: &Pixbuf, side: i32, pad: i32, paper: &Paper, dark: bool) -> 
             cr.source().set_filter(Filter::Good);
             cr.paint().ok()?;
         } else {
-            paint_paper(&cr, paper, s)?;
+            let paper = paper_for(&pixels, w as usize, h as usize, channels, stride, has_alpha);
+            paint_paper(&cr, &paper, s)?;
             let scale = s * GLYPH / f64::from(w.max(h).max(1));
             cr.translate((s - f64::from(w) * scale) / 2.0, (s - f64::from(h) * scale) / 2.0);
             cr.scale(scale, scale);

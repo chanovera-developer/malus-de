@@ -2129,25 +2129,50 @@ fn render_icon_cover_surface(item: &FileItem) -> Option<CoverSurface> {
     let _ = cr.set_source(&bg);
     let _ = cr.paint();
 
-    // Intentar cargar el icono del tema como Pixbuf para renderizarlo nítido en la tarjeta
+    // Intentar renderizar primero con la baldosa estilo Dock si es una app `.desktop`
     let mut drew_icon = false;
-    if let Some(display) = gdk::Display::default() {
-        let theme = gtk4::IconTheme::for_display(&display);
-        let paintable = theme.lookup_by_gicon(
-            &item.gicon,
-            160,
-            1,
-            gtk4::TextDirection::Ltr,
-            gtk4::IconLookupFlags::empty(),
-        );
-        if let Some(file) = paintable.file() {
-            if let Some(path) = file.path() {
-                if let Ok(pb) = Pixbuf::from_file_at_scale(&path, 160, 160, true) {
-                    let ix = (w as f64 - pb.width() as f64) * 0.5;
-                    let iy = (h as f64 - pb.height() as f64) * 0.44;
-                    gtk4::prelude::GdkCairoContextExt::set_source_pixbuf(&cr, &pb, ix, iy);
-                    let _ = cr.paint();
-                    drew_icon = true;
+    if let Some(tex) = crate::views::desktop_app_tile_texture(item, 176) {
+        let tw = tex.width();
+        let th = tex.height();
+        let stride = (tw * 4) as usize;
+        let mut buf = vec![0u8; stride * th as usize];
+        tex.download(&mut buf, stride);
+        for px in buf.chunks_exact_mut(4) {
+            let a = u32::from(px[3]);
+            px[0] = ((u32::from(px[0]) * a + 127) / 255) as u8;
+            px[1] = ((u32::from(px[1]) * a + 127) / 255) as u8;
+            px[2] = ((u32::from(px[2]) * a + 127) / 255) as u8;
+        }
+        if let Ok(surf) = ImageSurface::create_for_data(buf, Format::ARgb32, tw, th, stride as i32)
+        {
+            let ix = (w as f64 - tw as f64) * 0.5;
+            let iy = (h as f64 - th as f64) * 0.44;
+            let _ = cr.set_source_surface(&surf, ix, iy);
+            let _ = cr.paint();
+            drew_icon = true;
+        }
+    }
+
+    // Intentar cargar el icono del tema como Pixbuf para renderizarlo nítido en la tarjeta
+    if !drew_icon {
+        if let Some(display) = gdk::Display::default() {
+            let theme = gtk4::IconTheme::for_display(&display);
+            let paintable = theme.lookup_by_gicon(
+                &item.gicon,
+                160,
+                1,
+                gtk4::TextDirection::Ltr,
+                gtk4::IconLookupFlags::empty(),
+            );
+            if let Some(file) = paintable.file() {
+                if let Some(path) = file.path() {
+                    if let Ok(pb) = Pixbuf::from_file_at_scale(&path, 160, 160, true) {
+                        let ix = (w as f64 - pb.width() as f64) * 0.5;
+                        let iy = (h as f64 - pb.height() as f64) * 0.44;
+                        gtk4::prelude::GdkCairoContextExt::set_source_pixbuf(&cr, &pb, ix, iy);
+                        let _ = cr.paint();
+                        drew_icon = true;
+                    }
                 }
             }
         }

@@ -121,11 +121,12 @@ pub fn solid_tile(
         }
     }
 
-    // 5. Cada una de las 4 bandas rectas cardinales (arriba, abajo, izquierda, derecha, a 6% del borde
-    // entre 28%..72%) debe ser opaca por separado (>= 95%), para que siluetas con muescas en un solo
-    // lado (como una bolsa con tarjetas asomando o un portapapeles) no se confundan con una baldosa.
-    let edge_inset_x = (bw * 6 / 100).max(1);
-    let edge_inset_y = (bh * 6 / 100).max(1);
+    // 5. Cada una de las 4 bandas rectas cardinales (arriba, abajo, izquierda, derecha, a 2% del borde
+    // entre 28%..72%) debe ser opaca por separado (>= 95%), para que siluetas con muescas o pestañas
+    // sobresalientes en un solo lado (como una bolsa con tarjetas, un portapapeles o un separador de
+    // hojas) no se confundan con una baldosa.
+    let edge_inset_x = (bw * 2 / 100).max(1);
+    let edge_inset_y = (bh * 2 / 100).max(1);
     let span_x0 = min_x + bw * 28 / 100;
     let span_x1 = min_x + bw * 72 / 100;
     let span_y0 = min_y + bh * 28 / 100;
@@ -343,6 +344,41 @@ impl Paper {
         };
         Self { fill, sheen, border }
     }
+
+    /// Igual que [`Paper::for_icon`], pero aplica el amarillo ámbar de énfasis de Notas
+    /// (`#FBC740` → `#DF9612`, centrado en `#F0AE27`) en modo claro predeterminado. En modo oscuro o
+    /// cuando el usuario elige otro estilo en Ajustes › Aspecto (Obscuro, Transparente o Teñido),
+    /// sigue la apariencia global del sistema.
+    pub fn for_app_icon(icon_name: &str, dark: bool, predominantly_light: bool) -> Self {
+        if !dark
+            && crate::config::load_icon_widget_style_index() == 0
+            && is_notes_accent_backdrop_icon(icon_name)
+        {
+            return Self {
+                fill: [[0.984, 0.780, 0.251, 1.0], [0.875, 0.588, 0.071, 1.0]],
+                sheen: None,
+                border: Some(0.24),
+            };
+        }
+        Self::for_icon(dark, predominantly_light)
+    }
+}
+
+fn is_notes_accent_backdrop_icon(icon_name: &str) -> bool {
+    let name = icon_name.trim();
+    if name.is_empty() {
+        return false;
+    }
+    let file_name = std::path::Path::new(name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(name);
+    let lower = file_name.to_ascii_lowercase();
+    let trimmed = lower
+        .strip_suffix(".svg")
+        .or_else(|| lower.strip_suffix(".png"))
+        .unwrap_or(&lower);
+    matches!(trimmed, "dev.malus.notes" | "notes-logo" | "malus-de-notes")
 }
 
 #[cfg(test)]
@@ -386,5 +422,35 @@ mod tests {
             }
         }
         assert!(solid_tile(&buf, 64, 64, 4, 64 * 4, true).is_none());
+    }
+
+    #[test]
+    fn protruding_ribbon_silhouette_is_not_treated_as_solid_tile() {
+        let mut buf = vec![0u8; 128 * 128 * 4];
+        for y in 16..116 {
+            for x in 16..112 {
+                let idx = (y * 128 + x) * 4;
+                buf[idx..idx + 4].copy_from_slice(&[248, 247, 243, 255]);
+            }
+        }
+        // Pestaña/separador dorado sobresaliendo un ~4% por el borde superior derecho.
+        for y in 12..16 {
+            for x in 76..94 {
+                let idx = (y * 128 + x) * 4;
+                buf[idx..idx + 4].copy_from_slice(&[240, 178, 46, 255]);
+            }
+        }
+        assert!(solid_tile(&buf, 128, 128, 4, 128 * 4, true).is_none());
+        assert!(is_predominantly_light(&buf, 128, 128, 4, 128 * 4, true));
+    }
+
+    #[test]
+    fn notes_accent_backdrop_matches_notes_icon_identifiers() {
+        assert!(is_notes_accent_backdrop_icon("dev.malus.Notes"));
+        assert!(is_notes_accent_backdrop_icon("/usr/share/icons/hicolor/scalable/apps/dev.malus.Notes.svg"));
+        assert!(is_notes_accent_backdrop_icon("notes-logo.svg"));
+        assert!(!is_notes_accent_backdrop_icon("dev.malus.Preview"));
+        assert!(!is_notes_accent_backdrop_icon("dev.malus.Store"));
+        assert!(!is_notes_accent_backdrop_icon("dev.malus.Clipboard"));
     }
 }

@@ -2965,7 +2965,131 @@ pub(crate) fn apply_item_gicon_or_tinted_folder(
             return;
         }
     }
+    if !item.is_dir {
+        if let Some(tex) = desktop_app_tile_texture(item, pixel_size) {
+            img.set_paintable(Some(&tex));
+            return;
+        }
+    }
     img.set_from_gicon(&item.gicon);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct AppTileCacheKey {
+    path: PathBuf,
+    pixel_size: i32,
+    dark: bool,
+    style_idx: usize,
+    accent_rgb: [u8; 3],
+}
+
+thread_local! {
+    static APP_TILE_ICON_CACHE: std::cell::RefCell<
+        std::collections::HashMap<AppTileCacheKey, gtk4::gdk::Texture>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn resolve_desktop_app_icon_source(
+    item: &crate::fs_backend::FileItem,
+    load_px: i32,
+) -> Option<(PathBuf, String)> {
+    use gio::prelude::FileExt;
+    use gtk4::prelude::Cast;
+
+    if item.is_dir {
+        return None;
+    }
+    let is_desktop = item
+        .path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("desktop"));
+    if !is_desktop {
+        return None;
+    }
+
+    if let Some(file_icon) = item.gicon.downcast_ref::<gio::FileIcon>() {
+        let path = file_icon.file().path()?;
+        if path.is_file() {
+            let icon_name = path.to_string_lossy().into_owned();
+            return Some((path, icon_name));
+        }
+    }
+
+    if let Some(themed) = item.gicon.downcast_ref::<gio::ThemedIcon>() {
+        let names = themed.names();
+        let primary = names
+            .iter()
+            .map(|s| s.as_str().trim())
+            .find(|s| !s.is_empty())?;
+        if primary == "application-x-executable" || primary.ends_with("-symbolic") {
+            return None;
+        }
+        if let Some(path) = malus_de_common::apps::resolve_icon_file_path(primary) {
+            return Some((path, primary.to_string()));
+        }
+        if let Some(display) = gtk4::gdk::Display::default() {
+            let theme = gtk4::IconTheme::for_display(&display);
+            let paintable = theme.lookup_by_gicon(
+                &item.gicon,
+                load_px,
+                1,
+                gtk4::TextDirection::Ltr,
+                gtk4::IconLookupFlags::empty(),
+            );
+            if let Some(path) = paintable.file().and_then(|f| f.path()).filter(|p| p.is_file()) {
+                return Some((path, primary.to_string()));
+            }
+        }
+    }
+
+    None
+}
+
+/// Renderiza el icono de una aplicación `.desktop` dentro del mismo contenedor squircle y con
+/// los mismos colores que usa el Dock (azul Malus para iconos claros, amarillo ámbar para Notas,
+/// oscuro en modo oscuro y estilos de Ajustes › Aspecto).
+pub(crate) fn desktop_app_tile_texture(
+    item: &crate::fs_backend::FileItem,
+    pixel_size: i32,
+) -> Option<gtk4::gdk::Texture> {
+    if pixel_size <= 0 || !gtk4::is_initialized() {
+        return None;
+    }
+    let load_px = pixel_size.max(128);
+    let (path, icon_name) = resolve_desktop_app_icon_source(item, load_px)?;
+
+    let dark = libadwaita::StyleManager::default().is_dark();
+    let style_idx = malus_de_common::config::load_icon_widget_style_index();
+    let accent_rgb = if style_idx == 3 {
+        let (r, g, b) = malus_de_common::config::load_accent_color();
+        [
+            (r.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (g.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        ]
+    } else {
+        [0, 0, 0]
+    };
+
+    let key = AppTileCacheKey { path: path.clone(), pixel_size, dark, style_idx, accent_rgb };
+    if let Some(cached) = APP_TILE_ICON_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+        return Some(cached);
+    }
+
+    let pixbuf = gdk_pixbuf::Pixbuf::from_file_at_scale(&path, load_px, load_px, true).ok()?;
+    let pad = if pixel_size >= 40 { 3 } else { 0 };
+    let side = (pixel_size - 2 * pad).max(12);
+    let tex = malus_de_ui::app_icon::tile_for_app(&pixbuf, &icon_name, side, pad, dark)?;
+
+    APP_TILE_ICON_CACHE.with(|cache| {
+        let mut map = cache.borrow_mut();
+        if map.len() > 256 {
+            map.clear();
+        }
+        map.insert(key, tex.clone());
+    });
+    Some(tex)
 }
 
 pub(crate) fn apply_folder_icon_tint(img: &gtk4::Image, item: &crate::fs_backend::FileItem) {
