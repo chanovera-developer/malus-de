@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=Notes
+Name[es]=Notas
+GenericName=Notes
+GenericName[es]=Bloc de notas
+Comment=Notes with checklists, tables, drawings and attachments
+Comment[es]=Notas con listas de control, tablas, dibujos y archivos adjuntos
+Exec=malus-de-notes
+Icon=dev.malus.Notes
+Terminal=false
+Type=Application
+StartupNotify=true
+StartupWMClass=dev.malus.Notes
+Categories=Office;Utility;GTK;
+Keywords=Notes;Notepad;Checklist;Tasks;Text;Malus;
+Keywords[es]=Notas;Bloc;Lista;Tareas;Texto;Malus;

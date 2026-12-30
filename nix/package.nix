@@ -285,7 +285,7 @@ stdenvNoCC.mkDerivation {
       ln -s ../malus-de/cursors/$theme $out/share/icons/$theme
     done
 
-    for app in Apps Branches Clipboard Passwords Preview Settings Store Terminal; do
+    for app in Apps Branches Clipboard Notes Passwords Preview Settings Store Terminal; do
       install -Dm644 data/dev.malus.$app.desktop -t $out/share/applications
       install -Dm644 data/icons/''${app,,}-logo.svg \
         $out/share/icons/hicolor/scalable/apps/dev.malus.$app.svg

@@ -20,6 +20,7 @@ members = [
     "crates/clipboard",
     "crates/clipboard-ui",
     "crates/link",
+    "crates/notes",
     "crates/wallpaper",
     "crates/ctl",
     "crates/settings",
