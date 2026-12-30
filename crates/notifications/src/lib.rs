@@ -2573,6 +2573,16 @@ fn run_widget_action(action: WidgetAction) {
                 tracing::warn!("No se pudo abrir lo que pide el widget: {err}");
             }
         }
+        WidgetAction::Note(id) => {
+            let mut cmd = std::process::Command::new("malus-de-notes");
+            if let Some(id) = id {
+                cmd.arg("--open").arg(id);
+            }
+            malus_de_common::config::apply_isolated_environment(&mut cmd);
+            if let Err(err) = cmd.spawn() {
+                tracing::warn!("No se pudo abrir Notas: {err}");
+            }
+        }
         WidgetAction::Launch { icon, command } => open_app(&icon, &command),
         WidgetAction::App(ids) => {
             let Some(app) = ids.iter().find_map(|id| malus_de_common::apps::application_for_window(id)) else { return };

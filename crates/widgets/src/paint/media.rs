@@ -118,18 +118,24 @@ impl Scene<'_> {
     pub(super) fn notes_folder(&self) {
         let head = 42.0;
         self.notes_header(head);
+        let native = self.data.notes.is_empty() || self.data.notes.iter().any(|n| n.note_id.is_some());
         let dir = notes_dir();
-        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = if native {
+            t("notes.app_name").to_string()
+        } else {
+            dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        };
         self.folder_sign(27.0, head / 2.0, 16.0);
         self.p.text_mid(&name, 42.0, head / 2.0, Type::semibold(14.0, WHITE).within(self.w - 60.0));
         let rows = if self.large() { 6 } else { 2 };
         if self.data.notes.is_empty() {
+            self.hit_all(Action::Note(None));
             let style = Type::regular(13.0, self.p.ink2()).center();
             self.p.text_mid(t("widgets.no_notes"), self.w / 2.0, (self.h + head) / 2.0, style);
             return;
         }
-        // Fuera de las notas, un clic abre la carpeta.
-        self.hit_all(Action::Open(dir));
+        // Fuera de las notas, un clic abre la app Notas (o la carpeta heredada).
+        self.hit_all(if native { Action::Note(None) } else { Action::Open(dir) });
         let step = if self.large() { 49.0 } else { 58.0 };
         for (i, note) in self.data.notes.iter().take(rows).enumerate() {
             let y = head + step * i as f64;
@@ -141,18 +147,27 @@ impl Scene<'_> {
             self.p.text(title, 18.0, y + step / 2.0 - 17.0, Type::semibold(13.0, self.p.ink()).within(room));
             let detail = format!("{}  {}", self.ago(note.modified), note.text);
             self.p.text(&detail, 18.0, y + step / 2.0 + 1.0, Type::regular(11.5, self.p.ink2()).within(room));
-            self.hit(0.0, y, self.w, step.min(self.h - y), Action::Open(note.path.clone()));
+            let action = match &note.note_id {
+                Some(id) => Action::Note(Some(id.clone())),
+                None => Action::Open(note.path.clone()),
+            };
+            self.hit(0.0, y, self.w, step.min(self.h - y), action);
         }
     }
 
     pub(super) fn note(&self) {
         self.notes_header(42.0);
         let Some(note) = self.data.notes.first() else {
+            self.hit_all(Action::Note(None));
             let style = Type::regular(13.0, self.p.ink2()).center();
             self.p.text_mid(t("widgets.no_notes"), self.w / 2.0, 102.0, style);
             return;
         };
-        self.hit_all(Action::Open(note.path.clone()));
+        let action = match &note.note_id {
+            Some(id) => Action::Note(Some(id.clone())),
+            None => Action::Open(note.path.clone()),
+        };
+        self.hit_all(action);
         let room = self.w - 34.0;
         let title = if note.title.is_empty() { t("widgets.empty_note") } else { &note.title };
         self.p.text(title, 18.0, 52.0, Type::semibold(13.0, self.p.ink()).within(room));

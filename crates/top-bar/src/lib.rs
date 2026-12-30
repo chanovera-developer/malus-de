@@ -1563,6 +1563,8 @@ fn format_app_name(app_id: Option<&str>, title: Option<&str>) -> String {
             return t("top_bar.app_text_editor").to_string();
         } else if lower.contains("control-center") || lower.contains("settings") {
             return t("top_bar.app_settings").to_string();
+        } else if lower == "dev.malus.notes" || lower == "malus-de-notes" {
+            return t("notes.app_name").to_string();
         } else if lower == "gimp" || lower.starts_with("org.gimp") {
             // Su nombre completo no deja sitio a sus once menús.
             return "GIMP".to_string();

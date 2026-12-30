@@ -63,6 +63,18 @@ struct Slot {
     stale: bool,
 }
 
+/// Una nota de la app Notas indexada para buscarla desde Canopy.
+#[derive(Clone, Debug)]
+pub(crate) struct CanopyNote {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    pub folder: String,
+    pub locked: bool,
+    pub folded_title: String,
+    pub folded_summary: String,
+}
+
 /// Lo que Canopy vuelve a leer cada vez que se abre.
 #[derive(Default)]
 pub(crate) struct Settings {
@@ -71,6 +83,7 @@ pub(crate) struct Settings {
     pub clips: Vec<HistoryEntry>,
     pub history: History,
     pub quick_keys: QuickKeys,
+    pub notes: Vec<CanopyNote>,
 }
 
 impl Settings {
@@ -85,8 +98,134 @@ impl Settings {
             Some(path) => std::path::Path::new(path).exists(),
             None => true,
         });
-        Self { config, clips, history: History::load(), quick_keys }
+        let notes = load_malus_notes();
+        Self { config, clips, history: History::load(), quick_keys, notes }
     }
+}
+
+pub(crate) fn malus_notes_dir() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os("MALUS_NOTES_DIR").filter(|v| !v.is_empty()) {
+        return std::path::PathBuf::from(dir);
+    }
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        return std::path::PathBuf::from(xdg).join("malus-de").join("notes");
+    }
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
+    home.join(".local/share/malus-de/notes")
+}
+
+#[derive(serde::Deserialize)]
+struct NoteRun {
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(serde::Deserialize)]
+struct NoteBlock {
+    #[serde(rename = "type", default)]
+    kind: String,
+    #[serde(default)]
+    runs: Vec<NoteRun>,
+}
+
+#[derive(serde::Deserialize)]
+struct NoteFile {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    modified: i64,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    locked: bool,
+    #[serde(default)]
+    deleted: Option<i64>,
+    #[serde(default)]
+    blocks: Vec<NoteBlock>,
+}
+
+#[derive(serde::Deserialize)]
+struct FolderEntry {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct LibraryIndex {
+    #[serde(default)]
+    folders: Vec<FolderEntry>,
+}
+
+fn load_malus_notes() -> Vec<CanopyNote> {
+    load_malus_notes_in(&malus_notes_dir())
+}
+
+fn load_malus_notes_in(dir: &std::path::Path) -> Vec<CanopyNote> {
+    let folders: HashMap<String, String> = std::fs::read_to_string(dir.join("library.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<LibraryIndex>(&raw).ok())
+        .map(|lib| lib.folders.into_iter().map(|f| (f.id, f.name)).collect())
+        .unwrap_or_default();
+    let entries = std::fs::read_dir(dir.join("notes")).into_iter().flatten().flatten();
+    let mut found: Vec<(bool, i64, CanopyNote)> = entries
+        .filter_map(|e| {
+            let path = e.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let raw = std::fs::read_to_string(path.join("note.json")).ok()?;
+            let data: NoteFile = serde_json::from_str(&raw).ok()?;
+            if data.deleted.is_some() {
+                return None;
+            }
+            let id = if data.id.is_empty() {
+                path.file_name()?.to_string_lossy().into_owned()
+            } else {
+                data.id
+            };
+            let mut lines = data
+                .blocks
+                .iter()
+                .filter(|b| b.kind == "paragraph")
+                .map(|b| {
+                    b.runs
+                        .iter()
+                        .map(|r| r.text.as_str())
+                        .collect::<String>()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .filter(|l| !l.is_empty());
+            let first = lines.next().unwrap_or_default();
+            let title = if data.title.is_empty() { first } else { data.title };
+            // Las notas bloqueadas nunca indexan ni muestran su cuerpo en Canopy.
+            let summary = if data.locked {
+                String::new()
+            } else {
+                lines.collect::<Vec<_>>().join(" ").chars().take(160).collect()
+            };
+            let folder = folders
+                .get(&data.folder)
+                .cloned()
+                .unwrap_or_else(|| malus_de_common::i18n::t("notes.app_name").to_string());
+            let folded_title = malus_de_common::canopy::fold(&title);
+            let folded_summary = if data.locked { String::new() } else { malus_de_common::canopy::fold(&summary) };
+            Some((
+                data.pinned,
+                data.modified,
+                CanopyNote { id, title, summary, folder, locked: data.locked, folded_title, folded_summary },
+            ))
+        })
+        .collect();
+    found.sort_by_key(|(pinned, modified, _)| (!*pinned, -*modified));
+    found.into_iter().map(|(_, _, n)| n).collect()
 }
 
 /// Si algo copiado en `copied_at` se puede enseñar todavía. Lo que no consta, sí.

@@ -34,6 +34,8 @@ pub const EXPONENT: f64 = malus_de_ui::tokens::SQUIRCLE_EXPONENT;
 pub enum Action {
     /// Abre un archivo o una carpeta con su app.
     Open(PathBuf),
+    /// Abre la app Notas (o una nota concreta por su identificador).
+    Note(Option<String>),
     /// Una app del Dock: su icono, con el que se sabe si ya está abierta, y su orden.
     Launch { icon: String, command: String },
     /// La primera app instalada de estas.
@@ -364,6 +366,7 @@ mod tests {
             notes: (0..12)
                 .map(|i| files::Note {
                     path: format!("/x/{i}.txt").into(),
+                    note_id: None,
                     title: "Lista de la compra para la semana".into(),
                     text: "pan leche y huevos ".repeat(9),
                     modified: at - i * 90_000,

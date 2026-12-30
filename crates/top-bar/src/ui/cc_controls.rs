@@ -474,8 +474,16 @@ pub fn run(kind: ControlWidgetKind) {
     refresh();
 }
 
-/// Nota nueva en `Documentos/Notas`, abierta en el editor de texto predeterminado.
+/// Abre una nota rápida en la app Notas de Malus DE (con respaldo a `Documentos/Notas` si no está instalada).
 fn quick_note() -> std::io::Result<()> {
+    let mut cmd = std::process::Command::new("malus-de-notes");
+    cmd.arg("--quick");
+    malus_de_common::config::apply_isolated_environment(&mut cmd);
+    match cmd.spawn() {
+        Ok(_) => return Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
     let dir = glib::user_special_dir(glib::UserDirectory::Documents)
         .unwrap_or_else(glib::home_dir)
         .join(t("control_center.notes_folder"));

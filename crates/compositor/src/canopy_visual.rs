@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 use crate::canopy_files::{CanopyFiles, FileEntry, Question};
-use crate::canopy_loader::{CanopyLoader, Icon, IconPixels, Settings};
+use crate::canopy_loader::{malus_notes_dir, CanopyLoader, CanopyNote, Icon, IconPixels, Settings};
 use crate::canopy_motion::{self, BubblePose, Bubbles, Spring};
 use crate::canopy_assistant::{Assistant, Click};
 use crate::canopy_notepad::{self, Calculator, Ink, Notepad, Task};
@@ -383,6 +383,7 @@ pub enum ResultExecuteAction {
         exec: String,
     },
     OpenFile(PathBuf),
+    OpenNote(String),
     RunCommand(String),
     OpenTemplate {
         action_id: &'static str,
@@ -592,6 +593,7 @@ pub struct CanopyState {
     reactive_index: ReactiveCanopyIndex,
     applied_apps_version: u64,
     clips: Vec<HistoryEntry>,
+    notes: Vec<CanopyNote>,
     history: History,
     /// Búsqueda anterior que se ha recuperado con la flecha, mientras siga tal cual.
     recalled: Option<(usize, String)>,
@@ -640,7 +642,7 @@ impl Default for CanopyState {
 
 impl CanopyState {
     pub fn new() -> Self {
-        let Settings { config: canopy_cfg, clips, history, quick_keys } = Settings::load();
+        let Settings { config: canopy_cfg, clips, history, quick_keys, notes } = Settings::load();
         let reactive_index = ReactiveCanopyIndex::start_default();
         let (applied_apps_version, apps) = reactive_index.snapshot_apps();
         Self {
@@ -667,6 +669,7 @@ impl CanopyState {
             reactive_index,
             applied_apps_version,
             clips,
+            notes,
             history,
             recalled: None,
             quick_keys,
@@ -876,6 +879,7 @@ impl CanopyState {
         self.files.scan(&settings.config);
         self.canopy_cfg = settings.config;
         self.clips = settings.clips;
+        self.notes = settings.notes;
         self.history = settings.history;
         self.quick_keys = settings.quick_keys;
     }
@@ -2135,6 +2139,15 @@ impl CanopyState {
                 open_with_default(path.as_os_str());
                 self.close();
             }
+            ResultExecuteAction::OpenNote(id) => {
+                let mut cmd = Command::new("malus-de-notes");
+                cmd.arg("--open").arg(&id);
+                malus_de_common::config::apply_isolated_environment(&mut cmd);
+                if let Err(err) = cmd.spawn() {
+                    warn!("⚠️ [Canopy] No se pudo abrir la nota {id}: {err}");
+                }
+                self.close();
+            }
             ResultExecuteAction::RunCommand(cmd) => {
                 spawn_shell_command(&cmd);
                 self.close();
@@ -2273,8 +2286,29 @@ impl CanopyState {
                 let shown = self.canopy_cfg.shows(file.is_dir, &file.extension) && !self.canopy_cfg.is_excluded(&file.path);
                 shown.then(|| file_row(&file))
             }
+            "note" => self.notes.iter().find(|note| note.id == id).map(note_row),
             _ => None,
         }
+    }
+
+    /// Notas de la app Notas cuyo título o contenido visible coincide con la búsqueda.
+    fn notes_like(&self, query: &str, limit: usize) -> Vec<CanopyRowItem> {
+        let mut found: Vec<(u8, u32, usize, &CanopyNote)> = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, note)| {
+                if let Some(near) = likeness(&note.folded_title, query) {
+                    return Some((0, near, idx, note));
+                }
+                if !note.locked && !note.folded_summary.is_empty() && note.folded_summary.contains(query) {
+                    return Some((1, 0, idx, note));
+                }
+                None
+            })
+            .collect();
+        found.sort_by_key(|(tier, near, idx, _)| (*tier, *near, *idx));
+        found.into_iter().take(limit).map(|(_, _, _, note)| note_row(note)).collect()
     }
 
     /// Elementos de los menús de la app activa que se parecen a lo buscado.
@@ -2316,6 +2350,7 @@ impl CanopyState {
         }
         let favourite = self.history.favourite(query);
         if shows(2) {
+            rows.extend(self.notes_like(query, limit(3)));
             let (first, rest): (Vec<_>, Vec<_>) =
                 self.files.found.iter().map(file_row).partition(|row| row.target.as_deref() == favourite);
             rows.extend(first.into_iter().chain(rest).take(limit(MAX_FILES)));
@@ -4313,6 +4348,29 @@ fn action_row(action: BuiltinAction, mixed: bool) -> CanopyRowItem {
     }
 }
 
+fn note_row(note: &CanopyNote) -> CanopyRowItem {
+    let title = if note.title.is_empty() {
+        t("notes.menu_new").to_string()
+    } else {
+        note.title.clone()
+    };
+    let subtitle = if note.locked {
+        t("notes.locked").to_string()
+    } else if !note.summary.is_empty() {
+        note.summary.clone()
+    } else {
+        note.folder.clone()
+    };
+    CanopyRowItem {
+        title,
+        subtitle,
+        badge: t("notes.app_name").to_string(),
+        icon_kind: RowIconKind::App("dev.malus.Notes".to_string()),
+        action: ResultExecuteAction::OpenNote(note.id.clone()),
+        target: Some(format!("note:{}", note.id)),
+    }
+}
+
 fn file_row(file: &FileEntry) -> CanopyRowItem {
     let path = file.path.display();
     CanopyRowItem {
@@ -4335,6 +4393,14 @@ fn builtin_actions() -> Vec<BuiltinAction> {
         action,
     };
     vec![
+        act(
+            "quick_note",
+            t("notes.quick_note_title"),
+            t("notes.app_name"),
+            "quick_note",
+            &["quick note", "nota rapida", "nota rápida", "notas", "notes", "apuntes"],
+            ResultExecuteAction::RunCommand("malus-de-notes --quick".to_string()),
+        ),
         act(
             "create_note",
             t("compositor.canopy.action_create_note_title"),
@@ -4453,25 +4519,58 @@ fn builtin_actions() -> Vec<BuiltinAction> {
 fn execute_template_action(tpl: &ActionTemplateState) {
     match tpl.action_id {
         "create_note" => {
-            if tpl.field1_value.trim().is_empty() {
+            let text = tpl.field1_value.trim();
+            if text.is_empty() {
                 return;
             }
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/tmp"));
-            let folder_name = if tpl.field2_value.trim().is_empty() {
-                "Notes"
-            } else {
-                tpl.field2_value.trim()
-            };
-            let dir = home.join(folder_name);
-            let _ = fs::create_dir_all(&dir);
-            let file_path = dir.join("Canopy-Notes.md");
-            let entry = format!("- {}\n", tpl.field1_value.trim());
-            let mut existing = fs::read_to_string(&file_path).unwrap_or_default();
-            existing.push_str(&entry);
-            let _ = fs::write(&file_path, existing);
-            info!("📝 Nota rápida guardada en {:?}", file_path);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos());
+            let id = format!("canopy-{now}-{nanos:09}");
+            let base = malus_notes_dir();
+            // Busca si existe una carpeta con el nombre indicado en `library.json`; si no, usa la predeterminada.
+            let wanted = tpl.field2_value.trim();
+            let folder = fs::read_to_string(base.join("library.json"))
+                .ok()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                .and_then(|v| {
+                    v.get("folders")?.as_array()?.iter().find_map(|f| {
+                        let name = f.get("name")?.as_str()?;
+                        if name.eq_ignore_ascii_case(wanted) {
+                            f.get("id")?.as_str().map(str::to_string)
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .unwrap_or_else(|| "notes".to_string());
+            let note_dir = base.join("notes").join(&id);
+            if fs::create_dir_all(&note_dir).is_ok() {
+                let payload = serde_json::json!({
+                    "id": id,
+                    "folder": folder,
+                    "title": text,
+                    "created": now,
+                    "modified": now,
+                    "quick": true,
+                    "blocks": [
+                        {
+                            "type": "paragraph",
+                            "style": "title",
+                            "runs": [{ "text": text }]
+                        }
+                    ]
+                });
+                if let Ok(json) = serde_json::to_vec_pretty(&payload) {
+                    let note_file = note_dir.join("note.json");
+                    if fs::write(&note_file, json).is_ok() {
+                        info!("📝 Nota rápida guardada en {:?}", note_file);
+                    }
+                }
+            }
         }
         "run_cmd" => {
             let cmd = tpl.field1_value.trim();
@@ -6107,6 +6206,7 @@ mod tests {
             "clipboard-logo.svg",
             "passwords-logo.svg",
             "preview-logo.svg",
+            "notes-logo.svg",
             "store-logo.svg",
             "settings-logo.svg",
             "apps-logo.svg",

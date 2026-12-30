@@ -981,6 +981,8 @@ pub fn guess_icon_name(app_id: &str, title: &str) -> String {
         "dev.malus.Passwords".to_string()
     } else if app == "dev.malus.preview" || app == "malus-de-preview" {
         "dev.malus.Preview".to_string()
+    } else if is_notes_app_identifier(&app) {
+        "dev.malus.Notes".to_string()
     } else if app == "dev.malus.apps" {
         "dev.malus.Apps".to_string()
     } else if app == "dev.malus.store" || app == "malus-de-store" {
@@ -1500,6 +1502,11 @@ fn is_preview_app_identifier(lower: &str) -> bool {
     lower == "dev.malus.preview" || lower == "malus-de-preview"
 }
 
+/// Identifica la app Notas (`malus-de-notes`, ADR 0029).
+fn is_notes_app_identifier(lower: &str) -> bool {
+    lower == "dev.malus.notes" || lower == "malus-de-notes"
+}
+
 /// Identifica la app Terminal nativa de Malus DE (`malus-de-terminal`, ADR 0023),
 /// que usa desenfoque GPU completo de ventana manteniendo persistencia de geometría.
 pub fn is_malus_terminal_identifier(lower: &str) -> bool {
@@ -1655,14 +1662,14 @@ fn opaque_reaches_left_edge(
     region.is_some_and(|r| r.contains((geo.loc.x + 8, geo.loc.y + geo.size.h / 2)))
 }
 
-/// Vista Previa oculta su barra lateral, y sus diálogos no la tienen: sin ella es una ventana opaca,
-/// y no le toca ni el desenfoque ni el filo del cristal.
-fn is_preview_without_sidebar(
+/// Vista Previa y Notas ocultan su barra lateral, y sus diálogos no la tienen: sin ella son ventanas
+/// opacas, y no les toca ni el desenfoque ni el filo del cristal.
+fn is_opaque_without_sidebar(
     window: &smithay::desktop::Window,
     surface: &WlSurface,
     app_id: Option<&str>,
 ) -> bool {
-    if !app_id.is_some_and(|id| is_preview_app_identifier(&id.to_lowercase())) {
+    if !app_id.map(str::to_lowercase).is_some_and(|id| is_preview_app_identifier(&id) || is_notes_app_identifier(&id)) {
         return false;
     }
     // Antes de `with_states`: `geometry` bloquea la misma superficie, y dentro se quedaría
@@ -1687,6 +1694,7 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
                 || lower.contains("malus.clipboard")
                 || lower.contains("malus.passwords")
                 || is_preview_app_identifier(&lower)
+                || is_notes_app_identifier(&lower)
                 || lower.contains("malus.store")
                 || is_branches_glass_identifier(&lower)
             {
@@ -1708,7 +1716,7 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
     if let Some(surface) = window.wl_surface() {
         let (app_id, title) = toplevel_info(&surface);
         if check(&app_id, &title) {
-            return !is_preview_without_sidebar(window, &surface, app_id.as_deref());
+            return !is_opaque_without_sidebar(window, &surface, app_id.as_deref());
         }
     }
     if let Some(toplevel) = window.toplevel() {
@@ -1766,12 +1774,13 @@ impl WindowRenderFlags {
                     || lower.contains("malus.clipboard")
                     || lower.contains("malus.passwords")
                     || is_preview_app_identifier(lower)
+                    || is_notes_app_identifier(lower)
                     || lower.contains("malus.store")
             })
             || title_lower.as_deref().is_some_and(|lower| {
                 lower == "ajustes del sistema" || lower == "system settings"
             }))
-            && !is_preview_without_sidebar(window, main_surface, app_id.as_deref());
+            && !is_opaque_without_sidebar(window, main_surface, app_id.as_deref());
 
         let popup_effects_enabled = !is_browser
             && app_id.as_deref().map_or(true, |id| {
@@ -4727,7 +4736,7 @@ impl MalusState {
         }
         let app_lower = app_id.unwrap_or("").trim().to_ascii_lowercase();
         // Medidos en pantalla: cambian si cambia el semáforo o el margen de la barra de cada una.
-        if app_lower == "dev.malus.passwords" || app_lower == "dev.malus.preview" {
+        if app_lower == "dev.malus.passwords" || app_lower == "dev.malus.preview" || app_lower == "dev.malus.notes" {
             return Some((25.0, 26.0));
         }
         if app_lower == "dev.malus.branches"
@@ -14127,6 +14136,7 @@ mod tests {
         assert!(!super::is_quicklook_identifier("dev.malus.preview"));
         assert!(super::is_malus_terminal_identifier("dev.malus.terminal"));
         assert!(super::should_persist_window_geometry("dev.malus.Terminal"));
+        assert!(super::should_persist_window_geometry("dev.malus.Notes"));
         assert!(!super::should_persist_window_geometry(
             "dev.malus.Branches.Info"
         ));
