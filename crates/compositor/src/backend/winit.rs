@@ -131,13 +131,17 @@ pub fn run_winit() -> Result<()> {
         variant: &input_cfg.keyboard_variant,
         options: input_cfg.keyboard_options.clone(),
     };
-    let keyboard = match state.seat.add_keyboard(xkb_cfg, 200, 200) {
+    let repeat_delay = input_cfg.keyboard_repeat_delay_ms.clamp(150, 1500);
+    let repeat_rate = input_cfg.keyboard_repeat_rate.clamp(0, 100);
+    let keyboard = match state.seat.add_keyboard(xkb_cfg, repeat_delay, repeat_rate) {
         Ok(kb) => {
             info!(
-                "⌨️ Teclado XKB inicializado (winit): layout='{}' ({}), variant='{}'",
+                "⌨️ Teclado XKB inicializado (winit): layout='{}' ({}), variant='{}', repeat={}ms/{}Hz",
                 input_cfg.keyboard_layout,
                 input_cfg.layout_display_name(),
-                input_cfg.keyboard_variant
+                input_cfg.keyboard_variant,
+                repeat_delay,
+                repeat_rate
             );
             kb
         }
@@ -148,7 +152,7 @@ pub fn run_winit() -> Result<()> {
             );
             state
                 .seat
-                .add_keyboard(Default::default(), 200, 200)
+                .add_keyboard(Default::default(), repeat_delay, repeat_rate)
                 .map_err(|e| anyhow::anyhow!("Error al inicializar teclado: {e:?}"))?
         }
     };

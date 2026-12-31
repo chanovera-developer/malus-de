@@ -3436,14 +3436,18 @@ pub fn run_drm() -> Result<()> {
         variant: &input_cfg.keyboard_variant,
         options: input_cfg.keyboard_options.clone(),
     };
-    let _keyboard = match state.seat.add_keyboard(xkb_cfg, 200, 200) {
+    let repeat_delay = input_cfg.keyboard_repeat_delay_ms.clamp(150, 1500);
+    let repeat_rate = input_cfg.keyboard_repeat_rate.clamp(0, 100);
+    let _keyboard = match state.seat.add_keyboard(xkb_cfg, repeat_delay, repeat_rate) {
         Ok(kb) => {
             info!(
-                "⌨️ Teclado XKB inicializado: layout='{}' ({}), variant='{}', model='{}'",
+                "⌨️ Teclado XKB inicializado: layout='{}' ({}), variant='{}', model='{}', repeat={}ms/{}Hz",
                 input_cfg.keyboard_layout,
                 input_cfg.layout_display_name(),
                 input_cfg.keyboard_variant,
-                input_cfg.keyboard_model
+                input_cfg.keyboard_model,
+                repeat_delay,
+                repeat_rate
             );
             kb
         }
@@ -3454,7 +3458,7 @@ pub fn run_drm() -> Result<()> {
             );
             state
                 .seat
-                .add_keyboard(Default::default(), 200, 200)
+                .add_keyboard(Default::default(), repeat_delay, repeat_rate)
                 .map_err(|e| anyhow::anyhow!("Error al inicializar teclado fallback: {e:?}"))?
         }
     };
