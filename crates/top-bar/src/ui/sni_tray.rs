@@ -100,12 +100,30 @@ fn remember_app(item: &SniItem) {
     APPS.with(|a| a.replace(apps));
 }
 
+/// Lee `g_app_info_get_executable` comprobando `NULL`: en `gio` 0.20, `AppInfoExt::executable`
+/// asume puntero no nulo y provoca `SIGSEGV` en `strlen()` con archivos `.desktop` sin clave `Exec`.
+fn safe_app_info_executable(app_info: &impl glib::object::IsA<gtk4::gio::AppInfo>) -> Option<PathBuf> {
+    use glib::translate::ToGlibPtr;
+    use std::os::unix::ffi::OsStrExt;
+    unsafe {
+        let ptr = gtk4::gio::ffi::g_app_info_get_executable(app_info.as_ref().to_glib_none().0);
+        if ptr.is_null() {
+            None
+        } else {
+            let bytes = std::ffi::CStr::from_ptr(ptr).to_bytes();
+            Some(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+        }
+    }
+}
+
 /// Nombre e icono de la app: los de su lanzador o, si no se encuentra, los que da su icono.
 fn describe_app(item: &SniItem) -> (String, String) {
     let same = |other: &str| other.eq_ignore_ascii_case(&item.app);
     let launcher = gtk4::gio::AppInfo::all().into_iter().find(|info| {
         info.id().is_some_and(|id| same(id.trim_end_matches(".desktop")))
-            || info.executable().file_name().is_some_and(|exe| same(&exe.to_string_lossy()))
+            || safe_app_info_executable(info)
+                .and_then(|path| path.file_name().map(|exe| same(&exe.to_string_lossy())))
+                .unwrap_or(false)
     });
     match launcher {
         Some(info) => {
