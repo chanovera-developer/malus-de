@@ -2,7 +2,7 @@
 //! o con la huella.
 
 use gtk4::prelude::*;
-use gtk4::{Align, Box as GtkBox, Image, Label, Orientation, Overlay, PackType, PasswordEntry, Spinner, WindowControls, WindowHandle};
+use gtk4::{Align, Box as GtkBox, Image, Label, Orientation, Overlay, PasswordEntry, Spinner, WindowHandle};
 use malus_de_common::i18n::t;
 use std::rc::Rc;
 
@@ -57,14 +57,10 @@ impl LockView {
 
         // Semáforos en el mismo sitio que con la app desbloqueada: una cabecera igual a la de la
         // barra lateral (`pw-side-header`, 53 px, con los controles centrados) y el mismo margen.
-        let controls = WindowControls::builder().side(PackType::Start).valign(Align::Center).build();
-        let header = GtkBox::builder()
-            .valign(Align::Start)
-            .halign(Align::Start)
-            .margin_start(super::shell::SIDEBAR_INSET)
-            .css_classes(["pw-side-header"])
-            .build();
-        header.append(&controls);
+        let header = malus_de_ui::lights::window_header(0);
+        header.set_valign(Align::Start);
+        header.set_halign(Align::Start);
+        header.add_css_class("pw-side-header");
         overlay.add_overlay(&header);
 
         let root = WindowHandle::builder().child(&overlay).css_classes(["pw-lock"]).build();

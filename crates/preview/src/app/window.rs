@@ -10,7 +10,7 @@ use super::toolbar::Toolbar;
 use malus_de_ui::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
 use super::{widgets, AppRc};
 use gtk4::prelude::*;
-use gtk4::{Align, ApplicationWindow, Box as GtkBox, Button, Label, Orientation, PackType, Revealer, RevealerTransitionType, Stack, WindowControls, WindowHandle};
+use gtk4::{Align, ApplicationWindow, Box as GtkBox, Button, Label, Orientation, Revealer, RevealerTransitionType, Stack, WindowHandle};
 use malus_de_common::i18n::{t, tf};
 use preview_core::annot::Kind;
 use preview_core::document::{DocKind, Document, Values};
@@ -22,7 +22,7 @@ use std::rc::Rc;
 const SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
 const INSET: i32 = 8;
 /// Alto de la barra de herramientas y de la cabecera lateral, antes de medirlas.
-const HEADER_HEIGHT: i32 = 53;
+const HEADER_HEIGHT: i32 = malus_de_ui::lights::HEADER_HEIGHT;
 
 pub struct Win {
     pub app: AppRc,
@@ -49,10 +49,6 @@ pub struct Win {
     pub speech: RefCell<Option<std::process::Child>>,
     pub proof: Cell<Option<usize>>,
     pub closing: Cell<bool>,
-}
-
-fn controls() -> WindowControls {
-    WindowControls::builder().side(PackType::Start).valign(Align::Center).build()
 }
 
 fn weak(win: &Rc<Win>, f: impl Fn(&Rc<Win>) + 'static) -> impl Fn() + 'static {
@@ -89,9 +85,9 @@ impl Win {
         let col = GtkBox::builder().orientation(Orientation::Vertical).hexpand(false).vexpand(true).css_classes(["macos-sidebar", "malus-sw-sidebar", "pv-sidebar"]).build();
         col.set_overflow(gtk4::Overflow::Hidden);
         col.set_layout_manager(Some(malus_de_ui::fixed_width::FixedWidthLayout::new(SIDEBAR_WIDTH)));
-        let head = GtkBox::builder().spacing(8).margin_start(INSET).margin_end(INSET).css_classes(["pv-side-header"]).build();
+        let head = malus_de_ui::lights::window_header(8);
+        head.add_css_class("pv-side-header");
         let (pill, side_menu) = sidebar_buttons();
-        head.append(&controls());
         head.append(&GtkBox::builder().hexpand(true).build());
         head.append(&pill);
         let head = WindowHandle::builder().child(&head).build();
@@ -113,14 +109,15 @@ impl Win {
         // ---- Cabecera ----
         let collapsed = GtkBox::builder().spacing(10).build();
         let (pill, collapsed_menu) = sidebar_buttons();
-        collapsed.append(&controls());
+        collapsed.append(&malus_de_ui::lights::header_controls());
         collapsed.append(&pill);
         let titles = GtkBox::builder().orientation(Orientation::Vertical).valign(Align::Center).margin_start(8).build();
         let title = Label::builder().xalign(0.0).width_chars(12).ellipsize(gtk4::pango::EllipsizeMode::Middle).css_classes(["pv-title"]).build();
         let subtitle = Label::builder().xalign(0.0).width_chars(12).ellipsize(gtk4::pango::EllipsizeMode::End).css_classes(["pv-subtitle"]).build();
         titles.append(&title);
         titles.append(&subtitle);
-        let bar_row = GtkBox::builder().spacing(12).css_classes(["pv-header"]).build();
+        let bar_row = malus_de_ui::lights::header_bar(12);
+        bar_row.add_css_class("pv-header");
         bar_row.append(&collapsed);
         bar_row.append(&titles);
         bar_row.append(&tools.root);

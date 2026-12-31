@@ -19,14 +19,14 @@ use self::poster::{build_poster_view, PosterCallbacks};
 use contacts_core::model::{
     now_unix, Contact, ContactList, ContactsBook, FieldKind, SidebarFilter, UndoStack,
 };
-use contacts_core::{store, vcard};
+use contacts_core::{store, sync, vcard};
 use gtk4::gdk;
 use gtk4::gio::SimpleAction;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, GestureClick, Image,
-    Label, ListBox, ListBoxRow, Orientation, Overlay, PackType, PolicyType, Revealer,
-    RevealerTransitionType, ScrolledWindow, SearchEntry, Separator, WindowControls, WindowHandle,
+    Label, ListBox, ListBoxRow, Orientation, Overlay, PolicyType, Revealer,
+    RevealerTransitionType, ScrolledWindow, SearchEntry, Separator, WindowHandle,
 };
 use libadwaita as adw;
 use malus_de_common::config::DisplaysConfig;
@@ -36,6 +36,7 @@ use malus_de_ui::bubble::Bubble;
 use malus_de_ui::fixed_width::FixedWidthLayout;
 use malus_de_ui::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
 use malus_de_ui::glass::{self, GlassPill};
+use malus_de_ui::lights;
 use malus_de_ui::modal::Scrim;
 use malus_de_ui::paint;
 use malus_de_ui::shape;
@@ -49,8 +50,8 @@ pub const APP_ID: &str = "dev.malus.Contacts";
 const CONTACTS_LOGO_SVG: &str = include_str!("../../../../data/icons/contacts-logo.svg");
 const SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
 const LIST_WIDTH: i32 = 312;
-const SIDE_HEADER_H: i32 = 54;
-const LIST_HEADER_H: i32 = 98;
+const SIDE_HEADER_H: i32 = lights::HEADER_HEIGHT;
+const LIST_HEADER_H: i32 = lights::HEADER_HEIGHT + 44;
 
 /// Estado central en memoria de la sesión de Contactos.
 struct AppState {
@@ -96,22 +97,18 @@ struct AppCtx {
     detail_box: GtkBox,
     suppress_list_select: Rc<Cell<bool>>,
     suppress_side_select: Rc<Cell<bool>>,
+    syncing: Rc<Cell<bool>>,
 }
 
 pub fn run() -> gtk4::glib::ExitCode {
     let app = Application::builder().application_id(APP_ID).build();
-    app.connect_startup(|_| {
+    app.connect_startup(|app| {
         if let Err(err) = adw::init() {
             tracing::warn!("libadwaita init aviso: {err:?}");
         }
-        adw::StyleManager::default().set_color_scheme(
-            if malus_de_common::config::is_dark_mode_active() {
-                adw::ColorScheme::ForceDark
-            } else {
-                adw::ColorScheme::ForceLight
-            },
-        );
-        install_css();
+        // ColorScheme::Default sigue en vivo los cambios Claro/Oscuro del sistema.
+        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default);
+        install_css(app);
     });
     app.connect_activate(|app| {
         if let Some(win) = app.active_window() {
@@ -123,17 +120,102 @@ pub fn run() -> gtk4::glib::ExitCode {
     app.run()
 }
 
-fn install_css() {
+thread_local! {
+    static ACCENT_PROVIDER: RefCell<Option<CssProvider>> = const { RefCell::new(None) };
+    static GLASS_PROVIDER: RefCell<Option<CssProvider>> = const { RefCell::new(None) };
+    static APPEARANCE_MONITOR: RefCell<Option<gtk4::gio::FileMonitor>> = const { RefCell::new(None) };
+}
+
+fn apply_contacts_appearance(app: &Application) {
+    let accent_css =
+        malus_de_common::config::accent_color_css(malus_de_common::config::load_accent_color_index());
+    ACCENT_PROVIDER.with(|cell| {
+        if let Some(p) = cell.borrow().as_ref() {
+            p.load_from_string(&accent_css);
+        }
+    });
+
+    let scale = malus_de_common::config::current_liquid_glass_scale();
+    let side_a = malus_de_common::config::sidebar_glass_alpha(scale);
+    let side_tint = malus_de_common::config::sidebar_tint_background_image_css(
+        malus_de_common::config::load_tint_windows_with_wallpaper(),
+    );
+    let content_tint = malus_de_common::config::content_pane_tint_background_image_css(
+        malus_de_common::config::load_tint_content_pane(),
+    );
+    let glass_css = format!(
+        ".ct-sidebar {{ background-color: alpha(@window_bg_color, {side_a:.3}); background-image: {side_tint}; }}\n\
+         .ct-list-pane, .ct-editor-pane {{ background-image: {content_tint}; }}"
+    );
+    GLASS_PROVIDER.with(|cell| {
+        if let Some(p) = cell.borrow().as_ref() {
+            p.load_from_string(&glass_css);
+        }
+    });
+
+    paint::accent_changed();
+    fn redraw_tree(w: &gtk4::Widget) {
+        w.queue_draw();
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            redraw_tree(&c);
+            child = c.next_sibling();
+        }
+    }
+    for win in app.windows() {
+        glass::redraw_pills_in(win.upcast_ref());
+        redraw_tree(win.upcast_ref());
+    }
+}
+
+fn install_css(app: &Application) {
     malus_de_ui::sidebar_window::install_css();
     let provider = CssProvider::new();
     provider.load_from_string(include_str!("style.css"));
+    let glass_provider = CssProvider::new();
+    let accent_provider = CssProvider::new();
+
     if let Some(display) = gdk::Display::default() {
         malus_de_ui::sidebar_style::install_sidebar_size_sync(&display);
         gtk4::style_context_add_provider_for_display(
             &display,
             &provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER + 2,
         );
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &glass_provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER + 3,
+        );
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &accent_provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER + 4,
+        );
+    }
+
+    ACCENT_PROVIDER.with(|cell| *cell.borrow_mut() = Some(accent_provider));
+    GLASS_PROVIDER.with(|cell| *cell.borrow_mut() = Some(glass_provider));
+    apply_contacts_appearance(app);
+
+    // Reaccionar al cambio de tema Claro/Oscuro del sistema
+    let app_dark = app.clone();
+    adw::StyleManager::default().connect_dark_notify(move |_| {
+        apply_contacts_appearance(&app_dark);
+    });
+
+    // Vigilar cambios en appearance-settings.toml (color de énfasis, transparencia y tintado)
+    let cfg_file = gtk4::gio::File::for_path(malus_de_common::config::appearance_settings_path());
+    if let Ok(monitor) = cfg_file.monitor_file(
+        gtk4::gio::FileMonitorFlags::NONE,
+        gtk4::gio::Cancellable::NONE,
+    ) {
+        let app_mon = app.clone();
+        monitor.connect_changed(move |_, _, _, _| {
+            malus_de_common::config::invalidate_appearance_settings_cache();
+            apply_contacts_appearance(&app_mon);
+        });
+        APPEARANCE_MONITOR.with(|cell| *cell.borrow_mut() = Some(monitor));
     }
 }
 
@@ -184,11 +266,7 @@ fn build_main_window(app: &Application) {
     side_box.set_overflow(gtk4::Overflow::Hidden);
     side_box.set_layout_manager(Some(FixedWidthLayout::new(SIDEBAR_WIDTH)));
 
-    let side_head = GtkBox::builder()
-        .spacing(8)
-        .css_classes(["ct-side-header"])
-        .build();
-    side_head.append(&WindowControls::builder().side(PackType::Start).valign(Align::Center).build());
+    let side_head = lights::window_header(8);
     side_head.append(&GtkBox::builder().hexpand(true).build());
     let side_toggle_btn = make_sidebar_toggle_button();
     let side_pill = GlassPill::new_box();
@@ -243,12 +321,7 @@ fn build_main_window(app: &Application) {
         .spacing(8)
         .visible(!show_sidebar)
         .build();
-    collapsed_controls.append(
-        &WindowControls::builder()
-            .side(PackType::Start)
-            .valign(Align::Center)
-            .build(),
-    );
+    collapsed_controls.append(&lights::header_controls());
     let collapsed_toggle_btn = make_sidebar_toggle_button();
     let collapsed_pill = GlassPill::new_box();
     collapsed_pill.set_valign(Align::Center);
@@ -267,7 +340,7 @@ fn build_main_window(app: &Application) {
     add_pill.set_valign(Align::Center);
     add_pill.append(&add_btn);
 
-    let list_head_row = GtkBox::builder().spacing(8).build();
+    let list_head_row = lights::header_bar(8);
     list_head_row.append(&collapsed_controls);
     list_head_row.append(&GtkBox::builder().hexpand(true).build());
     list_head_row.append(&add_pill);
@@ -282,13 +355,19 @@ fn build_main_window(app: &Application) {
     search_pill.set_height_request(34);
     search_pill.append(&search_entry);
 
+    let search_wrap = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .css_classes(["ct-list-search-row"])
+        .build();
+    search_wrap.append(&search_pill);
+
     let list_header_block = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(8)
+        .spacing(0)
         .css_classes(["ct-list-header-block"])
         .build();
     list_header_block.append(&WindowHandle::builder().child(&list_head_row).build());
-    list_header_block.append(&search_pill);
+    list_header_block.append(&search_wrap);
 
     let contacts_list = ListBox::builder()
         .css_classes(["ct-contacts-list"])
@@ -321,7 +400,6 @@ fn build_main_window(app: &Application) {
     let hbox = GtkBox::new(Orientation::Horizontal, 0);
     hbox.append(&sidebar_rev);
     hbox.append(&list_pane);
-    hbox.append(&Separator::builder().orientation(Orientation::Vertical).css_classes(["ct-list-sep"]).build());
     hbox.append(&detail_box);
 
     let root_overlay = Overlay::builder().child(&hbox).build();
@@ -344,6 +422,7 @@ fn build_main_window(app: &Application) {
         detail_box,
         suppress_list_select: Rc::new(Cell::new(false)),
         suppress_side_select: Rc::new(Cell::new(false)),
+        syncing: Rc::new(Cell::new(false)),
     };
 
     // Botón `+` despliega el menú de Nuevo contacto / Nueva lista / Agregar campo a tarjeta
@@ -442,6 +521,105 @@ fn build_main_window(app: &Application) {
 
     refresh_all(&ctx);
     window.present();
+    trigger_accounts_sync(&ctx, false);
+}
+
+fn trigger_accounts_sync(ctx: &AppCtx, show_feedback: bool) {
+    if ctx.syncing.replace(true) {
+        return;
+    }
+    let (tx, rx) = async_channel::bounded::<sync::SyncReport>(1);
+    let _ = std::thread::Builder::new()
+        .name("contacts-goa-sync".into())
+        .spawn(move || {
+            let report = sync::sync_all_goa_accounts();
+            let _ = tx.send_blocking(report);
+        });
+
+    let c = ctx.clone();
+    gtk4::glib::spawn_future_local(async move {
+        let report = rx.recv().await.unwrap_or_default();
+        c.syncing.set(false);
+
+        if !report.goa_available {
+            if show_feedback {
+                c.toast.show(t("contacts.toast_no_online_accounts"));
+            }
+            return;
+        }
+
+        let mut total_synced = 0usize;
+        let mut first_error: Option<String> = None;
+        let active_goa_ids: HashSet<String> = report
+            .outcomes
+            .iter()
+            .map(|o| o.account.id.clone())
+            .collect();
+
+        {
+            let mut st = c.state.borrow_mut();
+
+            // Quitar cuentas GOA que hayan sido eliminadas en Ajustes del sistema
+            st.book
+                .accounts
+                .retain(|a| a.id == "local" || !a.id.starts_with("goa:") || active_goa_ids.contains(&a.id));
+
+            for outcome in report.outcomes {
+                if let Some(existing) = st
+                    .book
+                    .accounts
+                    .iter_mut()
+                    .find(|a| a.id == outcome.account.id)
+                {
+                    existing.name = outcome.account.name.clone();
+                    existing.kind = outcome.account.kind.clone();
+                    existing.username = outcome.account.username.clone();
+                    if !outcome.account.enabled {
+                        existing.enabled = false;
+                    }
+                } else {
+                    st.book.accounts.push(outcome.account.clone());
+                }
+
+                if let Some(contacts) = outcome.contacts {
+                    let count = st
+                        .book
+                        .merge_remote_account_contacts(&outcome.account.id, contacts);
+                    total_synced += count;
+                } else if let Some(err) = outcome.error {
+                    if first_error.is_none() {
+                        first_error = Some(err);
+                    }
+                }
+            }
+
+            if st.selected_id.is_none() {
+                st.selected_id = st
+                    .book
+                    .visible_contacts(&st.filter, &st.query)
+                    .first()
+                    .map(|ct| ct.id.clone());
+            }
+        }
+
+        persist(&c);
+        refresh_all(&c);
+
+        if let Some(err) = first_error {
+            if show_feedback || total_synced == 0 {
+                c.toast.show(&tf("contacts.toast_sync_error", &[("msg", &err)]));
+            }
+        } else if show_feedback {
+            if active_goa_ids.is_empty() {
+                c.toast.show(t("contacts.toast_no_online_accounts"));
+            } else {
+                c.toast.show(&tf(
+                    "contacts.toast_synced_accounts",
+                    &[("count", &total_synced.to_string())],
+                ));
+            }
+        }
+    });
 }
 
 fn make_sidebar_toggle_button() -> Button {
@@ -816,6 +994,7 @@ fn refresh_contacts_list(ctx: &AppCtx) {
             .hexpand(true)
             .vexpand(false)
             .build();
+        paint::repaint_on_accent_change(&bg);
         let pill_ov = Overlay::builder().child(&bg).hexpand(true).build();
         pill_ov.add_overlay(&row_box);
         pill_ov.set_measure_overlay(&row_box, true);
@@ -1863,6 +2042,7 @@ fn register_actions(ctx: &AppCtx) {
     });
 
     add!("import", |c| import_dialog(c));
+    add!("sync-accounts", |c| trigger_accounts_sync(c, true));
     add!("export-vcard", |c| export_vcard_dialog(c, None));
     add!("export-archive", |c| export_archive_dialog(c));
     add!("export-pdf", |c| export_pdf_dialog(c));
@@ -2171,6 +2351,7 @@ fn register_shortcuts(ctx: &AppCtx) {
     bind("new-list", &["<Shift><Primary>n", "<Shift><Meta>n"]);
     bind("new-smart-list", &["<Alt><Primary>n", "<Alt><Meta>n"]);
     bind("import", &["<Primary>o", "<Meta>o"]);
+    bind("sync-accounts", &["<Shift><Primary>r", "<Shift><Meta>r"]);
     bind("export-pdf", &["<Primary>p", "<Meta>p"]);
     bind("settings", &["<Primary>comma", "<Meta>comma"]);
     bind("toggle-edit", &["<Primary>l", "<Meta>l"]);

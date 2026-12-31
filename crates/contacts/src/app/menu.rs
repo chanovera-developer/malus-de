@@ -129,6 +129,7 @@ fn menus(state: &MenuState) -> Vec<(String, bool, Vec<Node>)> {
                 item("menu_close", "close", &["Super", "w"]),
                 Sep,
                 item("menu_import", "import", &["Super", "o"]),
+                item("menu_sync_accounts", "sync-accounts", &["Shift", "Super", "r"]),
                 item("menu_export_pdf", "export-pdf", &[]),
                 sub(
                     "menu_export",
@@ -366,33 +367,40 @@ impl Tree {
         ids
     }
 
-    fn layout(&self, id: i32, depth: i32) -> OwnedValue {
+    fn layout_tuple(&self, id: i32, depth: i32) -> Layout {
         let Some(entry) = self.nodes.get(&id) else {
-            return empty_layout(id);
+            return (id, HashMap::new(), Vec::new());
         };
-        let children: Vec<Value<'_>> = if depth == 0 {
+        let children: Vec<OwnedValue> = if depth == 0 {
             Vec::new()
         } else {
             let next = if depth < 0 { -1 } else { depth - 1 };
             entry
                 .children
                 .iter()
-                .map(|cid| Value::from(self.layout(*cid, next)))
+                .map(|cid| self.layout(*cid, next))
                 .collect()
         };
-        let props: HashMap<&str, Value<'_>> = entry
+        let props: HashMap<String, OwnedValue> = entry
             .props
             .iter()
-            .filter_map(|(k, v)| v.try_clone().ok().map(|c| (k.as_str(), Value::from(c))))
+            .filter_map(|(k, v)| v.try_clone().ok().map(|c| (k.clone(), c)))
             .collect();
+        (id, props, children)
+    }
+
+    fn layout(&self, id: i32, depth: i32) -> OwnedValue {
+        let (nid, props, children) = self.layout_tuple(id, depth);
         let st = StructureBuilder::new()
-            .add_field(id)
+            .add_field(nid)
             .add_field(props)
             .add_field(children)
             .build();
         OwnedValue::try_from(Value::from(st)).unwrap_or_else(|_| empty_layout(id))
     }
 }
+
+type Layout = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
 
 fn str_val(s: &str) -> OwnedValue {
     OwnedValue::try_from(Value::from(s)).expect("string to OwnedValue")
@@ -431,9 +439,9 @@ impl ContactsMenuIface {
         parent_id: i32,
         recursion_depth: i32,
         _property_names: Vec<String>,
-    ) -> (u32, OwnedValue) {
+    ) -> (u32, Layout) {
         let g = self.tree.lock().unwrap_or_else(|e| e.into_inner());
-        (g.revision, g.layout(parent_id, recursion_depth))
+        (g.revision, g.layout_tuple(parent_id, recursion_depth))
     }
 
     fn get_group_properties(
@@ -471,8 +479,30 @@ impl ContactsMenuIface {
         }
     }
 
+    fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
+        for (id, event_id, _data, _ts) in events {
+            if event_id == "clicked" {
+                let act = self
+                    .tree
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .actions
+                    .get(&id)
+                    .cloned();
+                if let Some(a) = act {
+                    let _ = self.tx.try_send(a);
+                }
+            }
+        }
+        Vec::new()
+    }
+
     fn about_to_show(&self, _id: i32) -> bool {
         false
+    }
+
+    fn about_to_show_group(&self, _ids: Vec<i32>) -> (Vec<i32>, Vec<i32>) {
+        (Vec::new(), Vec::new())
     }
 
     #[zbus(signal)]

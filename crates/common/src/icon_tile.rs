@@ -345,29 +345,38 @@ impl Paper {
         Self { fill, sheen, border }
     }
 
-    /// Igual que [`Paper::for_icon`], pero aplica el amarillo ámbar de énfasis de Notas
-    /// (`#FBC740` → `#DF9612`, centrado en `#F0AE27`) en modo claro predeterminado. En modo oscuro o
-    /// cuando el usuario elige otro estilo en Ajustes › Aspecto (Obscuro, Transparente o Teñido),
-    /// sigue la apariencia global del sistema.
+    /// Igual que [`Paper::for_icon`], pero aplica los fondos de firma de las apps propias en modo
+    /// claro predeterminado:
+    /// - **Notas:** amarillo ámbar (`#FBC740` → `#DF9612`)
+    /// - **Contactos:** libreta de cuero coñac (`#D77B4A` → `#8F3D1E`)
+    ///
+    /// En modo oscuro o cuando el usuario elige otro estilo en Ajustes › Aspecto (Obscuro,
+    /// Transparente o Teñido), siguen automáticamente la apariencia global del sistema.
     pub fn for_app_icon(icon_name: &str, dark: bool, predominantly_light: bool) -> Self {
-        if !dark
-            && crate::config::load_icon_widget_style_index() == 0
-            && is_notes_accent_backdrop_icon(icon_name)
-        {
-            return Self {
-                fill: [[0.984, 0.780, 0.251, 1.0], [0.875, 0.588, 0.071, 1.0]],
-                sheen: None,
-                border: Some(0.24),
-            };
+        if !dark && crate::config::load_icon_widget_style_index() == 0 {
+            if is_notes_accent_backdrop_icon(icon_name) {
+                return Self {
+                    fill: [[0.984, 0.780, 0.251, 1.0], [0.875, 0.588, 0.071, 1.0]],
+                    sheen: None,
+                    border: Some(0.24),
+                };
+            }
+            if is_contacts_leather_backdrop_icon(icon_name) {
+                return Self {
+                    fill: [[0.843, 0.482, 0.290, 1.0], [0.561, 0.239, 0.118, 1.0]],
+                    sheen: Some(0.14),
+                    border: Some(0.24),
+                };
+            }
         }
         Self::for_icon(dark, predominantly_light)
     }
 }
 
-fn is_notes_accent_backdrop_icon(icon_name: &str) -> bool {
+fn canonical_icon_stem(icon_name: &str) -> Option<String> {
     let name = icon_name.trim();
     if name.is_empty() {
-        return false;
+        return None;
     }
     let file_name = std::path::Path::new(name)
         .file_name()
@@ -378,7 +387,22 @@ fn is_notes_accent_backdrop_icon(icon_name: &str) -> bool {
         .strip_suffix(".svg")
         .or_else(|| lower.strip_suffix(".png"))
         .unwrap_or(&lower);
-    matches!(trimmed, "dev.malus.notes" | "notes-logo" | "malus-de-notes")
+    Some(trimmed.to_string())
+}
+
+fn is_notes_accent_backdrop_icon(icon_name: &str) -> bool {
+    matches!(
+        canonical_icon_stem(icon_name).as_deref(),
+        Some("dev.malus.notes" | "notes-logo" | "malus-de-notes")
+    )
+}
+
+/// `true` cuando el icono pertenece a **Contactos** (libreta de cuero con costura concéntrica).
+pub fn is_contacts_leather_backdrop_icon(icon_name: &str) -> bool {
+    matches!(
+        canonical_icon_stem(icon_name).as_deref(),
+        Some("dev.malus.contacts" | "contacts-logo" | "malus-de-contacts")
+    )
 }
 
 #[cfg(test)]
@@ -452,5 +476,12 @@ mod tests {
         assert!(!is_notes_accent_backdrop_icon("dev.malus.Preview"));
         assert!(!is_notes_accent_backdrop_icon("dev.malus.Store"));
         assert!(!is_notes_accent_backdrop_icon("dev.malus.Clipboard"));
+
+        assert!(is_contacts_leather_backdrop_icon("dev.malus.Contacts"));
+        assert!(is_contacts_leather_backdrop_icon(
+            "/usr/share/icons/hicolor/scalable/apps/dev.malus.Contacts.svg"
+        ));
+        assert!(is_contacts_leather_backdrop_icon("contacts-logo.svg"));
+        assert!(!is_contacts_leather_backdrop_icon("dev.malus.Notes"));
     }
 }

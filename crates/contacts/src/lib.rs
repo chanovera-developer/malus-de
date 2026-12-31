@@ -1,5 +1,6 @@
-//! Núcleo de datos, vCard y almacenamiento de Contactos (`dev.malus.Contacts`).
+//! Núcleo de datos, vCard, sincronización GOA y almacenamiento de Contactos (`dev.malus.Contacts`).
 
 pub mod model;
 pub mod store;
+pub mod sync;
 pub mod vcard;

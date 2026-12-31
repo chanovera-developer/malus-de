@@ -8816,6 +8816,92 @@ fn draw_squircle(
     } else {
         context.new_path();
     }
+
+    if malus_de_common::icon_tile::is_contacts_leather_backdrop_icon(icon_name) {
+        draw_contacts_leather_stitching(context, width, height);
+    }
+}
+
+/// Dibuja la hendidura de lomo y el pespunte perimetral concéntrico de la libreta de Contactos,
+/// adaptándose al estilo activo del Dock (Cuero en claro, Obscuro, Transparente o Teñido).
+fn draw_contacts_leather_stitching(context: &gtk4::cairo::Context, width: f64, height: f64) {
+    let side = width.min(height);
+    if side < 16.0 {
+        return;
+    }
+    let radius = dock_squircle_radius(width, height);
+    let _ = context.save();
+    squircle_path(context, width, height, radius);
+    context.clip();
+
+    // Sombra sutil de lomo a la izquierda
+    let spine_w = side * (54.0 / 512.0);
+    let spine_x = side * (48.0 / 512.0);
+    let spine = gtk4::cairo::LinearGradient::new(0.0, 0.0, spine_w, 0.0);
+    spine.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.24);
+    spine.add_color_stop_rgba(0.6, 0.0, 0.0, 0.0, 0.09);
+    spine.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
+    let _ = context.set_source(&spine);
+    context.rectangle(0.0, 0.0, spine_w, height);
+    let _ = context.fill();
+
+    context.set_line_width((side * (2.2 / 512.0)).max(0.75));
+    context.set_source_rgba(0.0, 0.0, 0.0, 0.22);
+    context.move_to(spine_x, 0.0);
+    context.line_to(spine_x, height);
+    let _ = context.stroke();
+    context.set_source_rgba(1.0, 0.94, 0.88, 0.16);
+    context.move_to(spine_x + (side * (2.4 / 512.0)).max(0.9), 0.0);
+    context.line_to(spine_x + (side * (2.4 / 512.0)).max(0.9), height);
+    let _ = context.stroke();
+
+    // Pespunte concéntrico alineado exactamente al contorno squircle exterior
+    let inset = (side * (15.0 / 512.0)).max(2.0);
+    let stitch_w = (width - 2.0 * inset).max(4.0);
+    let stitch_h = (height - 2.0 * inset).max(4.0);
+    let stitch_r = (radius - inset).max(2.0);
+    let dash_on = (side * (18.0 / 512.0)).max(2.4);
+    let dash_off = (side * (14.0 / 512.0)).max(2.0);
+    let stroke_w = (side * (4.8 / 512.0)).max(1.1);
+    let groove_off = (side * (2.0 / 512.0)).max(0.5);
+
+    context.set_line_cap(gtk4::cairo::LineCap::Round);
+    context.set_dash(&[dash_on, dash_off], 0.0);
+
+    // Surco oscuro inferior para sensación táctil en relieve
+    squircle_path_with_exponent(
+        context,
+        inset,
+        inset + groove_off,
+        stitch_w,
+        stitch_h,
+        stitch_r,
+        SQUIRCLE_EXPONENT,
+    );
+    context.set_source_rgba(0.12, 0.05, 0.02, 0.36);
+    context.set_line_width(stroke_w * 1.15);
+    let _ = context.stroke();
+
+    // Hilo claro principal
+    squircle_path_with_exponent(
+        context,
+        inset,
+        inset,
+        stitch_w,
+        stitch_h,
+        stitch_r,
+        SQUIRCLE_EXPONENT,
+    );
+    let style_idx = malus_de_common::config::load_icon_widget_style_index();
+    let is_dark = adw::StyleManager::default().is_dark();
+    if !is_dark && style_idx == 0 {
+        context.set_source_rgba(1.0, 0.94, 0.87, 0.66);
+    } else {
+        context.set_source_rgba(1.0, 1.0, 1.0, 0.44);
+    }
+    context.set_line_width(stroke_w);
+    let _ = context.stroke();
+    let _ = context.restore();
 }
 
 fn draw_filled_squircle_icon(

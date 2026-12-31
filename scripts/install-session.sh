@@ -576,6 +576,19 @@ if ! command -v gnome-keyring-daemon >/dev/null 2>&1; then
     fi
 fi
 
+# Asegurar que Cuentas en línea (org.gnome.OnlineAccounts) esté instalado por defecto
+# (usado por Ajustes > Cuentas de Internet, Contactos y Branches).
+if [ ! -f "/usr/libexec/goa-daemon" ] && [ ! -f "/usr/lib/goa-daemon" ] && [ ! -f "/usr/lib/gnome-online-accounts/goa-daemon" ]; then
+    echo "☁️ Instalando Cuentas en línea (gnome-online-accounts)..."
+    if command -v dnf >/dev/null 2>&1; then
+        dnf install -y --skip-unavailable gnome-online-accounts gvfs-goa gvfs-fuse || true
+    elif command -v apt-get >/dev/null 2>&1; then
+        apt-get update && apt-get install -y gnome-online-accounts gvfs-backends gvfs-fuse || true
+    elif command -v pacman >/dev/null 2>&1; then
+        pacman -S --noconfirm --needed gnome-online-accounts gvfs-goa || true
+    fi
+fi
+
 # Instalar políticas globales para soporte nativo de userChrome.css en Firefox y para que
 # Abrir/Guardar pase por el portal (la hoja de Malus, ADR 0016)
 echo "🦊 Instalando políticas de distribución para Mozilla Firefox..."

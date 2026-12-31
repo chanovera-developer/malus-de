@@ -155,12 +155,9 @@ impl SidebarWindow {
             .width_request(SIDEBAR_WIDTH)
             .build();
         sidebar.set_overflow(gtk4::Overflow::Hidden);
-        let controls = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .css_classes(["sidebar-windowcontrols"])
-            .valign(Align::Center)
-            .build();
-        controls.append(&WindowControls::builder().side(PackType::Start).valign(Align::Center).build());
+        let controls = crate::lights::window_header(0);
+        controls.add_css_class("sidebar-windowcontrols");
+        controls.set_valign(Align::Center);
         let top_header = GtkBox::builder().orientation(Orientation::Vertical).hexpand(true).build();
         top_header.append(&WindowHandle::builder().child(&controls).build());
 

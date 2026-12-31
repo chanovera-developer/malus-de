@@ -8,11 +8,12 @@ use contacts_core::model::{
 use gtk4::prelude::*;
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, Entry, Image, Label, ListBox,
-    Orientation, PackType, PolicyType, ScrolledWindow, Stack, Window, WindowControls, WindowHandle,
+    Orientation, PolicyType, ScrolledWindow, Stack, Window, WindowHandle,
 };
 use malus_de_common::i18n::{t, tf};
 use malus_de_ui::checkbox;
 use malus_de_ui::field;
+use malus_de_ui::lights::{self, Lights};
 use malus_de_ui::modal::{self, Scrim};
 use malus_de_ui::select::Select;
 use std::cell::RefCell;
@@ -64,30 +65,31 @@ fn make_modal_window(host: &ModalHost, title: &str, width: i32, height: i32) -> 
     let win = Window::builder()
         .transient_for(&host.window)
         .modal(true)
+        .decorated(false)
         .title(title)
         .default_width(width)
         .default_height(height)
         .resizable(false)
         .css_classes(["ct-modal-window"])
         .build();
-    win.set_titlebar(Some(&GtkBox::builder().visible(false).build()));
+    if let Some(app) = host.window.application() {
+        win.set_application(Some(&app));
+    }
 
     let root = GtkBox::new(Orientation::Vertical, 0);
     let bar = GtkBox::builder()
         .spacing(8)
-        .margin_start(12)
-        .margin_end(12)
-        .margin_top(10)
-        .margin_bottom(6)
+        .css_classes(["ct-modal-header"])
         .build();
-    bar.append(&WindowControls::builder().side(PackType::Start).build());
+    bar.append(&lights::traffic_lights(Lights::CloseWithDimmed));
     let ttl = Label::builder()
         .label(title)
         .hexpand(true)
         .halign(Align::Center)
+        .valign(Align::Center)
         .margin_end(54)
+        .css_classes(["heading", "ct-modal-title"])
         .build();
-    ttl.add_css_class("heading");
     bar.append(&ttl);
     root.append(&WindowHandle::builder().child(&bar).build());
 
@@ -360,9 +362,26 @@ pub fn show_settings_modal(
     }
     acc_left.append(&acc_list);
 
+    let sync_acc_btn = Button::builder()
+        .label(t("contacts.menu_sync_accounts"))
+        .margin_top(8)
+        .css_classes(["ct-modal-btn"])
+        .build();
+    {
+        let win_ref = host.window.downgrade();
+        sync_acc_btn.connect_clicked(move |_| {
+            if let Some(w) = win_ref.upgrade() {
+                if let Some(app) = w.application() {
+                    app.activate_action("sync-accounts", None);
+                }
+            }
+        });
+    }
+    acc_left.append(&sync_acc_btn);
+
     let add_acc_btn = Button::builder()
         .label(t("contacts.prefs_open_internet_accounts"))
-        .margin_top(8)
+        .margin_top(6)
         .css_classes(["ct-modal-btn"])
         .build();
     add_acc_btn.connect_clicked(|_| {
@@ -682,6 +701,7 @@ fn prefs_label(text: &str) -> Label {
         .label(text)
         .xalign(1.0)
         .width_request(164)
+        .css_classes(["ct-prefs-lbl"])
         .build()
 }
 
@@ -1099,15 +1119,11 @@ pub fn show_detached_card_window(
     win.set_titlebar(Some(&GtkBox::builder().visible(false).build()));
 
     let poster = build_poster_view(contact, settings, cb, false);
-    // Semáforo arriba a la izquierda en la ventana separada
-    let lights = WindowControls::builder()
-        .side(PackType::Start)
-        .halign(Align::Start)
-        .valign(Align::Start)
-        .margin_start(12)
-        .margin_top(12)
-        .build();
-    poster.add_overlay(&lights);
+    // Semáforo en la cabecera canónica compartida con el resto de apps
+    let lights_bar = lights::window_header(0);
+    lights_bar.set_halign(Align::Start);
+    lights_bar.set_valign(Align::Start);
+    poster.add_overlay(&lights_bar);
     win.set_child(Some(&poster));
     modal::keys(&win, None);
     win.present();

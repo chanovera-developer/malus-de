@@ -103,7 +103,8 @@ fn current_user_full_name() -> (String, String) {
     (cap, String::new())
 }
 
-/// Descubre cuentas CardDAV / Online Accounts configuradas en `~/.config/goa-1.0/accounts.conf`.
+/// Descubre cuentas Online Accounts configuradas en `~/.config/goa-1.0/accounts.conf`
+/// (GOA usa `ContactsDisabled=true` cuando están apagados; por omisión están activos).
 fn sync_discovered_accounts(book: &mut ContactsBook) {
     let cfg_dir = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -121,42 +122,56 @@ fn sync_discovered_accounts(book: &mut ContactsBook) {
     let mut current_id: Option<String> = None;
     let mut provider = String::new();
     let mut identity = String::new();
-    let mut contacts_enabled = false;
+    let mut carddav_uri = String::new();
+    let mut contacts_disabled = false;
 
     let flush = |book: &mut ContactsBook,
                  id: &Option<String>,
                  provider: &str,
                  identity: &str,
-                 enabled: bool| {
+                 carddav_uri: &str,
+                 disabled: bool| {
         let Some(acc_id) = id else { return };
-        if !enabled && !provider.eq_ignore_ascii_case("webdav") {
+        let prov = provider.to_lowercase();
+        let supports_contacts = matches!(prov.as_str(), "google" | "ms_graph" | "exchange" | "owncloud")
+            || (prov == "webdav" && !carddav_uri.trim().is_empty());
+        if !supports_contacts {
             return;
         }
-        if book.accounts.iter().any(|a| a.id == *acc_id) {
-            return;
-        }
-        let kind = match provider.to_lowercase().as_str() {
-            "google" => "Google CardDAV",
-            "webdav" => "CardDAV",
-            "exchange" => "Exchange",
-            "owncloud" | "nextcloud" => "Nextcloud CardDAV",
+        let kind = match prov.as_str() {
+            "google" => "Google",
+            "ms_graph" => "Microsoft 365",
+            "exchange" => "Microsoft Exchange",
+            "owncloud" => "Nextcloud CardDAV",
+            _ if carddav_uri.contains("icloud.com") => "iCloud CardDAV",
+            _ if carddav_uri.contains("fastmail.com") => "Fastmail CardDAV",
             _ => "CardDAV",
         };
-        let name = if provider.eq_ignore_ascii_case("google") {
-            "Google".to_string()
-        } else if identity.contains("icloud") {
-            "iCloud".to_string()
-        } else if !identity.is_empty() {
-            identity.to_string()
-        } else {
-            kind.to_string()
+        let name = match prov.as_str() {
+            "google" => "Google".to_string(),
+            "ms_graph" => "Microsoft 365".to_string(),
+            "exchange" => "Exchange".to_string(),
+            "owncloud" => "Nextcloud".to_string(),
+            _ if carddav_uri.contains("icloud.com") || identity.contains("icloud") => {
+                "iCloud".to_string()
+            }
+            _ if carddav_uri.contains("fastmail.com") => "Fastmail".to_string(),
+            _ if !identity.is_empty() => identity.to_string(),
+            _ => kind.to_string(),
         };
+        if let Some(existing) = book.accounts.iter_mut().find(|a| a.id == *acc_id) {
+            existing.enabled = !disabled;
+            if !identity.is_empty() {
+                existing.username = identity.to_string();
+            }
+            return;
+        }
         book.accounts.push(ContactsAccount {
             id: acc_id.clone(),
             name,
             kind: kind.to_string(),
             username: identity.to_string(),
-            enabled,
+            enabled: !disabled,
             fetch_interval: "Automáticamente".to_string(),
         });
     };
@@ -164,22 +179,38 @@ fn sync_discovered_accounts(book: &mut ContactsBook) {
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            flush(book, &current_id, &provider, &identity, contacts_enabled);
+            flush(
+                book,
+                &current_id,
+                &provider,
+                &identity,
+                &carddav_uri,
+                contacts_disabled,
+            );
             let sect = &trimmed[1..trimmed.len() - 1];
             current_id = sect.strip_prefix("Account ").map(str::to_string);
             provider.clear();
             identity.clear();
-            contacts_enabled = false;
+            carddav_uri.clear();
+            contacts_disabled = false;
         } else if let Some((k, v)) = trimmed.split_once('=') {
             match k.trim() {
                 "Provider" => provider = v.trim().to_string(),
                 "PresentationIdentity" | "Identity" if identity.is_empty() => {
                     identity = v.trim().to_string()
                 }
-                "ContactsEnabled" => contacts_enabled = v.trim().eq_ignore_ascii_case("true"),
+                "CardDavUri" => carddav_uri = v.trim().to_string(),
+                "ContactsDisabled" => contacts_disabled = v.trim().eq_ignore_ascii_case("true"),
                 _ => {}
             }
         }
     }
-    flush(book, &current_id, &provider, &identity, contacts_enabled);
+    flush(
+        book,
+        &current_id,
+        &provider,
+        &identity,
+        &carddav_uri,
+        contacts_disabled,
+    );
 }

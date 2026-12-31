@@ -70,42 +70,13 @@ pub fn build_poster_view(
         .vexpand(true)
         .build();
 
-    let outer = GtkBox::new(Orientation::Vertical, 0);
-
-    // Barra superior arrastrable con botón «Editar» Liquid Glass concéntrico a la esquina de la ventana
-    let top_bar = GtkBox::builder()
-        .margin_top(EDIT_BTN_EDGE_INSET)
-        .margin_end(EDIT_BTN_EDGE_INSET)
-        .margin_start(EDIT_BTN_EDGE_INSET)
-        .build();
-    top_bar.append(&GtkBox::builder().hexpand(true).build());
-    if show_edit_btn {
-        let edit_btn = Button::builder()
-            .label(t("contacts.edit"))
-            .has_frame(false)
-            .css_classes(["ct-poster-edit-btn"])
-            .build();
-        edit_btn.set_focus_on_click(false);
-        let on_edit = cb.on_edit.clone();
-        edit_btn.connect_clicked(move |_| on_edit());
-        let glass_edit = wrap_cc_glass_button(
-            &edit_btn,
-            palette_idx,
-            0.02,
-            0.06,
-            f64::from(EDIT_BTN_EDGE_INSET),
-        );
-        top_bar.append(&glass_edit);
-    }
-    outer.append(&WindowHandle::builder().child(&top_bar).build());
-
-    // Contenido desplazable centrado (tarjetas con ancho elegante como en macOS Tahoe)
+    // Contenido desplazable a altura completa para que pase por debajo del botón flotante «Editar»
     let content = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(10)
         .margin_start(44)
         .margin_end(44)
-        .margin_top(4)
+        .margin_top(48)
         .margin_bottom(24)
         .build();
 
@@ -574,8 +545,42 @@ pub fn build_poster_view(
         .child(&content)
         .css_classes(["ct-poster-scroll"])
         .build();
-    outer.append(&scroll);
+    root.add_overlay(&scroll);
 
-    root.add_overlay(&outer);
+    // Barra superior 100 % transparente flotando sobre el póster (arrastrable + botón «Editar» Liquid Glass)
+    let top_bar = GtkBox::builder()
+        .margin_top(EDIT_BTN_EDGE_INSET)
+        .margin_end(EDIT_BTN_EDGE_INSET)
+        .margin_start(EDIT_BTN_EDGE_INSET)
+        .css_classes(["ct-poster-topbar"])
+        .build();
+    top_bar.append(&GtkBox::builder().hexpand(true).build());
+    if show_edit_btn {
+        let edit_btn = Button::builder()
+            .label(t("contacts.edit"))
+            .has_frame(false)
+            .css_classes(["ct-poster-edit-btn"])
+            .build();
+        edit_btn.set_focus_on_click(false);
+        let on_edit = cb.on_edit.clone();
+        edit_btn.connect_clicked(move |_| on_edit());
+        let glass_edit = wrap_cc_glass_button(
+            &edit_btn,
+            palette_idx,
+            0.02,
+            0.06,
+            f64::from(EDIT_BTN_EDGE_INSET),
+        );
+        top_bar.append(&glass_edit);
+    }
+    let top_handle = WindowHandle::builder()
+        .child(&top_bar)
+        .valign(Align::Start)
+        .hexpand(true)
+        .css_classes(["ct-poster-topbar"])
+        .build();
+    root.add_overlay(&top_handle);
+    root.set_measure_overlay(&top_handle, false);
+
     root
 }

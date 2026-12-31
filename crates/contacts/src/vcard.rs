@@ -216,6 +216,11 @@ pub fn parse_vcards(raw: &str, import_batch: Option<u64>) -> Vec<Contact> {
         let value = unescape_vcard(rhs.trim());
 
         match prop.as_str() {
+            "UID" => {
+                if !value.is_empty() {
+                    c.remote_uid = Some(value);
+                }
+            }
             "N" => {
                 let comps: Vec<&str> = rhs.split(';').collect();
                 c.last_name = unescape_vcard(comps.first().copied().unwrap_or(""));

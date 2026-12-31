@@ -84,6 +84,7 @@ in
       # Ajustes y la Tienda piden permiso de administrador con pkexec, que NixOS no activa solo.
       security.polkit.enablePkexecWrapper = mkDefault true;
       services.gnome.gnome-keyring.enable = mkDefault true;
+      services.gnome.gnome-online-accounts.enable = mkDefault true;
       # Ajustes > Wi-Fi > Avanzado guarda aquí sus marcas (solo puede escribir root).
       systemd.tmpfiles.rules = [
         "d /var/lib/malus-de 0755 root root -"

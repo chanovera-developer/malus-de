@@ -14,18 +14,18 @@ use super::editor::NoteView;
 use super::widgets::{self, tool};
 use gtk4::prelude::*;
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Label, ListBox, Orientation, PackType, PolicyType, Revealer, RevealerTransitionType,
-    ScrolledWindow, SearchEntry, Stack, WindowControls, WindowHandle,
+    Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Label, ListBox, Orientation, PolicyType, Revealer, RevealerTransitionType,
+    ScrolledWindow, SearchEntry, Stack, WindowHandle,
 };
 use malus_de_common::i18n::t;
 use malus_de_ui::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
+use malus_de_ui::lights;
 use std::cell::Cell;
 use std::rc::Rc;
 
 const SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
 const LIST_WIDTH: i32 = 282;
-const INSET: i32 = 8;
-const HEADER: i32 = 53;
+const HEADER: i32 = lights::HEADER_HEIGHT;
 /// Ancho a partir del cual Nota rápida muestra todas las herramientas en línea sin `»`.
 const QUICK_WIDE_THRESHOLD: i32 = 560;
 
@@ -71,10 +71,6 @@ pub struct Shell {
     /// Entre la barra y la nota: buscar y reemplazar.
     pub under_bar: GtkBox,
     quick: bool,
-}
-
-fn controls() -> WindowControls {
-    WindowControls::builder().side(PackType::Start).valign(Align::Center).build()
 }
 
 fn spacer() -> GtkBox {
@@ -142,8 +138,8 @@ impl Shell {
         let side = GtkBox::builder().orientation(Orientation::Vertical).vexpand(true).css_classes(["macos-sidebar", "malus-sw-sidebar", "nt-sidebar"]).build();
         side.set_overflow(gtk4::Overflow::Hidden);
         side.set_layout_manager(Some(malus_de_ui::fixed_width::FixedWidthLayout::new(SIDEBAR_WIDTH)));
-        let head = GtkBox::builder().spacing(8).margin_start(INSET).margin_end(INSET).css_classes(["nt-side-header"]).build();
-        head.append(&controls());
+        let head = lights::window_header(8);
+        head.add_css_class("nt-side-header");
         head.append(&spacer());
         head.append(&widgets::capsule(&[
             &tool("new-folder", t("notes.menu_new_folder"), Some("new-folder")),
@@ -173,7 +169,7 @@ impl Shell {
         // ---- Lista ----
         // Al ocultar la barra lateral, en macOS (`09:30`) pasan tanto Nueva carpeta como Mostrar barra.
         let collapsed = GtkBox::builder().spacing(8).visible(false).build();
-        collapsed.append(&controls());
+        collapsed.append(&lights::header_controls());
         collapsed.append(&widgets::capsule(&[
             &tool("new-folder", t("notes.menu_new_folder"), Some("new-folder")),
             &tool("sidebar", t("notes.menu_show_sidebar"), Some("toggle-sidebar")),
@@ -184,7 +180,8 @@ impl Shell {
         titles.append(&title);
         titles.append(&subtitle);
         let list_more = tool("more", t("notes.list_options"), None);
-        let list_head = GtkBox::builder().spacing(8).css_classes(["nt-header"]).build();
+        let list_head = lights::header_bar(8);
+        list_head.add_css_class("nt-header");
         list_head.append(&collapsed);
         list_head.append(&titles);
         list_head.append(&widgets::capsule(&[&list_more]));
@@ -249,8 +246,8 @@ impl Shell {
         let head = GtkBox::new(Orientation::Vertical, 0);
 
         if quick {
-            let bar = GtkBox::builder().spacing(8).css_classes(["nt-quick-header"]).build();
-            bar.append(&controls());
+            let bar = lights::window_header(8);
+            bar.add_css_class("nt-quick-header");
             bar.append(&quick_title);
             let tools_pill = widgets::capsule(&[
                 &tools.format,

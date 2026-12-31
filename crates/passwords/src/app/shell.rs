@@ -19,10 +19,11 @@ use super::widgets::{self, Empty, Tile};
 use gtk4::prelude::*;
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, Grid, Label, ListBox, Orientation,
-    PackType, PolicyType, Revealer, RevealerTransitionType, ScrolledWindow, SearchEntry, SelectionMode, Stack,
-    WindowControls, WindowHandle,
+    PolicyType, Revealer, RevealerTransitionType, ScrolledWindow, SearchEntry, SelectionMode, Stack,
+    WindowHandle,
 };
 use malus_de_common::i18n::t;
+use malus_de_ui::lights;
 use passwords_core::vault::Category;
 
 /// El ancho que esmerila el compositor (`GLASS_SIDEBAR_WIDTH`): ni un píxel más.
@@ -145,10 +146,6 @@ fn sort_button() -> (gtk4::MenuButton, Vec<(&'static str, gtk4::Image)>) {
     (button, checks)
 }
 
-fn controls() -> WindowControls {
-    WindowControls::builder().side(PackType::Start).valign(Align::Center).build()
-}
-
 pub fn category_label(c: Category) -> &'static str {
     match c {
         Category::All => t("passwords.cat_all"),
@@ -198,13 +195,8 @@ impl Shell {
         // ellos; la barra no puede salirse del cristal.
         side.set_layout_manager(Some(malus_de_ui::fixed_width::FixedWidthLayout::new(SIDEBAR_WIDTH)));
         let (side_toggle_pill, side_toggle) = sidebar_button();
-        let side_header = GtkBox::builder()
-            .spacing(8)
-            .margin_start(SIDEBAR_INSET)
-            .margin_end(SIDEBAR_INSET)
-            .css_classes(["pw-side-header"])
-            .build();
-        side_header.append(&controls());
+        let side_header = lights::window_header(8);
+        side_header.add_css_class("pw-side-header");
         side_header.append(&GtkBox::builder().hexpand(true).build());
         side_header.append(&side_toggle_pill);
         side.append(&WindowHandle::builder().child(&side_header).build());
@@ -262,7 +254,7 @@ impl Shell {
         // ---- Lista ----
         let (list_toggle_pill, list_toggle) = sidebar_button();
         let collapsed_controls = GtkBox::builder().spacing(10).visible(false).build();
-        collapsed_controls.append(&controls());
+        collapsed_controls.append(&lights::header_controls());
         collapsed_controls.append(&list_toggle_pill);
         // Sangrado como el contenido de las filas (`box.pw-row`), para que el título quede sobre
         // los iconos de la lista.
@@ -277,7 +269,8 @@ impl Shell {
         titles.append(&title);
         titles.append(&subtitle);
 
-        let list_header = GtkBox::builder().spacing(8).css_classes(["pw-list-header"]).build();
+        let list_header = lights::header_bar(8);
+        list_header.add_css_class("pw-list-header");
         list_header.append(&collapsed_controls);
         list_header.append(&titles);
         let (sort_button, sort_checks) = sort_button();

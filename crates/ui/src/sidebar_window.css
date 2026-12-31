@@ -36,8 +36,8 @@ window.malus-sidebar-window {
 }
 
 .sidebar-windowcontrols {
-    min-height: 52px;
-    padding: 0px 4px 0px 6px;
+    min-height: 53px;
+    padding: 0px 8px 0px 6px;
     background: transparent;
     border-color: transparent;
     box-shadow: none;

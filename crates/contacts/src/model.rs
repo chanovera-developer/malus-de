@@ -190,6 +190,10 @@ pub struct Contact {
     pub id: String,
     #[serde(default)]
     pub account_id: String,
+    /// Identificador remoto estable (Google `resourceName`, UID de vCard o ID de Graph)
+    /// para sincronizar sin duplicar tarjetas ni perder preferencias locales.
+    #[serde(default)]
+    pub remote_uid: Option<String>,
     #[serde(default)]
     pub is_company: bool,
     #[serde(default)]
@@ -278,6 +282,7 @@ impl Default for Contact {
         Self {
             id: new_id("ct"),
             account_id: "local".to_string(),
+            remote_uid: None,
             is_company: false,
             prefix: String::new(),
             first_name: String::new(),
@@ -1211,6 +1216,72 @@ impl ContactsBook {
             list.member_ids.retain(|m| m != id);
         }
         self.contacts.len() != before
+    }
+
+    /// Reconcilia las tarjetas descargadas de una cuenta remota (`account_id`) preservando
+    /// tarjetas locales y metadatos propios (`id`, `poster_palette`, `allowed_contact`, `blocked`, `is_me`).
+    pub fn merge_remote_account_contacts(
+        &mut self,
+        account_id: &str,
+        fetched: Vec<Contact>,
+    ) -> usize {
+        let mut seen_uids: HashSet<String> = HashSet::new();
+        let mut updated_or_added = 0usize;
+
+        for mut incoming in fetched {
+            incoming.account_id = account_id.to_string();
+            let Some(uid) = incoming.remote_uid.clone() else {
+                continue;
+            };
+            seen_uids.insert(uid.clone());
+
+            if let Some(existing) = self
+                .contacts
+                .iter_mut()
+                .find(|c| c.account_id == account_id && c.remote_uid.as_deref() == Some(uid.as_str()))
+            {
+                let keep_id = existing.id.clone();
+                let keep_palette = existing.poster_palette;
+                let keep_allowed = existing.allowed_contact;
+                let keep_blocked = existing.blocked;
+                let keep_me = existing.is_me;
+                let keep_override = existing.show_last_before_first_override;
+                let keep_photo = existing.photo_b64.clone();
+
+                *existing = incoming;
+                existing.id = keep_id;
+                existing.poster_palette = keep_palette;
+                existing.allowed_contact = keep_allowed;
+                existing.blocked = keep_blocked;
+                existing.is_me = keep_me;
+                existing.show_last_before_first_override = keep_override;
+                if existing.photo_b64.is_none() {
+                    existing.photo_b64 = keep_photo;
+                }
+                updated_or_added += 1;
+            } else {
+                self.contacts.push(incoming);
+                updated_or_added += 1;
+            }
+        }
+
+        // Retirar tarjetas remotas de esta cuenta que ya no existen en el servidor
+        let removed_ids: Vec<String> = self
+            .contacts
+            .iter()
+            .filter(|c| {
+                c.account_id == account_id
+                    && c.remote_uid
+                        .as_deref()
+                        .is_some_and(|u| !seen_uids.contains(u))
+            })
+            .map(|c| c.id.clone())
+            .collect();
+        for rid in removed_ids {
+            self.remove_contact(&rid);
+        }
+
+        updated_or_added
     }
 }
 

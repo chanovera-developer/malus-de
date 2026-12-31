@@ -1,49 +1,64 @@
-//! Modo Edición de la tarjeta del contacto (idéntico al formulario de macOS Contactos).
+//! Modo Edición de la tarjeta del contacto (fiel al diseño, alineación en rejilla y menús de macOS Tahoe).
 
 use super::avatar::{build_avatar, AvatarStyle};
+use super::glass_fx::wrap_cc_glass_accent_button;
 use contacts_core::model::{
     Contact, ContactsSettings, FieldKind, LabeledValue, PostalAddress, ServiceHandle,
     POSTER_PALETTES,
 };
+use gtk4::cairo::{LineCap, LineJoin};
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, Entry, Label, Orientation, PolicyType, ScrolledWindow, TextView,
-    WindowHandle,
+    Align, Box as GtkBox, Button, DrawingArea, Entry, Grid, Label, Orientation, Overlay,
+    PolicyType, ScrolledWindow, TextView, WindowHandle,
 };
 use malus_de_common::i18n::t;
+use malus_de_ui::bubble::Bubble;
 use malus_de_ui::checkbox;
-use malus_de_ui::select::Select;
+use malus_de_ui::select;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-const LABEL_COL_W: i32 = 104;
+const COL_GAP: i32 = 10;
+const OK_BTN_INSET: i32 = 12;
 
+/// Menú exacto de etiquetas de teléfono.
 pub const PHONE_LABELS: &[&str] = &[
     "celular",
     "iPhone",
+    "Apple Watch",
     "casa",
     "trabajo",
     "principal",
-    "fax de casa",
-    "fax del trabajo",
+    "fax casa",
+    "fax trabajo",
+    "otro fax",
+    "localizador",
     "otro",
 ];
 
-pub const EMAIL_LABELS: &[&str] = &["casa", "trabajo", "iCloud", "otro"];
+/// Menú exacto de etiquetas de correo electrónico.
+pub const EMAIL_LABELS: &[&str] = &["casa", "trabajo", "otro"];
+
+/// Menú exacto de etiquetas de página web.
 pub const URL_LABELS: &[&str] = &["página web", "casa", "trabajo", "otro"];
+
+/// Menú exacto de etiquetas de mensajería instantánea y dirección.
 pub const ADDR_LABELS: &[&str] = &["casa", "trabajo", "otro"];
+
+/// Menú exacto de servicios de mensajería instantánea.
 pub const IM_SERVICES: &[&str] = &[
-    "Jabber",
-    "WhatsApp",
-    "Telegram",
-    "Signal",
-    "Discord",
-    "Matrix",
-    "Slack",
     "Facebook",
+    "Gadu-Gadu",
     "Google Talk",
-    "IRC",
+    "ICQ",
+    "Jabber",
+    "MSN",
+    "QQ",
+    "Skype",
+    "Yahoo",
 ];
+
 pub const SOCIAL_SERVICES: &[&str] = &[
     "Twitter",
     "LinkedIn",
@@ -53,36 +68,52 @@ pub const SOCIAL_SERVICES: &[&str] = &[
     "Facebook",
     "Web",
 ];
+
+/// Menú exacto de tonos de llamada.
 pub const RINGTONES: &[&str] = &[
     "Reflejo",
     "Alba",
-    "Arboleda",
+    "Arbolada",
     "Arpegio",
-    "Cascabeles",
-    "Cima",
+    "Cazatesoros",
+    "Chalet",
     "Cuádruple",
-    "Despertar",
+    "Cuento",
+    "Desenredo",
     "Despegue",
-    "Espiral",
-    "Gajos",
+    "Espolvoreo",
+    "Gorjeo",
     "Inclinación",
-    "Malvado",
+    "Malteada",
     "Mercurio",
-    "Ondas",
-    "Radar",
+    "Pasos",
+    "Picoteo",
+    "Radial",
+    "Refugio",
+    "Semillero",
+    "Tetera",
+    "Titulares",
 ];
+
+/// Menú exacto de tonos de texto.
 pub const TEXT_TONES: &[&str] = &[
     "Nota",
+    "Acontecimiento",
     "Acorde",
-    "Bambú",
-    "Círculos",
-    "Completo",
-    "Hola",
-    "Ingreso",
-    "Palomitas",
-    "Pulso",
-    "Síntesis",
+    "Bienvenido",
+    "Deslizamiento",
+    "Gota de agua",
+    "Pasaje",
+    "Payasada",
+    "Portal",
+    "Rebote",
+    "Sonaja",
+    "Traspaso",
+    "Vítores",
+    "Clásico",
+    "Ninguno",
 ];
+
 pub const PRONOUN_PRESETS: &[&str] = &[
     "Seleccionar pronombres",
     "él / lo",
@@ -99,7 +130,7 @@ pub struct EditorCallbacks {
     pub on_draft_changed: Rc<dyn Fn(Contact)>,
 }
 
-/// Asegura que la copia de trabajo contenga al menos las filas de la plantilla + un campo pedido.
+/// Asegura que la copia de trabajo contenga las filas de la plantilla + un campo pedido.
 pub fn prepare_draft(
     contact: &Contact,
     settings: &ContactsSettings,
@@ -148,103 +179,59 @@ pub fn prepare_draft(
     d
 }
 
-/// Construye la vista de edición del contacto con formulario estructurado en dos columnas.
+/// Construye la vista de edición con `gtk4::Grid` de 2 columnas (eje vertical matemático exacto
+/// entre avatar/etiquetas y campos), inputs planos sin caja gris y botón «OK» de cristal.
 pub fn build_editor_view(
     draft: Contact,
     settings: &ContactsSettings,
     extra_fields: &[FieldKind],
     cb: EditorCallbacks,
-) -> GtkBox {
+) -> Overlay {
     let state = Rc::new(RefCell::new(draft));
-    let root = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .hexpand(true)
-        .vexpand(true)
-        .css_classes(["ct-editor-pane"])
+    let is_company = state.borrow().is_company;
+
+    let grid = Grid::builder()
+        .column_spacing(COL_GAP)
+        .row_spacing(5)
+        .halign(Align::Center)
+        .margin_top(48)
+        .margin_bottom(28)
+        .margin_start(24)
+        .margin_end(24)
         .build();
 
-    // Cabecera arrastrable con botón azul squircle «OK» concéntrico a la esquina de la ventana
-    let top = GtkBox::builder()
-        .margin_top(12)
-        .margin_end(12)
-        .margin_start(12)
-        .margin_bottom(4)
-        .build();
-    top.append(&GtkBox::builder().hexpand(true).build());
-    let ok_btn = Button::builder()
-        .label(t("common.ok"))
-        .has_frame(false)
-        .css_classes(["ct-ok-btn"])
-        .build();
-    ok_btn.set_focus_on_click(false);
-    {
-        let st = state.clone();
-        let on_commit = cb.on_commit.clone();
-        ok_btn.connect_clicked(move |_| {
-            let mut finished = st.borrow().clone();
-            finished.prune_empty_entries();
-            on_commit(finished);
-        });
+    let mut row_idx: i32 = 0;
+    fn attach_pair(
+        grid: &Grid,
+        row_idx: &mut i32,
+        left: &impl IsA<gtk4::Widget>,
+        right: &impl IsA<gtk4::Widget>,
+    ) {
+        left.as_ref().set_halign(Align::End);
+        right.as_ref().set_halign(Align::Start);
+        grid.attach(left, 0, *row_idx, 1, 1);
+        grid.attach(right, 1, *row_idx, 1, 1);
+        *row_idx += 1;
     }
-    let ok_bg = gtk4::DrawingArea::builder()
-        .can_target(false)
-        .hexpand(false)
-        .vexpand(false)
-        .build();
-    let ok_w = ok_btn.downgrade();
-    ok_bg.set_draw_func(move |area, cr, w, h| {
-        let Some(b) = ok_w.upgrade() else { return };
-        let (wf, hf) = (f64::from(w), f64::from(h));
-        if wf < 2.0 || hf < 2.0 {
-            return;
-        }
-        let win_r = malus_de_common::config::DisplaysConfig::current_window_corner_radius();
-        let r = malus_de_ui::tokens::concentric_radius(win_r, 12.0, hf);
-        let acc = malus_de_ui::paint::theme_accent(area);
-        let flags = b.state_flags();
-        let mult = if flags.contains(gtk4::StateFlags::ACTIVE) {
-            0.88
-        } else if flags.contains(gtk4::StateFlags::PRELIGHT) {
-            1.08
-        } else {
-            1.0
+    macro_rules! push_pair {
+        ($left:expr, $right:expr) => {
+            attach_pair(&grid, &mut row_idx, $left, $right)
         };
-        let fill = malus_de_ui::tokens::Rgba::new(
-            (acc.r * mult).min(1.0),
-            (acc.g * mult).min(1.0),
-            (acc.b * mult).min(1.0),
-            1.0,
-        );
-        malus_de_ui::shape::squircle(cr, 0.0, 0.0, wf, hf, r);
-        malus_de_ui::shape::fill(cr, fill);
-    });
-    let ok_bg_ref = ok_bg.clone();
-    ok_btn.connect_state_flags_changed(move |_, _| ok_bg_ref.queue_draw());
-    let ok_ov = gtk4::Overlay::builder().child(&ok_bg).valign(Align::Center).build();
-    ok_ov.add_overlay(&ok_btn);
-    ok_ov.set_measure_overlay(&ok_btn, true);
-    top.append(&ok_ov);
-    root.append(&WindowHandle::builder().child(&top).build());
+    }
 
-    let form = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(8)
-        .margin_start(22)
-        .margin_end(22)
-        .margin_top(8)
-        .margin_bottom(24)
-        .build();
+    let has_opt = |k: FieldKind| {
+        extra_fields.contains(&k) || settings.template_fields.contains(&k)
+    };
 
-    // ---- Cabecera de identidad: avatar clicable + Nombre / Apellidos / Cargo / Empresa ----
-    let ident_row = GtkBox::new(Orientation::Horizontal, 14);
-    ident_row.set_margin_bottom(12);
-    ident_row.set_margin_start(26);
-
+    // ---- Fila 0: Avatar a la derecha de col 0 + Nombre/Empresa/Checkbox en col 1 ----
     let av_btn = Button::builder()
-        .child(&build_avatar(&state.borrow(), 66, AvatarStyle::Editor))
+        .child(&build_avatar(&state.borrow(), 62, AvatarStyle::Editor))
         .has_frame(false)
+        .halign(Align::End)
         .valign(Align::Start)
+        .margin_bottom(14)
         .tooltip_text(t("contacts.choose_custom_image"))
+        .css_classes(["ct-avatar-btn"])
         .build();
     av_btn.set_focus_on_click(false);
     {
@@ -252,88 +239,141 @@ pub fn build_editor_view(
         let on_pick = cb.on_pick_photo.clone();
         av_btn.connect_clicked(move |_| on_pick(st.borrow().clone()));
     }
-    ident_row.append(&av_btn);
 
     let ident_fields = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(3)
-        .hexpand(true)
+        .spacing(2)
+        .valign(Align::Center)
+        .margin_bottom(14)
         .build();
 
-    let has_opt = |k: FieldKind| {
-        extra_fields.contains(&k) || settings.template_fields.contains(&k)
+    let build_person_line = |primary: bool| -> GtkBox {
+        let css = if primary { "ct-edit-primary" } else { "ct-edit-secondary" };
+        let line = GtkBox::new(Orientation::Horizontal, 4);
+        if has_opt(FieldKind::Prefix) || !state.borrow().prefix.is_empty() {
+            let e = bound_entry(&state.borrow().prefix, t("contacts.field_prefix"), css, 5, {
+                let st = state.clone();
+                move |v| st.borrow_mut().prefix = v
+            });
+            line.append(&e);
+        }
+        let first_chars = (state.borrow().first_name.chars().count() as i32 + 1).clamp(7, 18);
+        let first_e = bound_entry(
+            &state.borrow().first_name,
+            t("contacts.ph_first_name"),
+            css,
+            first_chars,
+            {
+                let st = state.clone();
+                move |v| st.borrow_mut().first_name = v
+            },
+        );
+        line.append(&first_e);
+
+        if has_opt(FieldKind::MiddleName) || !state.borrow().middle_name.is_empty() {
+            let e = bound_entry(
+                &state.borrow().middle_name,
+                t("contacts.field_middle_name"),
+                css,
+                8,
+                {
+                    let st = state.clone();
+                    move |v| st.borrow_mut().middle_name = v
+                },
+            );
+            line.append(&e);
+        }
+
+        let last_chars = (state.borrow().last_name.chars().count() as i32 + 1).clamp(9, 18);
+        let last_e = bound_entry(
+            &state.borrow().last_name,
+            t("contacts.ph_last_name"),
+            css,
+            last_chars,
+            {
+                let st = state.clone();
+                move |v| st.borrow_mut().last_name = v
+            },
+        );
+        line.append(&last_e);
+
+        if has_opt(FieldKind::Suffix) || !state.borrow().suffix.is_empty() {
+            let e = bound_entry(&state.borrow().suffix, t("contacts.field_suffix"), css, 5, {
+                let st = state.clone();
+                move |v| st.borrow_mut().suffix = v
+            });
+            line.append(&e);
+        }
+        line
     };
 
-    // Prefijo / Nombre / Segundo nombre / Apellidos / Sufijo
-    let name_line = GtkBox::new(Orientation::Horizontal, 4);
-    if has_opt(FieldKind::Prefix) || !state.borrow().prefix.is_empty() {
-        let e = bound_entry(&state.borrow().prefix, t("contacts.field_prefix"), "ct-edit-name", {
+    let build_company_entry = |primary: bool| -> Entry {
+        let css = if primary { "ct-edit-primary" } else { "ct-edit-secondary" };
+        let chars = (state.borrow().company.chars().count() as i32 + 1).clamp(12, 24);
+        bound_entry(&state.borrow().company, t("contacts.ph_company"), css, chars, {
             let st = state.clone();
-            move |v| st.borrow_mut().prefix = v
-        });
-        e.set_width_chars(6);
-        name_line.append(&e);
-    }
-    let first_e = bound_entry(&state.borrow().first_name, t("contacts.ph_first_name"), "ct-edit-name", {
-        let st = state.clone();
-        move |v| st.borrow_mut().first_name = v
-    });
-    first_e.set_hexpand(true);
-    name_line.append(&first_e);
+            move |v| st.borrow_mut().company = v
+        })
+    };
 
-    if has_opt(FieldKind::MiddleName) || !state.borrow().middle_name.is_empty() {
-        let e = bound_entry(&state.borrow().middle_name, t("contacts.field_middle_name"), "ct-edit-name", {
-            let st = state.clone();
-            move |v| st.borrow_mut().middle_name = v
-        });
-        e.set_width_chars(10);
-        name_line.append(&e);
+    // Si «Empresa» está marcado, el campo Empresa sube a la línea principal arriba.
+    if is_company {
+        ident_fields.append(&build_company_entry(true));
+        ident_fields.append(&build_person_line(false));
+    } else {
+        ident_fields.append(&build_person_line(true));
+        if has_opt(FieldKind::JobTitle) || !state.borrow().job_title.is_empty() {
+            ident_fields.append(&bound_entry(
+                &state.borrow().job_title,
+                t("contacts.field_job_title"),
+                "ct-edit-secondary",
+                18,
+                {
+                    let st = state.clone();
+                    move |v| st.borrow_mut().job_title = v
+                },
+            ));
+        }
+        if has_opt(FieldKind::Department) || !state.borrow().department.is_empty() {
+            ident_fields.append(&bound_entry(
+                &state.borrow().department,
+                t("contacts.field_department"),
+                "ct-edit-secondary",
+                18,
+                {
+                    let st = state.clone();
+                    move |v| st.borrow_mut().department = v
+                },
+            ));
+        }
+        ident_fields.append(&build_company_entry(false));
     }
-
-    let last_e = bound_entry(&state.borrow().last_name, t("contacts.ph_last_name"), "ct-edit-name", {
-        let st = state.clone();
-        move |v| st.borrow_mut().last_name = v
-    });
-    last_e.set_hexpand(true);
-    name_line.append(&last_e);
-
-    if has_opt(FieldKind::Suffix) || !state.borrow().suffix.is_empty() {
-        let e = bound_entry(&state.borrow().suffix, t("contacts.field_suffix"), "ct-edit-name", {
-            let st = state.clone();
-            move |v| st.borrow_mut().suffix = v
-        });
-        e.set_width_chars(6);
-        name_line.append(&e);
-    }
-    ident_fields.append(&name_line);
 
     if has_opt(FieldKind::PhoneticName)
         || !state.borrow().phonetic_first.is_empty()
         || !state.borrow().phonetic_last.is_empty()
     {
         let ph_line = GtkBox::new(Orientation::Horizontal, 4);
-        let pf = bound_entry(
+        ph_line.append(&bound_entry(
             &state.borrow().phonetic_first,
             t("contacts.ph_phonetic_first"),
-            "ct-edit-sub",
+            "ct-edit-secondary",
+            12,
             {
                 let st = state.clone();
                 move |v| st.borrow_mut().phonetic_first = v
             },
-        );
-        pf.set_hexpand(true);
-        let pl = bound_entry(
+        ));
+        ph_line.append(&bound_entry(
             &state.borrow().phonetic_last,
             t("contacts.ph_phonetic_last"),
-            "ct-edit-sub",
+            "ct-edit-secondary",
+            12,
             {
                 let st = state.clone();
                 move |v| st.borrow_mut().phonetic_last = v
             },
-        );
-        pl.set_hexpand(true);
-        ph_line.append(&pf);
-        ph_line.append(&pl);
+        ));
         ident_fields.append(&ph_line);
     }
 
@@ -341,7 +381,8 @@ pub fn build_editor_view(
         ident_fields.append(&bound_entry(
             &state.borrow().nickname,
             t("contacts.field_nickname"),
-            "ct-edit-sub",
+            "ct-edit-secondary",
+            16,
             {
                 let st = state.clone();
                 move |v| st.borrow_mut().nickname = v
@@ -353,7 +394,8 @@ pub fn build_editor_view(
         ident_fields.append(&bound_entry(
             &state.borrow().maiden_name,
             t("contacts.field_maiden_name"),
-            "ct-edit-sub",
+            "ct-edit-secondary",
+            16,
             {
                 let st = state.clone();
                 move |v| st.borrow_mut().maiden_name = v
@@ -361,45 +403,12 @@ pub fn build_editor_view(
         ));
     }
 
-    if has_opt(FieldKind::JobTitle) || !state.borrow().job_title.is_empty() {
-        ident_fields.append(&bound_entry(
-            &state.borrow().job_title,
-            t("contacts.field_job_title"),
-            "ct-edit-sub",
-            {
-                let st = state.clone();
-                move |v| st.borrow_mut().job_title = v
-            },
-        ));
-    }
-
-    if has_opt(FieldKind::Department) || !state.borrow().department.is_empty() {
-        ident_fields.append(&bound_entry(
-            &state.borrow().department,
-            t("contacts.field_department"),
-            "ct-edit-sub",
-            {
-                let st = state.clone();
-                move |v| st.borrow_mut().department = v
-            },
-        ));
-    }
-
-    ident_fields.append(&bound_entry(
-        &state.borrow().company,
-        t("contacts.ph_company"),
-        "ct-edit-sub",
-        {
-            let st = state.clone();
-            move |v| st.borrow_mut().company = v
-        },
-    ));
-
     if has_opt(FieldKind::PhoneticCompany) || !state.borrow().phonetic_company.is_empty() {
         ident_fields.append(&bound_entry(
             &state.borrow().phonetic_company,
             t("contacts.field_phonetic_company"),
-            "ct-edit-sub",
+            "ct-edit-secondary",
+            18,
             {
                 let st = state.clone();
                 move |v| st.borrow_mut().phonetic_company = v
@@ -407,32 +416,39 @@ pub fn build_editor_view(
         ));
     }
 
+    // Checkbox «Empresa»
     let company_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
-        .spacing(6)
         .margin_top(3)
-        .margin_start(4)
+        .margin_start(3)
         .build();
-    let company_chk = checkbox::new(t("contacts.ph_company"), state.borrow().is_company);
+    let company_chk = checkbox::new(t("contacts.ph_company"), is_company);
+    company_chk.add_css_class("ct-company-chk");
     {
         let st = state.clone();
-        company_chk.connect_toggled(move |btn| st.borrow_mut().is_company = btn.is_active());
+        let on_redraft = cb.on_draft_changed.clone();
+        company_chk.connect_toggled(move |btn| {
+            let mut d = st.borrow().clone();
+            if d.is_company != btn.is_active() {
+                d.is_company = btn.is_active();
+                on_redraft(d);
+            }
+        });
     }
     company_row.append(&company_chk);
     ident_fields.append(&company_row);
-    ident_row.append(&ident_fields);
-    form.append(&ident_row);
+    push_pair!(&av_btn, &ident_fields);
 
     // ---- Teléfonos ----
     let phone_len = state.borrow().phones.len();
     for idx in 0..phone_len {
         let cur_lbl = state.borrow().phones[idx].label.clone();
         let cur_val = state.borrow().phones[idx].value.clone();
-        let row = make_labeled_select_row(
+        let show_minus = !cur_val.trim().is_empty() || phone_len > 1;
+        let left = make_left_label_widget(
             PHONE_LABELS,
             &cur_lbl,
-            &cur_val,
-            t("contacts.field_phone"),
+            show_minus,
             {
                 let st = state.clone();
                 move |new_lbl| {
@@ -443,14 +459,6 @@ pub fn build_editor_view(
             },
             {
                 let st = state.clone();
-                move |new_val| {
-                    if let Some(p) = st.borrow_mut().phones.get_mut(idx) {
-                        p.value = new_val;
-                    }
-                }
-            },
-            Some({
-                let st = state.clone();
                 let on_redraft = cb.on_draft_changed.clone();
                 move || {
                     let mut d = st.borrow().clone();
@@ -459,22 +467,17 @@ pub fn build_editor_view(
                     }
                     on_redraft(d);
                 }
-            }),
-            if idx + 1 == phone_len {
-                Some({
-                    let st = state.clone();
-                    let on_redraft = cb.on_draft_changed.clone();
-                    move || {
-                        let mut d = st.borrow().clone();
-                        d.phones.push(LabeledValue::new("iPhone", ""));
-                        on_redraft(d);
-                    }
-                })
-            } else {
-                None
             },
         );
-        form.append(&row);
+        let right = bound_entry(&cur_val, t("contacts.field_phone"), "ct-edit-val", 22, {
+            let st = state.clone();
+            move |new_val| {
+                if let Some(p) = st.borrow_mut().phones.get_mut(idx) {
+                    p.value = new_val;
+                }
+            }
+        });
+        push_pair!(&left, &right);
     }
 
     // ---- Correos electrónicos ----
@@ -482,11 +485,11 @@ pub fn build_editor_view(
     for idx in 0..email_len {
         let cur_lbl = state.borrow().emails[idx].label.clone();
         let cur_val = state.borrow().emails[idx].value.clone();
-        let row = make_labeled_select_row(
+        let show_minus = !cur_val.trim().is_empty() || email_len > 1;
+        let left = make_left_label_widget(
             EMAIL_LABELS,
             &cur_lbl,
-            &cur_val,
-            t("contacts.ph_email"),
+            show_minus,
             {
                 let st = state.clone();
                 move |new_lbl| {
@@ -497,14 +500,6 @@ pub fn build_editor_view(
             },
             {
                 let st = state.clone();
-                move |new_val| {
-                    if let Some(e) = st.borrow_mut().emails.get_mut(idx) {
-                        e.value = new_val;
-                    }
-                }
-            },
-            Some({
-                let st = state.clone();
                 let on_redraft = cb.on_draft_changed.clone();
                 move || {
                     let mut d = st.borrow().clone();
@@ -513,90 +508,93 @@ pub fn build_editor_view(
                     }
                     on_redraft(d);
                 }
-            }),
-            if idx + 1 == email_len {
-                Some({
-                    let st = state.clone();
-                    let on_redraft = cb.on_draft_changed.clone();
-                    move || {
-                        let mut d = st.borrow().clone();
-                        d.emails.push(LabeledValue::new("trabajo", ""));
-                        on_redraft(d);
-                    }
-                })
-            } else {
-                None
             },
         );
-        form.append(&row);
-    }
-
-    // ---- Pronombres ----
-    if has_opt(FieldKind::Pronouns) || !state.borrow().pronouns.is_empty() {
-        let row = GtkBox::new(Orientation::Horizontal, 8);
-        row.append(&spacer_action_slot());
-        row.append(&right_label(t("contacts.lbl_pronouns"), true));
-        let init_idx = PRONOUN_PRESETS
-            .iter()
-            .position(|&p| p == state.borrow().pronouns)
-            .unwrap_or(0);
-        let sel = Select::new(PRONOUN_PRESETS, init_idx as u32);
-        {
+        let right = bound_entry(&cur_val, t("contacts.ph_email"), "ct-edit-val", 22, {
             let st = state.clone();
-            sel.connect_changed(move |idx| {
-                let i = idx as usize;
-                st.borrow_mut().pronouns = if i == 0 {
-                    String::new()
-                } else {
-                    PRONOUN_PRESETS.get(i).copied().unwrap_or("").to_string()
-                };
-            });
-        }
-        row.append(sel.widget());
-        form.append(&row);
+            move |new_val| {
+                if let Some(e) = st.borrow_mut().emails.get_mut(idx) {
+                    e.value = new_val;
+                }
+            }
+        });
+        push_pair!(&left, &right);
     }
 
-    // ---- Tono de llamada y Tono de texto ----
+    // ---- Pronombres (se oculta cuando «Empresa» está marcado) ----
+    if !is_company && (has_opt(FieldKind::Pronouns) || !state.borrow().pronouns.is_empty()) {
+        let current = if state.borrow().pronouns.is_empty() {
+            PRONOUN_PRESETS[0].to_string()
+        } else {
+            state.borrow().pronouns.clone()
+        };
+        let muted_val = state.borrow().pronouns.is_empty();
+        let picker = inline_menu_picker(
+            &current,
+            PRONOUN_PRESETS,
+            None,
+            false,
+            if muted_val { PickerLook::MutedChevronDown } else { PickerLook::Value },
+            false,
+            {
+                let st = state.clone();
+                let on_redraft = cb.on_draft_changed.clone();
+                move |chosen| {
+                    let mut d = st.borrow().clone();
+                    d.pronouns = if chosen == PRONOUN_PRESETS[0] {
+                        String::new()
+                    } else {
+                        chosen
+                    };
+                    on_redraft(d);
+                }
+            },
+        );
+        push_pair!(&right_muted_label(t("contacts.lbl_pronouns")), &picker);
+    }
+
+    // ---- Tono de llamada ----
     if has_opt(FieldKind::Ringtone) || !state.borrow().ringtone.is_empty() {
-        let row = GtkBox::new(Orientation::Horizontal, 8);
-        row.append(&spacer_action_slot());
-        row.append(&right_label(t("contacts.lbl_ringtone"), true));
-        let idx = RINGTONES
-            .iter()
-            .position(|&r| r == state.borrow().ringtone)
-            .unwrap_or(0);
-        let sel = Select::new(RINGTONES, idx as u32);
-        {
-            let st = state.clone();
-            sel.connect_changed(move |i| {
-                if let Some(&name) = RINGTONES.get(i as usize) {
-                    st.borrow_mut().ringtone = name.to_string();
-                }
-            });
-        }
-        row.append(sel.widget());
-        form.append(&row);
+        let cur = if state.borrow().ringtone.is_empty() {
+            "Reflejo".to_string()
+        } else {
+            state.borrow().ringtone.clone()
+        };
+        let picker = inline_menu_picker(
+            &cur,
+            RINGTONES,
+            Some(("Predeterminado", "Reflejo")),
+            false,
+            PickerLook::Value,
+            true,
+            {
+                let st = state.clone();
+                move |chosen| st.borrow_mut().ringtone = chosen
+            },
+        );
+        push_pair!(&right_muted_label(t("contacts.lbl_ringtone")), &picker);
     }
 
+    // ---- Tono de texto ----
     if has_opt(FieldKind::TextTone) || !state.borrow().text_tone.is_empty() {
-        let row = GtkBox::new(Orientation::Horizontal, 8);
-        row.append(&spacer_action_slot());
-        row.append(&right_label(t("contacts.lbl_text_tone"), true));
-        let idx = TEXT_TONES
-            .iter()
-            .position(|&r| r == state.borrow().text_tone)
-            .unwrap_or(0);
-        let sel = Select::new(TEXT_TONES, idx as u32);
-        {
-            let st = state.clone();
-            sel.connect_changed(move |i| {
-                if let Some(&name) = TEXT_TONES.get(i as usize) {
-                    st.borrow_mut().text_tone = name.to_string();
-                }
-            });
-        }
-        row.append(sel.widget());
-        form.append(&row);
+        let cur = if state.borrow().text_tone.is_empty() {
+            "Nota".to_string()
+        } else {
+            state.borrow().text_tone.clone()
+        };
+        let picker = inline_menu_picker(
+            &cur,
+            TEXT_TONES,
+            Some(("Predeterminado", "Nota")),
+            false,
+            PickerLook::Value,
+            true,
+            {
+                let st = state.clone();
+                move |chosen| st.borrow_mut().text_tone = chosen
+            },
+        );
+        push_pair!(&right_muted_label(t("contacts.lbl_text_tone")), &picker);
     }
 
     // ---- Páginas web ----
@@ -604,11 +602,11 @@ pub fn build_editor_view(
     for idx in 0..url_len {
         let cur_lbl = state.borrow().urls[idx].label.clone();
         let cur_val = state.borrow().urls[idx].value.clone();
-        let row = make_labeled_select_row(
+        let show_minus = !cur_val.trim().is_empty() || url_len > 1;
+        let left = make_left_label_widget(
             URL_LABELS,
             &cur_lbl,
-            &cur_val,
-            "URL",
+            show_minus,
             {
                 let st = state.clone();
                 move |new_lbl| {
@@ -619,14 +617,6 @@ pub fn build_editor_view(
             },
             {
                 let st = state.clone();
-                move |new_val| {
-                    if let Some(u) = st.borrow_mut().urls.get_mut(idx) {
-                        u.value = new_val;
-                    }
-                }
-            },
-            Some({
-                let st = state.clone();
                 let on_redraft = cb.on_draft_changed.clone();
                 move || {
                     let mut d = st.borrow().clone();
@@ -635,66 +625,60 @@ pub fn build_editor_view(
                     }
                     on_redraft(d);
                 }
-            }),
-            None::<fn()>,
+            },
         );
-        form.append(&row);
+        let right = bound_entry(&cur_val, "URL", "ct-edit-val", 22, {
+            let st = state.clone();
+            move |new_val| {
+                if let Some(u) = st.borrow_mut().urls.get_mut(idx) {
+                    u.value = new_val;
+                }
+            }
+        });
+        push_pair!(&left, &right);
     }
 
     // ---- Cumpleaños ----
     if has_opt(FieldKind::Birthday) || !state.borrow().birthday.is_empty() {
-        let row = GtkBox::new(Orientation::Horizontal, 8);
-        row.append(&spacer_action_slot());
-        row.append(&right_label(t("contacts.lbl_birthday"), true));
         let e = bound_entry(
             &state.borrow().birthday,
             t("contacts.ph_birthday"),
             "ct-edit-val",
+            18,
             {
                 let st = state.clone();
                 move |v| st.borrow_mut().birthday = v
             },
         );
-        e.set_hexpand(true);
-        row.append(&e);
-        form.append(&row);
+        push_pair!(&right_muted_label(t("contacts.lbl_birthday")), &e);
     }
 
     if has_opt(FieldKind::LunarBirthday) || !state.borrow().lunar_birthday.is_empty() {
-        let row = GtkBox::new(Orientation::Horizontal, 8);
-        row.append(&spacer_action_slot());
-        row.append(&right_label(t("contacts.field_lunar_birthday"), true));
         let e = bound_entry(
             &state.borrow().lunar_birthday,
             t("contacts.ph_birthday"),
             "ct-edit-val",
+            18,
             {
                 let st = state.clone();
                 move |v| st.borrow_mut().lunar_birthday = v
             },
         );
-        e.set_hexpand(true);
-        row.append(&e);
-        form.append(&row);
+        push_pair!(&right_muted_label(t("contacts.field_lunar_birthday")), &e);
     }
 
-    // ---- Código de verificación ----
     if has_opt(FieldKind::VerificationCode) || !state.borrow().verification_code.is_empty() {
-        let row = GtkBox::new(Orientation::Horizontal, 8);
-        row.append(&spacer_action_slot());
-        row.append(&right_label(t("contacts.field_verification_code"), true));
         let e = bound_entry(
             &state.borrow().verification_code,
             t("contacts.field_verification_code"),
             "ct-edit-val",
+            18,
             {
                 let st = state.clone();
                 move |v| st.borrow_mut().verification_code = v
             },
         );
-        e.set_hexpand(true);
-        row.append(&e);
-        form.append(&row);
+        push_pair!(&right_muted_label(t("contacts.field_verification_code")), &e);
     }
 
     // ---- Fechas extra ----
@@ -702,11 +686,10 @@ pub fn build_editor_view(
     for idx in 0..date_len {
         let cur_lbl = state.borrow().dates[idx].label.clone();
         let cur_val = state.borrow().dates[idx].value.clone();
-        let row = make_labeled_select_row(
+        let left = make_left_label_widget(
             &["aniversario", "otro"],
             &cur_lbl,
-            &cur_val,
-            t("contacts.ph_birthday"),
+            true,
             {
                 let st = state.clone();
                 move |l| {
@@ -717,14 +700,6 @@ pub fn build_editor_view(
             },
             {
                 let st = state.clone();
-                move |v| {
-                    if let Some(d) = st.borrow_mut().dates.get_mut(idx) {
-                        d.value = v;
-                    }
-                }
-            },
-            Some({
-                let st = state.clone();
                 let on_redraft = cb.on_draft_changed.clone();
                 move || {
                     let mut d = st.borrow().clone();
@@ -733,10 +708,17 @@ pub fn build_editor_view(
                     }
                     on_redraft(d);
                 }
-            }),
-            None::<fn()>,
+            },
         );
-        form.append(&row);
+        let right = bound_entry(&cur_val, t("contacts.ph_birthday"), "ct-edit-val", 18, {
+            let st = state.clone();
+            move |v| {
+                if let Some(d) = st.borrow_mut().dates.get_mut(idx) {
+                    d.value = v;
+                }
+            }
+        });
+        push_pair!(&left, &right);
     }
 
     // ---- Relaciones ----
@@ -744,11 +726,10 @@ pub fn build_editor_view(
     for idx in 0..rel_len {
         let cur_lbl = state.borrow().relations[idx].label.clone();
         let cur_val = state.borrow().relations[idx].value.clone();
-        let row = make_labeled_select_row(
+        let left = make_left_label_widget(
             &["pareja", "madre", "padre", "hermano/a", "amigo/a", "asistente", "jefe/a"],
             &cur_lbl,
-            &cur_val,
-            t("contacts.ph_name"),
+            true,
             {
                 let st = state.clone();
                 move |l| {
@@ -759,14 +740,6 @@ pub fn build_editor_view(
             },
             {
                 let st = state.clone();
-                move |v| {
-                    if let Some(r) = st.borrow_mut().relations.get_mut(idx) {
-                        r.value = v;
-                    }
-                }
-            },
-            Some({
-                let st = state.clone();
                 let on_redraft = cb.on_draft_changed.clone();
                 move || {
                     let mut d = st.borrow().clone();
@@ -775,42 +748,51 @@ pub fn build_editor_view(
                     }
                     on_redraft(d);
                 }
-            }),
-            None::<fn()>,
+            },
         );
-        form.append(&row);
+        let right = bound_entry(&cur_val, t("contacts.ph_name"), "ct-edit-val", 18, {
+            let st = state.clone();
+            move |v| {
+                if let Some(r) = st.borrow_mut().relations.get_mut(idx) {
+                    r.value = v;
+                }
+            }
+        });
+        push_pair!(&left, &right);
     }
 
     // ---- Mensajería instantánea ----
     let im_len = state.borrow().ims.len();
     for idx in 0..im_len {
         let cur = state.borrow().ims[idx].clone();
-        let row = GtkBox::new(Orientation::Horizontal, 6);
-        row.append(&make_minus_btn({
-            let st = state.clone();
-            let on_redraft = cb.on_draft_changed.clone();
-            move || {
-                let mut d = st.borrow().clone();
-                if idx < d.ims.len() {
-                    d.ims.remove(idx);
+        let show_minus = !cur.username.trim().is_empty() || im_len > 1;
+        let left = make_left_label_widget(
+            ADDR_LABELS,
+            &cur.label,
+            show_minus,
+            {
+                let st = state.clone();
+                move |lbl| {
+                    if let Some(item) = st.borrow_mut().ims.get_mut(idx) {
+                        item.label = lbl;
+                    }
                 }
-                on_redraft(d);
-            }
-        }));
-        let lbl_idx = ADDR_LABELS.iter().position(|&l| l == cur.label).unwrap_or(0);
-        let lbl_sel = Select::new(ADDR_LABELS, lbl_idx as u32);
-        lbl_sel.widget().set_width_request(LABEL_COL_W);
-        {
-            let st = state.clone();
-            lbl_sel.connect_changed(move |i| {
-                if let (Some(item), Some(&lbl)) = (st.borrow_mut().ims.get_mut(idx), ADDR_LABELS.get(i as usize)) {
-                    item.label = lbl.to_string();
+            },
+            {
+                let st = state.clone();
+                let on_redraft = cb.on_draft_changed.clone();
+                move || {
+                    let mut d = st.borrow().clone();
+                    if idx < d.ims.len() {
+                        d.ims.remove(idx);
+                    }
+                    on_redraft(d);
                 }
-            });
-        }
-        row.append(lbl_sel.widget());
+            },
+        );
 
-        let user_e = bound_entry(&cur.username, t("contacts.ph_username"), "ct-edit-val", {
+        let right_box = GtkBox::new(Orientation::Horizontal, 4);
+        let user_e = bound_entry(&cur.username, t("contacts.ph_username"), "ct-edit-val", 14, {
             let st = state.clone();
             move |v| {
                 if let Some(item) = st.borrow_mut().ims.get_mut(idx) {
@@ -818,61 +800,57 @@ pub fn build_editor_view(
                 }
             }
         });
-        user_e.set_hexpand(true);
-        row.append(&user_e);
+        right_box.append(&user_e);
 
-        let srv_idx = IM_SERVICES
-            .iter()
-            .position(|&s| s.eq_ignore_ascii_case(&cur.service))
-            .unwrap_or(0);
-        let srv_sel = Select::new(IM_SERVICES, srv_idx as u32);
-        {
-            let st = state.clone();
-            srv_sel.connect_changed(move |i| {
-                if let (Some(item), Some(&srv)) = (st.borrow_mut().ims.get_mut(idx), IM_SERVICES.get(i as usize)) {
-                    item.service = srv.to_string();
+        let srv_picker = inline_menu_picker(
+            &cur.service,
+            IM_SERVICES,
+            None,
+            false,
+            PickerLook::Value,
+            false,
+            {
+                let st = state.clone();
+                move |srv| {
+                    if let Some(item) = st.borrow_mut().ims.get_mut(idx) {
+                        item.service = srv;
+                    }
                 }
-            });
-        }
-        row.append(srv_sel.widget());
-        form.append(&row);
+            },
+        );
+        right_box.append(&srv_picker);
+        push_pair!(&left, &right_box);
     }
 
     // ---- Perfiles sociales ----
     let soc_len = state.borrow().socials.len();
     for idx in 0..soc_len {
         let cur = state.borrow().socials[idx].clone();
-        let row = GtkBox::new(Orientation::Horizontal, 6);
-        row.append(&make_minus_btn({
-            let st = state.clone();
-            let on_redraft = cb.on_draft_changed.clone();
-            move || {
-                let mut d = st.borrow().clone();
-                if idx < d.socials.len() {
-                    d.socials.remove(idx);
+        let left = make_left_label_widget(
+            SOCIAL_SERVICES,
+            &cur.service,
+            true,
+            {
+                let st = state.clone();
+                move |srv| {
+                    if let Some(item) = st.borrow_mut().socials.get_mut(idx) {
+                        item.service = srv;
+                    }
                 }
-                on_redraft(d);
-            }
-        }));
-        let srv_idx = SOCIAL_SERVICES
-            .iter()
-            .position(|&s| s.eq_ignore_ascii_case(&cur.service))
-            .unwrap_or(0);
-        let srv_sel = Select::new(SOCIAL_SERVICES, srv_idx as u32);
-        srv_sel.widget().set_width_request(LABEL_COL_W);
-        {
-            let st = state.clone();
-            srv_sel.connect_changed(move |i| {
-                if let (Some(item), Some(&srv)) =
-                    (st.borrow_mut().socials.get_mut(idx), SOCIAL_SERVICES.get(i as usize))
-                {
-                    item.service = srv.to_string();
+            },
+            {
+                let st = state.clone();
+                let on_redraft = cb.on_draft_changed.clone();
+                move || {
+                    let mut d = st.borrow().clone();
+                    if idx < d.socials.len() {
+                        d.socials.remove(idx);
+                    }
+                    on_redraft(d);
                 }
-            });
-        }
-        row.append(srv_sel.widget());
-
-        let user_e = bound_entry(&cur.username, "@usuario", "ct-edit-val", {
+            },
+        );
+        let user_e = bound_entry(&cur.username, "@usuario", "ct-edit-val", 18, {
             let st = state.clone();
             move |v| {
                 if let Some(item) = st.borrow_mut().socials.get_mut(idx) {
@@ -880,53 +858,45 @@ pub fn build_editor_view(
                 }
             }
         });
-        user_e.set_hexpand(true);
-        row.append(&user_e);
-        form.append(&row);
+        push_pair!(&left, &user_e);
     }
 
     // ---- Direcciones postales ----
     let addr_len = state.borrow().addresses.len();
     for idx in 0..addr_len {
         let cur = state.borrow().addresses[idx].clone();
-        let row = GtkBox::new(Orientation::Horizontal, 6);
-        let minus = make_minus_btn({
-            let st = state.clone();
-            let on_redraft = cb.on_draft_changed.clone();
-            move || {
-                let mut d = st.borrow().clone();
-                if idx < d.addresses.len() {
-                    d.addresses.remove(idx);
+        let show_minus = !cur.is_empty() || addr_len > 1;
+        let left = make_left_label_widget(
+            ADDR_LABELS,
+            &cur.label,
+            show_minus,
+            {
+                let st = state.clone();
+                move |lbl| {
+                    if let Some(a) = st.borrow_mut().addresses.get_mut(idx) {
+                        a.label = lbl;
+                    }
                 }
-                on_redraft(d);
-            }
-        });
-        minus.set_valign(Align::Start);
-        minus.set_margin_top(4);
-        row.append(&minus);
-
-        let lbl_idx = ADDR_LABELS.iter().position(|&l| l == cur.label).unwrap_or(0);
-        let lbl_sel = Select::new(ADDR_LABELS, lbl_idx as u32);
-        lbl_sel.widget().set_width_request(LABEL_COL_W);
-        lbl_sel.widget().set_valign(Align::Start);
-        {
-            let st = state.clone();
-            lbl_sel.connect_changed(move |i| {
-                if let (Some(a), Some(&lbl)) =
-                    (st.borrow_mut().addresses.get_mut(idx), ADDR_LABELS.get(i as usize))
-                {
-                    a.label = lbl.to_string();
+            },
+            {
+                let st = state.clone();
+                let on_redraft = cb.on_draft_changed.clone();
+                move || {
+                    let mut d = st.borrow().clone();
+                    if idx < d.addresses.len() {
+                        d.addresses.remove(idx);
+                    }
+                    on_redraft(d);
                 }
-            });
-        }
-        row.append(lbl_sel.widget());
+            },
+        );
+        left.set_valign(Align::Start);
 
         let col = GtkBox::builder()
             .orientation(Orientation::Vertical)
-            .spacing(3)
-            .hexpand(true)
+            .spacing(2)
             .build();
-        col.append(&bound_entry(&cur.street, t("contacts.ph_street"), "ct-edit-val", {
+        col.append(&bound_entry(&cur.street, t("contacts.ph_street"), "ct-edit-val", 22, {
             let st = state.clone();
             move |v| {
                 if let Some(a) = st.borrow_mut().addresses.get_mut(idx) {
@@ -934,39 +904,33 @@ pub fn build_editor_view(
                 }
             }
         }));
-        let city_line = GtkBox::new(Orientation::Horizontal, 4);
-        let cp = bound_entry(&cur.postal_code, t("contacts.ph_postal_code"), "ct-edit-val", {
+        let city_line = GtkBox::new(Orientation::Horizontal, 2);
+        city_line.append(&bound_entry(&cur.postal_code, t("contacts.ph_postal_code"), "ct-edit-val", 5, {
             let st = state.clone();
             move |v| {
                 if let Some(a) = st.borrow_mut().addresses.get_mut(idx) {
                     a.postal_code = v;
                 }
             }
-        });
-        cp.set_width_chars(7);
-        let city = bound_entry(&cur.city, t("contacts.ph_city"), "ct-edit-val", {
+        }));
+        city_line.append(&bound_entry(&cur.city, t("contacts.ph_city"), "ct-edit-val", 8, {
             let st = state.clone();
             move |v| {
                 if let Some(a) = st.borrow_mut().addresses.get_mut(idx) {
                     a.city = v;
                 }
             }
-        });
-        city.set_hexpand(true);
-        let state_e = bound_entry(&cur.state, t("contacts.ph_state"), "ct-edit-val", {
+        }));
+        city_line.append(&bound_entry(&cur.state, t("contacts.ph_state"), "ct-edit-val", 8, {
             let st = state.clone();
             move |v| {
                 if let Some(a) = st.borrow_mut().addresses.get_mut(idx) {
                     a.state = v;
                 }
             }
-        });
-        state_e.set_width_chars(10);
-        city_line.append(&cp);
-        city_line.append(&city);
-        city_line.append(&state_e);
+        }));
         col.append(&city_line);
-        col.append(&bound_entry(&cur.country, t("contacts.ph_country"), "ct-edit-val", {
+        col.append(&bound_entry(&cur.country, t("contacts.ph_country"), "ct-edit-val", 22, {
             let st = state.clone();
             move |v| {
                 if let Some(a) = st.borrow_mut().addresses.get_mut(idx) {
@@ -974,30 +938,20 @@ pub fn build_editor_view(
                 }
             }
         }));
-        row.append(&col);
-        form.append(&row);
+        push_pair!(&left, &col);
     }
 
-    // ---- Notas ----
-    let note_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .margin_top(6)
-        .build();
-    note_row.append(&spacer_action_slot());
-    let note_lbl = right_label(t("contacts.lbl_note"), true);
+    // ---- Nota (limpia, sin recuadro gris) ----
+    let note_lbl = right_muted_label(t("contacts.lbl_note"));
     note_lbl.set_valign(Align::Start);
     note_lbl.set_margin_top(6);
-    note_row.append(&note_lbl);
 
     let tv = TextView::builder()
         .wrap_mode(gtk4::WrapMode::WordChar)
-        .hexpand(true)
-        .height_request(76)
-        .margin_top(6)
-        .margin_bottom(6)
-        .margin_start(8)
-        .margin_end(8)
+        .width_request(210)
+        .height_request(52)
+        .margin_top(4)
+        .margin_start(4)
         .css_classes(["ct-notes-edit"])
         .build();
     tv.buffer().set_text(&state.borrow().notes);
@@ -1010,30 +964,32 @@ pub fn build_editor_view(
             st.borrow_mut().notes = txt;
         });
     }
-    let tv_wrap = malus_de_ui::field::wrap(&tv, None);
-    note_row.append(&tv_wrap);
-    form.append(&note_row);
+    push_pair!(&note_lbl, &tv);
 
     // ---- Color del póster ----
-    let swatch_row = GtkBox::builder()
+    let dots = GtkBox::builder()
         .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .margin_top(8)
+        .spacing(7)
+        .margin_top(4)
+        .margin_start(4)
         .build();
-    swatch_row.append(&spacer_action_slot());
-    swatch_row.append(&right_label(t("contacts.lbl_poster"), true));
-    let dots = GtkBox::new(Orientation::Horizontal, 8);
     let current_pal = state.borrow().poster_palette;
     for (pidx, (_, top, _, bot)) in POSTER_PALETTES.iter().enumerate() {
-        let dot = gtk4::DrawingArea::builder()
-            .content_width(18)
-            .content_height(18)
+        let dot = DrawingArea::builder()
+            .content_width(16)
+            .content_height(16)
             .can_target(false)
             .build();
         let (t_c, b_c) = (*top, *bot);
         dot.set_draw_func(move |_, cr, w, h| {
             let r = f64::from(w.min(h)) * 0.5;
-            cr.arc(f64::from(w) * 0.5, f64::from(h) * 0.5, r, 0.0, std::f64::consts::TAU);
+            cr.arc(
+                f64::from(w) * 0.5,
+                f64::from(h) * 0.5,
+                r,
+                0.0,
+                std::f64::consts::TAU,
+            );
             let g = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, f64::from(h));
             g.add_color_stop_rgb(0.0, t_c[0], t_c[1], t_c[2]);
             g.add_color_stop_rgb(1.0, b_c[0], b_c[1], b_c[2]);
@@ -1058,16 +1014,61 @@ pub fn build_editor_view(
         });
         dots.append(&b);
     }
-    swatch_row.append(&dots);
-    form.append(&swatch_row);
+    let poster_lbl = right_muted_label(t("contacts.lbl_poster"));
+    poster_lbl.set_margin_top(4);
+    push_pair!(&poster_lbl, &dots);
 
+    // ---- Scroll a altura completa + barra flotante transparente con botón «OK» de cristal ----
     let scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vexpand(true)
         .hexpand(true)
-        .child(&form)
+        .child(&grid)
+        .css_classes(["ct-editor-pane", "ct-poster-scroll"])
         .build();
-    root.append(&scroll);
+
+    let root = Overlay::builder()
+        .child(&scroll)
+        .hexpand(true)
+        .vexpand(true)
+        .css_classes(["ct-editor-pane"])
+        .build();
+
+    let top = GtkBox::builder()
+        .margin_top(OK_BTN_INSET)
+        .margin_end(OK_BTN_INSET)
+        .margin_start(OK_BTN_INSET)
+        .css_classes(["ct-editor-topbar"])
+        .build();
+    top.append(&GtkBox::builder().hexpand(true).build());
+
+    let ok_btn = Button::builder()
+        .label("OK")
+        .has_frame(false)
+        .css_classes(["ct-ok-btn"])
+        .build();
+    ok_btn.set_focus_on_click(false);
+    {
+        let st = state.clone();
+        let on_commit = cb.on_commit.clone();
+        ok_btn.connect_clicked(move |_| {
+            let mut finished = st.borrow().clone();
+            finished.prune_empty_entries();
+            on_commit(finished);
+        });
+    }
+    let ok_glass = wrap_cc_glass_accent_button(&ok_btn, f64::from(OK_BTN_INSET));
+    top.append(&ok_glass);
+
+    let top_handle = WindowHandle::builder()
+        .child(&top)
+        .valign(Align::Start)
+        .hexpand(true)
+        .css_classes(["ct-editor-topbar"])
+        .build();
+    root.add_overlay(&top_handle);
+    root.set_measure_overlay(&top_handle, false);
+
     root
 }
 
@@ -1075,33 +1076,28 @@ fn bound_entry(
     initial: &str,
     placeholder: &str,
     css: &str,
+    width_chars: i32,
     on_change: impl Fn(String) + 'static,
 ) -> Entry {
     let e = Entry::builder()
         .text(initial)
         .placeholder_text(placeholder)
+        .width_chars(width_chars)
         .has_frame(false)
-        .css_classes([css])
+        .css_classes(["flat", css])
         .build();
     e.connect_changed(move |entry| on_change(entry.text().to_string()));
     e
 }
 
-fn right_label(text: &str, muted: bool) -> Label {
+fn right_muted_label(text: &str) -> Label {
     Label::builder()
         .label(text)
         .xalign(1.0)
-        .width_request(LABEL_COL_W)
-        .css_classes([if muted {
-            "ct-edit-label-muted"
-        } else {
-            "ct-edit-label"
-        }])
+        .halign(Align::End)
+        .valign(Align::Center)
+        .css_classes(["ct-edit-label-muted"])
         .build()
-}
-
-fn spacer_action_slot() -> GtkBox {
-    GtkBox::builder().width_request(20).build()
 }
 
 fn make_minus_btn(on_click: impl Fn() + 'static) -> Button {
@@ -1115,54 +1111,239 @@ fn make_minus_btn(on_click: impl Fn() + 'static) -> Button {
     b
 }
 
-fn make_plus_btn(on_click: impl Fn() + 'static) -> Button {
-    let b = Button::builder()
-        .label("+")
+/// Dibuja en Cairo las flechas apiladas verticalmente (`⌃` arriba y `⌄` abajo) estilo macOS,
+/// o una sola flecha `⌄` para «Seleccionar pronombres».
+fn make_chevron_glyph(single_down: bool) -> DrawingArea {
+    let da = DrawingArea::builder()
+        .content_width(9)
+        .content_height(12)
         .valign(Align::Center)
-        .css_classes(["ct-plus-circle"])
+        .can_target(false)
         .build();
-    b.set_focus_on_click(false);
-    b.connect_clicked(move |_| on_click());
-    b
-}
-
-#[allow(clippy::too_many_arguments)]
-fn make_labeled_select_row(
-    labels: &'static [&'static str],
-    current_label: &str,
-    current_value: &str,
-    placeholder: &str,
-    on_label: impl Fn(String) + 'static,
-    on_value: impl Fn(String) + 'static,
-    on_remove: Option<impl Fn() + 'static>,
-    on_add: Option<impl Fn() + 'static>,
-) -> GtkBox {
-    let row = GtkBox::new(Orientation::Horizontal, 6);
-    if let Some(rm) = on_remove {
-        row.append(&make_minus_btn(rm));
-    } else {
-        row.append(&spacer_action_slot());
-    }
-
-    let idx = labels
-        .iter()
-        .position(|&l| l.eq_ignore_ascii_case(current_label))
-        .unwrap_or(0);
-    let sel = Select::new(labels, idx as u32);
-    sel.widget().set_width_request(LABEL_COL_W);
-    sel.connect_changed(move |i| {
-        if let Some(&l) = labels.get(i as usize) {
-            on_label(l.to_string());
+    da.set_draw_func(move |area, cr, w, h| {
+        let c = area.color();
+        cr.set_source_rgba(
+            f64::from(c.red()),
+            f64::from(c.green()),
+            f64::from(c.blue()),
+            f64::from(c.alpha()),
+        );
+        cr.set_line_width(1.25);
+        cr.set_line_cap(LineCap::Round);
+        cr.set_line_join(LineJoin::Round);
+        let cx = f64::from(w) * 0.5;
+        let cy = f64::from(h) * 0.5;
+        let dx = 2.4;
+        let dy = 2.0;
+        if single_down {
+            cr.move_to(cx - dx, cy - 1.0);
+            cr.line_to(cx, cy + 1.6);
+            cr.line_to(cx + dx, cy - 1.0);
+            let _ = cr.stroke();
+        } else {
+            // Arriba (⌃)
+            let ty = cy - 2.3;
+            cr.move_to(cx - dx, ty + dy * 0.5);
+            cr.line_to(cx, ty - dy * 0.5);
+            cr.line_to(cx + dx, ty + dy * 0.5);
+            let _ = cr.stroke();
+            // Abajo (⌄)
+            let by = cy + 2.3;
+            cr.move_to(cx - dx, by - dy * 0.5);
+            cr.line_to(cx, by + dy * 0.5);
+            cr.line_to(cx + dx, by - dy * 0.5);
+            let _ = cr.stroke();
         }
     });
-    row.append(sel.widget());
+    da
+}
 
-    let entry = bound_entry(current_value, placeholder, "ct-edit-val", on_value);
-    entry.set_hexpand(true);
-    row.append(&entry);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PickerLook {
+    /// Etiqueta azul en columna izquierda (`celular`, `casa`, `página web`).
+    BlueLabel,
+    /// Valor normal en columna derecha (`Reflejo`, `Nota`, `Jabber`).
+    Value,
+    /// Placeholder atenuado con chevron hacia abajo (`Seleccionar pronombres`).
+    MutedChevronDown,
+}
 
-    if let Some(add) = on_add {
-        row.append(&make_plus_btn(add));
+fn inline_menu_picker(
+    initial: &str,
+    options: &'static [&'static str],
+    default_header: Option<(&'static str, &'static str)>,
+    allow_custom: bool,
+    look: PickerLook,
+    _scrollable: bool,
+    on_choose: impl Fn(String) + 'static,
+) -> Button {
+    let current = Rc::new(RefCell::new(initial.to_string()));
+    let (lbl_css, chev_css) = match look {
+        PickerLook::BlueLabel => ("ct-inline-lbl-blue", "ct-inline-lbl-blue"),
+        PickerLook::Value => ("ct-inline-lbl-val", "ct-inline-lbl-val"),
+        PickerLook::MutedChevronDown => ("ct-inline-lbl-muted", "ct-inline-lbl-muted"),
+    };
+    let text_lbl = Label::builder()
+        .label(initial)
+        .xalign(if look == PickerLook::BlueLabel { 1.0 } else { 0.0 })
+        .css_classes([lbl_css])
+        .build();
+    let chev = make_chevron_glyph(look == PickerLook::MutedChevronDown);
+    chev.add_css_class(chev_css);
+
+    let inner = GtkBox::new(Orientation::Horizontal, 3);
+    inner.append(&text_lbl);
+    inner.append(&chev);
+
+    let btn = Button::builder()
+        .child(&inner)
+        .has_frame(false)
+        .halign(if look == PickerLook::BlueLabel {
+            Align::End
+        } else {
+            Align::Start
+        })
+        .valign(Align::Center)
+        .css_classes(["ct-inline-select"])
+        .build();
+    btn.set_focus_on_click(false);
+
+    let on_choose = Rc::new(on_choose);
+    let cur_c = current.clone();
+    let lbl_c = text_lbl.clone();
+    btn.connect_clicked(move |anchor| {
+        let menu = select::Menu::new(false);
+        let active = cur_c.borrow().clone();
+
+        if let Some((hdr, def_val)) = default_header {
+            menu.append_heading(hdr);
+            let cur_r = cur_c.clone();
+            let lbl_r = lbl_c.clone();
+            let cb = on_choose.clone();
+            menu.append_option(def_val, None, false, move || {
+                *cur_r.borrow_mut() = def_val.to_string();
+                lbl_r.set_label(def_val);
+                cb(def_val.to_string());
+            });
+            menu.append_separator();
+        }
+
+        for &opt in options {
+            if opt == "Ninguno" {
+                menu.append_separator();
+            }
+            let selected = opt.eq_ignore_ascii_case(&active);
+            let cur_r = cur_c.clone();
+            let lbl_r = lbl_c.clone();
+            let cb = on_choose.clone();
+            menu.append_option(opt, None, selected, move || {
+                *cur_r.borrow_mut() = opt.to_string();
+                lbl_r.set_label(opt);
+                cb(opt.to_string());
+            });
+        }
+
+        if allow_custom {
+            menu.append_separator();
+            let anchor_w = anchor.downgrade();
+            let cur_r = cur_c.clone();
+            let lbl_r = lbl_c.clone();
+            let cb = on_choose.clone();
+            menu.append_action("Personalizar...", true, move || {
+                if let Some(a) = anchor_w.upgrade() {
+                    open_custom_label_popover(&a, &cur_r, &lbl_r, cb.clone());
+                }
+            });
+        }
+
+        menu.popup(anchor, &lbl_c);
+    });
+
+    btn
+}
+
+fn open_custom_label_popover(
+    anchor: &Button,
+    current: &Rc<RefCell<String>>,
+    label_widget: &Label,
+    on_choose: Rc<dyn Fn(String)>,
+) {
+    let bubble = Bubble::menu();
+    bubble.popover.set_parent(anchor);
+    let row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(6)
+        .margin_top(4)
+        .margin_bottom(4)
+        .margin_start(4)
+        .margin_end(4)
+        .build();
+    let entry = Entry::builder()
+        .text(&*current.borrow())
+        .placeholder_text("Etiqueta personalizada")
+        .width_chars(16)
+        .build();
+    let ok = Button::builder()
+        .label("OK")
+        .css_classes(["ct-modal-btn", "suggested"])
+        .build();
+    let commit = {
+        let p = bubble.popover.clone();
+        let cur = current.clone();
+        let lbl = label_widget.clone();
+        let e = entry.clone();
+        let cb = on_choose;
+        Rc::new(move || {
+            let txt = e.text().trim().to_string();
+            if !txt.is_empty() {
+                *cur.borrow_mut() = txt.clone();
+                lbl.set_label(&txt);
+                cb(txt);
+            }
+            p.popdown();
+        })
+    };
+    {
+        let c = commit.clone();
+        ok.connect_clicked(move |_| c());
     }
-    row
+    {
+        let c = commit;
+        entry.connect_activate(move |_| c());
+    }
+    row.append(&malus_de_ui::field::wrap(&entry, None));
+    row.append(&ok);
+    bubble.body.append(&row);
+    bubble.popover.connect_closed(|p| p.unparent());
+    bubble.popover.popup();
+    entry.grab_focus();
+}
+
+fn make_left_label_widget(
+    labels: &'static [&'static str],
+    current_label: &str,
+    show_minus: bool,
+    on_label: impl Fn(String) + 'static,
+    on_remove: impl Fn() + 'static,
+) -> GtkBox {
+    let slot = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(4)
+        .halign(Align::End)
+        .valign(Align::Center)
+        .build();
+    if show_minus {
+        slot.append(&make_minus_btn(on_remove));
+    }
+    let picker = inline_menu_picker(
+        current_label,
+        labels,
+        None,
+        true,
+        PickerLook::BlueLabel,
+        false,
+        on_label,
+    );
+    slot.append(&picker);
+    slot
 }

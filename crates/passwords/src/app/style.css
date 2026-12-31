@@ -2,10 +2,7 @@
 
 window.malus-passwords-window { background: transparent; }
 
-/* ---- Barra lateral ---- */
-/* 53 px: la cápsula de 37 queda con 8 px arriba y abajo, los mismos que a los lados
-   (`SIDEBAR_INSET`). Las tres cabeceras miden lo mismo. */
-box.pw-side-header { min-height: 53px; padding: 0; }
+/* ---- Barra lateral (cabecera y semáforo desde `.mui-window-header`) ---- */
 /* Botón de la barra lateral: medidas de los de Branches (cápsula sola de 46 × 37). El cristal,
    el brillo y el resaltado los dibuja `GlassPill`; el botón solo cambia de color. */
 box.pw-tool-pill {
@@ -79,7 +76,7 @@ button.pw-share-close { min-width: 18px; min-height: 18px; padding: 0; backgroun
 box.pw-content { background-color: @view_bg_color; }
 separator.pw-col-sep { background-color: alpha(@view_fg_color, 0.10); min-width: 1px; }
 /* A los lados, lo mismo que la lista (`list.pw-list`): la cápsula acaba donde las filas. */
-box.pw-list-header { min-height: 53px; padding: 0 8px; }
+/* Cabecera de lista: medidas heredadas de `.mui-window-header`. */
 label.pw-list-title { font-weight: 700; font-size: 14px; }
 label.pw-list-subtitle { font-size: 12px; color: alpha(@view_fg_color, 0.55); }
 /* Fondo squircle dibujado por `widgets::squircle_card`; aquí solo el relleno interior. */

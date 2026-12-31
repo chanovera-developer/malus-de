@@ -48,8 +48,8 @@ window.branches-window popover.malus-popover-menu button:not(:hover):not(:active
 }
 
 .branches-sidebar-windowcontrols {
-    min-height: 52px;
-    padding: 0 4px 0 6px;
+    min-height: 53px;
+    padding: 0 8px 0 6px;
     background-color: transparent;
 }
 

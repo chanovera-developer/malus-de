@@ -12,17 +12,11 @@ window.malus-contacts-window {
     background: transparent;
 }
 
-.ct-side-header {
-    min-height: 48px;
-    padding: 10px 12px 6px 12px;
-    background: transparent;
-}
-
 .ct-side-section {
     font-size: 11px;
     font-weight: 700;
     opacity: 0.50;
-    padding: 14px 12px 4px 12px;
+    padding: 14px 10px 4px 10px;
 }
 
 .ct-side-list {
@@ -60,14 +54,14 @@ window.malus-contacts-window {
     background-color: @view_bg_color;
 }
 
-.ct-list-sep {
-    background-color: alpha(@window_fg_color, 0.10);
-    min-width: 1px;
-}
-
 .ct-list-header-block {
     background: transparent;
-    padding: 10px 12px 10px 12px;
+    padding: 0;
+}
+
+.ct-list-search-row {
+    padding: 0 12px 10px 12px;
+    background: transparent;
 }
 
 .ct-tool-btn {
@@ -114,7 +108,7 @@ searchentry.ct-search > text {
     font-size: 11px;
     font-weight: 700;
     opacity: 0.48;
-    padding: 10px 8px 4px 8px;
+    padding: 10px 10px 4px 10px;
 }
 
 .ct-contact-row {
@@ -168,8 +162,17 @@ searchentry.ct-search > text {
 }
 
 /* ---- Columna derecha: Vista Póster (fondos squircle y glass dibujados en Cairo) ---- */
-.ct-poster-scroll {
-    background: transparent;
+window.malus-contacts-window windowhandle,
+.ct-poster-topbar,
+.ct-editor-topbar,
+.ct-poster-scroll,
+.ct-poster-scroll > viewport,
+.ct-poster-scroll undershoot.top,
+.ct-poster-scroll undershoot.bottom {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
 }
 
 .ct-poster-edit-btn {
@@ -292,79 +295,119 @@ textview.ct-poster-notes-tv text {
     caret-color: #ffffff;
 }
 
-/* ---- Columna derecha: Modo Edición ---- */
+/* ---- Columna derecha: Modo Edición (escala compacta y alineación estilo macOS Tahoe) ---- */
 .ct-editor-pane {
-    background-color: @view_bg_color;
+    background-color: @window_bg_color;
+}
+
+.ct-avatar-btn {
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
 }
 
 .ct-ok-btn {
-    min-height: 32px;
-    padding: 0 16px;
+    min-height: 30px;
+    padding: 0 15px;
     background: transparent;
     border: none;
     box-shadow: none;
     color: #ffffff;
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 700;
 }
 
-entry.ct-edit-name {
-    font-size: 15px;
-    font-weight: 600;
-    min-height: 26px;
-    padding: 2px 6px;
-    border-radius: 6px;
-    background: transparent;
+window.malus-contacts-window entry.flat.ct-edit-primary,
+window.malus-contacts-window entry.flat.ct-edit-secondary,
+window.malus-contacts-window entry.flat.ct-edit-val {
+    background-color: transparent;
+    background-image: none;
     border: 1px solid transparent;
+    border-radius: 5px;
+    outline: none;
+    box-shadow: none;
+    min-width: 0;
+    padding: 1px 4px;
+    font-weight: 400;
+}
+
+window.malus-contacts-window entry.flat.ct-edit-primary {
+    font-size: 14.5px;
+    min-height: 22px;
+}
+
+window.malus-contacts-window entry.flat.ct-edit-secondary,
+window.malus-contacts-window entry.flat.ct-edit-val {
+    font-size: 12px;
+    min-height: 20px;
+}
+
+window.malus-contacts-window entry.flat.ct-edit-primary > text,
+window.malus-contacts-window entry.flat.ct-edit-secondary > text,
+window.malus-contacts-window entry.flat.ct-edit-val > text {
+    background-color: transparent;
+    background-image: none;
+    padding: 0;
+    margin: 0;
+}
+
+window.malus-contacts-window entry.flat.ct-edit-primary:focus-within,
+window.malus-contacts-window entry.flat.ct-edit-secondary:focus-within,
+window.malus-contacts-window entry.flat.ct-edit-val:focus-within {
+    background-color: alpha(@accent_bg_color, 0.10);
+    border-color: alpha(@accent_bg_color, 0.55);
+    outline: none;
     box-shadow: none;
 }
 
-entry.ct-edit-name:focus-within,
-entry.ct-edit-sub:focus-within,
-entry.ct-edit-val:focus-within {
-    background-color: alpha(@window_fg_color, 0.04);
-    border-color: alpha(@accent_bg_color, 0.65);
-}
-
-entry.ct-edit-sub {
-    font-size: 12.5px;
-    min-height: 24px;
-    padding: 2px 6px;
-    border-radius: 6px;
-    background: transparent;
-    border: 1px solid transparent;
-    box-shadow: none;
-}
-
-entry.ct-edit-val {
-    font-size: 13px;
-    min-height: 24px;
-    padding: 2px 6px;
-    border-radius: 6px;
-    background: transparent;
-    border: 1px solid transparent;
-    box-shadow: none;
-}
-
-.ct-edit-label {
-    font-size: 12.5px;
-    font-weight: 500;
-    color: @accent_color;
+.ct-company-chk label {
+    font-size: 11.5px;
 }
 
 .ct-edit-label-muted {
-    font-size: 12.5px;
-    opacity: 0.55;
+    font-size: 11.5px;
+    opacity: 0.48;
+}
+
+window.malus-contacts-window button.ct-inline-select {
+    min-height: 20px;
+    min-width: 0;
+    padding: 1px 4px;
+    border-radius: 5px;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    outline: none;
+    box-shadow: none;
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
+window.malus-contacts-window button.ct-inline-select:hover {
+    background-color: alpha(@window_fg_color, 0.06);
+}
+
+window.malus-contacts-window .ct-inline-lbl-blue {
+    color: @accent_bg_color;
+}
+
+window.malus-contacts-window .ct-inline-lbl-val {
+    color: @window_fg_color;
+}
+
+window.malus-contacts-window .ct-inline-lbl-muted {
+    color: alpha(@window_fg_color, 0.48);
 }
 
 .ct-minus-circle {
-    min-width: 18px;
-    min-height: 18px;
+    min-width: 16px;
+    min-height: 16px;
     padding: 0;
     border-radius: 999px;
     background-color: #ff3b30;
     color: #ffffff;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 800;
     border: none;
     box-shadow: none;
@@ -375,13 +418,13 @@ entry.ct-edit-val {
 }
 
 .ct-plus-circle {
-    min-width: 18px;
-    min-height: 18px;
+    min-width: 16px;
+    min-height: 16px;
     padding: 0;
     border-radius: 999px;
     background-color: #34c759;
     color: #ffffff;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 800;
     border: none;
     box-shadow: none;
@@ -393,7 +436,8 @@ entry.ct-edit-val {
 
 textview.ct-notes-edit {
     background: transparent;
-    font-size: 13px;
+    border: none;
+    font-size: 12px;
 }
 
 textview.ct-notes-edit text {
@@ -414,25 +458,69 @@ textview.ct-notes-edit text {
 }
 
 /* ---- Modales nativos (Ajustes, Lista inteligente, Duplicados) ---- */
-window.ct-modal-window {
-    background-color: @window_bg_color;
+window.ct-modal-window,
+window.ct-modal-window.background {
+    background-color: @view_bg_color;
+    color: @window_fg_color;
+    font-size: 13px;
 }
 
-.ct-prefs-tab {
+.ct-modal-header {
+    min-height: 44px;
+    padding: 0 12px 0 6px;
+    background: transparent;
+}
+
+window.ct-modal-window .ct-modal-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: @window_fg_color;
+}
+
+window.ct-modal-window .ct-prefs-lbl,
+window.ct-modal-window checkbutton,
+window.ct-modal-window checkbutton label,
+window.ct-modal-window button.mui-checkbox,
+window.ct-modal-window button.mui-checkbox label.mui-checkbox-label,
+window.ct-modal-window button.mui-select,
+window.ct-modal-window button.mui-select label.mui-select-value {
+    color: @window_fg_color;
+}
+
+window.ct-modal-window .ct-row-name {
+    color: @window_fg_color;
+}
+
+window.ct-modal-window .ct-row-sub {
+    color: alpha(@window_fg_color, 0.58);
+}
+
+window.ct-modal-window list.mui-list:focus-within > row:selected .ct-row-name,
+window.ct-modal-window list.mui-list:focus-within > row:selected .ct-row-sub {
+    color: @accent_fg_color;
+}
+
+window.ct-modal-window button.ct-prefs-tab {
     padding: 6px 12px;
     border-radius: 10px;
     background: transparent;
     border: none;
     box-shadow: none;
+    color: @window_fg_color;
 }
 
-.ct-prefs-tab:hover {
+window.ct-modal-window button.ct-prefs-tab label,
+window.ct-modal-window button.ct-prefs-tab image {
+    color: inherit;
+}
+
+window.ct-modal-window button.ct-prefs-tab:hover {
     background-color: alpha(@window_fg_color, 0.06);
 }
 
-.ct-prefs-tab.active {
+window.ct-modal-window button.ct-prefs-tab.active {
     background-color: alpha(@accent_bg_color, 0.14);
-    color: @accent_color;
+    color: @accent_bg_color;
 }
 
 .ct-prefs-tab-lbl {
@@ -447,34 +535,54 @@ window.ct-modal-window {
     padding: 14px;
 }
 
-.ct-modal-btn {
+window.ct-modal-window button.ct-modal-btn {
     min-height: 30px;
     padding: 0 16px;
     border-radius: 8px;
     background-color: alpha(@window_fg_color, 0.08);
     border: 1px solid alpha(@window_fg_color, 0.10);
+    color: @window_fg_color;
     font-size: 13px;
     font-weight: 600;
     box-shadow: none;
 }
 
-.ct-modal-btn:hover {
+window.ct-modal-window button.ct-modal-btn label {
+    color: inherit;
+}
+
+window.ct-modal-window button.ct-modal-btn:hover {
     background-color: alpha(@window_fg_color, 0.13);
 }
 
-.ct-modal-btn.suggested {
+window.ct-modal-window button.ct-modal-btn.suggested {
     background-color: @accent_bg_color;
     border-color: @accent_bg_color;
     color: #ffffff;
 }
 
-.ct-modal-btn.suggested:hover {
+window.ct-modal-window button.ct-modal-btn.suggested:hover {
     filter: brightness(1.08);
 }
 
+window.ct-modal-window popover.mui-bubble button label,
+window.ct-modal-window popover.mui-popover button label {
+    font-size: 12px;
+}
+
 .ct-menu-section {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
     opacity: 0.50;
     padding: 4px 10px 2px 10px;
+}
+
+window.malus-contacts-window popover.mui-bubble button label,
+window.malus-contacts-window popover.mui-popover button label {
+    font-size: 12px;
+}
+
+window.malus-contacts-window popover.mui-bubble label.mui-bubble-heading,
+window.malus-contacts-window popover.mui-popover label.mui-bubble-heading {
+    font-size: 10.5px;
 }

@@ -314,6 +314,151 @@ pub fn wrap_cc_glass_button(
     ov
 }
 
+/// Envuelve el botón «OK» del modo edición en el mismo efecto Liquid Glass del Centro de Control
+/// teñido con el color de énfasis activo y con radio squircle concéntrico a la esquina de la ventana.
+pub fn wrap_cc_glass_accent_button(btn: &gtk4::Button, inset_from_window: f64) -> Overlay {
+    let bg = DrawingArea::builder()
+        .can_target(false)
+        .hexpand(false)
+        .vexpand(false)
+        .build();
+    malus_de_ui::paint::repaint_on_accent_change(&bg);
+    let btn_w = btn.downgrade();
+    bg.set_draw_func(move |area, cr, w, h| {
+        let Some(b) = btn_w.upgrade() else { return };
+        let (wf, hf) = (f64::from(w), f64::from(h));
+        if wf < 4.0 || hf < 4.0 {
+            return;
+        }
+        let flags = b.state_flags();
+        let hover = if flags.contains(StateFlags::PRELIGHT) { 1.0 } else { 0.0 };
+        let press = if flags.contains(StateFlags::ACTIVE) { 1.0 } else { 0.0 };
+        let win_r = DisplaysConfig::current_window_corner_radius();
+        let r = concentric_radius(win_r, inset_from_window, hf);
+        let acc = malus_de_ui::paint::theme_accent(area);
+        let scale = f64::from(area.scale_factor()).max(1.0);
+
+        // Relleno squircle con gradiente del color de énfasis + brillo superior/inferior Liquid Glass
+        let boost = 1.0 + 0.07 * hover - 0.10 * press;
+        let top = [
+            (acc.r * 1.14 * boost).min(1.0),
+            (acc.g * 1.14 * boost).min(1.0),
+            (acc.b * 1.14 * boost).min(1.0),
+        ];
+        let bot = [
+            (acc.r * 0.90 * boost).min(1.0),
+            (acc.g * 0.90 * boost).min(1.0),
+            (acc.b * 0.90 * boost).min(1.0),
+        ];
+
+        let pw = (wf * scale).ceil() as i32;
+        let ph = (hf * scale).ceil() as i32;
+        if pw < 2 || ph < 2 {
+            return;
+        }
+        let Ok(mut surface) = ImageSurface::create(Format::ARgb32, pw, ph) else {
+            return;
+        };
+        let half_w = wf * 0.5;
+        let half_h = hf * 0.5;
+        let r_clamped = r.clamp(1.0, half_w.min(half_h));
+        let half_px = 0.5 / scale;
+        let stride = surface.stride() as usize;
+
+        if let Ok(mut data) = surface.data() {
+            for py in 0..ph {
+                let y_pt = (py as f64 + 0.5) / scale;
+                let rel_y = y_pt - half_h;
+                let sy = if rel_y < 0.0 { -1.0 } else { 1.0 };
+                let grad_t = (y_pt / hf).clamp(0.0, 1.0);
+                for px in 0..pw {
+                    let x_pt = (px as f64 + 0.5) / scale;
+                    let rel_x = x_pt - half_w;
+                    let sx = if rel_x < 0.0 { -1.0 } else { 1.0 };
+
+                    let qx = rel_x.abs() - half_w + r_clamped;
+                    let qy = rel_y.abs() - half_h + r_clamped;
+                    let cx = qx.max(0.0);
+                    let cy = qy.max(0.0);
+
+                    let (dist, nx, ny_raw) = if cx > 0.0 && cy > 0.0 {
+                        let exp = 4.2_f64;
+                        let l = (cx.powf(exp) + cy.powf(exp)).powf(1.0 / exp);
+                        let gx = (cx / l).powf(exp - 1.0);
+                        let gy = (cy / l).powf(exp - 1.0);
+                        let gl = gx.hypot(gy).max(1e-4);
+                        ((l - r_clamped) / gl, sx * gx / gl, sy * gy / gl)
+                    } else if qx > qy {
+                        (qx - r_clamped, sx, 0.0)
+                    } else {
+                        (qy - r_clamped, 0.0, sy)
+                    };
+
+                    let cover = (0.5 - dist * scale).clamp(0.0, 1.0);
+                    let d_pt = -dist;
+                    let outside = (((-d_pt + half_px).min(0.5) - (-d_pt - half_px).max(0.0))
+                        .clamp(0.0, 1.0))
+                        / (2.0 * half_px);
+                    let dark = 0.24 * nx.powi(4) * outside * (1.0 - cover);
+                    let at = py as usize * stride + px as usize * 4;
+                    if cover <= 0.0 {
+                        if dark > 0.002 {
+                            data[at] = 0;
+                            data[at + 1] = 0;
+                            data[at + 2] = 0;
+                            data[at + 3] = (dark * 255.0).round() as u8;
+                        }
+                        continue;
+                    }
+
+                    let d_in = d_pt.max(0.0);
+                    let ny = ny_raw.abs().powf(2.0);
+                    let glow = if d_in >= 1.0 {
+                        (-(d_in - 1.0) / 2.2).exp()
+                    } else {
+                        0.0
+                    };
+                    let (r1x, _) = rim_light(d_pt + half_px);
+                    let (r0x, _) = rim_light(d_pt - half_px);
+                    let rim_x = (r1x - r0x) / (2.0 * half_px);
+
+                    let mut rgb = [0.0; 3];
+                    for i in 0..3 {
+                        let base = top[i] + (bot[i] - top[i]) * grad_t;
+                        let sheen = 0.14 * (1.0 - grad_t).powi(3);
+                        let edge = rim_x * 0.92 * ny;
+                        let lit = base + sheen + 0.11 * glow * ny;
+                        rgb[i] = (lit * cover + edge).clamp(0.0, 1.0);
+                    }
+                    let a_out = (cover + dark * (1.0 - cover)).clamp(0.0, 1.0);
+                    data[at] = (rgb[2] * 255.0).round() as u8;
+                    data[at + 1] = (rgb[1] * 255.0).round() as u8;
+                    data[at + 2] = (rgb[0] * 255.0).round() as u8;
+                    data[at + 3] = (a_out * 255.0).round() as u8;
+                }
+            }
+        }
+
+        let _ = cr.save();
+        cr.scale(1.0 / scale, 1.0 / scale);
+        if cr.set_source_surface(&surface, 0.0, 0.0).is_ok() {
+            cr.source().set_filter(Filter::Bilinear);
+            let _ = cr.paint();
+        }
+        let _ = cr.restore();
+    });
+    let bg_ref = bg.clone();
+    btn.connect_state_flags_changed(move |_, _| bg_ref.queue_draw());
+
+    let ov = Overlay::builder()
+        .child(&bg)
+        .valign(gtk4::Align::Center)
+        .build();
+    ov.add_overlay(btn);
+    ov.set_measure_overlay(btn, true);
+    ov
+}
+
 /// Envuelve un botón circular (Mensaje, Llamar, Video, Correo) en Liquid Glass circular del Centro de Control.
 pub fn wrap_cc_glass_circle_button(
     btn: &gtk4::Button,

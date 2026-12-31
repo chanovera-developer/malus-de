@@ -7,7 +7,9 @@ use gtk4::cairo::{Context, Extend, Filter, Format, ImageSurface, LinearGradient}
 use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::prelude::*;
 use gtk4::{gdk, glib};
-use malus_de_common::icon_tile::{is_predominantly_light, solid_tile, Paper};
+use malus_de_common::icon_tile::{
+    is_contacts_leather_backdrop_icon, is_predominantly_light, solid_tile, Paper,
+};
 
 /// Radio de la baldosa respecto a su lado, el del Dock.
 const RADIUS: f64 = 22.0 / 48.0;
@@ -17,12 +19,12 @@ const GLYPH: f64 = 0.80;
 /// La baldosa de `pixbuf`, de `side` píxeles, con `pad` más a cada lado para su sombra. Se puede
 /// llamar desde cualquier hilo.
 pub fn tile(pixbuf: &Pixbuf, side: i32, pad: i32, paper: &Paper, dark: bool) -> Option<gdk::Texture> {
-    render_tile(pixbuf, side, pad, dark, |_, _, _, _, _, _| *paper)
+    render_tile(pixbuf, side, pad, dark, false, |_, _, _, _, _, _| *paper)
 }
 
 /// Igual que [`tile`], pero calcula automáticamente el fondo del contenedor igual que el Dock
-/// (azul Malus para iconos claros en modo claro, amarillo ámbar para Notas, oscuro en modo oscuro
-/// y estilos de Ajustes › Aspecto).
+/// (azul Malus para iconos claros en modo claro, amarillo ámbar para Notas, cuero coñac con
+/// costura para Contactos, oscuro en modo oscuro y estilos de Ajustes › Aspecto).
 pub fn tile_for_app(
     pixbuf: &Pixbuf,
     icon_name: &str,
@@ -30,7 +32,8 @@ pub fn tile_for_app(
     pad: i32,
     dark: bool,
 ) -> Option<gdk::Texture> {
-    render_tile(pixbuf, side, pad, dark, |pixels, w, h, channels, stride, has_alpha| {
+    let stitched = is_contacts_leather_backdrop_icon(icon_name);
+    render_tile(pixbuf, side, pad, dark, stitched, |pixels, w, h, channels, stride, has_alpha| {
         let predominantly_light = is_predominantly_light(pixels, w, h, channels, stride, has_alpha);
         Paper::for_app_icon(icon_name, dark, predominantly_light)
     })
@@ -41,6 +44,7 @@ fn render_tile(
     side: i32,
     pad: i32,
     dark: bool,
+    stitched: bool,
     paper_for: impl FnOnce(&[u8], usize, usize, usize, usize, bool) -> Paper,
 ) -> Option<gdk::Texture> {
     let surface = ImageSurface::create(Format::ARgb32, side + 2 * pad, side + 2 * pad).ok()?;
@@ -70,6 +74,9 @@ fn render_tile(
         } else {
             let paper = paper_for(&pixels, w as usize, h as usize, channels, stride, has_alpha);
             paint_paper(&cr, &paper, s)?;
+            if stitched {
+                paint_contacts_stitching(&cr, s, dark);
+            }
             let scale = s * GLYPH / f64::from(w.max(h).max(1));
             cr.translate((s - f64::from(w) * scale) / 2.0, (s - f64::from(h) * scale) / 2.0);
             cr.scale(scale, scale);
@@ -108,6 +115,63 @@ fn paint_paper(cr: &Context, paper: &Paper, side: f64) -> Option<()> {
     }
     cr.new_path();
     Some(())
+}
+
+/// Pespunte perimetral concéntrico y lomo sutil de Contactos sobre la baldosa squircle.
+fn paint_contacts_stitching(cr: &Context, side: f64, dark: bool) {
+    if side < 16.0 {
+        return;
+    }
+    let _ = cr.save();
+    shape::squircle(cr, 0.0, 0.0, side, side, side * RADIUS);
+    cr.clip();
+
+    let spine_w = side * (54.0 / 512.0);
+    let spine_x = side * (48.0 / 512.0);
+    let spine = LinearGradient::new(0.0, 0.0, spine_w, 0.0);
+    spine.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.24);
+    spine.add_color_stop_rgba(0.6, 0.0, 0.0, 0.0, 0.09);
+    spine.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
+    let _ = cr.set_source(&spine);
+    cr.rectangle(0.0, 0.0, spine_w, side);
+    let _ = cr.fill();
+
+    cr.set_line_width((side * (2.2 / 512.0)).max(0.75));
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.22);
+    cr.move_to(spine_x, 0.0);
+    cr.line_to(spine_x, side);
+    let _ = cr.stroke();
+    cr.set_source_rgba(1.0, 0.94, 0.88, 0.16);
+    cr.move_to(spine_x + (side * (2.4 / 512.0)).max(0.9), 0.0);
+    cr.line_to(spine_x + (side * (2.4 / 512.0)).max(0.9), side);
+    let _ = cr.stroke();
+
+    let inset = (side * (15.0 / 512.0)).max(2.0);
+    let inner = (side - 2.0 * inset).max(4.0);
+    let stitch_r = (side * RADIUS - inset).max(2.0);
+    let dash_on = (side * (18.0 / 512.0)).max(2.4);
+    let dash_off = (side * (14.0 / 512.0)).max(2.0);
+    let stroke_w = (side * (4.8 / 512.0)).max(1.1);
+    let groove_off = (side * (2.0 / 512.0)).max(0.5);
+
+    cr.set_line_cap(gtk4::cairo::LineCap::Round);
+    cr.set_dash(&[dash_on, dash_off], 0.0);
+
+    shape::squircle(cr, inset, inset + groove_off, inner, inner, stitch_r);
+    cr.set_source_rgba(0.12, 0.05, 0.02, 0.36);
+    cr.set_line_width(stroke_w * 1.15);
+    let _ = cr.stroke();
+
+    shape::squircle(cr, inset, inset, inner, inner, stitch_r);
+    let style_idx = malus_de_common::config::load_icon_widget_style_index();
+    if !dark && style_idx == 0 {
+        cr.set_source_rgba(1.0, 0.94, 0.87, 0.66);
+    } else {
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.44);
+    }
+    cr.set_line_width(stroke_w);
+    let _ = cr.stroke();
+    let _ = cr.restore();
 }
 
 /// `pixbuf` recortado al centro para llenar `width` × `height` píxeles, con esquinas squircle de

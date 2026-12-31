@@ -19,7 +19,7 @@ use gtk4::gio::SimpleAction;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, DrawingArea, Label,
-    Orientation, Overlay, PackType, Stack, StateFlags, WindowControls, WindowHandle,
+    Orientation, Overlay, Stack, StateFlags, WindowHandle,
 };
 use libadwaita as adw;
 use malus_de_common::config::DisplaysConfig;
@@ -221,16 +221,8 @@ fn build_ui(app: &Application) {
 
     // ---- Barra superior: semáforo | pestañas centradas Liquid Glass | botón + ----
     let header_overlay = Overlay::new();
-    let header_box = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .css_classes(["clk-header"])
-        .build();
-
-    let lights = WindowControls::builder()
-        .side(PackType::Start)
-        .valign(Align::Center)
-        .build();
-    header_box.append(&lights);
+    let header_box = malus_de_ui::lights::window_header(0);
+    header_box.add_css_class("clk-header");
     header_box.append(&GtkBox::builder().hexpand(true).build());
 
     let plus_pill = GlassPill::new_box();

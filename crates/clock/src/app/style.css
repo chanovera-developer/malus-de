@@ -10,14 +10,7 @@ window.malus-clock-window {
     font-size: 13px;
 }
 
-/* ---- Cabecera ----
-   Alto de 53 px (cápsulas de 37 px + 8 px arriba y abajo) y 8 px a la derecha para que el
-   botón `+` tenga exactamente la misma separación arriba y a la derecha. A la izquierda, 6 px
-   como `.branches-sidebar-windowcontrols` / `.sidebar-windowcontrols` para alinear el semáforo. */
-box.clk-header {
-    min-height: 53px;
-    padding: 0 8px 0 6px;
-}
+/* ---- Cabecera: la geometría del semáforo viene de `.mui-window-header` (malus-de-ui). ---- */
 
 box.clk-tab-pill {
     padding: 4px;
