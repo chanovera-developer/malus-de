@@ -1511,6 +1511,12 @@ fn is_notes_app_identifier(lower: &str) -> bool {
     lower == "dev.malus.notes" || lower == "malus-de-notes"
 }
 
+/// Identifica la app Contactos (`malus-de-contacts`): barra lateral de cristal esmerilado
+/// ocultable igual que Notas y Vista Previa.
+fn is_contacts_app_identifier(lower: &str) -> bool {
+    lower == "dev.malus.contacts" || lower == "malus-de-contacts" || lower == "malus_de_contacts"
+}
+
 /// Identifica la app Terminal nativa de Malus DE (`malus-de-terminal`, ADR 0023),
 /// que usa desenfoque GPU completo de ventana manteniendo persistencia de geometría.
 pub fn is_malus_terminal_identifier(lower: &str) -> bool {
@@ -1673,7 +1679,11 @@ fn is_opaque_without_sidebar(
     surface: &WlSurface,
     app_id: Option<&str>,
 ) -> bool {
-    if !app_id.map(str::to_lowercase).is_some_and(|id| is_preview_app_identifier(&id) || is_notes_app_identifier(&id)) {
+    if !app_id.map(str::to_lowercase).is_some_and(|id| {
+        is_preview_app_identifier(&id)
+            || is_notes_app_identifier(&id)
+            || is_contacts_app_identifier(&id)
+    }) {
         return false;
     }
     // Antes de `with_states`: `geometry` bloquea la misma superficie, y dentro se quedaría
@@ -1699,6 +1709,7 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
                 || lower.contains("malus.passwords")
                 || is_preview_app_identifier(&lower)
                 || is_notes_app_identifier(&lower)
+                || is_contacts_app_identifier(&lower)
                 || lower.contains("malus.store")
                 || is_branches_glass_identifier(&lower)
             {
@@ -1779,6 +1790,7 @@ impl WindowRenderFlags {
                     || lower.contains("malus.passwords")
                     || is_preview_app_identifier(lower)
                     || is_notes_app_identifier(lower)
+                    || is_contacts_app_identifier(lower)
                     || lower.contains("malus.store")
             })
             || title_lower.as_deref().is_some_and(|lower| {
@@ -10157,6 +10169,12 @@ pub fn is_gnome_identity(app_id: Option<&str>, title: Option<&str>) -> bool {
         if lower.starts_with("org.gnome.")
             || lower.contains(".gnome.")
             || lower.starts_with("gnome-")
+            || lower.starts_with("dev.malus.")
+            || lower.starts_with("org.malus_de.")
+            || lower.starts_with("org.malus.de.")
+            || lower.starts_with("org.malusde.")
+            || lower.starts_with("malus-de-")
+            || lower.starts_with("malus_de_")
             || lower.contains("nautilus")
             || lower.contains("control-center")
             || lower.contains("malus.settings")
@@ -14309,9 +14327,16 @@ mod tests {
             Some("google-chrome"),
             Some("Calendario de Google")
         ));
-        // GNOME Web (Epiphany) y Branches sí usan CSD nativo
+        // GNOME Web (Epiphany) y todas las apps propias de Malus DE usan CSD GTK4 nativo
         assert!(is_gnome_identity(Some("org.gnome.Epiphany"), None));
         assert!(is_gnome_identity(Some("dev.malus.Branches"), None));
+        assert!(is_gnome_identity(Some("dev.malus.Clock"), None));
+        assert!(is_gnome_identity(Some("dev.malus.Passwords"), None));
+        assert!(is_gnome_identity(Some("dev.malus.Notes"), None));
+        assert!(is_gnome_identity(Some("dev.malus.Terminal"), None));
+        assert!(is_gnome_identity(Some("dev.malus.Clipboard"), None));
+        assert!(is_gnome_identity(Some("dev.malus.Store"), None));
+        assert!(is_gnome_identity(Some("dev.malus.Preview"), None));
     }
 
     #[test]
