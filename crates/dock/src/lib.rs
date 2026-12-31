@@ -1801,6 +1801,7 @@ fn load_css() {
     ) {
         monitor.connect_changed(|_, _, _, _| {
             malus_de_common::config::invalidate_appearance_settings_cache();
+            live_icons::notify_theme_changed();
             apply_dock_accent_color(malus_de_common::config::load_accent_color_index());
             apply_dock_background_opacity(
                 DockConfig::load_or_create_default().clamped_background_opacity(),
@@ -6127,11 +6128,13 @@ fn build_dock_ui(app: &Application) {
                 }
                 IpcMessage::ThemeChanged { is_dark, .. } => {
                     info!("🎨 [Dock] IPC ThemeChanged recibido: is_dark={}", is_dark);
+                    malus_de_common::config::invalidate_appearance_settings_cache();
                     adw::StyleManager::default().set_color_scheme(if is_dark {
                         adw::ColorScheme::ForceDark
                     } else {
                         adw::ColorScheme::ForceLight
                     });
+                    live_icons::notify_theme_changed();
                     apply_dock_background_opacity(cfg_ipc.borrow().clamped_background_opacity());
                     queue_dock_icon_backgrounds(apps_box_ipc.upcast_ref());
                     dock_root_ref.queue_draw();
@@ -6140,6 +6143,7 @@ fn build_dock_ui(app: &Application) {
                 IpcMessage::AccentColorChanged { index } => {
                     info!("🎨 [Dock] IPC AccentColorChanged recibido: index={}", index);
                     malus_de_common::config::invalidate_appearance_settings_cache();
+                    live_icons::notify_theme_changed();
                     apply_dock_accent_color(index);
                     queue_dock_icon_backgrounds(apps_box_ipc.upcast_ref());
                     dock_root_ref.queue_draw();
@@ -6150,6 +6154,7 @@ fn build_dock_ui(app: &Application) {
                         "✨ [Dock] IPC LiquidGlassOpacityChanged recibido: opacity={:.2} (fondo del Dock independiente)",
                         opacity
                     );
+                    live_icons::notify_theme_changed();
                     dock_root_ref.queue_draw();
                     win_ref.queue_draw();
                 }
