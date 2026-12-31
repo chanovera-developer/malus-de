@@ -5351,6 +5351,9 @@ pub(crate) fn index_applications_in_dirs(dirs: &[PathBuf]) -> Vec<AppEntry> {
                             .and_then(|s| s.to_str())
                             .map(|s| s.to_lowercase())
                             .unwrap_or_default();
+                        if desktop_id == "dev.malus.apps.desktop" {
+                            continue;
+                        }
                         if !desktop_id.is_empty() && !seen_desktop_ids.insert(desktop_id) {
                             continue;
                         }
@@ -6486,6 +6489,33 @@ mod tests {
         assert!(apps[0].desktop_file.ends_with("dev.malus.Terminal.desktop"));
         assert_eq!(apps[0].icon, "dev.malus.Terminal");
         assert!(apps[1].desktop_file.ends_with("org.gnome.Ptyxis.desktop"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn canopy_excludes_apps_launcher_entry() {
+        let dir = std::env::temp_dir().join(format!(
+            "malus-canopy-exclude-apps-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        fs::write(
+            dir.join("dev.malus.Apps.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Apps\nName[es]=Aplicaciones\nExec=malus-de-canopy --apps\nIcon=dev.malus.Apps\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("dev.malus.Notes.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Notes\nExec=malus-de-notes\nIcon=dev.malus.Notes\n",
+        )
+        .unwrap();
+
+        let apps = index_applications_in_dirs(&[dir.clone()]);
+        assert_eq!(apps.len(), 1);
+        assert!(apps[0].desktop_file.ends_with("dev.malus.Notes.desktop"));
 
         let _ = fs::remove_dir_all(&dir);
     }

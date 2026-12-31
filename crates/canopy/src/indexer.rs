@@ -83,6 +83,13 @@ fn scan_dir(dir: &Path, apps: &mut Vec<AppEntry>) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("desktop") {
+                if path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("dev.malus.apps.desktop"))
+                {
+                    continue;
+                }
                 if let Some(app) = parse_desktop_file(&path) {
                     apps.push(app);
                 }
