@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=Contacts
+Name[es]=Contactos
+GenericName=Contacts
+GenericName[es]=Contactos
+Comment=Address book, smart lists, and vCard manager
+Comment[es]=Libreta de direcciones, listas inteligentes y gestión vCard
+Exec=malus-de-contacts
+Icon=dev.malus.Contacts
+Terminal=false
+Type=Application
+StartupNotify=true
+StartupWMClass=dev.malus.Contacts
+Categories=Office;ContactManagement;GTK;
+Keywords=Contacts;Address;People;vCard;Phone;Email;Malus;
+Keywords[es]=Contactos;Libreta;Personas;vCard;Teléfono;Correo;Malus;

@@ -19,6 +19,8 @@ members = [
     "crates/screenshot",
     "crates/clipboard",
     "crates/clipboard-ui",
+    "crates/clock",
+    "crates/contacts",
     "crates/link",
     "crates/notes",
     "crates/wallpaper",

@@ -1,0 +1,31 @@
+[package]
+name = "malus-de-clock"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Reloj: reloj mundial, alarmas, cronómetro y temporizadores de Malus DE"
+
+[lib]
+name = "clock_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "malus-de-clock"
+path = "src/main.rs"
+
+[dependencies]
+async-channel.workspace = true
+gio.workspace = true
+glib.workspace = true
+gtk4.workspace = true
+libadwaita.workspace = true
+malus-de-common.workspace = true
+malus-de-ui.workspace = true
+malus-de-widgets.workspace = true
+pangocairo = "0.20"
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+zbus.workspace = true

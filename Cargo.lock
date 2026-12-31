@@ -2639,6 +2639,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "malus-de-clock"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "gio",
+ "glib",
+ "gtk4",
+ "libadwaita",
+ "malus-de-common",
+ "malus-de-ui",
+ "malus-de-widgets",
+ "pangocairo",
+ "serde",
+ "serde_json",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
 name = "malus-de-common"
 version = "0.1.0"
 dependencies = [
@@ -2676,6 +2695,27 @@ dependencies = [
  "wayland-scanner",
  "wayland-server",
  "xcursor",
+ "zbus",
+]
+
+[[package]]
+name = "malus-de-contacts"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "base64 0.22.1",
+ "cairo-rs",
+ "gdk-pixbuf",
+ "gio",
+ "glib",
+ "gtk4",
+ "libadwaita",
+ "malus-de-common",
+ "malus-de-ui",
+ "pangocairo",
+ "serde",
+ "serde_json",
+ "tracing",
  "zbus",
 ]
 

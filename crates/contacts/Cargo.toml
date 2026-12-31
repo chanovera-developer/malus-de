@@ -1,0 +1,33 @@
+[package]
+name = "malus-de-contacts"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Contactos: libreta de direcciones, listas inteligentes y vCard de Malus DE"
+
+[lib]
+name = "contacts_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "malus-de-contacts"
+path = "src/main.rs"
+
+[dependencies]
+async-channel.workspace = true
+base64 = "0.22"
+cairo-rs = { version = "0.20", features = ["pdf"] }
+gdk-pixbuf.workspace = true
+gio.workspace = true
+glib.workspace = true
+gtk4.workspace = true
+libadwaita.workspace = true
+malus-de-common.workspace = true
+malus-de-ui.workspace = true
+pangocairo = "0.20"
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+zbus.workspace = true

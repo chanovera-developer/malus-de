@@ -13,7 +13,7 @@ use crate::cities;
 use crate::data::events::local_day;
 use crate::draw::{Type, WHITE};
 
-const CLOCKS: Action = Action::App(&["org.gnome.clocks", "org.kde.kclock"]);
+const CLOCKS: Action = Action::App(&["dev.malus.Clock", "org.gnome.clocks", "org.kde.kclock"]);
 const ORANGE: Rgba = Rgba::hex(0xff9500);
 const FACE_INK: Rgba = Rgba::hex(0x1d1d1f);
 

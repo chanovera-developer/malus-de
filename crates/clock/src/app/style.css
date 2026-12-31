@@ -1,0 +1,763 @@
+/* Reloj de Malus DE: estilo macOS Tahoe con naranja característico (#ff9500). */
+
+@define-color accent_bg_color #ff9500;
+@define-color accent_color #ff9500;
+@define-color accent_fg_color #ffffff;
+
+window.malus-clock-window {
+    background-color: #1c1c1e;
+    color: #f5f5f7;
+    font-size: 13px;
+}
+
+/* ---- Cabecera ----
+   Alto de 53 px (cápsulas de 37 px + 8 px arriba y abajo) y 8 px a la derecha para que el
+   botón `+` tenga exactamente la misma separación arriba y a la derecha. A la izquierda, 6 px
+   como `.branches-sidebar-windowcontrols` / `.sidebar-windowcontrols` para alinear el semáforo. */
+box.clk-header {
+    min-height: 53px;
+    padding: 0 8px 0 6px;
+}
+
+box.clk-tab-pill {
+    padding: 4px;
+    min-height: 29px;
+}
+
+button.clk-tab-btn,
+button.clk-tab-btn:hover,
+button.clk-tab-btn:active,
+button.clk-tab-btn.active,
+button.clk-tab-btn.active:hover {
+    min-height: 29px;
+    min-width: 96px;
+    padding: 0 14px;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+    font-size: 13px;
+    font-weight: 500;
+    color: alpha(@window_fg_color, 0.72);
+    transition: color 120ms ease;
+}
+
+button.clk-tab-btn:hover {
+    color: @window_fg_color;
+}
+
+/* El resaltado squircle concéntrico de hover y de la pestaña activa lo pinta GlassPill en Cairo. */
+button.clk-tab-btn.active,
+button.clk-tab-btn.active:hover {
+    color: @window_fg_color;
+    font-weight: 600;
+}
+
+box.clk-plus-pill {
+    padding: 4px;
+    min-height: 29px;
+}
+
+button.clk-plus-btn,
+button.clk-plus-btn:hover,
+button.clk-plus-btn:active {
+    min-width: 29px;
+    min-height: 29px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+    color: alpha(@window_fg_color, 0.86);
+}
+
+button.clk-plus-btn:hover {
+    color: @window_fg_color;
+}
+
+/* ---- Banner de alerta sonando ---- */
+box.clk-ring-bar {
+    background-color: alpha(#ff9500, 0.18);
+    border-bottom: 1px solid alpha(#ff9500, 0.35);
+    padding: 8px 16px;
+}
+
+label.clk-ring-title {
+    font-weight: 700;
+    font-size: 13.5px;
+    color: @window_fg_color;
+}
+
+label.clk-ring-sub {
+    font-size: 12px;
+    color: alpha(@window_fg_color, 0.72);
+}
+
+/* ---- Reloj mundial ---- */
+box.clk-world-cards {
+    padding: 14px 16px 18px;
+}
+
+/* El fondo y el borde squircle concéntricos al radio de ventana los dibuja Cairo. */
+box.clk-card {
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 12px 12px 11px;
+    min-width: 158px;
+}
+
+label.clk-world-city {
+    font-size: 12px;
+    font-weight: 600;
+    color: @window_fg_color;
+}
+
+label.clk-world-offset {
+    font-size: 11px;
+    color: alpha(@window_fg_color, 0.56);
+}
+
+label.clk-world-sun {
+    font-size: 11px;
+    color: alpha(@window_fg_color, 0.52);
+    font-feature-settings: "tnum";
+}
+
+button.clk-card-del,
+button.clk-card-del:hover,
+button.clk-card-del:active {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+    margin: 6px;
+    border: none;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.22);
+    color: @window_fg_color;
+    box-shadow: none;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+button.clk-card-del:hover {
+    background-color: #ff3b30;
+    color: #ffffff;
+}
+
+/* ---- Modales nativos (ciudad / alarma / temporizador) ---- */
+window.clk-dialog {
+    background-color: @view_bg_color;
+    color: @window_fg_color;
+}
+
+entry.clk-field-entry,
+entry.clk-field-entry:focus-within {
+    min-height: 28px;
+    padding: 0 9px;
+    background: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    font-size: 13px;
+    color: @window_fg_color;
+}
+
+label.clk-modal-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: @window_fg_color;
+}
+
+button.clk-circle-close,
+button.clk-circle-close:hover,
+button.clk-circle-close:active {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.10);
+    color: @window_fg_color;
+    box-shadow: none;
+}
+
+button.clk-circle-close:hover {
+    background-color: alpha(@window_fg_color, 0.18);
+}
+
+button.clk-circle-play,
+button.clk-circle-play:hover,
+button.clk-circle-play:active {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background-color: alpha(#30d158, 0.24);
+    color: #30d158;
+    box-shadow: none;
+}
+
+button.clk-circle-play:hover {
+    background-color: alpha(#30d158, 0.36);
+}
+
+/* Modal de selección de ciudad: cabecera esmerilada con degradado lineal + buscador Liquid Glass */
+.clk-city-modal scrolledwindow,
+.clk-city-modal scrolledwindow > viewport,
+.clk-city-modal viewport {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+box.clk-city-modal-header {
+    padding: 14px 16px 10px 16px;
+    background: transparent;
+}
+
+.clk-city-modal .malus-frosted-header-veil-sidebar {
+    background-image: linear-gradient(
+        to bottom,
+        alpha(@view_bg_color, 0.90) 0%,
+        alpha(@view_bg_color, 0.64) 46%,
+        alpha(@view_bg_color, 0.24) 78%,
+        alpha(@view_bg_color, 0.0) 100%
+    );
+}
+
+.clk-city-modal scrolledwindow scrollbar.vertical {
+    margin-top: 96px;
+    margin-bottom: 12px;
+}
+
+.clk-city-search-pill {
+    padding: 0;
+    min-height: 32px;
+}
+
+searchentry.clk-city-search,
+searchentry.clk-city-search:focus,
+searchentry.clk-city-search:focus-within,
+searchentry.clk-city-search > text {
+    background: none;
+    border: none;
+    border-image: none;
+    box-shadow: none;
+    outline: none;
+    min-height: 0;
+    color: @window_fg_color;
+}
+
+searchentry.clk-city-search {
+    padding: 0 10px;
+    font-size: 13px;
+}
+
+searchentry.clk-city-search > image {
+    color: alpha(@window_fg_color, 0.60);
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+}
+
+list.clk-city-list {
+    background: transparent;
+}
+
+list.clk-city-list > row {
+    padding: 7px 10px;
+    border-bottom: 1px solid alpha(@window_fg_color, 0.07);
+    border-radius: 6px;
+}
+
+list.clk-city-list > row:hover {
+    background-color: alpha(#ff9500, 0.18);
+}
+
+/* ---- Alarmas ---- */
+label.clk-empty-title {
+    font-size: 19px;
+    font-weight: 700;
+    color: alpha(@window_fg_color, 0.85);
+}
+
+image.clk-empty-icon {
+    color: alpha(@window_fg_color, 0.45);
+}
+
+/* El fondo y el borde squircle concéntricos al radio de ventana los dibuja Cairo. */
+box.clk-alarm-card {
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 14px 16px;
+    min-width: 174px;
+    min-height: 118px;
+}
+
+label.clk-alarm-time {
+    font-size: 30px;
+    font-weight: 400;
+    font-feature-settings: "tnum";
+    color: @window_fg_color;
+}
+
+label.clk-alarm-ampm {
+    font-size: 16px;
+    font-weight: 400;
+    color: alpha(@window_fg_color, 0.82);
+    margin-bottom: 4px;
+}
+
+label.clk-alarm-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: @window_fg_color;
+}
+
+label.clk-alarm-repeat {
+    font-size: 10.5px;
+    color: alpha(@window_fg_color, 0.56);
+}
+
+label.clk-alarm-sound {
+    font-size: 11.5px;
+    color: alpha(@window_fg_color, 0.65);
+}
+
+box.clk-alarm-card.off label {
+    opacity: 0.46;
+}
+
+/* Selector de hora editable (Alarmas y Temporizadores): fondo y resaltado squircle en Cairo. */
+box.clk-time-edit {
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 14px;
+}
+
+button.clk-time-seg,
+button.clk-time-seg:hover,
+button.clk-time-seg:active {
+    padding: 0 4px;
+    margin: 0;
+    min-width: 0;
+    min-height: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+    color: @window_fg_color;
+    font-feature-settings: "tnum";
+}
+
+button.clk-time-seg.active {
+    background-color: transparent;
+    color: #ffffff;
+}
+
+box.clk-time-edit.large button.clk-time-seg {
+    font-size: 56px;
+    font-weight: 300;
+}
+
+box.clk-time-edit.large label.clk-time-colon {
+    font-size: 54px;
+    font-weight: 300;
+    color: alpha(@window_fg_color, 0.85);
+}
+
+box.clk-time-edit.medium button.clk-time-seg {
+    font-size: 32px;
+    font-weight: 400;
+}
+
+box.clk-time-edit.medium label.clk-time-colon {
+    font-size: 30px;
+    font-weight: 400;
+    color: alpha(@window_fg_color, 0.85);
+}
+
+box.clk-time-edit.compact button.clk-time-seg {
+    font-size: 40px;
+    font-weight: 300;
+}
+
+box.clk-time-edit.compact label.clk-time-colon {
+    font-size: 38px;
+    font-weight: 300;
+    color: alpha(@window_fg_color, 0.85);
+}
+
+label.clk-hms-caption {
+    font-size: 11px;
+    color: alpha(@window_fg_color, 0.50);
+}
+
+/* Botones am / pm y días D L M M J V S */
+box.clk-ampm-box {
+    background-color: alpha(@window_fg_color, 0.08);
+    border-radius: 7px;
+    padding: 2px;
+}
+
+button.clk-ampm-btn,
+button.clk-ampm-btn:hover,
+button.clk-ampm-btn:active {
+    min-width: 42px;
+    min-height: 22px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: alpha(@window_fg_color, 0.72);
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: none;
+}
+
+button.clk-ampm-btn.active {
+    background-color: #ff9500;
+    color: #ffffff;
+}
+
+button.clk-day-btn,
+button.clk-day-btn:hover,
+button.clk-day-btn:active {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.10);
+    color: alpha(@window_fg_color, 0.72);
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: none;
+}
+
+button.clk-day-btn.active {
+    background-color: #ff9500;
+    color: #ffffff;
+}
+
+label.clk-field-label {
+    font-size: 12.5px;
+    color: alpha(@window_fg_color, 0.82);
+}
+
+entry.clk-text-input {
+    min-height: 26px;
+    border-radius: 7px;
+    padding: 0 8px;
+    background-color: alpha(@window_fg_color, 0.07);
+    border: 1px solid alpha(@window_fg_color, 0.12);
+    color: @window_fg_color;
+    font-size: 12.5px;
+}
+
+entry.clk-text-input:focus-within {
+    border-color: #ff9500;
+    box-shadow: 0 0 0 2px alpha(#ff9500, 0.28);
+}
+
+/* ---- Cronómetro ---- */
+label.clk-sw-readout {
+    font-size: 74px;
+    font-weight: 200;
+    font-feature-settings: "tnum";
+    letter-spacing: -1px;
+    color: @window_fg_color;
+}
+
+box.clk-lap-header {
+    padding: 6px 4px;
+    border-bottom: 1px solid alpha(@window_fg_color, 0.10);
+}
+
+label.clk-lap-col-head {
+    font-size: 11px;
+    color: alpha(@window_fg_color, 0.45);
+}
+
+box.clk-lap-row {
+    padding: 7px 4px;
+    border-bottom: 1px solid alpha(@window_fg_color, 0.07);
+}
+
+label.clk-lap-cell {
+    font-size: 12.5px;
+    font-feature-settings: "tnum";
+    color: alpha(@window_fg_color, 0.90);
+}
+
+box.clk-lap-row.best label.clk-lap-cell {
+    color: #30d158;
+}
+
+box.clk-lap-row.worst label.clk-lap-cell {
+    color: #ff453a;
+}
+
+/* Botones inferiores (Vuelta/Iniciar/Detener/Cancelar/Pausar/Saltar): fondo squircle en Cairo. */
+button.clk-action-btn,
+button.clk-action-btn:hover,
+button.clk-action-btn:active {
+    min-width: 118px;
+    min-height: 28px;
+    padding: 0 18px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow: none;
+    outline: none;
+    transition: opacity 120ms ease;
+}
+
+button.clk-action-btn.neutral {
+    color: @window_fg_color;
+}
+
+button.clk-action-btn.neutral:disabled {
+    color: alpha(@window_fg_color, 0.30);
+}
+
+button.clk-action-btn.green {
+    color: #111113;
+}
+
+button.clk-action-btn.green:disabled {
+    color: alpha(#111113, 0.42);
+}
+
+button.clk-action-btn.red {
+    color: #ffffff;
+}
+
+button.clk-action-btn.orange {
+    color: #ffffff;
+}
+
+/* ---- Temporizadores ---- */
+box.clk-timer-sidebar {
+    min-width: 224px;
+    padding: 6px 12px 14px 6px;
+    border-right: 1px solid alpha(@window_fg_color, 0.08);
+}
+
+label.clk-timer-section {
+    font-size: 11px;
+    font-weight: 600;
+    color: alpha(@window_fg_color, 0.48);
+    margin: 8px 4px 4px 10px;
+}
+
+/* El fondo hover/selección squircle de las filas de temporizador lo dibuja Cairo. */
+box.clk-timer-row {
+    padding: 12px 12px 10px 16px;
+    border-radius: 0;
+    background: transparent;
+    margin: 6px 0 2px 6px;
+}
+
+button.clk-row-close,
+button.clk-row-close:hover,
+button.clk-row-close:active {
+    min-width: 19px;
+    min-height: 19px;
+    padding: 0;
+    margin: 0;
+    border: 1px solid alpha(@window_fg_color, 0.14);
+    border-radius: 999px;
+    background-color: #3e3e42;
+    color: alpha(@window_fg_color, 0.84);
+    box-shadow: 0 1px 4px alpha(#000000, 0.35);
+    outline: none;
+    -gtk-icon-size: 11px;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+button.clk-row-close:hover {
+    background-color: #545458;
+    color: @window_fg_color;
+}
+
+button.clk-row-close:active {
+    background-color: #66666a;
+    color: @window_fg_color;
+}
+
+label.clk-timer-row-time {
+    font-size: 26px;
+    font-weight: 300;
+    font-feature-settings: "tnum";
+    color: @window_fg_color;
+}
+
+label.clk-timer-row-time.recent {
+    color: alpha(@window_fg_color, 0.52);
+}
+
+label.clk-timer-row-sub {
+    font-size: 11px;
+    color: alpha(@window_fg_color, 0.52);
+}
+
+button.clk-mini-circle,
+button.clk-mini-circle:hover,
+button.clk-mini-circle:active {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    box-shadow: none;
+}
+
+button.clk-recent-play,
+button.clk-recent-play:hover,
+button.clk-recent-play:active {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background-color: alpha(#30d158, 0.22);
+    color: #30d158;
+    box-shadow: none;
+}
+
+button.clk-recent-play:hover {
+    background-color: alpha(#30d158, 0.34);
+}
+
+label.clk-ring-countdown {
+    font-size: 56px;
+    font-weight: 300;
+    font-feature-settings: "tnum";
+    color: @window_fg_color;
+}
+
+label.clk-ring-eta {
+    font-size: 12px;
+    color: alpha(@window_fg_color, 0.56);
+    font-feature-settings: "tnum";
+}
+
+entry.clk-ring-field,
+entry.clk-ring-field:focus-within {
+    min-height: 24px;
+    padding: 0 8px;
+    font-size: 12px;
+}
+
+/* ---- Pomodoro dentro de Temporizadores ---- */
+box.clk-pomo-switch {
+    background-color: alpha(@window_fg_color, 0.08);
+    border-radius: 999px;
+    padding: 3px;
+}
+
+button.clk-pomo-mode,
+button.clk-pomo-mode:hover,
+button.clk-pomo-mode:active {
+    min-height: 24px;
+    min-width: 104px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: alpha(@window_fg_color, 0.68);
+    font-size: 12.5px;
+    font-weight: 500;
+    box-shadow: none;
+}
+
+button.clk-pomo-mode.active {
+    background-color: alpha(@window_fg_color, 0.16);
+    color: @window_fg_color;
+    font-weight: 600;
+}
+
+button.clk-pomo-chip,
+button.clk-pomo-chip:hover,
+button.clk-pomo-chip:active {
+    min-height: 26px;
+    padding: 0 12px;
+    border: 1px solid alpha(@window_fg_color, 0.12);
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.06);
+    color: alpha(@window_fg_color, 0.86);
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: none;
+}
+
+button.clk-pomo-chip.active {
+    background-color: alpha(#ff9500, 0.22);
+    border-color: #ff9500;
+    color: #ff9500;
+    font-weight: 600;
+}
+
+/* El fondo y borde squircle de las fichas y botones de Pomodoro se dibujan en Cairo. */
+box.clk-pomo-step {
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 10px;
+    min-width: 112px;
+}
+
+label.clk-pomo-step-val {
+    font-size: 19px;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+    color: @window_fg_color;
+}
+
+button.clk-step-btn,
+button.clk-step-btn:hover,
+button.clk-step-btn:active {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: @window_fg_color;
+    font-weight: 700;
+    box-shadow: none;
+    outline: none;
+}
+
+label.clk-pomo-phase {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #ff9500;
+}
+
+label.clk-pomo-phase.break {
+    color: #30d158;
+}
+
+label.clk-pomo-today {
+    font-size: 11.5px;
+    color: alpha(@window_fg_color, 0.56);
+    font-feature-settings: "tnum";
+}
+

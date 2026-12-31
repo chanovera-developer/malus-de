@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=Clock
+Name[es]=Reloj
+GenericName=Clock
+GenericName[es]=Reloj
+Comment=World Clock, Alarms, Stopwatch and Timers
+Comment[es]=Reloj mundial, alarmas, cronómetro y temporizadores
+Exec=malus-de-clock
+Icon=dev.malus.Clock
+Terminal=false
+Type=Application
+StartupNotify=true
+StartupWMClass=dev.malus.Clock
+Categories=Utility;Clock;GTK;
+Keywords=Clock;Alarm;Stopwatch;Timer;World;Time;Malus;
+Keywords[es]=Reloj;Alarma;Cronómetro;Temporizador;Hora;Mundial;Malus;

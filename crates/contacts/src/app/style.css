@@ -1,0 +1,480 @@
+/* Hoja de estilos de Contactos (dev.malus.Contacts) — Tahoe Liquid Glass + Squircles */
+
+/* Dejar transparente la ventana principal para que el compositor aplique el esmerilado GPU
+   con distorsión exclusivamente detrás de la barra lateral de 212 pt (malus-sidebar-window). */
+window.malus-contacts-window {
+    background-color: transparent;
+}
+
+/* ---- Barra lateral de Listas (cristal esmerilado del compositor) ---- */
+.ct-sidebar {
+    padding: 0;
+    background: transparent;
+}
+
+.ct-side-header {
+    min-height: 48px;
+    padding: 10px 12px 6px 12px;
+    background: transparent;
+}
+
+.ct-side-section {
+    font-size: 11px;
+    font-weight: 700;
+    opacity: 0.50;
+    padding: 14px 12px 4px 12px;
+}
+
+.ct-side-list {
+    background: transparent;
+    padding: 0 12px 14px 12px;
+}
+
+.ct-side-list row {
+    background: transparent;
+    padding: 0;
+    margin: 1px 0;
+}
+
+.ct-side-row-inner {
+    padding: 6px 10px;
+}
+
+.ct-side-row-label {
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.ct-side-row-label.bold {
+    font-weight: 700;
+}
+
+.ct-side-row-count {
+    font-size: 11.5px;
+    opacity: 0.50;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---- Columna central: lista de contactos con cabecera esmerilada flotante ---- */
+.ct-list-pane {
+    background-color: @view_bg_color;
+}
+
+.ct-list-sep {
+    background-color: alpha(@window_fg_color, 0.10);
+    min-width: 1px;
+}
+
+.ct-list-header-block {
+    background: transparent;
+    padding: 10px 12px 10px 12px;
+}
+
+.ct-tool-btn {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-radius: 999px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+searchentry.ct-search {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    min-height: 0;
+    padding: 0 10px;
+    font-size: 13px;
+}
+
+searchentry.ct-search > text {
+    background: transparent;
+    color: @view_fg_color;
+}
+
+.ct-contacts-list {
+    background: transparent;
+    padding: 0 12px 20px 12px;
+}
+
+.ct-contacts-list row {
+    padding: 0;
+    margin: 0;
+    background: transparent;
+}
+
+.ct-contacts-list row.ct-sec-row {
+    background: transparent;
+}
+
+.ct-sec-header {
+    font-size: 11px;
+    font-weight: 700;
+    opacity: 0.48;
+    padding: 10px 8px 4px 8px;
+}
+
+.ct-contact-row {
+    padding: 7px 10px;
+}
+
+.ct-contact-row-sep {
+    margin-left: 52px;
+    margin-right: 8px;
+    min-height: 1px;
+    background-color: alpha(@window_fg_color, 0.08);
+}
+
+.ct-row-name {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.ct-row-sub {
+    font-size: 11.5px;
+    opacity: 0.58;
+}
+
+.ct-row-me-tag {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.10);
+    opacity: 0.78;
+}
+
+.ct-contacts-list row:selected .ct-row-name,
+.ct-contacts-list row:selected .ct-row-sub,
+.ct-contacts-list row:selected .ct-row-me-tag {
+    color: #ffffff;
+}
+
+.ct-contacts-list row:selected .ct-row-sub {
+    opacity: 0.86;
+}
+
+.ct-contacts-list row:selected .ct-row-me-tag {
+    background-color: rgba(255, 255, 255, 0.24);
+    opacity: 1.0;
+}
+
+.ct-empty-hint {
+    font-size: 14px;
+    opacity: 0.52;
+}
+
+/* ---- Columna derecha: Vista Póster (fondos squircle y glass dibujados en Cairo) ---- */
+.ct-poster-scroll {
+    background: transparent;
+}
+
+.ct-poster-edit-btn {
+    min-height: 32px;
+    padding: 0 16px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.ct-poster-name {
+    color: #ffffff;
+    font-size: 22px;
+    font-weight: 700;
+}
+
+.ct-poster-subtitle {
+    color: rgba(255, 255, 255, 0.84);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.ct-poster-me-pill {
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 700;
+}
+
+.ct-quick-circle {
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: #ffffff;
+}
+
+.ct-quick-circle:disabled {
+    color: rgba(255, 255, 255, 0.45);
+}
+
+.ct-poster-card {
+    background: transparent;
+    border: none;
+    padding: 11px 15px;
+}
+
+.ct-poster-field-label {
+    color: rgba(255, 255, 255, 0.80);
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.ct-poster-field-value {
+    color: #ffffff;
+    font-size: 13.5px;
+    font-weight: 500;
+}
+
+.ct-poster-field-btn {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    color: #ffffff;
+}
+
+.ct-poster-field-btn:hover {
+    opacity: 0.84;
+}
+
+.ct-poster-inline-icon {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    border: none;
+    box-shadow: none;
+}
+
+.ct-poster-inline-icon:hover {
+    background-color: rgba(255, 255, 255, 0.34);
+}
+
+.ct-poster-sep {
+    background-color: rgba(255, 255, 255, 0.14);
+    min-height: 1px;
+    margin: 7px 0;
+}
+
+.ct-poster-action {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 11px 15px;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.ct-poster-action.destructive {
+    color: #ff9c97;
+}
+
+textview.ct-poster-notes-tv {
+    background: transparent;
+    color: #ffffff;
+    font-size: 13px;
+}
+
+textview.ct-poster-notes-tv text {
+    background: transparent;
+    color: #ffffff;
+    caret-color: #ffffff;
+}
+
+/* ---- Columna derecha: Modo Edición ---- */
+.ct-editor-pane {
+    background-color: @view_bg_color;
+}
+
+.ct-ok-btn {
+    min-height: 32px;
+    padding: 0 16px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+entry.ct-edit-name {
+    font-size: 15px;
+    font-weight: 600;
+    min-height: 26px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+}
+
+entry.ct-edit-name:focus-within,
+entry.ct-edit-sub:focus-within,
+entry.ct-edit-val:focus-within {
+    background-color: alpha(@window_fg_color, 0.04);
+    border-color: alpha(@accent_bg_color, 0.65);
+}
+
+entry.ct-edit-sub {
+    font-size: 12.5px;
+    min-height: 24px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+}
+
+entry.ct-edit-val {
+    font-size: 13px;
+    min-height: 24px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+}
+
+.ct-edit-label {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: @accent_color;
+}
+
+.ct-edit-label-muted {
+    font-size: 12.5px;
+    opacity: 0.55;
+}
+
+.ct-minus-circle {
+    min-width: 18px;
+    min-height: 18px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: #ff3b30;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 800;
+    border: none;
+    box-shadow: none;
+}
+
+.ct-minus-circle:hover {
+    background-color: #e02e24;
+}
+
+.ct-plus-circle {
+    min-width: 18px;
+    min-height: 18px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: #34c759;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 800;
+    border: none;
+    box-shadow: none;
+}
+
+.ct-plus-circle:hover {
+    background-color: #28a745;
+}
+
+textview.ct-notes-edit {
+    background: transparent;
+    font-size: 13px;
+}
+
+textview.ct-notes-edit text {
+    background: transparent;
+}
+
+.ct-swatch-btn {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    box-shadow: none;
+}
+
+.ct-swatch-btn.active {
+    border-color: @accent_bg_color;
+}
+
+/* ---- Modales nativos (Ajustes, Lista inteligente, Duplicados) ---- */
+window.ct-modal-window {
+    background-color: @window_bg_color;
+}
+
+.ct-prefs-tab {
+    padding: 6px 12px;
+    border-radius: 10px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.ct-prefs-tab:hover {
+    background-color: alpha(@window_fg_color, 0.06);
+}
+
+.ct-prefs-tab.active {
+    background-color: alpha(@accent_bg_color, 0.14);
+    color: @accent_color;
+}
+
+.ct-prefs-tab-lbl {
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.ct-prefs-card {
+    background-color: alpha(@window_fg_color, 0.035);
+    border: 1px solid alpha(@window_fg_color, 0.08);
+    border-radius: 12px;
+    padding: 14px;
+}
+
+.ct-modal-btn {
+    min-height: 30px;
+    padding: 0 16px;
+    border-radius: 8px;
+    background-color: alpha(@window_fg_color, 0.08);
+    border: 1px solid alpha(@window_fg_color, 0.10);
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow: none;
+}
+
+.ct-modal-btn:hover {
+    background-color: alpha(@window_fg_color, 0.13);
+}
+
+.ct-modal-btn.suggested {
+    background-color: @accent_bg_color;
+    border-color: @accent_bg_color;
+    color: #ffffff;
+}
+
+.ct-modal-btn.suggested:hover {
+    filter: brightness(1.08);
+}
+
+.ct-menu-section {
+    font-size: 11px;
+    font-weight: 700;
+    opacity: 0.50;
+    padding: 4px 10px 2px 10px;
+}
