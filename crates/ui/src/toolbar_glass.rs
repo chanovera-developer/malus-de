@@ -34,6 +34,11 @@ const IDLE_LIGHT: f32 = 0.930;
 const IDLE_DARK: f32 = 0.208;
 /// Opacidad del cuerpo oscuro si no se conoce el fondo.
 const DARK_VEIL: f32 = 0.135;
+/// Opacidad de las cápsulas sobre una barra lateral translúcida (sin `FrostedHeaderOverlay`).
+const SIDEBAR_LIGHT_VEIL: f32 = 0.26;
+const SIDEBAR_IDLE_LIGHT_VEIL: f32 = 0.18;
+const SIDEBAR_DARK_VEIL: f32 = 0.095;
+const SIDEBAR_IDLE_DARK_VEIL: f32 = 0.06;
 /// Grosor de la línea que rodea la cápsula, en puntos; como poco, un píxel.
 const LINE: f32 = 0.5;
 
@@ -51,6 +56,8 @@ pub struct Shape {
     pub dark: bool,
     /// La ventana es la activa; si no, la cápsula no tiene brillo ni sombra.
     pub active: bool,
+    /// Vive dentro de una barra lateral translúcida: mantiene fondo semitransparente sin backdrop.
+    pub in_sidebar: bool,
     /// Color y opacidad del velo de la barra, que también tapa lo que se ve por el cristal.
     pub veil: [f32; 4],
 }
@@ -216,6 +223,17 @@ impl Mold {
         for t in &self.texels {
             let (col, body) = match &frosted {
                 Some(f) => (self.tint(f.at(t.src), t), 1.0),
+                None if self.shape.in_sidebar && !self.shape.active => {
+                    if self.shape.dark {
+                        ([1.0; 3], SIDEBAR_IDLE_DARK_VEIL)
+                    } else {
+                        ([IDLE_LIGHT * t.gain; 3], SIDEBAR_IDLE_LIGHT_VEIL)
+                    }
+                }
+                None if self.shape.in_sidebar && self.shape.dark => ([1.0; 3], SIDEBAR_DARK_VEIL),
+                None if self.shape.in_sidebar => {
+                    ([t.body.min(1.0) * t.gain; 3], SIDEBAR_LIGHT_VEIL)
+                }
                 None if !self.shape.active => {
                     ([if self.shape.dark { IDLE_DARK } else { IDLE_LIGHT } * t.gain; 3], 0.9)
                 }
@@ -374,6 +392,7 @@ impl GlassSlot {
             scale,
             dark,
             active: !widget.state_flags().contains(gtk4::StateFlags::BACKDROP),
+            in_sidebar: !malus_de_common::config::load_reduce_transparency() && is_in_sidebar(widget),
             veil: [red as f32, green as f32, blue as f32, paint.map_or(0.0, |(_, veil)| veil)],
         };
         let behind = paint.and_then(|(paint, _)| {
@@ -458,6 +477,20 @@ pub(crate) fn is_dark(widget: &gtk4::Widget) -> bool {
     fg.red() * 0.299 + fg.green() * 0.587 + fg.blue() * 0.114 > 0.5
 }
 
+fn is_in_sidebar(widget: &gtk4::Widget) -> bool {
+    let mut cur = widget.parent();
+    while let Some(p) = cur {
+        if p.has_css_class("macos-sidebar")
+            || p.has_css_class("malus-sw-sidebar")
+            || p.has_css_class("branches-sidebar-pane")
+        {
+            return true;
+        }
+        cur = p.parent();
+    }
+    false
+}
+
 /// Fondo del contenido, que suele pintarlo un contenedor y no el propio contenido.
 #[allow(deprecated)]
 pub(crate) fn view_background(widget: &gtk4::Widget, dark: bool) -> (f64, f64, f64) {
@@ -491,6 +524,7 @@ mod tests {
             scale: s,
             dark,
             active,
+            in_sidebar: false,
             veil: if dark { [0.114, 0.114, 0.125, 0.5] } else { [1.0, 1.0, 1.0, 0.5] },
         })
     }
@@ -591,6 +625,25 @@ mod tests {
             let a = at(&m, &img, m.shape.width / 2, m.shape.height / 2)[3];
             assert!(if dark { a < 60 } else { a > 230 }, "oscuro={dark}: {a}");
             assert!(img.chunks_exact(4).all(|p| p[..3].iter().all(|c| *c <= p[3])), "premultiplicado");
+        }
+    }
+
+    #[test]
+    fn sidebar_pill_without_backdrop_stays_translucent() {
+        for active in [true, false] {
+            for dark in [false, true] {
+                let mut shape = *mold_in(dark, active).shape();
+                shape.in_sidebar = true;
+                let m = Mold::new(shape);
+                let img = m.cast(None);
+                let a = at(&m, &img, m.shape.width / 2, m.shape.height / 2)[3];
+                if dark {
+                    assert!(a > 8 && a < 45, "oscuro={dark} activo={active}: {a}");
+                } else {
+                    assert!(a > 35 && a < 90, "oscuro={dark} activo={active}: {a}");
+                }
+                assert!(img.chunks_exact(4).all(|p| p[..3].iter().all(|c| *c <= p[3])), "premultiplicado");
+            }
         }
     }
 }
