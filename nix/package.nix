@@ -193,7 +193,7 @@ let
     cargoLock.lockFile = ../Cargo.lock;
 
     strictDeps = true;
-
+    dontCargoUseSystemLibs = true;
     nativeBuildInputs = [
       glib # glib-compile-resources
       pkg-config
