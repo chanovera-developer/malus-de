@@ -27,9 +27,20 @@ button.nt-tool:active {
 }
 button.nt-tool:hover { color: @window_fg_color; background: alpha(@window_fg_color, 0.07); }
 button.nt-tool:active { background: alpha(@window_fg_color, 0.13); }
+/* Dentro de una cápsula GlassPill, el resaltado squircle (hover y pulsado) lo dibuja Cairo. */
+box.nt-pill button.nt-tool,
+box.nt-pill button.nt-tool:hover,
+box.nt-pill button.nt-tool:active {
+    border-radius: 0;
+    background: transparent;
+    transition: color 120ms ease;
+}
 button.nt-tool:focus-visible { box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.7); }
 button.nt-tool:disabled { color: alpha(@window_fg_color, 0.28); background: transparent; }
-button.nt-tool.on { background: @accent_bg_color; color: @accent_fg_color; }
+button.nt-tool.on,
+box.nt-pill button.nt-tool.on,
+box.nt-pill button.nt-tool.on:hover,
+box.nt-pill button.nt-tool.on:active { background: @accent_bg_color; color: @accent_fg_color; border-radius: 999px; }
 entry.nt-search, entry.nt-search:focus-within { min-height: 37px; padding: 0 9px 0 11px; background: none; border: none; box-shadow: none; outline: none; }
 
 /* ---- Carpetas ---- */
