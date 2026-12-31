@@ -491,6 +491,8 @@ pub struct AppSwitcherState {
 pub struct ThemeTransitionCapture {
     pub request_id: String,
     pub origin: Point<f64, Logical>,
+    pub requested_at: Instant,
+    pub captured_outputs: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -876,6 +878,7 @@ pub struct MalusState {
     pub pending_window_screenshot_requests:
         std::collections::VecDeque<crate::screenshot_session::PendingWindowCapture>,
     pub pending_theme_transition_capture: Option<ThemeTransitionCapture>,
+    pub theme_transition_snapshot_ready: bool,
     pub theme_transition_started_at: Option<Instant>,
     pub pending_workspace_switch: Option<crate::workspace_transition::PendingWorkspaceSwitch>,
     pub workspace_transition: Option<crate::workspace_transition::WorkspaceTransitionState>,
@@ -2612,6 +2615,7 @@ impl MalusState {
             pending_screenshot_requests: std::collections::VecDeque::new(),
             pending_window_screenshot_requests: std::collections::VecDeque::new(),
             pending_theme_transition_capture: None,
+            theme_transition_snapshot_ready: false,
             theme_transition_started_at: None,
             pending_workspace_switch: None,
             workspace_transition: None,
@@ -3983,8 +3987,13 @@ impl MalusState {
                         .map(|pointer| pointer.current_location())
                         .unwrap_or_else(|| Point::from((0.0, 0.0)));
                     self.theme_transition_started_at = None;
-                    self.pending_theme_transition_capture =
-                        Some(ThemeTransitionCapture { request_id, origin });
+                    self.theme_transition_snapshot_ready = false;
+                    self.pending_theme_transition_capture = Some(ThemeTransitionCapture {
+                        request_id,
+                        origin,
+                        requested_at: Instant::now(),
+                        captured_outputs: std::collections::HashSet::new(),
+                    });
                 }
                 IpcMessage::PrepareSessionExit {
                     request_id,
@@ -4010,7 +4019,10 @@ impl MalusState {
                         is_dark
                     );
                     self.wallpaper_revision = self.wallpaper_revision.wrapping_add(1);
-                    self.theme_transition_started_at = Some(Instant::now());
+                    self.pending_theme_transition_capture = None;
+                    self.theme_transition_started_at =
+                        std::mem::take(&mut self.theme_transition_snapshot_ready)
+                            .then(Instant::now);
                     self.ipc_broadcaster.broadcast(&IpcMessage::ThemeChanged {
                         theme_name,
                         is_dark,

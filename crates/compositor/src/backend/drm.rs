@@ -4839,9 +4839,20 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             let theme_capture_request = state.pending_theme_transition_capture.clone();
+            if theme_capture_request
+                .as_ref()
+                .is_some_and(|req| req.captured_outputs.is_empty())
+            {
+                if let Some(pipeline) = theme_transition_pipeline.as_mut() {
+                    pipeline.invalidate_snapshots();
+                }
+            }
             let mut theme_capture_succeeded = theme_capture_request.is_some();
-            let mut theme_capture_outputs = 0usize;
-            let expected_theme_outputs = output_sizes.len();
+            let mut newly_captured_theme_outputs: Vec<String> = Vec::new();
+            let expected_theme_outputs = surfs
+                .iter()
+                .filter(|s| !s.is_asleep(&state.idle) && s.view.mirror_of.is_none())
+                .count();
             let workspace_switch_pending = state.pending_workspace_switch.is_some();
             let mut ws_capture_outputs = 0usize;
             let mut ws_transition_finished = false;
@@ -10224,14 +10235,17 @@ pub fn run_drm() -> Result<()> {
                         }
                         if let Some(pipeline) = theme_transition_pipeline.as_mut() {
                             let output_name = out_surface.output.name();
-                            let origin = theme_capture_request.as_ref().map(|request| {
-                                crate::theme_transition::output_origin(
-                                    (request.origin.x, request.origin.y),
-                                    (output_geo.loc.x, output_geo.loc.y),
-                                    scale,
-                                    out_surface.size,
-                                )
-                            });
+                            let origin = theme_capture_request
+                                .as_ref()
+                                .filter(|request| !request.captured_outputs.contains(&output_name))
+                                .map(|request| {
+                                    crate::theme_transition::output_origin(
+                                        (request.origin.x, request.origin.y),
+                                        (output_geo.loc.x, output_geo.loc.y),
+                                        scale,
+                                        out_surface.size,
+                                    )
+                                });
                             let result = frame.with_context(|gl| {
                                 if let Some(origin) = origin {
                                     if pipeline.capture_snapshot(
@@ -10241,7 +10255,7 @@ pub fn run_drm() -> Result<()> {
                                         true,
                                         origin,
                                     ) {
-                                        theme_capture_outputs += 1;
+                                        newly_captured_theme_outputs.push(output_name.clone());
                                     } else {
                                         theme_capture_succeeded = false;
                                     }
@@ -10260,6 +10274,7 @@ pub fn run_drm() -> Result<()> {
                                             >= crate::theme_transition::DURATION
                                     {
                                         state.theme_transition_started_at = None;
+                                        pipeline.invalidate_snapshots();
                                     }
                                 }
                             });
@@ -10584,15 +10599,30 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             if let Some(request) = theme_capture_request {
-                state.pending_theme_transition_capture = None;
-                if theme_capture_succeeded && theme_capture_outputs == expected_theme_outputs {
-                    state
-                        .ipc_broadcaster
-                        .broadcast(&IpcMessage::ThemeTransitionPrepared {
-                            request_id: request.request_id,
-                        });
-                } else {
-                    warn!("No se guardaron todos los fotogramas DRM para la transición de tema");
+                if let Some(pending) = state.pending_theme_transition_capture.as_mut() {
+                    if pending.request_id == request.request_id {
+                        pending.captured_outputs.extend(newly_captured_theme_outputs);
+                        let all_captured = expected_theme_outputs > 0
+                            && pending.captured_outputs.len() >= expected_theme_outputs;
+                        let timed_out =
+                            pending.requested_at.elapsed() >= Duration::from_millis(220);
+                        if theme_capture_succeeded && all_captured {
+                            state.pending_theme_transition_capture = None;
+                            state.theme_transition_snapshot_ready = true;
+                            state
+                                .ipc_broadcaster
+                                .broadcast(&IpcMessage::ThemeTransitionPrepared {
+                                    request_id: request.request_id,
+                                });
+                        } else if !theme_capture_succeeded || timed_out || expected_theme_outputs == 0 {
+                            state.pending_theme_transition_capture = None;
+                            state.theme_transition_snapshot_ready = false;
+                            if let Some(pipeline) = theme_transition_pipeline.as_mut() {
+                                pipeline.invalidate_snapshots();
+                            }
+                            warn!("No se guardaron todos los fotogramas DRM para la transición de tema");
+                        }
+                    }
                 }
             }
             if ws_transition_finished || (ws_transition_attempted && !ws_transition_drawn) {

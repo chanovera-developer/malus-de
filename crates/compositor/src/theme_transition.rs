@@ -45,6 +45,7 @@ struct Snapshot {
     texture: ffi::types::GLuint,
     size: (i32, i32),
     origin: (f32, f32),
+    valid: bool,
 }
 
 pub struct ThemeTransitionPipeline {
@@ -105,6 +106,7 @@ impl ThemeTransitionPipeline {
                         texture,
                         size: (0, 0),
                         origin: (0.0, 0.0),
+                        valid: false,
                     }
                 });
             gl.BindTexture(ffi::TEXTURE_2D, snapshot.texture);
@@ -146,9 +148,16 @@ impl ThemeTransitionPipeline {
             gl.ActiveTexture(previous_active_texture as u32);
 
             snapshot.origin = (origin.x as f32, origin.y as f32);
+            snapshot.valid = true;
         }
 
         true
+    }
+
+    pub fn invalidate_snapshots(&mut self) {
+        for snapshot in self.snapshots.values_mut() {
+            snapshot.valid = false;
+        }
     }
 
     pub fn draw(
@@ -159,7 +168,7 @@ impl ThemeTransitionPipeline {
         started_at: Instant,
         now: Instant,
     ) -> bool {
-        let Some(snapshot) = self.snapshots.get(output_name) else {
+        let Some(snapshot) = self.snapshots.get(output_name).filter(|s| s.valid) else {
             return false;
         };
         let elapsed = now.saturating_duration_since(started_at);

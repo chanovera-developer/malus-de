@@ -3745,6 +3745,7 @@ pub fn run_winit() -> Result<()> {
                         });
                         let result = frame.with_context(|gl| {
                             if let Some(origin) = origin {
+                                pipeline.invalidate_snapshots();
                                 theme_capture_succeeded = pipeline.capture_snapshot(
                                     gl,
                                     &output_name,
@@ -3761,6 +3762,7 @@ pub fn run_winit() -> Result<()> {
                                         >= crate::theme_transition::DURATION
                                 {
                                     state.theme_transition_started_at = None;
+                                    pipeline.invalidate_snapshots();
                                 }
                             }
                         });
@@ -3835,12 +3837,17 @@ pub fn run_winit() -> Result<()> {
                     if let Some(request) = theme_capture_request {
                         state.pending_theme_transition_capture = None;
                         if theme_capture_succeeded {
+                            state.theme_transition_snapshot_ready = true;
                             state
                                 .ipc_broadcaster
                                 .broadcast(&IpcMessage::ThemeTransitionPrepared {
                                     request_id: request.request_id,
                                 });
                         } else {
+                            state.theme_transition_snapshot_ready = false;
+                            if let Some(pipeline) = theme_transition_pipeline.as_mut() {
+                                pipeline.invalidate_snapshots();
+                            }
                             warn!("No se pudo guardar el fotograma para la transición de tema");
                         }
                     }
