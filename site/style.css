@@ -21,7 +21,7 @@
   --control-border-radius: 1rem;
   --minibadge-border-radius: 0.75rem;
   --micro-border-radius: 0.5rem;
-  --container-max-width: min(100% - 2rem, 1366px);
+  --container-max-width: min(100% - 2rem, 1096px);
 }
 
 /* ---------- Squircle en todos los navegadores ----------
@@ -137,8 +137,8 @@ main:focus {
   position: relative;
   width: var(--container-max-width);
   height: 100%;
-  margin: 0 auto;
-  padding: 0 22px;
+  margin-inline: auto;
+  padding: 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -238,8 +238,8 @@ main:focus {
 .localnav-inner {
   width: var(--container-max-width);
   height: 100%;
-  margin: 0 auto;
-  padding: 0 22px;
+  margin-inline: auto;
+  padding: 0;
   display: flex;
   align-items: center
 }
@@ -589,7 +589,7 @@ main:focus {
 
 .intro-text {
   max-width: 860px;
-  margin: 0 auto;
+  margin-inline: auto;
   font-size: clamp(24px, 3.4vw, 40px);
   font-weight: 600;
   line-height: 1.2;
@@ -609,8 +609,8 @@ main:focus {
 }
 
 .summary-inner {
-  max-width: 1120px;
-  margin: 0 auto;
+  max-width: var(--container-max-width);
+  margin-inline: auto;
 }
 
 .summary-head {
@@ -1045,7 +1045,7 @@ main:focus {
 
 .stats {
   max-width: 1080px;
-  margin: 0 auto;
+  margin-inline: auto;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 40px
@@ -1131,9 +1131,9 @@ main:focus {
   display: grid;
   grid-template-columns: fit-content(100%);
   justify-content: center;
-  max-width: 1100px;
+  width: var(--container-max-width);
   margin: 48px auto 0;
-  padding: 0 22px;
+  padding: 0;
 }
 
 .branches-panel {
@@ -1201,7 +1201,7 @@ main:focus {
 .branches-stage {
   position: relative;
   width: 100%;
-  margin: 0 auto;
+  margin-inline: auto;
   aspect-ratio: 1024 / 560;
   --sq: calc(32px * var(--bf-scale, 1));
   border-radius: calc(var(--sq) * var(--sq-arco));
@@ -4648,8 +4648,8 @@ main:focus {
 }
 
 .feature-grid {
-  max-width: 1080px;
-  margin: 0 auto;
+  width: var(--container-max-width);
+  margin-inline: auto;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 56px 32px
@@ -4728,8 +4728,8 @@ main:focus {
 }
 
 .terminal {
-  max-width: 900px;
-  margin: 0 auto;
+  width: var(--container-max-width);
+  margin-inline: auto;
   background: #1c1c1e;
   --sq: var(--card-border-radius);
   border-radius: calc(var(--sq) * var(--sq-arco));
@@ -4797,7 +4797,7 @@ main:focus {
 }
 
 .install-details {
-  max-width: 900px;
+  width: var(--container-max-width);
   margin: 28px auto 0;
   display: flex;
   flex-direction: column;
@@ -4886,7 +4886,7 @@ main:focus {
 
 /* Guía rápida de atajos dentro de #install */
 .shortcuts-card {
-  max-width: 980px;
+  width: var(--container-max-width);
   margin: 64px auto 0;
   padding: 34px 32px;
   --sq: var(--tile-border-radius);
@@ -4903,7 +4903,7 @@ main:focus {
   align-items: flex-end;
   justify-content: space-between;
   gap: 24px;
-  margin-bottom: 24px;
+  margin-bottom: 32px;
   flex-wrap: wrap;
 }
 
@@ -4997,8 +4997,8 @@ main:focus {
 }
 
 .status-inner {
-  max-width: 1080px;
-  margin: 0 auto;
+  width: var(--container-max-width);
+  margin-inline: auto;
 }
 
 .status-head {
@@ -5015,7 +5015,7 @@ main:focus {
 }
 
 .status-head .section-sub {
-  margin: 0 auto;
+  margin-inline: auto;
   max-width: 740px;
 }
 
@@ -5201,8 +5201,8 @@ main:focus {
 }
 
 .faq-inner {
-  max-width: 1020px;
-  margin: 0 auto;
+  width: var(--container-max-width);
+  margin-inline: auto;
 }
 
 .faq-head {
@@ -5517,9 +5517,9 @@ main:focus {
 }
 
 .footer-inner {
-  max-width: 1024px;
-  margin: 0 auto;
-  padding: 22px 22px 40px
+  width: var(--container-max-width);
+  margin-inline: auto;
+  padding: 22px 0;
 }
 
 .footnote {
@@ -5682,7 +5682,6 @@ main:focus {
 
   .branches-showcase {
     margin-top: 34px;
-    padding: 0 16px;
   }
 
   .branches-tabs-wrap {
