@@ -156,7 +156,7 @@ PKGS_FEDORA=(
     pipewire wireplumber pipewire-utils pipewire-pulseaudio
     NetworkManager NetworkManager-wifi NetworkManager-config-connectivity-fedora bluez bluez-tools
     NetworkManager-l2tp go-l2tp libreswan kernel-modules-extra NetworkManager-vpnc NetworkManager-strongswan
-    power-profiles-daemon gvfs gvfs-goa gvfs-fuse udisks2 libcanberra-gtk3
+    gvfs gvfs-goa gvfs-fuse udisks2 libcanberra-gtk3
     polkit gnome-keyring gnome-keyring-pam libsecret gnome-online-accounts
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libnotify pam ffmpeg-free bubblewrap poppler-utils poppler-glib libgexiv2 lcms2 speech-dispatcher-utils openssl
     qt5-qtwayland qt6-qtwayland
@@ -233,6 +233,10 @@ echo "📦 [1/5] Instalando dependencias ($FAMILY)..."
 case "$FAMILY" in
     fedora)
         PKGS=("${PKGS_FEDORA[@]}")
+        # tuned-ppd y power-profiles-daemon proporcionan ppd-service y son excluyentes.
+        if ! rpm -q --whatprovides ppd-service >/dev/null 2>&1; then
+            PKGS+=(power-profiles-daemon)
+        fi
         # scrcpy no está en los repos oficiales de Fedora; se habilita el COPR (zeno/scrcpy)
         # salvo que ya esté disponible o se indique otro con MALUS_SCRCPY_COPR.
         if ! dnf info scrcpy >/dev/null 2>&1; then

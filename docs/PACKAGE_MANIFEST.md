@@ -59,6 +59,8 @@ Para una imagen limpia construida sobre **Fedora Minimal / Everything**:
 > **Nota:** `malus-de-branches` (explorador de archivos), `malus-de-settings` (configuración del sistema) y `malus-de-terminal` (terminal nativa) se compilan e instalan de forma nativa desde el workspace; `nautilus`, `gnome-control-center` y `ptyxis` ya no son requeridos como base del escritorio.
 
 ```bash
+# Conserva el proveedor instalado, incluido tuned-ppd en Fedora Asahi Remix.
+rpm -q --whatprovides ppd-service >/dev/null || sudo dnf install -y power-profiles-daemon
 sudo dnf install -y \
     mesa-dri-drivers \
     mesa-vulkan-drivers \
@@ -69,7 +71,6 @@ sudo dnf install -y \
     NetworkManager-wifi \
     bluez \
     bluez-tools \
-    power-profiles-daemon \
     polkit \
     mate-polkit \
     gnome-keyring \
@@ -311,5 +312,7 @@ En los scripts de instalación de la ISO (Kickstart, Calamares o script post-ins
 sudo systemctl enable gdm.service
 sudo systemctl enable NetworkManager.service
 sudo systemctl enable bluetooth.service
-sudo systemctl enable power-profiles-daemon.service
+if systemctl cat power-profiles-daemon.service >/dev/null 2>&1; then
+    sudo systemctl enable power-profiles-daemon.service
+fi
 ```
