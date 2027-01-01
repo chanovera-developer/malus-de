@@ -8,7 +8,8 @@ use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::prelude::*;
 use gtk4::{gdk, glib};
 use malus_de_common::icon_tile::{
-    is_contacts_leather_backdrop_icon, is_predominantly_light, solid_tile, Paper,
+    dynamic_tile_kind, is_contacts_leather_backdrop_icon, is_predominantly_light, solid_tile,
+    style_dynamic_tile_bgra, DynamicTileKind, Paper,
 };
 
 /// Radio de la baldosa respecto a su lado, el del Dock.
@@ -19,12 +20,13 @@ const GLYPH: f64 = 0.80;
 /// La baldosa de `pixbuf`, de `side` píxeles, con `pad` más a cada lado para su sombra. Se puede
 /// llamar desde cualquier hilo.
 pub fn tile(pixbuf: &Pixbuf, side: i32, pad: i32, paper: &Paper, dark: bool) -> Option<gdk::Texture> {
-    render_tile(pixbuf, side, pad, dark, false, |_, _, _, _, _, _| *paper)
+    render_tile(pixbuf, side, pad, dark, false, None, |_, _, _, _, _, _| *paper)
 }
 
 /// Igual que [`tile`], pero calcula automáticamente el fondo del contenedor igual que el Dock
 /// (azul Malus para iconos claros en modo claro, amarillo ámbar para Notas, cuero coñac con
-/// costura para Contactos, oscuro en modo oscuro y estilos de Ajustes › Aspecto).
+/// costura para Contactos, tintado dinámico para Branches/Ajustes/Contraseñas, oscuro en modo
+/// oscuro y estilos de Ajustes › Aspecto).
 pub fn tile_for_app(
     pixbuf: &Pixbuf,
     icon_name: &str,
@@ -33,10 +35,19 @@ pub fn tile_for_app(
     dark: bool,
 ) -> Option<gdk::Texture> {
     let stitched = is_contacts_leather_backdrop_icon(icon_name);
-    render_tile(pixbuf, side, pad, dark, stitched, |pixels, w, h, channels, stride, has_alpha| {
-        let predominantly_light = is_predominantly_light(pixels, w, h, channels, stride, has_alpha);
-        Paper::for_app_icon(icon_name, dark, predominantly_light)
-    })
+    let dyn_kind = dynamic_tile_kind(icon_name);
+    render_tile(
+        pixbuf,
+        side,
+        pad,
+        dark,
+        stitched,
+        dyn_kind,
+        |pixels, w, h, channels, stride, has_alpha| {
+            let predominantly_light = is_predominantly_light(pixels, w, h, channels, stride, has_alpha);
+            Paper::for_app_icon(icon_name, dark, predominantly_light)
+        },
+    )
 }
 
 fn render_tile(
@@ -45,6 +56,7 @@ fn render_tile(
     pad: i32,
     dark: bool,
     stitched: bool,
+    dyn_kind: Option<DynamicTileKind>,
     paper_for: impl FnOnce(&[u8], usize, usize, usize, usize, bool) -> Paper,
 ) -> Option<gdk::Texture> {
     let surface = ImageSurface::create(Format::ARgb32, side + 2 * pad, side + 2 * pad).ok()?;
@@ -64,7 +76,12 @@ fn render_tile(
         shape::squircle(&cr, 0.0, 0.0, s, s, s * RADIUS);
         if let Some(t) = solid_tile(&pixels, w as usize, h as usize, channels, stride, has_alpha) {
             let (tw, th) = (t.width as i32, t.height as i32);
-            let image = ImageSurface::create_for_data(t.bgra, Format::ARgb32, tw, th, tw * 4).ok()?;
+            let bgra = if let Some(kind) = dyn_kind {
+                style_dynamic_tile_bgra(kind, &t.bgra, dark)
+            } else {
+                t.bgra
+            };
+            let image = ImageSurface::create_for_data(bgra, Format::ARgb32, tw, th, tw * 4).ok()?;
             cr.clip();
             cr.scale(s / f64::from(tw), s / f64::from(th));
             cr.set_source_surface(&image, 0.0, 0.0).ok()?;

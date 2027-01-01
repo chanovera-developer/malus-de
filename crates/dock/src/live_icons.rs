@@ -13,6 +13,7 @@ use malus_de_common::config::{
     current_liquid_glass_scale, load_accent_color, load_icon_widget_style_index,
     load_reduce_transparency, scaled_liquid_glass_alpha, DockAppConfig,
 };
+use malus_de_common::icon_tile::TerminalIconPalette;
 use std::cell::RefCell;
 use std::f64::consts::TAU;
 use std::time::{Duration, Instant};
@@ -21,8 +22,16 @@ use std::time::{Duration, Instant};
 /// la alineación por posición (Bottom/Left/Right) y el repintado los reconozcan automáticamente.
 pub const LIVE_ICON_CSS_CLASS: &str = "dock-live-icon-overlay";
 
-/// Cadencia del reloj compartido de iconos vivos (~30 FPS: fluido y muy ligero).
-const TICK_INTERVAL_MS: u64 = 33;
+/// Cadencia base del reloj compartido de iconos vivos (~60 FPS para el rebote mecánico del Reloj;
+/// la Terminal repinta a la mitad de cadencia ~30 FPS).
+const TICK_INTERVAL_MS: u64 = 16;
+
+/// Duración del salto + rebote mecánico amortiguado del segundero en cada segundo.
+const CLOCK_TICK_SETTLE_SECS: f64 = 0.26;
+/// Amortiguamiento subamortiguado (`ζ = 0.40` → sobreimpulso ~25 % y contrarrebote ~6 %).
+const CLOCK_TICK_ZETA: f64 = 0.40;
+/// Instante del primer pico de sobreimpulso tras el salto de segundo (`72 ms`).
+const CLOCK_TICK_PEAK_SECS: f64 = 0.072;
 
 /// Duración total del ciclo de barrido de refresco (segundos):
 /// 4,60 s bajando despacio de arriba a abajo + 1,15 s de pausa limpia antes de reaparecer arriba.
@@ -199,28 +208,39 @@ impl ClockPalette {
 
     /// Paleta activa actual (cachea lecturas de configuración cada ~400 ms).
     pub fn current() -> Self {
-        let (dark, style_idx, accent, reduce_t, glass_scale) = CLOCK_STYLE_CACHE.with(|cell| {
-            let mut cache = cell.borrow_mut();
-            let stale = cache
-                .as_ref()
-                .is_none_or(|(ts, _, _, _, _, _)| ts.elapsed() >= Duration::from_millis(400));
-            if stale {
-                let dark = libadwaita::StyleManager::default().is_dark();
-                let fresh = (
-                    Instant::now(),
-                    dark,
-                    load_icon_widget_style_index(),
-                    load_accent_color(),
-                    load_reduce_transparency(),
-                    current_liquid_glass_scale(),
-                );
-                *cache = Some(fresh);
-            }
-            let (_, d, s, a, r, g) = cache.expect("cache inicializada");
-            (d, s, a, r, g)
-        });
+        let (dark, style_idx, accent, reduce_t, glass_scale) = current_style_snapshot();
         Self::resolve(dark, style_idx, accent, reduce_t, glass_scale)
     }
+}
+
+/// Lee la configuración visual compartida (tema, estilo de icono, acento, transparencia)
+/// con caché de 400 ms e invalidación instantánea desde [`notify_theme_changed`].
+fn current_style_snapshot() -> (bool, usize, (f64, f64, f64), bool, f64) {
+    CLOCK_STYLE_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        let stale = cache
+            .as_ref()
+            .is_none_or(|(ts, _, _, _, _, _)| ts.elapsed() >= Duration::from_millis(400));
+        if stale {
+            let dark = libadwaita::StyleManager::default().is_dark();
+            let fresh = (
+                Instant::now(),
+                dark,
+                load_icon_widget_style_index(),
+                load_accent_color(),
+                load_reduce_transparency(),
+                current_liquid_glass_scale(),
+            );
+            *cache = Some(fresh);
+        }
+        let (_, d, s, a, r, g) = cache.expect("cache inicializada");
+        (d, s, a, r, g)
+    })
+}
+
+fn current_terminal_palette() -> TerminalIconPalette {
+    let (dark, style_idx, accent, reduce_t, glass_scale) = current_style_snapshot();
+    TerminalIconPalette::resolve(dark, style_idx, accent, reduce_t, glass_scale)
 }
 
 impl LiveIconKind {
@@ -238,16 +258,48 @@ pub struct ClockLiveFrame {
     pub second_angle: f64,
 }
 
+/// Curva escalonada con rebote mecánico amortiguado (tipo mecanismo de cuarzo real):
+/// en `subsec = 0.0` el segundero aún está en el segundo anterior (`0.0`), salta rápido
+/// sobrepasando la marca (`~1.25` a los `72 ms`), rebota levemente hacia atrás (`~0.94` a los
+/// `144 ms`) y queda totalmente quieto en `1.0` a partir de `260 ms` hasta el siguiente segundo.
+pub fn stepped_second_progress(subsec: f64) -> f64 {
+    let t = subsec.clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= CLOCK_TICK_SETTLE_SECS {
+        return 1.0;
+    }
+    let sqrt_term = (1.0 - CLOCK_TICK_ZETA * CLOCK_TICK_ZETA).sqrt();
+    let omega_d = std::f64::consts::PI / CLOCK_TICK_PEAK_SECS;
+    let omega_n = omega_d / sqrt_term;
+    let decay = (-CLOCK_TICK_ZETA * omega_n * t).exp();
+    let raw = 1.0
+        - decay
+            * ((omega_d * t).cos() + (CLOCK_TICK_ZETA / sqrt_term) * (omega_d * t).sin());
+    let tail_start = CLOCK_TICK_SETTLE_SECS - 0.03;
+    if t > tail_start {
+        let u = (t - tail_start) / 0.03;
+        let smooth = u * u * (3.0 - 2.0 * u);
+        raw + (1.0 - raw) * smooth
+    } else {
+        raw
+    }
+}
+
 impl ClockLiveFrame {
-    /// Calcula los ángulos exactos de hora, minuto y segundero continuo a partir de `HH:MM:SS.µs`.
+    /// Calcula los ángulos de hora, minuto y segundero escalonado con rebote a partir de `HH:MM:SS.µs`.
     pub fn from_hms(hour: u32, minute: u32, second: u32, microsecond: u32) -> Self {
-        let sec_f = second.min(59) as f64 + (microsecond as f64 / 1_000_000.0).clamp(0.0, 0.999_999);
-        let min_f = minute.min(59) as f64 + sec_f / 60.0;
+        let subsec = (microsecond as f64 / 1_000_000.0).clamp(0.0, 0.999_999);
+        let sec_linear = second.min(59) as f64 + subsec;
+        let sec_stepped = (second.min(59) as f64 - 1.0 + stepped_second_progress(subsec))
+            .rem_euclid(60.0);
+        let min_f = minute.min(59) as f64 + sec_linear / 60.0;
         let hour_f = (hour % 12) as f64 + min_f / 60.0;
         Self {
             hour_angle: (hour_f / 12.0) * TAU,
             minute_angle: (min_f / 60.0) * TAU,
-            second_angle: (sec_f / 60.0) * TAU,
+            second_angle: (sec_stepped / 60.0) * TAU,
         }
     }
 
@@ -356,6 +408,9 @@ struct LiveIconStore {
     slots: Vec<LiveIconSlot>,
     timer_active: bool,
     started_at: Option<Instant>,
+    tick_counter: u8,
+    last_clock_second: Option<i32>,
+    clock_settled: bool,
 }
 
 type ClockStyleSnapshot = (Instant, bool, usize, (f64, f64, f64), bool, f64);
@@ -485,7 +540,8 @@ pub fn attach_live_icon_overlay(
         match kind {
             LiveIconKind::Terminal => {
                 let frame = TerminalLiveFrame::at(elapsed_secs());
-                draw_terminal_live_icon(cr, width as f64, height as f64, frame);
+                let palette = current_terminal_palette();
+                draw_terminal_live_icon(cr, width as f64, height as f64, frame, palette);
             }
             LiveIconKind::Clock => {
                 let frame = ClockLiveFrame::now_local();
@@ -530,6 +586,7 @@ pub fn notify_theme_changed() {
     ClockPalette::invalidate_cache();
     STORE.with(|cell| {
         let mut st = cell.borrow_mut();
+        st.clock_settled = false;
         st.slots.retain(|slot| slot.area.upgrade().is_some());
         for slot in &st.slots {
             if let Some(area) = slot.area.upgrade() {
@@ -604,11 +661,31 @@ fn ensure_animation_timer_state() {
 
     glib::timeout_add_local(Duration::from_millis(TICK_INTERVAL_MS), || {
         let anim_ok = animations_enabled();
+        let clock_now = glib::DateTime::now_local().ok().map(|dt| {
+            (
+                dt.second(),
+                (dt.microsecond().max(0) as f64 / 1_000_000.0).clamp(0.0, 0.999_999),
+            )
+        });
         let keep_running = STORE.with(|cell| {
             let mut st = cell.borrow_mut();
             st.slots.retain(|slot| slot.area.upgrade().is_some());
+            st.tick_counter = st.tick_counter.wrapping_add(1);
+            let terminal_tick = st.tick_counter.is_multiple_of(2);
+
+            let (clock_should_draw, clock_next_sec, clock_next_settled) = match clock_now {
+                Some((sec, subsec)) => {
+                    let bouncing = subsec <= CLOCK_TICK_SETTLE_SECS;
+                    let draw = bouncing
+                        || st.last_clock_second != Some(sec)
+                        || !st.clock_settled;
+                    (draw, Some(sec), !bouncing)
+                }
+                None => (true, st.last_clock_second, false),
+            };
 
             let mut any_active = false;
+            let mut drew_clock = false;
             for slot in &st.slots {
                 let show_live = slot.should_animate(anim_ok);
                 if let Some(area) = slot.area.upgrade() {
@@ -619,16 +696,35 @@ fn ensure_animation_timer_state() {
                         any_active = true;
                         // Solo repintar si el Dock está visible/mapeado (pausa gratis en auto-hide)
                         if area.is_mapped() {
-                            area.queue_draw();
+                            match slot.kind {
+                                LiveIconKind::Clock => {
+                                    if clock_should_draw {
+                                        area.queue_draw();
+                                        drew_clock = true;
+                                    }
+                                }
+                                LiveIconKind::Terminal => {
+                                    if terminal_tick {
+                                        area.queue_draw();
+                                    }
+                                }
+                            }
                         }
                     }
                 }
                 slot.sync_static_opacity(show_live);
             }
 
+            if drew_clock {
+                st.last_clock_second = clock_next_sec;
+                st.clock_settled = clock_next_settled;
+            }
+
             if !any_active {
                 st.timer_active = false;
                 st.started_at = None;
+                st.last_clock_second = None;
+                st.clock_settled = false;
             }
             any_active
         });
@@ -642,11 +738,16 @@ fn ensure_animation_timer_state() {
 }
 
 /// Dibuja el icono vivo de la Terminal (sin borde, estilo macOS) a cualquier tamaño `(width × height)`:
-/// - Squircle oficial `n = 4.2` con pantalla grafito oscura y brillo cenital muy sutil.
-/// - Franja gruesa uniforme de flickering / efecto muaré, bien marcada y apenas más clara
-///   que el resto de la pantalla, desplazándose suavemente de arriba a abajo.
-/// - Prompt blanco puro `>_` con parpadeo real del cursor `_`.
-pub fn draw_terminal_live_icon(cr: &Context, width: f64, height: f64, frame: TerminalLiveFrame) {
+/// - Squircle oficial `n = 4.2` adaptado en vivo a *Estilo de íconos y widgets* (`TerminalIconPalette`).
+/// - Franja gruesa uniforme de flickering / efecto muaré desplazándose suavemente de arriba a abajo.
+/// - Prompt `>_` de alto contraste con parpadeo real del cursor `_`.
+pub fn draw_terminal_live_icon(
+    cr: &Context,
+    width: f64,
+    height: f64,
+    frame: TerminalLiveFrame,
+    palette: TerminalIconPalette,
+) {
     let side = width.min(height).max(1.0);
     let ox = (width - side) * 0.5;
     let oy = (height - side) * 0.5;
@@ -660,25 +761,49 @@ pub fn draw_terminal_live_icon(cr: &Context, width: f64, height: f64, frame: Ter
     super::squircle_path(cr, side, side, squircle_r);
     cr.clip();
 
-    // 2. Fondo totalmente negro (idéntico a data/icons/terminal-logo.svg)
-    cr.set_source_rgb(0.0, 0.0, 0.0);
+    // 2. Fondo adaptado al estilo activo (Predeterminado, Obscuro, Transparente o Teñido)
+    let bg = LinearGradient::new(0.0, 0.0, 0.0, side);
+    bg.add_color_stop_rgba(
+        0.0,
+        palette.bg_top[0],
+        palette.bg_top[1],
+        palette.bg_top[2],
+        palette.bg_top[3],
+    );
+    bg.add_color_stop_rgba(
+        1.0,
+        palette.bg_bot[0],
+        palette.bg_bot[1],
+        palette.bg_bot[2],
+        palette.bg_bot[3],
+    );
+    let _ = cr.set_source(&bg);
     cr.rectangle(0.0, 0.0, side, side);
     let _ = cr.fill();
 
-    // 3. Efecto muaré / flickering: franja alta, uniforme y apenas un punto más clara que el negro
+    if let Some(sheen) = palette.sheen_top {
+        let g = LinearGradient::new(0.0, 0.0, 0.0, side * 0.5);
+        g.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, sheen);
+        g.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
+        let _ = cr.set_source(&g);
+        cr.rectangle(0.0, 0.0, side, side * 0.5);
+        let _ = cr.fill();
+    }
+
+    // 3. Efecto muaré / flickering: franja alta, uniforme y sutil armonizada con la paleta
     if let Some(center_norm) = frame.band_center_y {
         let band_h = side * FLICKER_BAND_HEIGHT_NORM;
         let cy = center_norm * side;
         let y0 = cy - band_h * 0.5;
         let y1 = cy + band_h * 0.5;
 
-        // Meseta completamente uniforme, bien marcada pero muy sutil sobre negro puro (#000000 -> ~#121418).
+        let [sr, sg, sb] = palette.sweep_rgb;
         let plateau_alpha = (0.072 + 0.007 * frame.flicker_shimmer).clamp(0.058, 0.088);
         let band = LinearGradient::new(0.0, y0, 0.0, y1);
-        band.add_color_stop_rgba(0.00, 0.88, 0.92, 0.98, 0.0);
-        band.add_color_stop_rgba(0.09, 0.88, 0.92, 0.98, plateau_alpha);
-        band.add_color_stop_rgba(0.91, 0.88, 0.92, 0.98, plateau_alpha);
-        band.add_color_stop_rgba(1.00, 0.88, 0.92, 0.98, 0.0);
+        band.add_color_stop_rgba(0.00, sr, sg, sb, 0.0);
+        band.add_color_stop_rgba(0.09, sr, sg, sb, plateau_alpha);
+        band.add_color_stop_rgba(0.91, sr, sg, sb, plateau_alpha);
+        band.add_color_stop_rgba(1.00, sr, sg, sb, 0.0);
         let _ = cr.set_source(&band);
         cr.rectangle(0.0, y0.max(0.0), side, (y1.min(side) - y0.max(0.0)).max(0.0));
         let _ = cr.fill();
@@ -698,7 +823,7 @@ pub fn draw_terminal_live_icon(cr: &Context, width: f64, height: f64, frame: Ter
             };
             let beat = 0.5 + 0.5 * ((y / pitch) * 0.85 - frame.moire_phase).sin();
             let alpha = 0.014 + in_band * (0.026 * beat);
-            cr.set_source_rgba(0.88, 0.93, 1.0, alpha);
+            cr.set_source_rgba(sr, sg, sb, alpha);
             cr.move_to(0.0, y);
             cr.line_to(side, y);
             let _ = cr.stroke();
@@ -712,7 +837,12 @@ pub fn draw_terminal_live_icon(cr: &Context, width: f64, height: f64, frame: Ter
     let stroke_w = 29.0 * s;
 
     cr.set_line_width(stroke_w);
-    cr.set_source_rgba(0.973, 0.980, 0.988, 1.0);
+    cr.set_source_rgba(
+        palette.prompt[0],
+        palette.prompt[1],
+        palette.prompt[2],
+        palette.prompt[3],
+    );
     cr.move_to(88.0 * s, 112.0 * s);
     cr.line_to(166.0 * s, 173.0 * s);
     cr.line_to(88.0 * s, 234.0 * s);
@@ -727,26 +857,32 @@ pub fn draw_terminal_live_icon(cr: &Context, width: f64, height: f64, frame: Ter
         let cr_rad = (5.0 * s).min(ch * 0.5);
 
         rounded_rect_path(cr, cx, cy, cw, ch, cr_rad);
-        cr.set_source_rgba(0.973, 0.980, 0.988, frame.cursor_alpha);
+        cr.set_source_rgba(
+            palette.prompt[0],
+            palette.prompt[1],
+            palette.prompt[2],
+            palette.prompt[3] * frame.cursor_alpha,
+        );
         let _ = cr.fill();
     }
 
     // 5. Filo fino diagonal característico de la Terminal en el borde squircle
+    let ra = palette.rim_alpha;
     let rim_main = LinearGradient::new(0.0, 0.0, side, side);
-    rim_main.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, 0.74);
-    rim_main.add_color_stop_rgba(0.22, 0.894, 0.925, 1.0, 0.22);
-    rim_main.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.055);
-    rim_main.add_color_stop_rgba(0.78, 0.863, 0.910, 1.0, 0.19);
-    rim_main.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, 0.58);
+    rim_main.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, 0.74 * ra);
+    rim_main.add_color_stop_rgba(0.22, 0.894, 0.925, 1.0, 0.22 * ra);
+    rim_main.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.055 * ra);
+    rim_main.add_color_stop_rgba(0.78, 0.863, 0.910, 1.0, 0.19 * ra);
+    rim_main.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, 0.58 * ra);
     super::squircle_path(cr, side, side, squircle_r);
     let _ = cr.set_source(&rim_main);
     cr.set_line_width((5.5 * s).max(1.2));
     let _ = cr.stroke();
 
     let rim_soft = LinearGradient::new(side, 0.0, 0.0, side);
-    rim_soft.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, 0.15);
+    rim_soft.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, 0.15 * ra);
     rim_soft.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.0);
-    rim_soft.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, 0.13);
+    rim_soft.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, 0.13 * ra);
     super::squircle_path(cr, side, side, squircle_r);
     let _ = cr.set_source(&rim_soft);
     cr.set_line_width((3.0 * s).max(0.8));
@@ -993,14 +1129,24 @@ mod tests {
     }
 
     #[test]
-    fn clock_live_frame_computes_continuous_sweep_angles() {
-        let noon = ClockLiveFrame::from_hms(12, 0, 0, 0);
-        assert!(noon.hour_angle.abs() < 1e-9);
-        assert!(noon.minute_angle.abs() < 1e-9);
-        assert!(noon.second_angle.abs() < 1e-9);
+    fn clock_live_frame_computes_stepped_bounce_angles() {
+        // En `subsec = 0.0`, el segundero aún parte de la marca anterior (`59 -> 0`) sin salto.
+        let noon_start = ClockLiveFrame::from_hms(12, 0, 0, 0);
+        assert!(noon_start.hour_angle.abs() < 1e-9);
+        assert!(noon_start.minute_angle.abs() < 1e-9);
+        assert!((noon_start.second_angle - (59.0 / 60.0) * TAU).abs() < 1e-9);
 
+        // En el pico de rebote (`72 ms`), sobrepasa la marca de las 12.
+        let noon_peak = ClockLiveFrame::from_hms(12, 0, 0, 72_000);
+        assert!(noon_peak.second_angle > 0.0 && noon_peak.second_angle < (0.5 / 60.0) * TAU);
+        assert!(stepped_second_progress(CLOCK_TICK_PEAK_SECS) > 1.2);
+
+        // En el contrarrebote (`144 ms`), retrocede ligeramente por debajo de `1.0`.
+        assert!(stepped_second_progress(CLOCK_TICK_PEAK_SECS * 2.0) < 0.98);
+
+        // Pasado el tiempo de asentamiento (`500 ms`), el segundero descansa exacto en la marca 30.
         let mid = ClockLiveFrame::from_hms(3, 15, 30, 500_000);
-        let expected_sec = (30.5 / 60.0) * TAU;
+        let expected_sec = (30.0 / 60.0) * TAU;
         let expected_min = ((15.0 + 30.5 / 60.0) / 60.0) * TAU;
         let expected_hr = ((3.0 + (15.0 + 30.5 / 60.0) / 60.0) / 12.0) * TAU;
         assert!((mid.second_angle - expected_sec).abs() < 1e-9);

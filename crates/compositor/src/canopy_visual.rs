@@ -4446,8 +4446,13 @@ pub(crate) fn load_icon_pixels_themed(
         if let Some(tile) = solid_tile(pixels, w as usize, h as usize, n_channels, stride, has_alpha)
         {
             let (tw, th) = (tile.width as i32, tile.height as i32);
+            let bgra = if let Some(kind) = malus_de_common::icon_tile::dynamic_tile_kind(icon_name) {
+                malus_de_common::icon_tile::style_dynamic_tile_bgra(kind, &tile.bgra, dark)
+            } else {
+                tile.bgra
+            };
             let image =
-                ImageSurface::create_for_data(tile.bgra, Format::ARgb32, tw, th, tw * 4).ok()?;
+                ImageSurface::create_for_data(bgra, Format::ARgb32, tw, th, tw * 4).ok()?;
             ctx.clip();
             ctx.scale(s / f64::from(tw), s / f64::from(th));
             ctx.set_source_surface(&image, 0.0, 0.0).ok()?;

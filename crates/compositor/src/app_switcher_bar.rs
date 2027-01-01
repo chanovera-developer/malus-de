@@ -563,7 +563,12 @@ fn draw_icon(key: &IconKey, unit: f64, paper: &Paper, dark: bool) -> Option<(Vec
         let radius = ICON_RADIUS * unit;
         if let Some(tile) = tile {
             let (w, h) = (tile.width as i32, tile.height as i32);
-            let image = bgra_surface(tile.bgra, w, h)?;
+            let bgra = if let Some(kind) = malus_de_common::icon_tile::dynamic_tile_kind(&key.icon) {
+                malus_de_common::icon_tile::style_dynamic_tile_bgra(kind, &tile.bgra, dark)
+            } else {
+                tile.bgra
+            };
+            let image = bgra_surface(bgra, w, h)?;
             apple_path(&cr, origin, origin, side, radius);
             cr.clip();
             // La baldosa es casi cuadrada: se ajusta a los dos lados.

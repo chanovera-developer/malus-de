@@ -6155,6 +6155,7 @@ fn build_dock_ui(app: &Application) {
                         opacity
                     );
                     live_icons::notify_theme_changed();
+                    queue_dock_icon_backgrounds(apps_box_ipc.upcast_ref());
                     dock_root_ref.queue_draw();
                     win_ref.queue_draw();
                 }
@@ -8531,7 +8532,15 @@ enum DockIconRenderMode {
     },
     /// Icono que ya posee un bloque con relleno sólido cuadrado/redondeado:
     /// se rellenan los márgenes/esquinas con el color del borde del propio icono y se recorta con la curvatura squircle del Dock.
-    FilledSquircle(gtk4::cairo::ImageSurface),
+    /// Para apps con baldosa adaptable (**Branches**, **Ajustes**, **Contraseñas**), conserva además
+    /// el `SolidTile` base y su `DynamicTileKind` para estilizarlo en vivo según *Estilos de íconos y widgets*.
+    FilledSquircle {
+        surface: gtk4::cairo::ImageSurface,
+        dynamic_base: Option<(
+            malus_de_common::icon_tile::DynamicTileKind,
+            malus_de_common::icon_tile::SolidTile,
+        )>,
+    },
     /// Modo nativo sin contenedor ni recorte (`icon_appearance = "native"`).
     RawNative,
 }
@@ -8552,7 +8561,10 @@ fn resolve_dock_icon_render_mode(
         }
         DockIconAppearance::Native => DockIconRenderMode::RawNative,
         DockIconAppearance::Auto => match inspect_dock_icon_surface(icon_name, icon, icon_size, true) {
-            (Some(filled_surface), _) => DockIconRenderMode::FilledSquircle(filled_surface),
+            (Some((filled_surface, dynamic_base)), _) => DockIconRenderMode::FilledSquircle {
+                surface: filled_surface,
+                dynamic_base,
+            },
             (None, predominantly_light) => DockIconRenderMode::ContainerBackdrop {
                 icon_name: icon_name.to_string(),
                 predominantly_light,
@@ -8643,7 +8655,16 @@ fn inspect_dock_icon_surface(
     icon: &Image,
     icon_size: i32,
     detect_filled_tile: bool,
-) -> (Option<gtk4::cairo::ImageSurface>, bool) {
+) -> (
+    Option<(
+        gtk4::cairo::ImageSurface,
+        Option<(
+            malus_de_common::icon_tile::DynamicTileKind,
+            malus_de_common::icon_tile::SolidTile,
+        )>,
+    )>,
+    bool,
+) {
     let Some(icon_path) = resolve_icon_file_path(icon_name, icon, icon_size) else {
         return (None, false);
     };
@@ -8659,10 +8680,21 @@ fn inspect_dock_icon_surface(
     let has_alpha = pixbuf.has_alpha();
 
     if detect_filled_tile {
-        if let Some(surface) =
-            analyze_dock_icon_pixels(pixels, width, height, channels, rowstride, has_alpha)
-        {
-            return (Some(surface), false);
+        if let Some(tile) = malus_de_common::icon_tile::solid_tile(
+            pixels, width, height, channels, rowstride, has_alpha,
+        ) {
+            let dynamic_base = malus_de_common::icon_tile::dynamic_tile_kind(icon_name)
+                .map(|kind| (kind, tile.clone()));
+            let stride = tile.width as i32 * 4;
+            if let Ok(surface) = gtk4::cairo::ImageSurface::create_for_data(
+                tile.bgra,
+                gtk4::cairo::Format::ARgb32,
+                tile.width as i32,
+                tile.height as i32,
+                stride,
+            ) {
+                return (Some((surface, dynamic_base)), false);
+            }
         }
     }
 
@@ -8670,30 +8702,6 @@ fn inspect_dock_icon_surface(
         pixels, width, height, channels, rowstride, has_alpha,
     );
     (None, predominantly_light)
-}
-
-/// La baldosa de un icono que ya tiene relleno sólido, lista para recortar con `squircle_path`; `None` si
-/// necesita el contenedor del Dock.
-fn analyze_dock_icon_pixels(
-    pixels: &[u8],
-    width: usize,
-    height: usize,
-    channels: usize,
-    rowstride: usize,
-    has_alpha: bool,
-) -> Option<gtk4::cairo::ImageSurface> {
-    let tile = malus_de_common::icon_tile::solid_tile(
-        pixels, width, height, channels, rowstride, has_alpha,
-    )?;
-    let stride = tile.width as i32 * 4;
-    gtk4::cairo::ImageSurface::create_for_data(
-        tile.bgra,
-        gtk4::cairo::Format::ARgb32,
-        tile.width as i32,
-        tile.height as i32,
-        stride,
-    )
-    .ok()
 }
 
 fn create_magnifiable_icon(
@@ -8728,7 +8736,10 @@ fn create_magnifiable_icon(
             overlay.add_overlay(icon);
             overlay.set_measure_overlay(icon, false);
         }
-        DockIconRenderMode::FilledSquircle(filled_surface) => {
+        DockIconRenderMode::FilledSquircle {
+            surface: filled_surface,
+            dynamic_base,
+        } => {
             let filled_area = DrawingArea::new();
             filled_area.add_css_class("dock-icon-shadow");
             filled_area.set_size_request(icon_size, icon_size);
@@ -8736,8 +8747,46 @@ fn create_magnifiable_icon(
             filled_area.set_valign(gtk4::Align::End);
             filled_area.set_can_target(false);
             filled_area.set_overflow(gtk4::Overflow::Visible);
+            let styled_cache: Rc<
+                RefCell<Option<(DynamicTileStyleKey, gtk4::cairo::ImageSurface)>>,
+            > = Rc::new(RefCell::new(None));
             filled_area.set_draw_func(move |_, context, width, height| {
-                draw_filled_squircle_icon(context, &filled_surface, width as f64, height as f64);
+                let (w, h) = (width as f64, height as f64);
+                if let Some((kind, ref base)) = dynamic_base {
+                    let key = DynamicTileStyleKey::current();
+                    let mut cache = styled_cache.borrow_mut();
+                    let need_rebuild = cache.as_ref().is_none_or(|(k, _)| *k != key);
+                    if need_rebuild {
+                        let styled = malus_de_common::icon_tile::style_dynamic_tile_bgra(
+                            kind,
+                            &base.bgra,
+                            key.dark,
+                        );
+                        let stride = base.width as i32 * 4;
+                        if let Ok(surf) = gtk4::cairo::ImageSurface::create_for_data(
+                            styled,
+                            gtk4::cairo::Format::ARgb32,
+                            base.width as i32,
+                            base.height as i32,
+                            stride,
+                        ) {
+                            *cache = Some((key, surf));
+                        }
+                    }
+                    if let Some((_, ref styled_surface)) = *cache {
+                        draw_filled_squircle_icon(context, styled_surface, w, h);
+                        if key.style_idx == 2 {
+                            // Borde fino de cristal en estilo Transparente
+                            let radius = dock_squircle_radius(w, h);
+                            squircle_path(context, w, h, radius);
+                            context.set_source_rgba(1.0, 1.0, 1.0, if key.dark { 0.24 } else { 0.46 });
+                            context.set_line_width(1.0);
+                            let _ = context.stroke();
+                        }
+                        return;
+                    }
+                }
+                draw_filled_squircle_icon(context, &filled_surface, w, h);
             });
             overlay.add_overlay(&filled_area);
             overlay.set_measure_overlay(&filled_area, false);
@@ -8902,6 +8951,28 @@ fn draw_contacts_leather_stitching(context: &gtk4::cairo::Context, width: f64, h
     context.set_line_width(stroke_w);
     let _ = context.stroke();
     let _ = context.restore();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DynamicTileStyleKey {
+    dark: bool,
+    style_idx: usize,
+    accent_bits: [u32; 3],
+    reduce_transparency: bool,
+    glass_scale_bits: u32,
+}
+
+impl DynamicTileStyleKey {
+    fn current() -> Self {
+        let (r, g, b) = malus_de_common::config::load_accent_color();
+        Self {
+            dark: adw::StyleManager::default().is_dark(),
+            style_idx: malus_de_common::config::load_icon_widget_style_index(),
+            accent_bits: [(r as f32).to_bits(), (g as f32).to_bits(), (b as f32).to_bits()],
+            reduce_transparency: malus_de_common::config::load_reduce_transparency(),
+            glass_scale_bits: (malus_de_common::config::current_liquid_glass_scale() as f32).to_bits(),
+        }
+    }
 }
 
 fn draw_filled_squircle_icon(
