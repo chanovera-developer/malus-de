@@ -8711,10 +8711,12 @@ impl MalusState {
         {
             self.pending_quicklook_open = None;
         }
-        // Quick Look crece desde el icono; el panel Abrir/Guardar (hoja o suelto) y sus
-        // diálogos aparecen con el mismo zoom, desde su centro, como las hojas de macOS. El resto
-        // de modales, con el zoom estándar (ADR 0021), también los de decoración del servidor:
-        // el render dibuja su barra a la escala y opacidad del fotograma.
+        // Quick Look crece desde el icono; el panel Abrir/Guardar y sus diálogos aparecen con el
+        // mismo zoom desde su centro; los modales usan el perfil ADR 0021; y las ventanas normales
+        // de aplicaciones recién mapeadas entran con `AppOpen` (escala 0,88 → 1 + elevación sutil),
+        // excluyendo popups override-redirect de X11. Como las entradas no-modales permanecen en
+        // `quicklook_zooms` en estado `Shown` mientras vive su `wl_surface`, cambiar de espacio o
+        // restaurar desde el Dock nunca dispara falsas reaperturas.
         let fresh: Vec<_> = self
             .space
             .elements()
@@ -8726,8 +8728,10 @@ impl MalusState {
                     ZoomProfile::Alert
                 } else if Self::is_modal_window(w) {
                     ZoomProfile::Modal
-                } else {
+                } else if w.x11_surface().is_some_and(|x| x.is_override_redirect()) {
                     return None;
+                } else {
+                    ZoomProfile::AppOpen
                 };
                 Some((w, quick_look, profile))
             })
@@ -8742,6 +8746,18 @@ impl MalusState {
             })
             .collect();
         for (surface, pid, quick_look, profile) in fresh {
+            if profile == ZoomProfile::AppOpen {
+                // Si la ventana está en medio de un Genie/Snap (p. ej. restaurándose), marcarla
+                // directamente en reposo para no superponer animaciones.
+                let mut zoom = QuickLookZoom::app_opening(now, is_reduced_motion());
+                if self.snap_transitions.contains_key(&surface)
+                    || self.active_animations.iter().any(|g| g.surface == surface)
+                {
+                    zoom.phase = crate::quicklook_zoom::ZoomPhase::Shown;
+                }
+                self.quicklook_zooms.insert(surface, zoom);
+                continue;
+            }
             if profile.is_modal() {
                 self.quicklook_zooms
                     .insert(surface, QuickLookZoom::modal_opening(profile, now, is_reduced_motion()));

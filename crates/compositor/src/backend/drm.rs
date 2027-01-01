@@ -6549,6 +6549,7 @@ pub fn run_drm() -> Result<()> {
                     let is_transitioning = win.11.is_some();
                     let is_maximized = win.13;
                     let is_branches = win.14;
+                    let is_zooming = win.16.is_some();
                     let target_r = if should_round {
                         win_phys_r.unwrap_or(0)
                     } else {
@@ -6556,7 +6557,7 @@ pub fn run_drm() -> Result<()> {
                     };
 
                     // Las ventanas maximizadas no proyectan sombra exterior fuera del área útil
-                    if is_maximized && !is_transitioning {
+                    if is_maximized && !is_transitioning && !is_zooming {
                         shadow_occluded[i] = true;
                     }
 
@@ -6584,12 +6585,12 @@ pub fn run_drm() -> Result<()> {
                         }
                     }
 
-                    if !is_translucent && !is_transitioning {
+                    if !is_translucent && !is_transitioning && !is_zooming {
                         occluders.push(super::OpaqueOccluder {
                             rect: win_rect,
                             corner_radius: target_r,
                         });
-                    } else if is_branches && !is_transitioning {
+                    } else if is_branches && !is_transitioning && !is_zooming {
                         // En Branches solo la barra lateral izquierda (212px lógicos) es translúcida;
                         // el panel derecho de contenido es 100% opaco y ocluye ventanas detrás.
                         let sidebar_w = (212.0 * scale).round() as i32;
@@ -8042,13 +8043,14 @@ pub fn run_drm() -> Result<()> {
                                         damage.iter().any(|d| d.overlaps(*win_rect));
 
                                     // 2.1.5. CRISTAL DE LAS VENTANAS TRANSLÚCIDAS (barra lateral o ventana entera)
+                                    let blur_scale = zoom_fx.map_or(scale, |(_, k, _)| scale * k);
                                     let blur_rect = super::translucent_window_blur_rect(
                                         *win_rect,
                                         *is_branches,
                                         *is_translucent,
                                         *is_full_translucent,
                                         win_phys_r,
-                                        scale,
+                                        blur_scale,
                                     );
                                     let blur_is_damaged = window_needs_shadow_blur[idx]
                                         || damage.iter().any(|d| d.overlaps(blur_rect));
@@ -8067,14 +8069,17 @@ pub fn run_drm() -> Result<()> {
                                                 src: blur_rect,
                                                 dst: blur_rect,
                                                 radius: corner_radius,
-                                                scale: scale as f32,
+                                                scale: blur_scale as f32,
                                                 tone,
                                                 alpha: zoom_alpha,
                                             };
                                             let screen_size = out_surface.size;
                                             let cache = &mut out_surface.glass_cache;
+                                            let use_glass_cache = zoom_fx.is_none();
                                             let _ = frame.with_context(|gl| {
-                                                if cache.restore(gl, &projection, root_id) {
+                                                if use_glass_cache
+                                                    && cache.restore(gl, &projection, root_id)
+                                                {
                                                     return;
                                                 }
                                                 // Si hay ventanas dibujadas debajo de esta ventana translúcida (idx > 0),
@@ -8089,7 +8094,9 @@ pub fn run_drm() -> Result<()> {
                                                     );
                                                 }
                                                 blur.render_window_glass(gl, &projection, screen_size, &glass);
-                                                cache.store(gl, &projection, root_id);
+                                                if use_glass_cache {
+                                                    cache.store(gl, &projection, root_id);
+                                                }
                                             });
                                         }
                                     }

@@ -42,11 +42,20 @@ const ALERT_ALPHA: f64 = 0.22;
 const ALERT_PEAK_SCALE: f64 = 1.19;
 const ALERT_PEAK_AT: f64 = 8.5 / 18.0;
 
+/// Apertura de ventanas normales de aplicaciones: entrada ágil con frenado suave (ease-out
+/// cuártico), ligera elevación vertical y solidificación rápida en el primer tramo.
+pub const APP_OPEN_DURATION: Duration = Duration::from_millis(240);
+const APP_OPEN_SCALE: f64 = 0.88;
+const APP_OPEN_Y_OFFSET: f64 = 14.0;
+const APP_OPEN_FADE_END: f64 = 0.55;
+
 /// Tipo de animación: Quick Look (desde el icono; también el panel Abrir/Guardar, desde su
-/// centro) o modal estándar.
+/// centro), apertura de aplicación normal o modal estándar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ZoomProfile {
     QuickLook,
+    /// Ventana principal de aplicación recién abierta: crece desde 0,88 → 1 con elevación sutil.
+    AppOpen,
     Modal,
     /// Aviso con rebote. Al cerrarse desaparece sin animación.
     Alert,
@@ -58,6 +67,7 @@ impl ZoomProfile {
     pub fn open_duration(self) -> Duration {
         match self {
             Self::QuickLook => OPEN_DURATION,
+            Self::AppOpen => APP_OPEN_DURATION,
             Self::Modal | Self::Gallery => MODAL_OPEN_DURATION,
             Self::Alert => ALERT_OPEN_DURATION,
         }
@@ -65,7 +75,7 @@ impl ZoomProfile {
 
     pub fn close_duration(self) -> Duration {
         match self {
-            Self::QuickLook => CLOSE_DURATION,
+            Self::QuickLook | Self::AppOpen => CLOSE_DURATION,
             Self::Modal | Self::Alert => MODAL_CLOSE_DURATION,
             Self::Gallery => GALLERY_CLOSE_DURATION,
         }
@@ -202,6 +212,20 @@ pub fn close_frame(final_rect: ZRect, from: ZoomFrame, icon: Option<ZRect>, t: f
     }
 }
 
+/// Apertura de una ventana de aplicación normal: crece de 0,88 a 1 con frenado cuártico
+/// (`1 − (1 − t)⁴`), sube 14 px lógicos hasta asentarse y alcanza opacidad total al 55 %.
+pub fn app_open_frame(final_rect: ZRect, t: f64) -> ZoomFrame {
+    let t = t.clamp(0.0, 1.0);
+    let (cx, cy) = final_rect.center();
+    let e = 1.0 - (1.0 - t).powi(4);
+    ZoomFrame {
+        k: lerp(APP_OPEN_SCALE, 1.0, e),
+        cx,
+        cy: cy + APP_OPEN_Y_OFFSET * (1.0 - e),
+        alpha: smoothstep(0.0, APP_OPEN_FADE_END, t) as f32,
+    }
+}
+
 /// Modal encogido en su centro e invisible: inicio de la apertura y final del cierre.
 pub fn modal_hidden_frame(final_rect: ZRect) -> ZoomFrame {
     let (cx, cy) = final_rect.center();
@@ -281,11 +305,24 @@ impl QuickLookZoom {
         Self { phase: ZoomPhase::Opening, start: now, origin: None, profile, reduced_motion }
     }
 
+    /// Apertura animada de una ventana de aplicación normal; con `reduced_motion`, solo fundido.
+    pub fn app_opening(now: Instant, reduced_motion: bool) -> Self {
+        Self {
+            phase: ZoomPhase::Opening,
+            start: now,
+            origin: None,
+            profile: ZoomProfile::AppOpen,
+            reduced_motion,
+        }
+    }
+
     /// Fotograma actual, o `None` cuando la ventana está en reposo (sin transformar).
     pub fn frame(&self, final_rect: ZRect, now: Instant) -> Option<ZoomFrame> {
         let frame = self.frame_with_motion(final_rect, now);
-        if self.profile.is_modal() && self.reduced_motion {
-            frame.map(without_motion)
+        if (self.profile.is_modal() || self.profile == ZoomProfile::AppOpen) && self.reduced_motion
+        {
+            let (cx, cy) = final_rect.center();
+            frame.map(|f| ZoomFrame { k: 1.0, cx, cy, alpha: f.alpha })
         } else {
             frame
         }
@@ -298,6 +335,7 @@ impl QuickLookZoom {
                 let t = progress(self.start, now, self.profile.open_duration());
                 (t < 1.0).then(|| match self.profile {
                     ZoomProfile::QuickLook => open_frame(final_rect, self.origin, t),
+                    ZoomProfile::AppOpen => app_open_frame(final_rect, t),
                     ZoomProfile::Modal | ZoomProfile::Gallery => modal_open_frame(final_rect, t),
                     ZoomProfile::Alert => alert_open_frame(final_rect, t),
                 })
@@ -502,5 +540,43 @@ mod tests {
         z.advance(mid + MODAL_CLOSE_DURATION);
         assert_eq!(z.phase, ZoomPhase::Hidden);
         assert_eq!(z.frame(FINAL, mid + MODAL_CLOSE_DURATION).unwrap().alpha, 0.0);
+    }
+
+    #[test]
+    fn app_open_scales_rises_and_fades_into_rest() {
+        assert!(!ZoomProfile::AppOpen.is_modal());
+        let start = app_open_frame(FINAL, 0.0);
+        assert!((start.k - APP_OPEN_SCALE).abs() < 1e-9);
+        assert!((start.cx - FINAL.center().0).abs() < 1e-9);
+        assert!((start.cy - (FINAL.center().1 + APP_OPEN_Y_OFFSET)).abs() < 1e-9);
+        assert_eq!(start.alpha, 0.0);
+
+        let mid = app_open_frame(FINAL, 0.3);
+        assert!(mid.k > APP_OPEN_SCALE && mid.k < 1.0);
+        assert!(mid.cy < FINAL.center().1 + APP_OPEN_Y_OFFSET && mid.cy > FINAL.center().1);
+        assert!(mid.alpha > 0.0 && mid.alpha < 1.0);
+
+        let opaque = app_open_frame(FINAL, APP_OPEN_FADE_END);
+        assert_eq!(opaque.alpha, 1.0);
+        assert_eq!(app_open_frame(FINAL, 1.0), rest_frame(FINAL));
+
+        let t0 = Instant::now();
+        let mut z = QuickLookZoom::app_opening(t0, false);
+        assert!(z.is_animating());
+        assert_eq!(z.frame(FINAL, t0 + APP_OPEN_DURATION / 2).unwrap(), app_open_frame(FINAL, 0.5));
+        z.advance(t0 + APP_OPEN_DURATION);
+        assert_eq!(z.phase, ZoomPhase::Shown);
+        assert!(!z.is_animating());
+        assert!(z.frame(FINAL, t0 + APP_OPEN_DURATION).is_none());
+    }
+
+    #[test]
+    fn reduced_motion_app_open_only_fades() {
+        let t0 = Instant::now();
+        let z = QuickLookZoom::app_opening(t0, true);
+        let early = z.frame(FINAL, t0 + APP_OPEN_DURATION / 4).unwrap();
+        assert_eq!(early.k, 1.0);
+        assert_eq!((early.cx, early.cy), FINAL.center());
+        assert!(early.alpha > 0.0 && early.alpha < 1.0);
     }
 }
