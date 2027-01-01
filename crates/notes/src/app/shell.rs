@@ -298,7 +298,7 @@ impl Shell {
             });
             head.append(&WindowHandle::builder().child(&bar_wrap).build());
         } else {
-            let bar = GtkBox::builder().spacing(8).css_classes(["nt-header"]).build();
+            let bar = GtkBox::builder().spacing(8).css_classes(["nt-editor-header"]).build();
             bar.append(&widgets::capsule(&[&tool("new", t("notes.menu_new"), Some("new"))]));
             bar.append(&spacer());
             bar.append(&widgets::capsule(&[&tools.format, &tools.check, &tools.table, &tools.attach, &tools.draw, &tools.write]));

@@ -4,7 +4,8 @@ window.malus-notes-window { background: transparent; }
 window.malus-notes-window,
 window.nt-dialog { font-size: 13px; }
 
-/* ---- Cápsulas y botones (cabecera y semáforo desde `.mui-window-header`) ---- */
+/* ---- Cápsulas y botones (cabecera con semáforo desde `.mui-window-header`) ---- */
+box.nt-editor-header { min-height: 53px; padding: 0 8px; }
 label.nt-quick-title { font-weight: 700; font-size: 13.5px; color: @window_fg_color; }
 box.nt-pill { padding: 4px; min-height: 29px; border-radius: 0; background: none; border: none; box-shadow: none; }
 button.nt-tool,
