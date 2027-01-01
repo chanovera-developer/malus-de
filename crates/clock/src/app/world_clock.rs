@@ -2,7 +2,7 @@
 //! ciudades, tarjetas con esferas analógicas (día blanco / noche oscuro + segundero naranja)
 //! con amanecer/atardecer y modal «Selecciona una ciudad».
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
 use std::rc::Rc;
 
@@ -25,6 +25,35 @@ use malus_de_ui::tokens::concentric_radius;
 use super::ModalParent;
 
 const ORANGE: (f64, f64, f64) = (1.0, 0.584, 0.0);
+const SECOND_TICK_SETTLE_SECS: f64 = 0.26;
+const SECOND_TICK_ZETA: f64 = 0.40;
+const SECOND_TICK_PEAK_SECS: f64 = 0.072;
+
+/// Avance escalonado con rebote mecánico amortiguado en cada salto de segundo.
+fn stepped_second_progress(subsec: f64) -> f64 {
+    let t = subsec.clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= SECOND_TICK_SETTLE_SECS {
+        return 1.0;
+    }
+    let sqrt_term = (1.0 - SECOND_TICK_ZETA * SECOND_TICK_ZETA).sqrt();
+    let omega_d = std::f64::consts::PI / SECOND_TICK_PEAK_SECS;
+    let omega_n = omega_d / sqrt_term;
+    let decay = (-SECOND_TICK_ZETA * omega_n * t).exp();
+    let raw = 1.0
+        - decay
+            * ((omega_d * t).cos() + (SECOND_TICK_ZETA / sqrt_term) * (omega_d * t).sin());
+    let tail_start = SECOND_TICK_SETTLE_SECS - 0.03;
+    if t > tail_start {
+        let u = (t - tail_start) / 0.03;
+        let smooth = u * u * (3.0 - 2.0 * u);
+        raw + (1.0 - raw) * smooth
+    } else {
+        raw
+    }
+}
 
 pub struct WorldClockView {
     pub root: GtkBox,
@@ -33,6 +62,8 @@ pub struct WorldClockView {
     data: Rc<RefCell<ClockData>>,
     on_save: Rc<dyn Fn()>,
     card_clocks: Rc<RefCell<Vec<CardSlot>>>,
+    last_second: Cell<Option<i32>>,
+    settled: Cell<bool>,
 }
 
 struct CardSlot {
@@ -94,6 +125,8 @@ impl WorldClockView {
             data,
             on_save,
             card_clocks,
+            last_second: Cell::new(None),
+            settled: Cell::new(false),
         });
 
         {
@@ -133,24 +166,38 @@ impl WorldClockView {
         let Ok(local_now) = glib::DateTime::now_local() else {
             return;
         };
-        let clock_24h = MenuBarConfig::load().clock_24h;
-        let spanish = is_spanish_locale();
-        for slot in self.card_clocks.borrow().iter() {
-            let info = city_now(&slot.city, &local_now);
-            slot.title.set_label(&format!(
-                "{}, {}",
-                slot.city.display_name(),
-                info.time_text(clock_24h)
-            ));
-            slot.offset.set_label(&info.offset_text(spanish));
-            if let Some((rise, set)) = info.sun_text(clock_24h) {
-                slot.sun.set_label(&format!("☀↑ {rise}   ☀↓ {set}"));
-            } else {
-                slot.sun.set_label("");
+        let sec = local_now.second();
+        let subsec = (local_now.microsecond().max(0) as f64 / 1_000_000.0).clamp(0.0, 0.999_999);
+        let second_changed = self.last_second.get() != Some(sec);
+        let bouncing = subsec <= SECOND_TICK_SETTLE_SECS;
+
+        if second_changed {
+            self.last_second.set(Some(sec));
+            let clock_24h = MenuBarConfig::load().clock_24h;
+            let spanish = is_spanish_locale();
+            for slot in self.card_clocks.borrow().iter() {
+                let info = city_now(&slot.city, &local_now);
+                slot.title.set_label(&format!(
+                    "{}, {}",
+                    slot.city.display_name(),
+                    info.time_text(clock_24h)
+                ));
+                slot.offset.set_label(&info.offset_text(spanish));
+                if let Some((rise, set)) = info.sun_text(clock_24h) {
+                    slot.sun.set_label(&format!("☀↑ {rise}   ☀↓ {set}"));
+                } else {
+                    slot.sun.set_label("");
+                }
             }
-            slot.dial.queue_draw();
+            self.map.queue_draw();
         }
-        self.map.queue_draw();
+
+        if second_changed || bouncing || !self.settled.get() {
+            for slot in self.card_clocks.borrow().iter() {
+                slot.dial.queue_draw();
+            }
+            self.settled.set(!bouncing);
+        }
     }
 
     pub fn rebuild_cards(self: &Rc<Self>) {
@@ -796,8 +843,9 @@ fn draw_analog_face(
         }
     }
 
-    let sec_f = f64::from(second) + subsecond;
-    let min_f = f64::from(minute) + sec_f / 60.0;
+    let sec_linear = f64::from(second) + subsecond;
+    let sec_stepped = (f64::from(second) - 1.0 + stepped_second_progress(subsecond)).rem_euclid(60.0);
+    let min_f = f64::from(minute) + sec_linear / 60.0;
     let hour_f = f64::from(hour % 12) + min_f / 60.0;
 
     // Aguja de horas
@@ -806,8 +854,8 @@ fn draw_analog_face(
     // Aguja de minutos
     let m_ang = min_f * TAU / 60.0;
     draw_hand(cr, cx, cy, m_ang, r * 0.76, -r * 0.10, r * 0.050, ink);
-    // Segundero naranja continuo
-    let s_ang = sec_f * TAU / 60.0;
+    // Segundero naranja escalonado con rebote mecánico
+    let s_ang = sec_stepped * TAU / 60.0;
     draw_hand(cr, cx, cy, s_ang, r * 0.84, -r * 0.18, r * 0.024, ORANGE);
 
     // Eje central

@@ -723,7 +723,7 @@ fn build_ui(app: &Application) {
         let world_view = world_view.clone();
         let stopwatch_view = stopwatch_view.clone();
         let timers_view = timers_view.clone();
-        glib::timeout_add_local(Duration::from_millis(33), move || {
+        glib::timeout_add_local(Duration::from_millis(16), move || {
             if stopwatch_view.is_running() {
                 stopwatch_view.tick();
             }
