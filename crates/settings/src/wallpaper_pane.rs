@@ -217,7 +217,10 @@ fn sync_legacy_wallpaper_files(
     }
 }
 
-fn save_and_apply_wallpaper_config(cfg: &WallpaperConfig) {
+fn save_and_apply_wallpaper_config(cfg: &mut WallpaperConfig) {
+    if !cfg.show_on_all_spaces {
+        cfg.record_space_choice(malus_de_common::config::active_workspace_index());
+    }
     let malus_dir = malus_wallpaper_config_dir();
     let _ = cfg.save_in(&malus_dir);
     let is_dark = is_dark_mode_active();
@@ -1301,7 +1304,9 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
         .vexpand(false)
         .build();
 
-    let cfg_state = Rc::new(RefCell::new(WallpaperConfig::load()));
+    let cfg_state = Rc::new(RefCell::new(
+        WallpaperConfig::load().effective_for_space(malus_de_common::config::active_workspace_index()),
+    ));
     let syncing_ui = Rc::new(Cell::new(false));
     let tile_refreshers: Rc<RefCell<Vec<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(Vec::new()));
 
@@ -1396,9 +1401,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
             .valign(Align::Center)
             .build(),
     );
-    spaces_row.append(&make_pending_badge());
-    let spaces_switch = Switch::new(true);
-    spaces_switch.set_sensitive(false);
+    let spaces_switch = Switch::new(cfg_state.borrow().show_on_all_spaces);
     spaces_switch.set_valign(Align::Center);
     spaces_row.append(spaces_switch.widget());
     hero_right.append(&surface::section_card(
@@ -1697,7 +1700,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
                         cfg.dark_image_path = None;
                     }
                 }
-                save_and_apply_wallpaper_config(&cfg);
+                save_and_apply_wallpaper_config(&mut cfg);
             }
             if let Some(ref f) = *sync_ref.borrow() {
                 f();
@@ -1741,7 +1744,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
                     cfg.custom_colors.insert(0, norm);
                     added_new = true;
                 }
-                save_and_apply_wallpaper_config(&cfg);
+                save_and_apply_wallpaper_config(&mut cfg);
             }
             if added_new {
                 if let Some(ref rc) = *rebuild_colors.borrow() {
@@ -2009,6 +2012,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
         let hero_prev_c = hero_preview.clone();
         let hero_title_c = hero_title_lbl.clone();
         let fit_c = fit_dropdown.clone();
+        let spaces_c = spaces_switch.clone();
         let syncing_c = syncing_ui.clone();
         let refreshers_c = tile_refreshers.clone();
         let swatches_c = color_swatch_areas.clone();
@@ -2022,6 +2026,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
             fit_c.set_sensitive(is_image_mode);
             syncing_c.set(true);
             fit_c.set_selected(cfg.fit_mode.as_index() as u32);
+            spaces_c.set_active(cfg.show_on_all_spaces);
             syncing_c.set(false);
             hero_prev_c.queue_draw();
 
@@ -2034,6 +2039,35 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
         })
     };
     *sync_visuals_ref.borrow_mut() = Some(sync_visuals.clone());
+
+    // Interruptor «Mostrar en todos los Spaces»
+    {
+        let cfg_c = cfg_state.clone();
+        let syncing_c = syncing_ui.clone();
+        let sync_c = sync_visuals.clone();
+        spaces_switch.connect_state_set(move |_, active| {
+            if syncing_c.get() {
+                return glib::Propagation::Proceed;
+            }
+            {
+                let mut cfg = cfg_c.borrow_mut();
+                if cfg.show_on_all_spaces == active {
+                    return glib::Propagation::Proceed;
+                }
+                cfg.show_on_all_spaces = active;
+                if active {
+                    // Al volver a fondo común, el fondo del espacio actual pasa a aplicarse a todos.
+                    save_and_apply_wallpaper_config(&mut cfg);
+                } else {
+                    save_and_apply_wallpaper_config(&mut cfg);
+                    let space = malus_de_common::config::active_workspace_index();
+                    *cfg = cfg.effective_for_space(space);
+                }
+            }
+            sync_c();
+            glib::Propagation::Proceed
+        });
+    }
 
     // Cambio de modo de encuadre (Llenar / Ajustar / Estirar / Centrar)
     {
@@ -2051,7 +2085,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
                     return;
                 }
                 cfg.fit_mode = next_fit;
-                save_and_apply_wallpaper_config(&cfg);
+                save_and_apply_wallpaper_config(&mut cfg);
             }
             sync_c();
         });
@@ -2095,7 +2129,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
                             cfg.light_image_path = None;
                             cfg.dark_image_path = None;
                             cfg.active_title = Some(friendly_stem_title(stem));
-                            save_and_apply_wallpaper_config(&cfg);
+                            save_and_apply_wallpaper_config(&mut cfg);
                             *photos_sub.borrow_mut() = discover_user_photos(&cfg);
                         }
                         rebuild_sub();
@@ -2182,7 +2216,8 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
         let built_c = built_once.clone();
         let counts_c = last_item_counts.clone();
         Rc::new(move || {
-            let loaded = WallpaperConfig::load();
+            let loaded = WallpaperConfig::load()
+                .effective_for_space(malus_de_common::config::active_workspace_index());
             let custom_col_count = loaded.custom_colors.len();
             let custom_photo_count = loaded.custom_photos.len();
             *cfg_c.borrow_mut() = loaded;

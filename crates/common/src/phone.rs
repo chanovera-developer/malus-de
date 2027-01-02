@@ -90,6 +90,22 @@ pub enum PhoneCameraBackend {
     PipeWire,
 }
 
+/// Archivo efímero bajo `$XDG_RUNTIME_DIR/malus-de/` que señala que la cámara del teléfono está
+/// emitiendo por PipeWire (sin `v4l2loopback`) para el indicador de privacidad de la barra.
+pub const PHONE_CAMERA_MARKER_FILE: &str = "phone-camera.active";
+
+/// Directorio en tiempo de ejecución donde vive el marcador de la cámara del teléfono.
+pub fn phone_camera_marker_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(|d| std::path::PathBuf::from(d).join("malus-de"))
+}
+
+/// Ruta completa al marcador efímero de cámara del teléfono en modo PipeWire.
+pub fn phone_camera_marker_path() -> Option<std::path::PathBuf> {
+    Some(phone_camera_marker_dir()?.join(PHONE_CAMERA_MARKER_FILE))
+}
+
 /// Estado vivo de la cámara del teléfono como webcam (`GetPhoneCameraStatusJson`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PhoneCameraStatus {

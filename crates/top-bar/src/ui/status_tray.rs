@@ -28,6 +28,48 @@ thread_local! {
     static ACTIVE_WIFI_AP: RefCell<Option<String>> = const { RefCell::new(None) };
     static TRAY_EDIT_MODE_ACTIVE: Cell<bool> = const { Cell::new(false) };
     static TRAY_DRAG_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static SOUND_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static SOUND_WATCHER_STARTED: Cell<bool> = const { Cell::new(false) };
+    static SOUND_CHECK_PENDING: Cell<bool> = const { Cell::new(false) };
+}
+
+fn sound_tray_visible(enabled: bool, mode: u8, sound_active: bool, popover_open: bool) -> bool {
+    enabled && (mode == 0 || sound_active || popover_open)
+}
+
+fn schedule_sound_activity_check() {
+    if SOUND_CHECK_PENDING.with(|c| c.replace(true)) {
+        return;
+    }
+    glib::timeout_add_local_once(std::time::Duration::from_millis(180), || {
+        SOUND_CHECK_PENDING.with(|c| c.set(false));
+        let cfg = malus_de_common::config::MenuBarConfig::load();
+        if !(cfg.sound && cfg.sound_mode == 1) {
+            return;
+        }
+        glib::MainContext::default().spawn_local(async move {
+            let active = AudioService::is_sound_active().await;
+            let changed = SOUND_ACTIVE.with(|c| c.replace(active) != active);
+            if changed {
+                super::bar_registry::call(super::bar_registry::Hook::TrayVisibility);
+            }
+        });
+    });
+}
+
+fn ensure_sound_activity_watcher() {
+    if SOUND_WATCHER_STARTED.with(|c| c.replace(true)) {
+        return;
+    }
+    let rx = crate::services::privacy::subscribe_sound_activity();
+    glib::MainContext::default().spawn_local(async move {
+        while rx.recv().await.is_ok() {
+            let cfg = malus_de_common::config::MenuBarConfig::load();
+            if cfg.sound && cfg.sound_mode == 1 {
+                schedule_sound_activity_check();
+            }
+        }
+    });
 }
 
 
@@ -327,13 +369,23 @@ pub fn create_status_tray_widget() -> GtkBox {
     let cc_widget = super::control_center::create_control_center_widget();
     tray.append(&cc_widget);
 
+    ensure_sound_activity_watcher();
     let apply_vis: Rc<dyn Fn()> = Rc::new(move || {
         let cfg = malus_de_common::config::MenuBarConfig::load();
         kb_widget.set_visible(cfg.input_source);
         link_widget.set_visible(cfg.airdrop);
         bt_widget.set_visible(cfg.bluetooth);
         wifi_widget.set_visible(cfg.wifi);
-        vol_widget.set_visible(cfg.sound);
+        let vol_popover_open = vol_widget.popover().is_some_and(|p| p.is_visible());
+        vol_widget.set_visible(sound_tray_visible(
+            cfg.sound,
+            cfg.sound_mode,
+            SOUND_ACTIVE.with(Cell::get),
+            vol_popover_open,
+        ));
+        if cfg.sound && cfg.sound_mode == 1 {
+            schedule_sound_activity_check();
+        }
         canopy_btn.set_visible(cfg.canopy);
         dark_mode_widget.set_visible(cfg.dark_mode);
         stage_widget.set_visible(cfg.stage_manager);
@@ -2007,6 +2059,11 @@ fn create_volume_tray_button() -> MenuButton {
         let sw_close = tray_sound_watcher.clone();
         popover.connect_closed(move |_| {
             *sw_close.borrow_mut() = None;
+            let cfg = malus_de_common::config::MenuBarConfig::load();
+            if cfg.sound && cfg.sound_mode == 1 {
+                super::bar_registry::call(super::bar_registry::Hook::TrayVisibility);
+                schedule_sound_activity_check();
+            }
         });
     }
 
@@ -2022,6 +2079,10 @@ fn create_volume_tray_button() -> MenuButton {
         let lk = lk_init.clone();
         glib::MainContext::default().spawn_local(async move {
             refresh_volume_tray_ui(&sc, &li, &ti, &lk).await;
+            let cfg = malus_de_common::config::MenuBarConfig::load();
+            if cfg.sound && cfg.sound_mode == 1 {
+                schedule_sound_activity_check();
+            }
         });
     });
     trigger_vol_refresh();
@@ -2383,5 +2444,14 @@ mod tests {
         ];
         let unique: HashSet<_> = icons.iter().collect();
         assert_eq!(unique.len(), icons.len(), "cada estado tiene su icono: {icons:?}");
+    }
+
+    #[test]
+    fn sound_tray_respects_show_when_active_mode() {
+        assert!(!sound_tray_visible(false, 0, true, true));
+        assert!(sound_tray_visible(true, 0, false, false));
+        assert!(!sound_tray_visible(true, 1, false, false));
+        assert!(sound_tray_visible(true, 1, true, false));
+        assert!(sound_tray_visible(true, 1, false, true));
     }
 }

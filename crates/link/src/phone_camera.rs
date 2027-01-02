@@ -6,8 +6,8 @@
 
 use crate::phone_mirror::command_exists;
 use malus_de_common::phone::{
-    is_valid_adb_serial, PhoneCameraBackend, PhoneCameraFacing, PhoneCameraStatus,
-    V4l2LoopbackState,
+    is_valid_adb_serial, phone_camera_marker_path, PhoneCameraBackend, PhoneCameraFacing,
+    PhoneCameraStatus, V4l2LoopbackState,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,29 @@ struct ActiveCameraSession {
     gst_child: Option<Child>,
     pulse_null_sink_id: Option<String>,
     pulse_remap_source_id: Option<String>,
+}
+
+impl Drop for ActiveCameraSession {
+    fn drop(&mut self) {
+        if self.backend == PhoneCameraBackend::PipeWire {
+            clear_pipewire_camera_marker();
+        }
+    }
+}
+
+fn write_pipewire_camera_marker(pid: u32) {
+    if let Some(path) = phone_camera_marker_path() {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(path, format!("{pid}\n"));
+    }
+}
+
+fn clear_pipewire_camera_marker() {
+    if let Some(path) = phone_camera_marker_path() {
+        let _ = fs::remove_file(path);
+    }
 }
 
 struct CameraInner {
@@ -170,7 +193,7 @@ impl PhoneCameraManager {
                     "videoconvert",
                     "!",
                     "pipewiresink",
-                    "stream-properties=p,media.class=Video/Source,node.description=\"Cámara del teléfono\"",
+                    "stream-properties=p,media.class=Video/Source,malus.camera=phone,node.description=\"Cámara del teléfono\"",
                 ])
                 .stdin(Stdio::from(stdout))
                 .stdout(Stdio::null())
@@ -180,6 +203,7 @@ impl PhoneCameraManager {
                     let _ = scrcpy_child.kill();
                     format!("No se pudo iniciar respaldo PipeWire/GStreamer: {}", e)
                 })?;
+            write_pipewire_camera_marker(gst_child.id());
             info!(
                 "📷 [PhoneCamera] Cámara '{}' ({}x{}@{}fps) activa en respaldo PipeWire",
                 serial, width, height, fps

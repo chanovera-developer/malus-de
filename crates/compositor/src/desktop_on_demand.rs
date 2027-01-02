@@ -923,7 +923,7 @@ mod tests {
             let scale = output.current_scale().fractional_scale();
             let mut wallpaper = crate::wallpaper::CompositorWallpaper::new();
             let since = Instant::now();
-            while !wallpaper.sync(&mut renderer, 1, false, &[screen]) {
+            while !wallpaper.sync(&mut renderer, 1, false, 0, &[screen]) {
                 assert!(since.elapsed() < Duration::from_secs(20), "no se cargó el fondo");
                 std::thread::sleep(Duration::from_millis(20));
             }

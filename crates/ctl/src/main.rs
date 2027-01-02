@@ -485,7 +485,13 @@ fn main() -> Result<()> {
             println!("{}", t("ctl.pip_toggling"));
         }
         Commands::Ocr => {
-            println!("{}", t("ctl.ocr_starting"));
+            if let Err(err) = malus_de_common::ipc::IpcClient::send_command(
+                malus_de_common::ipc::IpcMessage::TriggerOcrCapture,
+            ) {
+                eprintln!("{}", tf("ctl.screenshot_err", &[("err", &err.to_string())]));
+            } else {
+                println!("{}", t("ctl.ocr_starting"));
+            }
         }
         Commands::Screenshot => {
             if let Err(err) = malus_de_common::ipc::IpcClient::send_command(

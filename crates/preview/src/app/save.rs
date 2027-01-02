@@ -424,12 +424,26 @@ impl Win {
         });
     }
 
-    /// Si tiene cambios, pregunta. `then(true)`: se puede cerrar.
+    /// Si tiene cambios, pregunta o guarda automáticamente según `ask_to_keep_changes`.
+    /// `then(true)`: se puede cerrar.
     fn settle(self: &Rc<Self>, id: u64, then: impl FnOnce(bool) + 'static) {
         self.canvas.commit_editor();
-        let Some((dirty, title, redacted)) = self.with(id, |d| (d.is_modified(), d.title.clone(), d.pages.iter().any(|p| p.has_redactions()))) else { return then(true) };
+        let Some((dirty, title, redacted, can_save_in_place)) = self.with(id, |d| {
+            (
+                d.is_modified(),
+                d.title.clone(),
+                d.pages.iter().any(|p| p.has_redactions()),
+                in_place(d).is_some(),
+            )
+        }) else {
+            return then(true);
+        };
         if !dirty {
             return then(true);
+        }
+        let ask = malus_de_common::config::DesktopDockConfig::load().ask_to_keep_changes;
+        if !should_prompt_before_close(ask, can_save_in_place, redacted) {
+            return self.save(id, then);
         }
         if self.doc_id() != id {
             self.show_document(id, None);
@@ -465,6 +479,18 @@ impl Win {
             w.close_next(then, done);
         });
     }
+}
+
+/// Determina si al cerrar un documento modificado hay que preguntar al usuario o guardar
+/// automáticamente (según «Preguntar si se guardan los cambios al cerrar los documentos»).
+/// Las censuras permanentes (`has_redactions`) y los documentos sin archivo de destino siempre
+/// preguntan para evitar pérdida de datos o sobreescrituras irreversibles.
+fn should_prompt_before_close(
+    ask_to_keep_changes: bool,
+    has_in_place_target: bool,
+    has_redactions: bool,
+) -> bool {
+    ask_to_keep_changes || !has_in_place_target || has_redactions
 }
 
 /// Tamaño legible para el inspector: redondo y exacto.
@@ -505,5 +531,13 @@ mod tests {
         d.kind = DocKind::Converted;
         d.path = Some("/tmp/x.docx".into());
         assert!(in_place(&d).is_none(), "el original no se toca");
+    }
+
+    #[test]
+    fn ask_to_keep_changes_controls_auto_save_on_close() {
+        assert!(!should_prompt_before_close(false, true, false));
+        assert!(should_prompt_before_close(true, true, false));
+        assert!(should_prompt_before_close(false, false, false));
+        assert!(should_prompt_before_close(false, true, true));
     }
 }

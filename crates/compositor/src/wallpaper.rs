@@ -50,6 +50,7 @@ struct DecodedWallpaper {
     generation: u64,
     kind: DecodedKind,
     previews: Vec<WallpaperPreview>,
+    show_on_all_spaces: bool,
 }
 
 /// Alto de las miniaturas del fondo: los 72 puntos de Mission Control a escala 3.
@@ -83,6 +84,8 @@ pub struct CompositorWallpaper {
     version: u64,
     last_revision: Option<u64>,
     last_dark: Option<bool>,
+    last_space: Option<usize>,
+    last_all_spaces: bool,
     /// Tamaños de pantalla para los que se decodificó la imagen, sin repetir y ordenados.
     last_outputs: Vec<(i32, i32)>,
     previews: Vec<WallpaperPreview>,
@@ -104,6 +107,8 @@ impl CompositorWallpaper {
             version: 0,
             last_revision: None,
             last_dark: None,
+            last_space: None,
+            last_all_spaces: true,
             last_outputs: Vec::new(),
             previews: Vec::new(),
             generation: 0,
@@ -112,15 +117,16 @@ impl CompositorWallpaper {
         }
     }
 
-    /// Dispara la carga en hilo de fondo si cambió la revisión, el tema o el tamaño de las
-    /// pantallas (cada resolución física tiene su textura), y sube las texturas listas a
-    /// `renderer`. Devuelve `true` cuando cambió lo que se pinta (para invalidar
-    /// `background_dirty` y refrescar el desenfoque `GaussianBlur`).
+    /// Dispara la carga en hilo de fondo si cambió la revisión, el tema, el espacio activo
+    /// (cuando `show_on_all_spaces == false`) o el tamaño de las pantallas (cada resolución física
+    /// tiene su textura), y sube las texturas listas a `renderer`. Devuelve `true` cuando cambió
+    /// lo que se pinta (para invalidar `background_dirty` y refrescar el desenfoque `GaussianBlur`).
     pub fn sync(
         &mut self,
         renderer: &mut GlesRenderer,
         revision: u64,
         is_dark: bool,
+        space: usize,
         output_sizes: &[Size<i32, Physical>],
     ) -> bool {
         let mut outputs: Vec<(i32, i32)> = output_sizes
@@ -132,12 +138,15 @@ impl CompositorWallpaper {
         outputs.dedup();
         // Sin pantallas (todas desconectadas) se conserva lo cargado.
         let outputs_changed = !outputs.is_empty() && outputs != self.last_outputs;
+        let space_changed = !self.last_all_spaces && self.last_space != Some(space);
         if self.last_revision != Some(revision)
             || self.last_dark != Some(is_dark)
+            || space_changed
             || outputs_changed
         {
             self.last_revision = Some(revision);
             self.last_dark = Some(is_dark);
+            self.last_space = Some(space);
             if outputs_changed {
                 self.last_outputs = outputs;
             }
@@ -149,7 +158,7 @@ impl CompositorWallpaper {
             std::thread::Builder::new()
                 .name("malus-wp-decode".to_string())
                 .spawn(move || {
-                    let decoded = load_wallpaper_cpu(is_dark, &outputs);
+                    let (decoded, show_on_all_spaces) = load_wallpaper_cpu(is_dark, space, &outputs);
                     let previews = outputs
                         .iter()
                         .filter_map(|&output| build_preview(&decoded, output))
@@ -159,6 +168,7 @@ impl CompositorWallpaper {
                             generation: gen,
                             kind: decoded,
                             previews,
+                            show_on_all_spaces,
                         });
                         flag.store(true, Ordering::Release);
                     }
@@ -186,6 +196,7 @@ impl CompositorWallpaper {
         if decoded.generation != self.generation {
             return false;
         }
+        self.last_all_spaces = decoded.show_on_all_spaces;
 
         match decoded.kind {
             DecodedKind::Solid(color) => {
@@ -572,19 +583,21 @@ fn find_legacy_wallpaper_image(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn load_wallpaper_cpu(is_dark: bool, outputs: &[(i32, i32)]) -> DecodedKind {
+fn load_wallpaper_cpu(is_dark: bool, space: usize, outputs: &[(i32, i32)]) -> (DecodedKind, bool) {
     let dir = malus_config_dir();
     let cfg_path = dir.join("wallpaper.toml");
     if cfg_path.is_file() {
-        let cfg = WallpaperConfig::load_in(&dir);
+        let raw = WallpaperConfig::load_in(&dir);
+        let all_spaces = raw.show_on_all_spaces;
+        let cfg = raw.effective_for_space(space);
         match cfg.mode {
             WallpaperMode::SolidColor => {
                 let (r, g, b) = parse_hex_color(&cfg.color_hex)
                     .unwrap_or((0x4D as f32 / 255.0, 0xA6 as f32 / 255.0, 0xC2 as f32 / 255.0));
-                return DecodedKind::Solid(Color32F::new(r, g, b, 1.0));
+                return (DecodedKind::Solid(Color32F::new(r, g, b, 1.0)), all_spaces);
             }
             WallpaperMode::Gradient => {
-                return build_aurora_gradient_argb(is_dark);
+                return (build_aurora_gradient_argb(is_dark), all_spaces);
             }
             WallpaperMode::DynamicPair => {
                 let chosen = if is_dark {
@@ -594,7 +607,7 @@ fn load_wallpaper_cpu(is_dark: bool, outputs: &[(i32, i32)]) -> DecodedKind {
                 };
                 if let Some(p) = chosen.map(Path::new).filter(|p| p.is_file()) {
                     if let Some(decoded) = decode_image(p, cfg.fit_mode, outputs) {
-                        return decoded;
+                        return (decoded, all_spaces);
                     }
                 }
             }
@@ -606,12 +619,18 @@ fn load_wallpaper_cpu(is_dark: bool, outputs: &[(i32, i32)]) -> DecodedKind {
                     .filter(|p| p.is_file())
                 {
                     if let Some(decoded) = decode_image(p, cfg.fit_mode, outputs) {
-                        return decoded;
+                        return (decoded, all_spaces);
                     }
                 }
             }
         }
+        return (load_fallback_wallpaper(is_dark, outputs), all_spaces);
     }
+    (load_fallback_wallpaper(is_dark, outputs), true)
+}
+
+fn load_fallback_wallpaper(is_dark: bool, outputs: &[(i32, i32)]) -> DecodedKind {
+    let dir = malus_config_dir();
 
     if let Some(p) = find_legacy_wallpaper_image(&dir) {
         if let Some(decoded) = decode_image(&p, WallpaperFitMode::Fill, outputs) {

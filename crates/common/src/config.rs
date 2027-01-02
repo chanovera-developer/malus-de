@@ -4255,6 +4255,58 @@ pub fn normalize_wallpaper_hex_color(hex: &str) -> Option<String> {
     Some(format!("#{:02X}{:02X}{:02X}", r, g, b))
 }
 
+/// Fondo de pantalla configurado para un espacio concreto cuando `show_on_all_spaces == false`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpaceWallpaper {
+    pub mode: WallpaperMode,
+    pub fit_mode: WallpaperFitMode,
+    pub image_path: Option<String>,
+    pub light_image_path: Option<String>,
+    pub dark_image_path: Option<String>,
+    pub color_hex: String,
+    pub active_title: Option<String>,
+}
+
+impl Default for SpaceWallpaper {
+    fn default() -> Self {
+        Self {
+            mode: WallpaperMode::Image,
+            fit_mode: WallpaperFitMode::Fill,
+            image_path: None,
+            light_image_path: None,
+            dark_image_path: None,
+            color_hex: "#4DA6C2".to_string(),
+            active_title: None,
+        }
+    }
+}
+
+/// Ruta efímera donde el compositor publica el índice del espacio activo (`0`-based).
+pub fn active_workspace_file_path() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(|d| PathBuf::from(d).join("malus-de/active-workspace"))
+}
+
+/// Escribe el índice del espacio de trabajo activo para que Ajustes conozca qué Space editar.
+pub fn write_active_workspace_index(index: usize) {
+    if let Some(path) = active_workspace_file_path() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, format!("{index}\n"));
+    }
+}
+
+/// Lee el índice del espacio de trabajo activo (`0` si no está disponible).
+pub fn active_workspace_index() -> usize {
+    active_workspace_file_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+}
+
 /// Configuración persistente de Fondo de pantalla de Malus DE (`~/.config/malus-de/wallpaper.toml`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -4269,6 +4321,10 @@ pub struct WallpaperConfig {
     pub show_on_all_spaces: bool,
     pub custom_photos: Vec<String>,
     pub custom_colors: Vec<String>,
+    /// Fondos independientes por espacio (`0`-based) cuando `show_on_all_spaces == false`.
+    /// Debe ir al final: TOML exige los valores simples antes que las tablas.
+    #[serde(default)]
+    pub space_wallpapers: std::collections::BTreeMap<String, SpaceWallpaper>,
 }
 
 impl Default for WallpaperConfig {
@@ -4284,11 +4340,47 @@ impl Default for WallpaperConfig {
             show_on_all_spaces: true,
             custom_photos: Vec::new(),
             custom_colors: Vec::new(),
+            space_wallpapers: std::collections::BTreeMap::new(),
         }
     }
 }
 
 impl WallpaperConfig {
+    /// Devuelve la configuración efectiva para el espacio `space`.
+    /// Si `show_on_all_spaces` es `true` o `space` no tiene fondo propio, usa el fondo común.
+    pub fn effective_for_space(&self, space: usize) -> Self {
+        if self.show_on_all_spaces {
+            return self.clone();
+        }
+        let Some(over) = self.space_wallpapers.get(&space.to_string()) else {
+            return self.clone();
+        };
+        let mut eff = self.clone();
+        eff.mode = over.mode;
+        eff.fit_mode = over.fit_mode;
+        eff.image_path = over.image_path.clone();
+        eff.light_image_path = over.light_image_path.clone();
+        eff.dark_image_path = over.dark_image_path.clone();
+        eff.color_hex = over.color_hex.clone();
+        eff.active_title = over.active_title.clone();
+        eff
+    }
+
+    /// Guarda la selección actual (campos raíz) como fondo propio del espacio `space`.
+    pub fn record_space_choice(&mut self, space: usize) {
+        self.space_wallpapers.insert(
+            space.to_string(),
+            SpaceWallpaper {
+                mode: self.mode,
+                fit_mode: self.fit_mode,
+                image_path: self.image_path.clone(),
+                light_image_path: self.light_image_path.clone(),
+                dark_image_path: self.dark_image_path.clone(),
+                color_hex: self.color_hex.clone(),
+                active_title: self.active_title.clone(),
+            },
+        );
+    }
     pub fn config_path_in(dir: &Path) -> PathBuf {
         dir.join("wallpaper.toml")
     }
@@ -9465,6 +9557,37 @@ apps = []
         assert!(keyfile.contains("lock-enabled=true"));
         assert!(keyfile.contains("lock-delay=uint32 300"));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wallpaper_config_resolves_shared_and_per_space_overrides() {
+        let mut cfg = WallpaperConfig {
+            mode: WallpaperMode::SolidColor,
+            color_hex: "#112233".to_string(),
+            show_on_all_spaces: true,
+            ..Default::default()
+        };
+        assert_eq!(cfg.effective_for_space(1).color_hex, "#112233");
+
+        cfg.show_on_all_spaces = false;
+        cfg.color_hex = "#445566".to_string();
+        cfg.record_space_choice(1);
+        cfg.color_hex = "#112233".to_string();
+
+        assert_eq!(cfg.effective_for_space(0).color_hex, "#112233");
+        assert_eq!(cfg.effective_for_space(1).color_hex, "#445566");
+
+        let dir = std::env::temp_dir().join(format!(
+            "malus-wp-spaces-test-{}-{}",
+            std::process::id(),
+            super::ATOMIC_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        cfg.save_in(&dir).unwrap();
+        let loaded = WallpaperConfig::load_in(&dir);
+        assert!(!loaded.show_on_all_spaces);
+        assert_eq!(loaded.effective_for_space(1).color_hex, "#445566");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

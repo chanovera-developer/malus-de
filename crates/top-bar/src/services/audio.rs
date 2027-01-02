@@ -377,6 +377,69 @@ impl AudioService {
     pub async fn list_app_streams() -> Vec<AppStream> {
         gtk4::gio::spawn_blocking(app_audio::streams).await.unwrap_or_default()
     }
+
+    /// Indica si hay reproducción activa (al menos un `sink-input` de aplicación no pausado)
+    /// o si la salida predeterminada está silenciada (para Sonido → «Mostrar cuando se haya activado»).
+    pub async fn is_sound_active() -> bool {
+        gtk4::gio::spawn_blocking(|| {
+            if let Ok(out) = Command::new("wpctl")
+                .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+                .output()
+            {
+                if String::from_utf8_lossy(&out.stdout).contains("[MUTED]") {
+                    return true;
+                }
+            }
+            let Ok(out) = malus_de_common::audio::pactl_command()
+                .args(["--format=json", "list", "sink-inputs"])
+                .output()
+            else {
+                return false;
+            };
+            has_active_sink_input(&String::from_utf8_lossy(&out.stdout))
+        })
+        .await
+        .unwrap_or(false)
+    }
+}
+
+/// Comprueba en la salida JSON de `pactl --format=json list sink-inputs` si alguna aplicación
+/// reproduce audio actualmente (flujo no pausado ni de sistema/evento).
+fn has_active_sink_input(json: &str) -> bool {
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str(json) else {
+        return false;
+    };
+    items.iter().any(|item| {
+        if item.get("corked").and_then(serde_json::Value::as_bool).unwrap_or(false) {
+            return false;
+        }
+        let props = item.get("properties");
+        let prop = |key: &str| {
+            props
+                .and_then(|p| p.get(key))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default()
+        };
+        if prop("node.virtual") == "true" {
+            return false;
+        }
+        if matches!(prop("media.role").to_ascii_lowercase().as_str(), "event" | "test") {
+            return false;
+        }
+        let binary = prop("application.process.binary");
+        if matches!(binary, "pw-play" | "paplay" | "pw-cat") {
+            return false;
+        }
+        let node = prop("node.name");
+        if is_null_audio_name(node)
+            || node.to_ascii_lowercase().starts_with("loopback")
+            || node.to_ascii_lowercase().starts_with("easyeffects_")
+        {
+            return false;
+        }
+        true
+    })
 }
 
 /// Información del reproductor multimedia activo vía MPRIS D-Bus
@@ -793,5 +856,21 @@ mod tests {
         assert!(matches!(unwrap_variant(&wrapped), Value::Str(s) if s.as_str() == "Playing"));
         let plain = Value::from("Paused");
         assert!(matches!(unwrap_variant(&plain), Value::Str(s) if s.as_str() == "Paused"));
+    }
+
+    #[test]
+    fn active_sink_input_ignores_corked_and_system_events() {
+        let idle = r#"[
+            {"corked": true, "properties": {"application.name": "Brave"}},
+            {"corked": false, "properties": {"media.role": "event", "application.process.binary": "paplay"}},
+            {"corked": false, "properties": {"node.virtual": "true", "node.name": "easyeffects_sink"}}
+        ]"#;
+        assert!(!has_active_sink_input(idle));
+
+        let playing = r#"[
+            {"corked": true, "properties": {"application.name": "Firefox"}},
+            {"corked": false, "properties": {"application.name": "Spotify", "node.name": "spotify"}}
+        ]"#;
+        assert!(has_active_sink_input(playing));
     }
 }

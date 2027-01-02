@@ -4951,6 +4951,7 @@ pub fn run_drm() -> Result<()> {
                 &mut renderer,
                 state.wallpaper_revision,
                 crate::state::is_dark_color_scheme(),
+                state.workspaces.active_index,
                 &output_sizes,
             ) {
                 for s in surfs.iter_mut() {

@@ -1025,7 +1025,6 @@ pub fn create_dock_pane(
     dd_hooks
         .borrow_mut()
         .push(Box::new(move |c| ask_sw.set_active(c.ask_to_keep_changes)));
-    ask_row.insert_child_after(&make_pending_badge(), ask_row.first_child().as_ref());
     win_card1.append(&ask_row);
     win_card1.append(&hairline());
 

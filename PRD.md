@@ -388,23 +388,21 @@ El [ADR 0031](docs/decisiones/0031-vrr-y-hdr10-por-pantalla.md) detalla las prue
 - **Métodos de entrada.** Malus recibe el texto y la ubicación del cursor mediante `text-input-v3`. Quedan pendientes `input-method-v2`, `virtual-keyboard-v1` y las pruebas con IBus y Fcitx5.
 - **[Emojis y símbolos](docs/decisiones/0034-selector-emojis-y-simbolos.md).** `Ctrl + Super + Espacio` abre el selector junto al cursor de texto o, si falta su ubicación, junto al puntero. Admite búsqueda en español e inglés, símbolos matemáticos, flechas, divisas y kaomojis.
 - **[Juegos y escritorio remoto](docs/decisiones/0033-puntero-relativo-y-restricciones.md).** El compositor admite `pointer-constraints-v1` y `relative-pointer-v1`. `Super + Esc` libera el puntero. Falta validar la captura en juegos nativos, XWayland y clientes remotos.
-- **Privacidad:** falta el aviso cuando la cámara del teléfono se use sin `v4l2loopback`: esa no pasa por `/dev/video*`.
+- **Privacidad:** avisos activos para cámara (incluyendo la del teléfono por PipeWire sin `v4l2loopback`), micrófono y pantalla compartida; faltan pruebas con apps Flatpak y cámara en PipeWire.
 - **Accesibilidad:** el teclado en pantalla dentro de la sesión, los otros estilos de zoom y su gesto en el trackpad, un indicador de las teclas retenidas por el tecleado fácil, y reducir movimiento en todo el sistema. Hoy este solo lo respetan los modales, Canopy, el Hoyo Negro y la gelatina. El resto, en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
 
 ### 5.5. Ajustes que se guardan pero no hacen nada
 
 No queda ninguna conocida sin aviso. Las que faltan llevan la etiqueta «por implementar»:
 
-- **Escritorio y Dock:** preguntar al cerrar documentos y cerrar las ventanas al salir de una app.
+- **Escritorio y Dock:** cerrar las ventanas al salir de una app.
 - **Mission Control:** espacios separados por pantalla.
 - **Usuarios y grupos:** limitar los sitios web para adultos de la cuenta de invitado.
 - **Teclado:** dictado, corrección ortográfica, texto predictivo y respuestas sugeridas. Las sustituciones, las mayúsculas iniciales, las comillas y los guiones no llegan a las aplicaciones que no usan `text-input-v3`: las de X11, y las de Chromium y Electron sin `--enable-wayland-ime`.
 - **Trackpad:** firmeza del clic, clic silencioso, clic fuerte y «Consultar», que piden un trackpad con sensor de presión y un diccionario. Probar los gestos en un equipo que tenga trackpad.
 - **Ratón táctil:** probar los gestos y la batería con un Magic Mouse.
-- **Fondo:** mostrar el fondo en todos los espacios.
-- **Barra de menús:** «Mostrar cuando se haya activado» en Sonido.
 
-En la línea de comandos, `malus-ctl pip` y `malus-ctl ocr` solo escriben un mensaje. El compositor ya atiende la orden de reconocer texto (`TriggerOcrCapture`), así que a `ocr` solo le falta enviarla.
+En la línea de comandos, `malus-ctl pip` solo escribe un mensaje (`malus-ctl ocr` ya dispara la captura OCR mediante `TriggerOcrCapture`).
 
 La lista sale de buscar qué preferencias no lee ningún componente. Puede faltar alguna.
 

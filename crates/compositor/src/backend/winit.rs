@@ -1045,6 +1045,7 @@ pub fn run_winit() -> Result<()> {
                     renderer,
                     state.wallpaper_revision,
                     crate::state::is_dark_color_scheme(),
+                    state.workspaces.active_index,
                     // Sin tamaño: la ventana anidada cambia al arrastrarla y volvería a decodificar.
                     &[],
                 );

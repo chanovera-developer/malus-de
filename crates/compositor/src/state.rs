@@ -6979,6 +6979,7 @@ impl MalusState {
         }
         self.space.refresh();
         self.workspace_revision = self.workspace_revision.wrapping_add(1);
+        malus_de_common::config::write_active_workspace_index(self.workspaces.active_index);
         self.notify_running_apps();
         if self.auto_tiling_enabled {
             self.relayout_auto_tiling();
@@ -7061,6 +7062,7 @@ impl MalusState {
         self.space.refresh();
         self.workspaces.active_index = target_index;
         self.workspace_revision = self.workspace_revision.wrapping_add(1);
+        malus_de_common::config::write_active_workspace_index(target_index);
 
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
         let next_surf = top_win.and_then(|w| w.wl_surface().map(|s| s.into_owned()));

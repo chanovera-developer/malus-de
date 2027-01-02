@@ -17,7 +17,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant};
 use tracing::{debug, warn};
 
@@ -45,6 +45,24 @@ const CAMERA_SETTLE: Duration = Duration::from_millis(600);
 const MICROPHONE_SETTLE: Duration = Duration::from_millis(200);
 /// Lo que tarda PipeWire en enlazar una cámara recién abierta con quien la pidió.
 const PIPEWIRE_LINK: Duration = Duration::from_millis(1500);
+/// Intervalo de comprobación de enlaces PipeWire únicamente mientras la cámara del teléfono
+/// sin `v4l2loopback` está emitiendo (0 sondeos en reposo).
+const PHONE_CAMERA_POLL: Duration = Duration::from_secs(2);
+
+static SOUND_ACTIVITY_TX: OnceLock<async_channel::Sender<()>> = OnceLock::new();
+
+/// Registra un canal ligero que recibe un aviso cuando PipeWire/PulseAudio notifica cambios en
+/// flujos de salida (`sink-input`) o dispositivos (`sink`), reutilizando el `pactl subscribe` ya
+/// activo para privacidad (sin hilos ni procesos adicionales).
+pub fn subscribe_sound_activity() -> async_channel::Receiver<()> {
+    let (tx, rx) = async_channel::bounded(4);
+    let _ = SOUND_ACTIVITY_TX.set(tx);
+    rx
+}
+
+fn is_sound_activity_event(line: &str) -> bool {
+    line.contains(" on sink-input ") || line.contains(" on sink ")
+}
 
 /// Dónde están las cámaras. En compilaciones de desarrollo se puede cambiar para las pruebas.
 fn device_dir() -> PathBuf {
@@ -115,11 +133,18 @@ fn collect(kicks: &mpsc::Receiver<Kick>, tx: &async_channel::Sender<Vec<AppInUse
             mic = rules.enforce(audio_streams());
         }
         if cam_due.is_some_and(|due| due <= now) {
-            let (apps, unlinked) = camera_apps(&device_dir());
+            let (apps, unlinked, phone_active) = camera_apps(&device_dir());
             cam = apps;
             rules.note(cam.iter().map(|app| (app, Sensor::Camera)));
-            // Una vez más, por si aún no estaba enlazada; no en bucle.
-            cam_due = (unlinked && !link_checked).then(|| now + PIPEWIRE_LINK);
+            // Una vez más, por si aún no estaba enlazada; mientras la cámara del teléfono
+            // emita por PipeWire sin `/dev/video*`, vigila qué app se enlaza a ella.
+            cam_due = if unlinked && !link_checked {
+                Some(now + PIPEWIRE_LINK)
+            } else if phone_active {
+                Some(now + PHONE_CAMERA_POLL)
+            } else {
+                None
+            };
             link_checked = unlinked;
         }
         let apps = merge(&mic, &cam);
@@ -178,7 +203,23 @@ fn resolve_app(candidates: &[String], fallback: &str) -> App {
 }
 
 /// Nombres con los que buscar la aplicación de un proceso, del más fiable al menos.
+/// Si el proceso es un auxiliar sin `.desktop` (p. ej. `ffmpeg` lanzado por `malus-de-camera`),
+/// se añaden también los candidatos de su proceso padre.
 fn process_candidates(pid: u32) -> Vec<String> {
+    let mut out = direct_process_candidates(pid);
+    let mut cur = pid;
+    for _ in 0..2 {
+        let Some(ppid) = parent_pid(cur) else { break };
+        if ppid <= 1 || ppid == cur {
+            break;
+        }
+        out.extend(direct_process_candidates(ppid));
+        cur = ppid;
+    }
+    out
+}
+
+fn direct_process_candidates(pid: u32) -> Vec<String> {
     let proc_dir = PathBuf::from(format!("/proc/{pid}"));
     let mut out = Vec::new();
     if let Ok(info) = std::fs::read_to_string(proc_dir.join("root/.flatpak-info")) {
@@ -188,6 +229,18 @@ fn process_candidates(pid: u32) -> Vec<String> {
         out.extend(executable_candidates(&exe));
     }
     out
+}
+
+fn parse_ppid(status: &str) -> Option<u32> {
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("PPid:"))
+        .and_then(|v| v.trim().parse().ok())
+}
+
+fn parent_pid(pid: u32) -> Option<u32> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    parse_ppid(&status)
 }
 
 /// `/opt/google/chrome/chrome` → `chrome`, `google-chrome`: el lanzador no siempre se llama como el
@@ -380,6 +433,11 @@ fn watch_microphone(kick: &mpsc::Sender<Kick>) {
                 }
                 if let Some(out) = child.stdout.take() {
                     for line in BufReader::new(out).lines().map_while(Result::ok) {
+                        if is_sound_activity_event(&line) {
+                            if let Some(tx) = SOUND_ACTIVITY_TX.get() {
+                                let _ = tx.try_send(());
+                            }
+                        }
                         if stream_event(&line).is_some_and(|event| kick.send(event).is_err()) {
                             break;
                         }
@@ -522,6 +580,13 @@ fn watch_cameras(dir: &Path, kick: &mpsc::Sender<Kick>) {
         warn!("No se puede vigilar {}: {}", dir.display(), std::io::Error::last_os_error());
         return;
     }
+    if let Some(marker_dir) = malus_de_common::phone::phone_camera_marker_dir() {
+        let _ = std::fs::create_dir_all(&marker_dir);
+        let _ = add(
+            &marker_dir,
+            libc::IN_CREATE | libc::IN_DELETE | libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_MOVED_FROM,
+        );
+    }
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if is_video_device(entry.file_name().as_bytes()) {
             add_device(&entry.file_name());
@@ -531,12 +596,15 @@ fn watch_cameras(dir: &Path, kick: &mpsc::Sender<Kick>) {
         return;
     }
 
+    let marker_name = malus_de_common::phone::PHONE_CAMERA_MARKER_FILE.as_bytes();
     let mut buf = [0u8; 4096];
     while let Some(n) = read_events(&fd, &mut buf) {
         let mut relevant = false;
         for (mask, name) in inotify_events(&buf[..n]) {
             if name.is_empty() {
                 relevant |= mask & libc::IN_IGNORED == 0;
+            } else if name == marker_name {
+                relevant = true;
             } else if is_video_device(name) {
                 if mask & libc::IN_DELETE == 0 {
                     add_device(std::ffi::OsStr::from_bytes(name));
@@ -588,31 +656,74 @@ fn camera_holders(dir: &Path) -> Vec<u32> {
         .collect()
 }
 
-/// Las aplicaciones que usan una cámara, y si PipeWire tiene una abierta sin nadie enlazado aún.
-fn camera_apps(dir: &Path) -> (Vec<App>, bool) {
-    // Sin ninguna conectada no hace falta recorrer los procesos.
+/// Comprueba si el marcador efímero de cámara del teléfono en modo PipeWire existe y su proceso
+/// sigue vivo.
+fn phone_camera_marker_active(path: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(pid) = raw.trim().parse::<u32>() else {
+        return false;
+    };
+    pid > 0 && Path::new(&format!("/proc/{pid}")).exists()
+}
+
+fn is_camera_source_node(source: &Value) -> bool {
+    prop(source, "media.class") == "Video/Source"
+        && (matches!(prop(source, "device.api"), "v4l2" | "libcamera")
+            || prop(source, "malus.camera") == "phone"
+            || matches!(
+                prop(source, "node.description"),
+                "Cámara del teléfono" | "Malus Phone Camera"
+            ))
+}
+
+/// Las aplicaciones que usan una cámara, si PipeWire tiene una abierta sin nadie enlazado aún,
+/// y si la cámara del teléfono en modo PipeWire (sin `v4l2loopback`) está activa.
+fn camera_apps(dir: &Path) -> (Vec<App>, bool, bool) {
+    let phone_active = malus_de_common::phone::phone_camera_marker_path()
+        .is_some_and(|p| phone_camera_marker_active(&p));
+    // Sin ninguna conectada ni cámara del teléfono activa, no hace falta recorrer los procesos.
     let any = std::fs::read_dir(dir)
         .is_ok_and(|entries| entries.flatten().any(|e| is_video_device(e.file_name().as_bytes())));
-    if !any {
-        return (Vec::new(), false);
+    if !any && !phone_active {
+        return (Vec::new(), false, false);
     }
-    let (mut apps, mut unlinked) = (Vec::new(), false);
-    for pid in camera_holders(dir) {
-        let name = process_name(pid);
-        match name.as_str() {
-            // WirePlumber solo las enumera, y scrcpy es quien da la imagen de la del teléfono.
-            "wireplumber" | "scrcpy" => {}
-            "pipewire" => {
-                let dump = run(&mut Command::new("pw-dump")).unwrap_or_default();
-                let dump: Vec<Value> = serde_json::from_slice(&dump).unwrap_or_default();
-                let clients = pipewire_camera_clients(&dump);
-                unlinked = clients.is_empty();
-                apps.extend(clients);
+    let (mut apps, mut unlinked, mut checked_pipewire) = (Vec::new(), false, false);
+    if any {
+        for pid in camera_holders(dir) {
+            let name = process_name(pid);
+            match name.as_str() {
+                // WirePlumber solo las enumera, y scrcpy es quien da la imagen de la del teléfono.
+                "wireplumber" | "scrcpy" => {}
+                "pipewire" => {
+                    checked_pipewire = true;
+                    let dump = run(&mut Command::new("pw-dump")).unwrap_or_default();
+                    let dump: Vec<Value> = serde_json::from_slice(&dump).unwrap_or_default();
+                    let clients = pipewire_camera_clients(&dump);
+                    unlinked = clients.is_empty();
+                    apps.extend(clients);
+                }
+                _ => apps.push(resolve_app(&process_candidates(pid), &name)),
             }
-            _ => apps.push(resolve_app(&process_candidates(pid), &name)),
         }
     }
-    (apps, unlinked)
+    if phone_active {
+        if !checked_pipewire {
+            let dump = run(&mut Command::new("pw-dump")).unwrap_or_default();
+            let dump: Vec<Value> = serde_json::from_slice(&dump).unwrap_or_default();
+            apps.extend(pipewire_camera_clients(&dump));
+        }
+        // Aunque ninguna app local esté enlazada todavía, la cámara del teléfono está transmitiendo.
+        if apps.is_empty() {
+            apps.push(App {
+                name: "Cámara del teléfono".to_string(),
+                icon: "camera-web-symbolic".to_string(),
+                key: app_key(None, "Cámara del teléfono"),
+            });
+        }
+    }
+    (apps, unlinked, phone_active)
 }
 
 /// Quién recibe la imagen de una cámara a través de PipeWire, según `pw-dump`.
@@ -625,9 +736,7 @@ fn pipewire_camera_clients(dump: &[Value]) -> Vec<App> {
     of_type("Link")
         .filter_map(|link| {
             let source = by_id("Node", link["info"]["output-node-id"].as_u64()?)?;
-            if prop(&source, "media.class") != "Video/Source"
-                || !matches!(prop(&source, "device.api"), "v4l2" | "libcamera")
-            {
+            if !is_camera_source_node(&source) {
                 return None;
             }
             let node = by_id("Node", link["info"]["input-node-id"].as_u64()?)?;
@@ -788,5 +897,52 @@ mod tests {
         next();
         assert!(camera_apps(&dir).0.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pipewire_phone_camera_source_and_marker_are_recognized() {
+        let dump = vec![
+            json!({
+                "id": 20,
+                "type": "PipeWire:Interface:Node",
+                "info": {
+                    "props": {
+                        "media.class": "Video/Source",
+                        "malus.camera": "phone",
+                        "node.description": "Cámara del teléfono"
+                    }
+                }
+            }),
+            json!({
+                "id": 21,
+                "type": "PipeWire:Interface:Node",
+                "info": { "props": { "client.id": 30 } }
+            }),
+            json!({
+                "id": 30,
+                "type": "PipeWire:Interface:Client",
+                "info": { "props": { "application.name": "Videollamada móvil" } }
+            }),
+            json!({
+                "id": 40,
+                "type": "PipeWire:Interface:Link",
+                "info": { "output-node-id": 20, "input-node-id": 21 }
+            }),
+        ];
+        let names: Vec<_> = pipewire_camera_clients(&dump).into_iter().map(|a| a.name).collect();
+        assert_eq!(names, ["Videollamada móvil"]);
+
+        let marker = std::env::temp_dir().join(format!("malus-phone-cam-{}.active", std::process::id()));
+        std::fs::write(&marker, format!("{}\n", std::process::id())).unwrap();
+        assert!(phone_camera_marker_active(&marker));
+        std::fs::write(&marker, "999999999\n").unwrap();
+        assert!(!phone_camera_marker_active(&marker));
+        let _ = std::fs::remove_file(&marker);
+
+        assert!(is_sound_activity_event("Event 'new' on sink-input #42"));
+        assert!(is_sound_activity_event("Event 'change' on sink #1"));
+        assert!(!is_sound_activity_event("Event 'change' on source-output #7"));
+        assert_eq!(parse_ppid("Name:\tffmpeg\nPPid:\t88006\n"), Some(88006));
+        assert_eq!(parse_ppid("Name:\tsystemd\n"), None);
     }
 }
