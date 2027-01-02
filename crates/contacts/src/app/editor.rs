@@ -46,6 +46,21 @@ pub const URL_LABELS: &[&str] = &["página web", "casa", "trabajo", "otro"];
 /// Menú exacto de etiquetas de mensajería instantánea y dirección.
 pub const ADDR_LABELS: &[&str] = &["casa", "trabajo", "otro"];
 
+pub const DATE_LABELS: &[&str] = &["aniversario", "otro"];
+
+pub const RELATION_LABELS: &[&str] = &[
+    "madre",
+    "padre",
+    "hermano",
+    "hermana",
+    "pareja",
+    "cónyuge",
+    "amigo",
+    "asistente",
+    "jefe",
+    "otro",
+];
+
 /// Menú exacto de servicios de mensajería instantánea.
 pub const IM_SERVICES: &[&str] = &[
     "Facebook",
@@ -140,22 +155,118 @@ pub fn prepare_draft(
     let want = |k: FieldKind| settings.template_fields.contains(&k) || extra_field == Some(k);
 
     if d.phones.is_empty() && want(FieldKind::Phone) {
-        d.phones.push(LabeledValue::new("celular", ""));
+        let rows: Vec<String> = settings
+            .template_fields
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| **k == FieldKind::Phone)
+            .map(|(i, _)| settings.template_label_at(i))
+            .collect();
+        if rows.is_empty() {
+            d.phones.push(LabeledValue::new("celular", ""));
+        } else {
+            for lbl in rows {
+                d.phones.push(LabeledValue::new(lbl, ""));
+            }
+        }
     }
     if d.emails.is_empty() && want(FieldKind::Email) {
-        d.emails.push(LabeledValue::new("casa", ""));
+        let rows: Vec<String> = settings
+            .template_fields
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| **k == FieldKind::Email)
+            .map(|(i, _)| settings.template_label_at(i))
+            .collect();
+        if rows.is_empty() {
+            d.emails.push(LabeledValue::new("casa", ""));
+        } else {
+            for lbl in rows {
+                d.emails.push(LabeledValue::new(lbl, ""));
+            }
+        }
     }
     if d.urls.is_empty() && want(FieldKind::Url) {
-        d.urls.push(LabeledValue::new("página web", ""));
+        let rows: Vec<String> = settings
+            .template_fields
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| **k == FieldKind::Url)
+            .map(|(i, _)| settings.template_label_at(i))
+            .collect();
+        if rows.is_empty() {
+            d.urls.push(LabeledValue::new("página web", ""));
+        } else {
+            for lbl in rows {
+                d.urls.push(LabeledValue::new(lbl, ""));
+            }
+        }
     }
     if d.ims.is_empty() && want(FieldKind::InstantMessage) {
-        d.ims.push(ServiceHandle::new("casa", "Jabber", ""));
+        let rows: Vec<(String, String)> = settings
+            .template_fields
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| **k == FieldKind::InstantMessage)
+            .map(|(i, _)| (settings.template_label_at(i), settings.template_service_at(i)))
+            .collect();
+        if rows.is_empty() {
+            d.ims.push(ServiceHandle::new("casa", "Jabber", ""));
+        } else {
+            for (lbl, svc) in rows {
+                d.ims.push(ServiceHandle::new(lbl, svc, ""));
+            }
+        }
     }
     if d.addresses.is_empty() && want(FieldKind::Address) {
-        d.addresses.push(PostalAddress {
-            label: "casa".into(),
-            ..Default::default()
-        });
+        let rows: Vec<String> = settings
+            .template_fields
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| **k == FieldKind::Address)
+            .map(|(i, _)| settings.template_label_at(i))
+            .collect();
+        if rows.is_empty() {
+            d.addresses.push(PostalAddress {
+                label: "casa".into(),
+                ..Default::default()
+            });
+        } else {
+            for lbl in rows {
+                d.addresses.push(PostalAddress {
+                    label: lbl,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    if d.dates.is_empty() && settings.template_fields.contains(&FieldKind::Date) {
+        for (i, k) in settings.template_fields.iter().enumerate() {
+            if *k == FieldKind::Date {
+                d.dates.push(LabeledValue::new(settings.template_label_at(i), ""));
+            }
+        }
+    }
+    if d.relations.is_empty() && settings.template_fields.contains(&FieldKind::Relation) {
+        for (i, k) in settings.template_fields.iter().enumerate() {
+            if *k == FieldKind::Relation {
+                d.relations.push(LabeledValue::new(settings.template_label_at(i), ""));
+            }
+        }
+    }
+    if d.socials.is_empty()
+        && (settings.template_fields.contains(&FieldKind::Twitter)
+            || settings.template_fields.contains(&FieldKind::SocialProfile))
+    {
+        for (i, k) in settings.template_fields.iter().enumerate() {
+            if matches!(*k, FieldKind::Twitter | FieldKind::SocialProfile) {
+                d.socials.push(ServiceHandle::new(
+                    settings.template_label_at(i),
+                    settings.template_service_at(i),
+                    "",
+                ));
+            }
+        }
     }
     if let Some(k) = extra_field {
         match k {
@@ -1113,7 +1224,7 @@ fn make_minus_btn(on_click: impl Fn() + 'static) -> Button {
 
 /// Dibuja en Cairo las flechas apiladas verticalmente (`⌃` arriba y `⌄` abajo) estilo macOS,
 /// o una sola flecha `⌄` para «Seleccionar pronombres».
-fn make_chevron_glyph(single_down: bool) -> DrawingArea {
+pub(super) fn make_chevron_glyph(single_down: bool) -> DrawingArea {
     let da = DrawingArea::builder()
         .content_width(9)
         .content_height(12)
@@ -1159,7 +1270,7 @@ fn make_chevron_glyph(single_down: bool) -> DrawingArea {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PickerLook {
+pub(super) enum PickerLook {
     /// Etiqueta azul en columna izquierda (`celular`, `casa`, `página web`).
     BlueLabel,
     /// Valor normal en columna derecha (`Reflejo`, `Nota`, `Jabber`).
@@ -1168,7 +1279,7 @@ enum PickerLook {
     MutedChevronDown,
 }
 
-fn inline_menu_picker(
+pub(super) fn inline_menu_picker(
     initial: &str,
     options: &'static [&'static str],
     default_header: Option<(&'static str, &'static str)>,

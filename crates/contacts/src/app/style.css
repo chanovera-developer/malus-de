@@ -371,7 +371,8 @@ window.malus-contacts-window entry.flat.ct-edit-val:focus-within {
     opacity: 0.48;
 }
 
-window.malus-contacts-window button.ct-inline-select {
+window.malus-contacts-window button.ct-inline-select,
+window.ct-modal-window button.ct-inline-select {
     min-height: 20px;
     min-width: 0;
     padding: 1px 4px;
@@ -385,19 +386,23 @@ window.malus-contacts-window button.ct-inline-select {
     font-weight: 500;
 }
 
-window.malus-contacts-window button.ct-inline-select:hover {
+window.malus-contacts-window button.ct-inline-select:hover,
+window.ct-modal-window button.ct-inline-select:hover {
     background-color: alpha(@window_fg_color, 0.06);
 }
 
-window.malus-contacts-window .ct-inline-lbl-blue {
+window.malus-contacts-window .ct-inline-lbl-blue,
+window.ct-modal-window .ct-inline-lbl-blue {
     color: @accent_bg_color;
 }
 
-window.malus-contacts-window .ct-inline-lbl-val {
+window.malus-contacts-window .ct-inline-lbl-val,
+window.ct-modal-window .ct-inline-lbl-val {
     color: @window_fg_color;
 }
 
-window.malus-contacts-window .ct-inline-lbl-muted {
+window.malus-contacts-window .ct-inline-lbl-muted,
+window.ct-modal-window .ct-inline-lbl-muted {
     color: alpha(@window_fg_color, 0.48);
 }
 
@@ -534,6 +539,77 @@ window.ct-modal-window button.ct-prefs-tab.active {
     border: 1px solid alpha(@window_fg_color, 0.08);
     border-radius: 12px;
     padding: 14px;
+}
+
+/* ---- Pestaña Plantilla (Configuración de Contactos) ---- */
+window.ct-modal-window button.ct-tpl-add-btn {
+    min-height: 24px;
+    padding: 0 10px;
+    border-radius: 6px;
+    background-color: alpha(@window_fg_color, 0.09);
+    border: 1px solid alpha(@window_fg_color, 0.08);
+    color: @window_fg_color;
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: none;
+}
+
+window.ct-modal-window button.ct-tpl-add-btn:hover {
+    background-color: alpha(@window_fg_color, 0.14);
+}
+
+window.ct-modal-window button.ct-tpl-add-btn label {
+    color: inherit;
+}
+
+scrolledwindow.ct-tpl-card {
+    background-color: alpha(@window_fg_color, 0.035);
+    border: 1px solid alpha(@window_fg_color, 0.09);
+    border-radius: 10px;
+}
+
+scrolledwindow.ct-tpl-card > viewport {
+    background: transparent;
+}
+
+window.ct-modal-window .ct-tpl-name-placeholder {
+    font-size: 13px;
+    font-weight: 500;
+    color: alpha(@window_fg_color, 0.42);
+}
+
+window.ct-modal-window .ct-tpl-sub-placeholder {
+    font-size: 12px;
+    color: alpha(@window_fg_color, 0.40);
+}
+
+window.ct-modal-window .ct-tpl-muted-lbl {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: alpha(@window_fg_color, 0.42);
+    padding-right: 4px;
+}
+
+window.ct-modal-window .ct-tpl-placeholder {
+    font-size: 11.5px;
+    color: alpha(@window_fg_color, 0.42);
+}
+
+window.ct-modal-window button.ct-tpl-help-btn {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.08);
+    border: 1px solid alpha(@window_fg_color, 0.08);
+    color: alpha(@window_fg_color, 0.78);
+    font-size: 12px;
+    font-weight: 700;
+    box-shadow: none;
+}
+
+window.ct-modal-window button.ct-tpl-help-btn:hover {
+    background-color: alpha(@window_fg_color, 0.14);
 }
 
 window.ct-modal-window button.ct-modal-btn {

@@ -89,6 +89,54 @@ impl FieldKind {
             FieldKind::TextTone => "contacts.field_text_tone",
         }
     }
+
+    /// `true` para campos de cabecera (nombre/empresa) que aparecen junto al avatar.
+    pub const fn is_header_field(self) -> bool {
+        matches!(
+            self,
+            FieldKind::PhoneticName
+                | FieldKind::Prefix
+                | FieldKind::MiddleName
+                | FieldKind::Suffix
+                | FieldKind::Nickname
+                | FieldKind::PhoneticCompany
+                | FieldKind::JobTitle
+                | FieldKind::Department
+                | FieldKind::MaidenName
+        )
+    }
+
+    /// `true` para campos multivalor que permiten duplicar fila con el botón verde `+`.
+    pub const fn is_repeatable(self) -> bool {
+        matches!(
+            self,
+            FieldKind::Phone
+                | FieldKind::Email
+                | FieldKind::Url
+                | FieldKind::Date
+                | FieldKind::Relation
+                | FieldKind::InstantMessage
+                | FieldKind::Twitter
+                | FieldKind::SocialProfile
+                | FieldKind::Address
+        )
+    }
+
+    /// Etiqueta predeterminada de cada campo en la plantilla.
+    pub const fn default_label(self) -> &'static str {
+        match self {
+            FieldKind::Phone => "celular",
+            FieldKind::Email => "casa",
+            FieldKind::Url => "página web",
+            FieldKind::Date => "aniversario",
+            FieldKind::Relation => "madre",
+            FieldKind::InstantMessage => "casa",
+            FieldKind::Twitter => "Twitter",
+            FieldKind::SocialProfile => "trabajo",
+            FieldKind::Address => "casa",
+            _ => "",
+        }
+    }
 }
 
 /// Entrada etiquetada simple (teléfono, correo, URL, fecha, relación).
@@ -961,8 +1009,6 @@ fn default_template_fields() -> Vec<FieldKind> {
         FieldKind::Phone,
         FieldKind::Email,
         FieldKind::Pronouns,
-        FieldKind::Ringtone,
-        FieldKind::TextTone,
         FieldKind::Url,
         FieldKind::Birthday,
         FieldKind::InstantMessage,
@@ -999,6 +1045,10 @@ pub struct ContactsSettings {
     pub export_photos_vcard: bool,
     #[serde(default = "default_template_fields")]
     pub template_fields: Vec<FieldKind>,
+    #[serde(default)]
+    pub template_labels: Vec<String>,
+    #[serde(default)]
+    pub template_services: Vec<String>,
     #[serde(default = "default_true")]
     pub show_sidebar: bool,
     #[serde(default)]
@@ -1021,8 +1071,125 @@ impl Default for ContactsSettings {
             export_notes_vcard: true,
             export_photos_vcard: true,
             template_fields: default_template_fields(),
+            template_labels: Vec::new(),
+            template_services: Vec::new(),
             show_sidebar: true,
             show_last_import: false,
+        }
+    }
+}
+
+impl ContactsSettings {
+    fn sync_template_meta_len(&mut self) {
+        let len = self.template_fields.len();
+        self.template_labels.resize(len, String::new());
+        self.template_services.resize(len, String::new());
+    }
+
+    pub fn template_label_at(&self, idx: usize) -> String {
+        if let Some(lbl) = self.template_labels.get(idx).filter(|s| !s.is_empty()) {
+            return lbl.clone();
+        }
+        self.template_fields
+            .get(idx)
+            .map(|k| k.default_label().to_string())
+            .unwrap_or_default()
+    }
+
+    pub fn set_template_label_at(&mut self, idx: usize, label: String) {
+        if idx < self.template_fields.len() {
+            self.sync_template_meta_len();
+            self.template_labels[idx] = label;
+        }
+    }
+
+    pub fn template_service_at(&self, idx: usize) -> String {
+        if let Some(svc) = self.template_services.get(idx).filter(|s| !s.is_empty()) {
+            return svc.clone();
+        }
+        match self.template_fields.get(idx) {
+            Some(FieldKind::Twitter) => "Twitter".to_string(),
+            Some(FieldKind::SocialProfile) => "LinkedIn".to_string(),
+            _ => "Jabber".to_string(),
+        }
+    }
+
+    pub fn set_template_service_at(&mut self, idx: usize, service: String) {
+        if idx < self.template_fields.len() {
+            self.sync_template_meta_len();
+            self.template_services[idx] = service;
+        }
+    }
+
+    pub fn add_template_field(&mut self, kind: FieldKind) {
+        if self.template_fields.contains(&kind) {
+            return;
+        }
+        self.sync_template_meta_len();
+        self.template_fields.push(kind);
+        self.template_labels.push(String::new());
+        self.template_services.push(String::new());
+    }
+
+    pub fn insert_template_field_after(&mut self, idx: usize, kind: FieldKind) {
+        self.sync_template_meta_len();
+        let next_label = match kind {
+            FieldKind::Phone => {
+                let used: HashSet<String> = self
+                    .template_fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, k)| **k == FieldKind::Phone)
+                    .map(|(i, _)| self.template_label_at(i))
+                    .collect();
+                ["celular", "casa", "trabajo", "iPhone", "principal", "otro"]
+                    .into_iter()
+                    .find(|cand| !used.contains(*cand))
+                    .unwrap_or("otro")
+                    .to_string()
+            }
+            FieldKind::Email | FieldKind::Address | FieldKind::InstantMessage => {
+                let used: HashSet<String> = self
+                    .template_fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, k)| **k == kind)
+                    .map(|(i, _)| self.template_label_at(i))
+                    .collect();
+                ["casa", "trabajo", "otro"]
+                    .into_iter()
+                    .find(|cand| !used.contains(*cand))
+                    .unwrap_or("otro")
+                    .to_string()
+            }
+            FieldKind::Url => {
+                let used: HashSet<String> = self
+                    .template_fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, k)| **k == FieldKind::Url)
+                    .map(|(i, _)| self.template_label_at(i))
+                    .collect();
+                ["página web", "casa", "trabajo", "otro"]
+                    .into_iter()
+                    .find(|cand| !used.contains(*cand))
+                    .unwrap_or("otro")
+                    .to_string()
+            }
+            _ => kind.default_label().to_string(),
+        };
+        let pos = (idx + 1).min(self.template_fields.len());
+        self.template_fields.insert(pos, kind);
+        self.template_labels.insert(pos, next_label);
+        self.template_services.insert(pos, String::new());
+    }
+
+    pub fn remove_template_field_at(&mut self, idx: usize) {
+        if idx < self.template_fields.len() {
+            self.sync_template_meta_len();
+            self.template_fields.remove(idx);
+            self.template_labels.remove(idx);
+            self.template_services.remove(idx);
         }
     }
 }

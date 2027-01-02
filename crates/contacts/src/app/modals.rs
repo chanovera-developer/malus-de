@@ -1,5 +1,10 @@
 //! Modales nativos animados (Configuración de 4 pestañas, Lista, Lista inteligente, Duplicados y Tarjeta separada).
 
+use super::avatar::{build_avatar, AvatarStyle};
+use super::editor::{
+    inline_menu_picker, make_chevron_glyph, PickerLook, ADDR_LABELS, DATE_LABELS, EMAIL_LABELS,
+    IM_SERVICES, PHONE_LABELS, RELATION_LABELS, SOCIAL_SERVICES, URL_LABELS,
+};
 use super::poster::{build_poster_view, PosterCallbacks};
 use contacts_core::model::{
     new_id, Contact, ContactsAccount, ContactsBook, ContactsSettings, DuplicateGroup, FieldKind,
@@ -7,15 +12,16 @@ use contacts_core::model::{
 };
 use gtk4::prelude::*;
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, Entry, Image, Label, ListBox,
-    Orientation, PolicyType, ScrolledWindow, Stack, Window, WindowHandle,
+    Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, Entry, Grid, Image, Label,
+    ListBox, Orientation, PolicyType, ScrolledWindow, Stack, Window, WindowHandle,
 };
 use malus_de_common::i18n::{t, tf};
+use malus_de_ui::bubble::Bubble;
 use malus_de_ui::checkbox;
 use malus_de_ui::field;
 use malus_de_ui::lights::{self, Lights};
 use malus_de_ui::modal::{self, Scrim};
-use malus_de_ui::select::Select;
+use malus_de_ui::select::{self, Select};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -107,7 +113,7 @@ pub fn show_settings_modal(
 ) {
     let st = Rc::new(RefCell::new(settings));
     let accs = Rc::new(RefCell::new(accounts));
-    let (win, root) = make_modal_window(host, t("contacts.prefs_title"), 540, 400);
+    let (win, root) = make_modal_window(host, t("contacts.prefs_title"), 540, 445);
 
     // Barra de pestañas con icono + etiqueta (General / Cuentas / Plantilla / vCard)
     let tab_bar = GtkBox::builder()
@@ -470,107 +476,536 @@ pub fn show_settings_modal(
     acc_pane.append(&acc_detail);
     stack.add_named(&acc_pane, Some("accounts"));
 
-    // ---- Pestaña 3: Plantilla ----
+    // ---- Pestaña 3: Plantilla (fiel a macOS Contactos) ----
     let tpl_pane = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(10)
-        .margin_start(22)
-        .margin_end(22)
-        .margin_top(4)
-        .margin_bottom(16)
+        .margin_start(16)
+        .margin_end(16)
+        .margin_top(6)
+        .margin_bottom(12)
         .build();
 
-    let tpl_list = GtkBox::builder()
+    let tpl_card_body = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(6)
-        .css_classes(["ct-prefs-card"])
+        .spacing(12)
+        .margin_top(14)
+        .margin_bottom(14)
+        .margin_start(16)
+        .margin_end(16)
         .build();
 
     let rebuild_tpl: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     {
-        let tpl_list = tpl_list.clone();
+        let tpl_card_body = tpl_card_body.clone();
         let st = st.clone();
         let emit = emit.clone();
         let slot = rebuild_tpl.clone();
         let f = Rc::new(move || {
-            while let Some(c) = tpl_list.first_child() {
-                tpl_list.remove(&c);
+            while let Some(c) = tpl_card_body.first_child() {
+                tpl_card_body.remove(&c);
             }
-            let fields = st.borrow().template_fields.clone();
-            for field_kind in fields {
-                let row = GtkBox::new(Orientation::Horizontal, 8);
+            let snap = st.borrow().clone();
+
+            // Cabecera de la tarjeta de plantilla: avatar silueta + Nombre Apellidos / Empresa
+            let head_grid = Grid::builder()
+                .column_spacing(12)
+                .row_spacing(2)
+                .margin_bottom(6)
+                .build();
+            let avatar_wrap = GtkBox::builder()
+                .orientation(Orientation::Horizontal)
+                .halign(Align::End)
+                .valign(Align::Center)
+                .width_request(164)
+                .build();
+            avatar_wrap.append(&build_avatar(&Contact::default(), 54, AvatarStyle::Editor));
+            head_grid.attach(&avatar_wrap, 0, 0, 1, 1);
+
+            let name_col = GtkBox::builder()
+                .orientation(Orientation::Vertical)
+                .spacing(3)
+                .valign(Align::Center)
+                .hexpand(true)
+                .build();
+
+            let mut name_parts: Vec<&str> = Vec::new();
+            if snap.template_fields.contains(&FieldKind::Prefix) {
+                name_parts.push("Título");
+            }
+            name_parts.push("Nombre");
+            if snap.template_fields.contains(&FieldKind::MiddleName) {
+                name_parts.push("Segundo nombre");
+            }
+            name_parts.push("Apellidos");
+            if snap.template_fields.contains(&FieldKind::Suffix) {
+                name_parts.push("Sufijo");
+            }
+            name_col.append(
+                &Label::builder()
+                    .label(name_parts.join("  "))
+                    .xalign(0.0)
+                    .css_classes(["ct-tpl-name-placeholder"])
+                    .build(),
+            );
+
+            // Campos extra de cabecera añadidos desde «Agregar campo»
+            for (idx, &kind) in snap.template_fields.iter().enumerate() {
+                if matches!(
+                    kind,
+                    FieldKind::PhoneticName | FieldKind::Nickname | FieldKind::MaidenName
+                ) {
+                    let extra_row = GtkBox::new(Orientation::Horizontal, 6);
+                    let minus = Button::builder()
+                        .label("−")
+                        .valign(Align::Center)
+                        .css_classes(["ct-minus-circle"])
+                        .build();
+                    minus.set_focus_on_click(false);
+                    {
+                        let st = st.clone();
+                        let emit = emit.clone();
+                        let slot_c = slot.clone();
+                        minus.connect_clicked(move |_| {
+                            st.borrow_mut().remove_template_field_at(idx);
+                            emit();
+                            if let Some(ref cb) = *slot_c.borrow() {
+                                cb();
+                            }
+                        });
+                    }
+                    extra_row.append(&minus);
+                    extra_row.append(
+                        &Label::builder()
+                            .label(t(kind.i18n_key()))
+                            .xalign(0.0)
+                            .css_classes(["ct-tpl-sub-placeholder"])
+                            .build(),
+                    );
+                    name_col.append(&extra_row);
+                }
+            }
+
+            let mut org_parts: Vec<&str> = vec!["Empresa"];
+            if snap.template_fields.contains(&FieldKind::Department) {
+                org_parts.push("Departamento");
+            }
+            if snap.template_fields.contains(&FieldKind::JobTitle) {
+                org_parts.push("Cargo");
+            }
+            name_col.append(
+                &Label::builder()
+                    .label(org_parts.join("  "))
+                    .xalign(0.0)
+                    .css_classes(["ct-tpl-sub-placeholder"])
+                    .build(),
+            );
+            if snap.template_fields.contains(&FieldKind::PhoneticCompany) {
+                name_col.append(
+                    &Label::builder()
+                        .label(t("contacts.field_phonetic_company"))
+                        .xalign(0.0)
+                        .css_classes(["ct-tpl-sub-placeholder"])
+                        .build(),
+                );
+            }
+
+            // Fila de chips de borrado rápido para campos de nombre/empresa integrados en línea
+            let inline_header_extras: Vec<(usize, FieldKind)> = snap
+                .template_fields
+                .iter()
+                .enumerate()
+                .filter(|(_, k)| {
+                    matches!(
+                        k,
+                        FieldKind::Prefix
+                            | FieldKind::MiddleName
+                            | FieldKind::Suffix
+                            | FieldKind::JobTitle
+                            | FieldKind::Department
+                            | FieldKind::PhoneticCompany
+                    )
+                })
+                .map(|(i, k)| (i, *k))
+                .collect();
+            for (idx, kind) in inline_header_extras {
+                let extra_row = GtkBox::new(Orientation::Horizontal, 6);
                 let minus = Button::builder()
                     .label("−")
+                    .valign(Align::Center)
                     .css_classes(["ct-minus-circle"])
                     .build();
+                minus.set_focus_on_click(false);
                 {
                     let st = st.clone();
                     let emit = emit.clone();
                     let slot_c = slot.clone();
                     minus.connect_clicked(move |_| {
-                        st.borrow_mut().template_fields.retain(|f| *f != field_kind);
+                        st.borrow_mut().remove_template_field_at(idx);
                         emit();
                         if let Some(ref cb) = *slot_c.borrow() {
                             cb();
                         }
                     });
                 }
-                row.append(&minus);
-                row.append(
+                extra_row.append(&minus);
+                extra_row.append(
                     &Label::builder()
-                        .label(t(field_kind.i18n_key()))
+                        .label(t(kind.i18n_key()))
                         .xalign(0.0)
-                        .hexpand(true)
+                        .css_classes(["ct-tpl-sub-placeholder"])
                         .build(),
                 );
-                tpl_list.append(&row);
+                name_col.append(&extra_row);
             }
+
+            head_grid.attach(&name_col, 1, 0, 1, 1);
+            tpl_card_body.append(&head_grid);
+
+            // Filas de campos del cuerpo en rejilla de 3 columnas: [−/+] | [etiqueta] | [placeholder]
+            let grid = Grid::builder()
+                .column_spacing(10)
+                .row_spacing(6)
+                .build();
+            let mut row_i = 0i32;
+
+            for (idx, &field_kind) in snap.template_fields.iter().enumerate() {
+                if field_kind.is_header_field() {
+                    continue;
+                }
+
+                // Columna 0: botón rojo − y (solo en campos repetibles) botón verde +
+                let btns = GtkBox::builder()
+                    .orientation(Orientation::Horizontal)
+                    .spacing(6)
+                    .halign(Align::Start)
+                    .valign(if field_kind == FieldKind::Address {
+                        Align::Start
+                    } else {
+                        Align::Center
+                    })
+                    .width_request(46)
+                    .build();
+
+                let minus = Button::builder()
+                    .label("−")
+                    .valign(Align::Center)
+                    .css_classes(["ct-minus-circle"])
+                    .build();
+                minus.set_focus_on_click(false);
+                {
+                    let st = st.clone();
+                    let emit = emit.clone();
+                    let slot_c = slot.clone();
+                    minus.connect_clicked(move |_| {
+                        st.borrow_mut().remove_template_field_at(idx);
+                        emit();
+                        if let Some(ref cb) = *slot_c.borrow() {
+                            cb();
+                        }
+                    });
+                }
+                btns.append(&minus);
+
+                if field_kind.is_repeatable() {
+                    let plus = Button::builder()
+                        .label("+")
+                        .valign(Align::Center)
+                        .css_classes(["ct-plus-circle"])
+                        .build();
+                    plus.set_focus_on_click(false);
+                    {
+                        let st = st.clone();
+                        let emit = emit.clone();
+                        let slot_c = slot.clone();
+                        plus.connect_clicked(move |_| {
+                            st.borrow_mut().insert_template_field_after(idx, field_kind);
+                            emit();
+                            if let Some(ref cb) = *slot_c.borrow() {
+                                cb();
+                            }
+                        });
+                    }
+                    btns.append(&plus);
+                }
+                grid.attach(&btns, 0, row_i, 1, 1);
+
+                // Columna 1: selector azul de etiqueta o etiqueta atenuada alineada a la derecha
+                let label_opts: Option<&'static [&'static str]> = match field_kind {
+                    FieldKind::Phone => Some(PHONE_LABELS),
+                    FieldKind::Email => Some(EMAIL_LABELS),
+                    FieldKind::Url => Some(URL_LABELS),
+                    FieldKind::Address | FieldKind::InstantMessage => Some(ADDR_LABELS),
+                    FieldKind::Date => Some(DATE_LABELS),
+                    FieldKind::Relation => Some(RELATION_LABELS),
+                    FieldKind::Twitter | FieldKind::SocialProfile => Some(ADDR_LABELS),
+                    _ => None,
+                };
+
+                let label_cell = GtkBox::builder()
+                    .orientation(Orientation::Horizontal)
+                    .halign(Align::End)
+                    .valign(if field_kind == FieldKind::Address {
+                        Align::Start
+                    } else {
+                        Align::Center
+                    })
+                    .width_request(108)
+                    .build();
+
+                if let Some(opts) = label_opts {
+                    let cur_lbl = snap.template_label_at(idx);
+                    let st_c = st.clone();
+                    let emit_c = emit.clone();
+                    let picker = inline_menu_picker(
+                        &cur_lbl,
+                        opts,
+                        None,
+                        true,
+                        PickerLook::BlueLabel,
+                        false,
+                        move |chosen| {
+                            st_c.borrow_mut().set_template_label_at(idx, chosen);
+                            emit_c();
+                        },
+                    );
+                    label_cell.append(&picker);
+                } else {
+                    let muted_lbl = match field_kind {
+                        FieldKind::Pronouns => "pronombres",
+                        FieldKind::Birthday => "cumpleaños",
+                        FieldKind::LunarBirthday => "cumpleaños lunar",
+                        FieldKind::Ringtone => "tono de llamada",
+                        FieldKind::TextTone => "tono de texto",
+                        FieldKind::VerificationCode => "verificación",
+                        _ => t(field_kind.i18n_key()),
+                    };
+                    label_cell.append(
+                        &Label::builder()
+                            .label(muted_lbl)
+                            .xalign(1.0)
+                            .css_classes(["ct-tpl-muted-lbl"])
+                            .build(),
+                    );
+                }
+                grid.attach(&label_cell, 1, row_i, 1, 1);
+
+                // Columna 2: vista previa del valor placeholder (y selector de servicio en MI)
+                let val_cell = GtkBox::builder()
+                    .orientation(Orientation::Horizontal)
+                    .spacing(6)
+                    .halign(Align::Start)
+                    .valign(Align::Center)
+                    .hexpand(true)
+                    .build();
+
+                match field_kind {
+                    FieldKind::Address => {
+                        let addr_col = GtkBox::new(Orientation::Vertical, 3);
+                        addr_col.append(
+                            &Label::builder()
+                                .label("Calle")
+                                .xalign(0.0)
+                                .css_classes(["ct-tpl-placeholder"])
+                                .build(),
+                        );
+                        addr_col.append(
+                            &Label::builder()
+                                .label("C.P.   Ciudad   Estado")
+                                .xalign(0.0)
+                                .css_classes(["ct-tpl-placeholder"])
+                                .build(),
+                        );
+                        val_cell.append(&addr_col);
+                    }
+                    FieldKind::InstantMessage | FieldKind::SocialProfile | FieldKind::Twitter => {
+                        val_cell.append(
+                            &Label::builder()
+                                .label("Nombre de usuario")
+                                .xalign(0.0)
+                                .css_classes(["ct-tpl-placeholder"])
+                                .build(),
+                        );
+                        let svc_opts = if field_kind == FieldKind::InstantMessage {
+                            IM_SERVICES
+                        } else {
+                            SOCIAL_SERVICES
+                        };
+                        let cur_svc = snap.template_service_at(idx);
+                        let st_c = st.clone();
+                        let emit_c = emit.clone();
+                        let svc_picker = inline_menu_picker(
+                            &cur_svc,
+                            svc_opts,
+                            None,
+                            false,
+                            PickerLook::Value,
+                            false,
+                            move |chosen| {
+                                st_c.borrow_mut().set_template_service_at(idx, chosen);
+                                emit_c();
+                            },
+                        );
+                        val_cell.append(&svc_picker);
+                    }
+                    _ => {
+                        let ph = match field_kind {
+                            FieldKind::Phone => "Teléfono",
+                            FieldKind::Email => "Correo",
+                            FieldKind::Pronouns => "Seleccionar pronombres",
+                            FieldKind::Url => "URL",
+                            FieldKind::Birthday | FieldKind::LunarBirthday | FieldKind::Date => {
+                                "día/mes/año"
+                            }
+                            FieldKind::Relation => "Nombre",
+                            FieldKind::Ringtone => "Reflejo",
+                            FieldKind::TextTone => "Nota",
+                            FieldKind::VerificationCode => "Código de verificación",
+                            _ => t(field_kind.i18n_key()),
+                        };
+                        val_cell.append(
+                            &Label::builder()
+                                .label(ph)
+                                .xalign(0.0)
+                                .css_classes(["ct-tpl-placeholder"])
+                                .build(),
+                        );
+                    }
+                }
+                grid.attach(&val_cell, 2, row_i, 1, 1);
+                row_i += 1;
+            }
+
+            tpl_card_body.append(&grid);
         });
         f();
         *rebuild_tpl.borrow_mut() = Some(f);
     }
 
-    let add_field_row = GtkBox::new(Orientation::Horizontal, 8);
-    let menu_labels: Vec<String> = FieldKind::ALL_MENU
-        .iter()
-        .map(|k| t(k.i18n_key()).to_string())
-        .collect();
-    let menu_refs: Vec<&str> = menu_labels.iter().map(String::as_str).collect();
-    let add_sel = Select::new(&menu_refs, 0);
-    let add_btn = Button::builder()
+    // Botón desplegable «Agregar campo ⌄» arriba a la izquierda (igual que macOS Contactos)
+    let add_lbl = Label::builder()
         .label(t("contacts.prefs_add_field"))
-        .css_classes(["ct-modal-btn"])
+        .xalign(0.0)
         .build();
+    let add_chev = make_chevron_glyph(true);
+    let add_inner = GtkBox::new(Orientation::Horizontal, 6);
+    add_inner.append(&add_lbl);
+    add_inner.append(&add_chev);
+    let add_menu_btn = Button::builder()
+        .child(&add_inner)
+        .halign(Align::Start)
+        .css_classes(["ct-tpl-add-btn"])
+        .build();
+    add_menu_btn.set_focus_on_click(false);
     {
         let st = st.clone();
         let emit = emit.clone();
         let rebuild = rebuild_tpl.clone();
-        let add_sel = add_sel.clone();
-        add_btn.connect_clicked(move |_| {
-            let idx = add_sel.selected() as usize;
-            if let Some(&kind) = FieldKind::ALL_MENU.get(idx) {
-                let mut s = st.borrow_mut();
-                if !s.template_fields.contains(&kind) {
-                    s.template_fields.push(kind);
-                }
-                drop(s);
-                emit();
-                if let Some(ref cb) = *rebuild.borrow() {
-                    cb();
+        add_menu_btn.connect_clicked(move |anchor| {
+            let menu = select::Menu::new(false);
+            let active_fields = st.borrow().template_fields.clone();
+
+            let top_group: &[(FieldKind, &str)] = &[
+                (FieldKind::PhoneticName, "Nombre/Apellidos (fonética)"),
+                (FieldKind::Prefix, "Título"),
+                (FieldKind::MiddleName, "Segundo nombre"),
+                (FieldKind::Suffix, "Sufijo"),
+                (FieldKind::Nickname, "Apodo"),
+                (FieldKind::PhoneticCompany, "Empresa (fonética)"),
+                (FieldKind::JobTitle, "Cargo"),
+                (FieldKind::Department, "Departamento"),
+            ];
+            let bottom_group: &[(FieldKind, &str)] = &[
+                (FieldKind::MaidenName, "Nombre de soltera"),
+                (FieldKind::Phone, "Teléfono"),
+                (FieldKind::Email, "Correo electrónico"),
+                (FieldKind::Pronouns, "Pronombre"),
+                (FieldKind::Url, "Dirección URL"),
+                (FieldKind::Birthday, "Cumpleaños"),
+                (FieldKind::LunarBirthday, "Cumpleaños lunar"),
+                (FieldKind::Date, "Fechas"),
+                (FieldKind::Relation, "Relaciones"),
+                (FieldKind::InstantMessage, "Mensajería instantánea"),
+                (FieldKind::Twitter, "Twitter"),
+                (FieldKind::SocialProfile, "Perfil"),
+                (FieldKind::Address, "Dirección"),
+            ];
+
+            for &(kind, label) in top_group {
+                let present = active_fields.contains(&kind);
+                let st_c = st.clone();
+                let emit_c = emit.clone();
+                let reb_c = rebuild.clone();
+                let row = menu.append_option(label, None, present, move || {
+                    st_c.borrow_mut().add_template_field(kind);
+                    emit_c();
+                    if let Some(ref cb) = *reb_c.borrow() {
+                        cb();
+                    }
+                });
+                if present {
+                    row.set_sensitive(false);
                 }
             }
+            menu.append_separator();
+            for &(kind, label) in bottom_group {
+                let present = active_fields.contains(&kind);
+                let st_c = st.clone();
+                let emit_c = emit.clone();
+                let reb_c = rebuild.clone();
+                let row = menu.append_option(label, None, present, move || {
+                    st_c.borrow_mut().add_template_field(kind);
+                    emit_c();
+                    if let Some(ref cb) = *reb_c.borrow() {
+                        cb();
+                    }
+                });
+                if present {
+                    row.set_sensitive(false);
+                }
+            }
+            menu.popup_left(anchor);
         });
     }
-    add_field_row.append(add_sel.widget());
-    add_field_row.append(&add_btn);
-    tpl_pane.append(&add_field_row);
+    tpl_pane.append(&add_menu_btn);
 
     let tpl_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vexpand(true)
-        .child(&tpl_list)
+        .css_classes(["ct-tpl-card"])
+        .child(&tpl_card_body)
         .build();
     tpl_pane.append(&tpl_scroll);
+
+    // Botón circular `?` abajo a la derecha (como en macOS)
+    let help_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .halign(Align::End)
+        .build();
+    let help_btn = Button::builder()
+        .label("?")
+        .css_classes(["ct-tpl-help-btn"])
+        .build();
+    help_btn.set_focus_on_click(false);
+    help_btn.connect_clicked(|anchor| {
+        let bubble = Bubble::menu();
+        bubble.popover.set_parent(anchor);
+        let tip = Label::builder()
+            .label("La plantilla define los campos que aparecen por defecto al crear o editar un contacto.")
+            .wrap(true)
+            .max_width_chars(34)
+            .xalign(0.0)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(8)
+            .margin_end(8)
+            .build();
+        bubble.body.append(&tip);
+        bubble.popover.popup();
+    });
+    help_row.append(&help_btn);
+    tpl_pane.append(&help_row);
+
     stack.add_named(&tpl_pane, Some("template"));
 
     // ---- Pestaña 4: vCard ----
