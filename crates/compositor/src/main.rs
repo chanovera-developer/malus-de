@@ -61,6 +61,7 @@ pub mod client_trust;
 pub mod gtk_shell;
 pub mod ssd;
 pub mod state;
+mod pointer_capture;
 mod text_input;
 pub mod theme_transition;
 pub mod touch_mouse;

@@ -1044,25 +1044,30 @@ impl MalusState {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
+        let utime = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_micros() as u64)
+            .unwrap_or(0);
+        let time = (utime / 1000) as u32;
+        if self.is_session_locked() { return; }
+        let Some(motion) = self.absolute_motion(&pointer, point, utime) else { return; };
         self.last_pointer_location = Some(point);
         let under = self.window_under(point).and_then(|(w, loc)| {
             w.surface_under(point - loc.to_f64(), smithay::desktop::WindowSurfaceType::ALL)
                 .map(|(s, sloc)| (s, (sloc + loc).to_f64()))
         });
         let serial = SERIAL_COUNTER.next_serial();
-        let time = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u32)
-            .unwrap_or(0);
         pointer.motion(
             self,
-            under,
+            under.clone(),
             &MotionEvent {
                 location: point,
                 serial,
                 time,
             },
         );
+        pointer.relative_motion(self, under, &motion);
+        self.pointer_focus_changed();
         pointer.frame(self);
     }
 

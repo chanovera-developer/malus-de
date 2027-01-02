@@ -770,6 +770,7 @@ pub struct MalusState {
     pub shortcuts: crate::shortcut_actions::ShortcutState,
     pub key_remap: crate::key_remap::KeyRemap,
     pub colors: crate::color_management::Colors,
+    pub capture: crate::pointer_capture::Capture,
     pub text_inputs: crate::text_input::TextInputs,
     pub keyboard_light: crate::keyboard_light::KeyboardLight,
     /// Tono de las pantallas: Night Shift y su horario.
@@ -2483,6 +2484,8 @@ impl MalusState {
         let xdg_foreign_state =
             smithay::wayland::xdg_foreign::XdgForeignState::new::<Self>(&dh);
         smithay::wayland::pointer_gestures::PointerGesturesState::new::<Self>(&dh);
+        smithay::wayland::relative_pointer::RelativePointerManagerState::new::<Self>(&dh);
+        smithay::wayland::pointer_constraints::PointerConstraintsState::new::<Self>(&dh);
         let presentation_state =
             smithay::wayland::presentation::PresentationState::new::<Self>(&dh, 1);
         let shm_state = ShmState::new::<Self>(&dh, vec![]);
@@ -2566,6 +2569,7 @@ impl MalusState {
             shortcuts: Default::default(),
             key_remap: Default::default(),
             colors: Default::default(),
+            capture: Default::default(),
             text_inputs: Default::default(),
             keyboard_light: Default::default(),
             tone: Default::default(),
@@ -12469,6 +12473,7 @@ impl SeatHandler for MalusState {
         set_data_device_focus(dh, seat, client.clone());
         set_primary_focus(dh, seat, client);
         self.text_inputs.set_focus(focused);
+        self.pointer_focus_changed();
 
         if focused.is_none() {
             self.cursor_status = smithay::input::pointer::CursorImageStatus::default_named();

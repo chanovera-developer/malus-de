@@ -443,6 +443,12 @@ pub fn dispatch_keyboard_input<FVt, FExit>(
                 let is_r = matches!(sym.raw(), keysyms::KEY_r | keysyms::KEY_R);
                 let is_esc = sym == keysyms::KEY_Escape.into();
 
+                if is_esc && has_super && !has_ctrl && !has_alt && !has_shift
+                    && state.release_pointer_capture()
+                {
+                    return KeyDecision::Intercept;
+                }
+
                 // 4. Detener grabación de pantalla activa
                 if state.active_screen_recording.is_some() {
                     // Además de su atajo, la combinación con la que se empezó a grabar.

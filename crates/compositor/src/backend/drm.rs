@@ -2789,11 +2789,21 @@ fn clamp_pointer_location(
 
 /// El puntero se mueve `dx`, `dy`, venga de un ratón o del teclado numérico.
 pub(crate) fn relative_pointer_motion(state: &mut MalusState, dx: f64, dy: f64, time: u32) {
+    let delta = (dx, dy).into();
+    device_motion(state, smithay::input::pointer::RelativeMotionEvent {
+        delta, delta_unaccel: delta, utime: u64::from(time) * 1000,
+    });
+}
+
+fn device_motion(state: &mut MalusState, motion: smithay::input::pointer::RelativeMotionEvent) {
+    let (dx, dy) = (motion.delta.x, motion.delta.y);
+    let time = (motion.utime / 1000) as u32;
     state.touch_mouse.moved(dx.hypot(dy));
     if let Some(pointer) = state.seat.get_pointer() {
         let mut current_pos = pointer.current_location();
         current_pos.x += dx;
         current_pos.y += dy;
+        if state.captured_motion(&pointer, current_pos, &motion) { return; }
         let bounds = state.spatial_desktop_bounds();
         let locked = state.is_session_locked();
         if let Some(trigger_msg) = state.spatial.handle_local_pointer_motion(
@@ -2850,13 +2860,17 @@ pub(crate) fn relative_pointer_motion(state: &mut MalusState, dx: f64, dy: f64, 
         let serial = SERIAL_COUNTER.next_serial();
         pointer.motion(
             state,
-            under_target,
+            under_target.clone(),
             &MotionEvent {
                 location: point,
                 serial,
                 time,
             },
         );
+        if !state.is_session_locked() {
+            pointer.relative_motion(state, under_target, &motion);
+        }
+        state.pointer_focus_changed();
         pointer.frame(state);
         state.update_ssd_hover(point);
     }
@@ -3898,7 +3912,11 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             InputEvent::PointerMotion { event } => {
-                relative_pointer_motion(state, event.delta_x(), event.delta_y(), event.time_msec());
+                device_motion(state, smithay::input::pointer::RelativeMotionEvent {
+                    delta: event.delta(),
+                    delta_unaccel: event.delta_unaccel(),
+                    utime: event.time(),
+                });
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 if let Some(pointer) = state.seat.get_pointer() {
@@ -3922,6 +3940,7 @@ pub fn run_drm() -> Result<()> {
                         point.x += output_geo.loc.x as f64;
                         point.y += output_geo.loc.y as f64;
                         let point = clamp_pointer_location(state, point);
+                        let Some(motion) = state.absolute_motion(&pointer, point, event.time()) else { return };
                         state.last_pointer_location = Some(point);
                         state.shake_cursor.record_motion(
                             point.x - cur.x,
@@ -3963,13 +3982,17 @@ pub fn run_drm() -> Result<()> {
                         let serial = SERIAL_COUNTER.next_serial();
                         pointer.motion(
                             state,
-                            under_target,
+                            under_target.clone(),
                             &MotionEvent {
                                 location: point,
                                 serial,
                                 time: event.time_msec(),
                             },
                         );
+                        if !state.is_session_locked() {
+                            pointer.relative_motion(state, under_target, &motion);
+                        }
+                        state.pointer_focus_changed();
                         pointer.frame(state);
                         state.update_ssd_hover(point);
                     }
@@ -4834,6 +4857,7 @@ pub fn run_drm() -> Result<()> {
         let shake_cursor_animating = state.shake_cursor.is_animating(shake_frame_now);
         display.dispatch_clients(&mut state)?;
         state.colors.finish_descriptions();
+        state.refresh_pointer_capture();
         if state.process_pending_dmabuf_imports(&mut renderer) {
             let _ = display.flush_clients();
         }
