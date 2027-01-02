@@ -4826,6 +4826,7 @@ pub fn run_drm() -> Result<()> {
         let effective_cursor_size = cursor_size as f64 * cursor_shake_scale;
         let shake_cursor_animating = state.shake_cursor.is_animating(shake_frame_now);
         display.dispatch_clients(&mut state)?;
+        state.colors.finish_descriptions();
         if state.process_pending_dmabuf_imports(&mut renderer) {
             let _ = display.flush_clients();
         }

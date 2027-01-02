@@ -4052,6 +4052,7 @@ pub fn run_winit() -> Result<()> {
             let _ = xw_loop.dispatch(Some(std::time::Duration::ZERO), &mut state);
         }
         display.dispatch_clients(&mut state)?;
+        state.colors.finish_descriptions();
         state.process_pending_dmabuf_imports(backend.renderer());
         state.space.refresh();
         for output in state.space.outputs() {

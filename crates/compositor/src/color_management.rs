@@ -23,6 +23,7 @@ pub struct Colors {
     pub pq: HashSet<Id>,
     pub outputs: HashSet<Output>,
     registered: bool,
+    pending_info_done: Vec<Info>,
     monitors: Vec<(Weak<Monitor>, Output)>,
     feedback: Vec<(Weak<Feedback>, Weak<WlSurface>, bool)>,
     surfaces: HashSet<Id>,
@@ -36,6 +37,17 @@ impl Cacheable for Encoding {
 }
 
 impl Colors {
+    /// El evento done de wp_image_description_info_v1 destruye el objeto.
+    /// wayland-backend registra sus datos al volver de request, así que debe
+    /// seguir vivo hasta que termine dispatch_clients.
+    pub fn finish_descriptions(&mut self) {
+        for info in self.pending_info_done.drain(..) {
+            if info.is_alive() {
+                info.done();
+            }
+        }
+    }
+
     pub fn commit(&mut self, wl: &WlSurface) {
         if self.surfaces.is_empty() && self.pq.is_empty() { return; }
         let id = Id::from_wayland_resource(wl);
@@ -240,7 +252,7 @@ impl Dispatch<Creator, Mutex<Params>> for MalusState {
 }
 
 impl Dispatch<Image, Description> for MalusState {
-    fn request(_: &mut Self, _: &Client, obj: &Image, request: image::Request, data: &Description, _: &DisplayHandle, init: &mut DataInit<'_, Self>) {
+    fn request(state: &mut Self, _: &Client, obj: &Image, request: image::Request, data: &Description, _: &DisplayHandle, init: &mut DataInit<'_, Self>) {
         if let image::Request::GetInformation { information } = request {
             let Some(pq) = data.pq else { return obj.post_error(image::Error::NotReady, "Descripción fallida") };
             if !data.readable { return obj.post_error(image::Error::NoInformation, "Descripción del cliente"); }
@@ -256,7 +268,7 @@ impl Dispatch<Image, Description> for MalusState {
             i.luminances(min, max, white);
             i.target_primaries(r.0, r.1, g.0, g.1, b.0, b.1, 312700, 329000);
             i.target_luminance(min, max);
-            i.done();
+            state.colors.pending_info_done.push(i);
         }
     }
 }
@@ -276,17 +288,32 @@ mod tests {
     use wayland_protocols::wp::color_management::v1::client::{
         wp_color_manager_v1::{WpColorManagerV1, Primaries, TransferFunction, RenderIntent},
         wp_color_management_surface_v1::WpColorManagementSurfaceV1,
+        wp_color_management_surface_feedback_v1::WpColorManagementSurfaceFeedbackV1,
+        wp_image_description_info_v1::{self, WpImageDescriptionInfoV1},
         wp_image_description_creator_params_v1::WpImageDescriptionCreatorParamsV1,
         wp_image_description_v1::{self, WpImageDescriptionV1},
     };
 
     #[derive(Default)]
-    struct Log(Vec<u32>);
+    struct Log {
+        descriptions: Vec<u32>,
+        completed: usize,
+    }
     delegate_noop!(Log: wl_compositor::WlCompositor);
     delegate_noop!(Log: ignore wl_surface::WlSurface);
     delegate_noop!(Log: ignore WpColorManagerV1);
     delegate_noop!(Log: WpColorManagementSurfaceV1);
     delegate_noop!(Log: WpImageDescriptionCreatorParamsV1);
+    delegate_noop!(Log: ignore WpColorManagementSurfaceFeedbackV1);
+
+    impl Dispatch<WpImageDescriptionInfoV1, ()> for Log {
+        fn event(log: &mut Self, _: &WpImageDescriptionInfoV1, event: wp_image_description_info_v1::Event,
+            _: &(), _: &Connection, _: &QueueHandle<Self>) {
+            if matches!(event, wp_image_description_info_v1::Event::Done) {
+                log.completed += 1;
+            }
+        }
+    }
 
     impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Log {
         fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
@@ -295,8 +322,8 @@ mod tests {
     impl Dispatch<WpImageDescriptionV1, ()> for Log {
         fn event(log: &mut Self, _: &WpImageDescriptionV1, event: wp_image_description_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
             match event {
-                wp_image_description_v1::Event::Ready { identity } => log.0.push(identity),
-                wp_image_description_v1::Event::Failed { .. } => log.0.push(0),
+                wp_image_description_v1::Event::Ready { identity } => log.descriptions.push(identity),
+                wp_image_description_v1::Event::Failed { .. } => log.descriptions.push(0),
                 _ => {}
             }
         }
@@ -304,6 +331,15 @@ mod tests {
 
     #[test]
     fn hdr_surface_changes_only_on_commit() {
+        run_client(false);
+    }
+
+    #[test]
+    fn preferred_color_information_completes_without_destroying_new_objects_during_dispatch() {
+        run_client(true);
+    }
+
+    fn run_client(query_information: bool) {
         let mut display = wayland_server::Display::<MalusState>::new().unwrap();
         let mut state = MalusState::new(&display);
         super::update(&mut state, true, Default::default());
@@ -317,8 +353,25 @@ mod tests {
             let compositor: wl_compositor::WlCompositor = globals.bind(&qh, 4..=5, ()).unwrap();
             let manager: WpColorManagerV1 = globals.bind(&qh, 1..=1, ()).unwrap();
             let wl = compositor.create_surface(&qh, ());
-            let color = manager.get_surface(&wl, &qh, ());
             let mut log = Log::default();
+            if query_information {
+                // Los clientes Chromium consultan la descripción preferida al abrir una ventana.
+                let feedback = manager.get_surface_feedback(&wl, &qh, ());
+                let preferred = feedback.get_preferred(&qh, ());
+                queue.roundtrip(&mut log).unwrap();
+                assert_eq!(log.descriptions.last(), Some(&1));
+                for _ in 0..2 {
+                    preferred.get_information(&qh, ());
+                }
+                while log.completed < 2 {
+                    queue.blocking_dispatch(&mut log).unwrap();
+                }
+                assert_eq!(log.completed, 2);
+                preferred.destroy();
+                feedback.destroy();
+                return;
+            }
+            let color = manager.get_surface(&wl, &qh, ());
             let make = |primaries| {
                 let params = manager.create_parametric_creator(&qh, ());
                 params.set_tf_named(TransferFunction::St2084Pq);
@@ -328,8 +381,9 @@ mod tests {
             let bad = make(Primaries::Srgb);
             let good = make(Primaries::Bt2020);
             queue.roundtrip(&mut log).unwrap();
-            assert_eq!(log.0, [0, 2]);
+            assert_eq!(log.descriptions, [0, 2]);
             bad.destroy();
+
             color.set_image_description(&good, RenderIntent::Perceptual);
             good.destroy();
             let mut sync = |expected| {
@@ -350,6 +404,7 @@ mod tests {
         while !thread.is_finished() {
             assert!(start.elapsed() < Duration::from_secs(12));
             display.dispatch_clients(&mut state).unwrap();
+            state.colors.finish_descriptions();
             display.flush_clients().unwrap();
             if let Ok((expected, ack)) = rx.try_recv() {
                 let Colors { pq, .. } = &state.colors;
