@@ -2250,6 +2250,7 @@ pub fn run_winit() -> Result<()> {
                                     1.0,
                                     &[damage],
                                     window_squircle_shader.as_ref(),
+                                    None,
                                     root_id,
                                     win_elems,
                                     ssd_elem.as_ref(),

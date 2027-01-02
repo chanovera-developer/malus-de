@@ -6,145 +6,15 @@ use gtk4::{
 };
 use malus_de_common::i18n::{t, tf};
 use malus_de_ui::switch::MacSwitch as Switch;
-use serde::{Deserialize, Serialize};
+use malus_de_common::battery::settings::{BatterySettingsConfig, LowPowerSchedule, WakeForNetworkPolicy};
 use std::cell::{Cell, RefCell};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::fs;
+use malus_de_common::battery::{self, charging, impact, history::{self, Sample as BatteryHistorySample}};
+use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 
 use crate::wifi_pane::{detail_kv_row, WIFI_CARD_SQUIRCLE_RADIUS};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum LowPowerSchedule {
-    Never,
-    Always,
-    BatteryOnly,
-    PowerAdapterOnly,
-}
-
-impl LowPowerSchedule {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Never => t("settings_battery.low_power_never"),
-            Self::Always => t("settings_battery.low_power_always"),
-            Self::BatteryOnly => t("settings_battery.low_power_battery_only"),
-            Self::PowerAdapterOnly => t("settings_battery.low_power_ac_only"),
-        }
-    }
-
-    pub fn from_index(idx: usize) -> Self {
-        match idx {
-            1 => Self::Always,
-            2 => Self::BatteryOnly,
-            3 => Self::PowerAdapterOnly,
-            _ => Self::Never,
-        }
-    }
-
-    pub fn to_index(self) -> usize {
-        match self {
-            Self::Never => 0,
-            Self::Always => 1,
-            Self::BatteryOnly => 2,
-            Self::PowerAdapterOnly => 3,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum WakeForNetworkPolicy {
-    Never,
-    PowerAdapterOnly,
-    Always,
-}
-
-impl WakeForNetworkPolicy {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Never => t("settings_battery.low_power_never"),
-            Self::PowerAdapterOnly => t("settings_battery.low_power_ac_only"),
-            Self::Always => t("settings_battery.low_power_always"),
-        }
-    }
-
-    pub fn from_index(idx: usize) -> Self {
-        match idx {
-            1 => Self::PowerAdapterOnly,
-            2 => Self::Always,
-            _ => Self::Never,
-        }
-    }
-
-    pub fn to_index(self) -> usize {
-        match self {
-            Self::Never => 0,
-            Self::PowerAdapterOnly => 1,
-            Self::Always => 2,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BatterySettingsConfig {
-    pub low_power: LowPowerSchedule,
-    pub charge_limit_pct: u8,
-    pub optimized_charging: bool,
-    pub dim_display_on_battery: bool,
-    pub prevent_sleep_on_ac_display_off: bool,
-    pub wake_for_network: WakeForNetworkPolicy,
-    pub optimize_video_streaming_on_battery: bool,
-}
-
-impl Default for BatterySettingsConfig {
-    fn default() -> Self {
-        Self {
-            low_power: LowPowerSchedule::Never,
-            charge_limit_pct: 100,
-            optimized_charging: true,
-            dim_display_on_battery: true,
-            prevent_sleep_on_ac_display_off: false,
-            wake_for_network: WakeForNetworkPolicy::PowerAdapterOnly,
-            optimize_video_streaming_on_battery: false,
-        }
-    }
-}
-
-impl BatterySettingsConfig {
-    fn config_path() -> PathBuf {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-        PathBuf::from(home).join(".config/malus-de/battery-settings.toml")
-    }
-
-    pub fn load() -> Self {
-        let path = Self::config_path();
-        if let Ok(raw) = fs::read_to_string(path) {
-            if let Ok(parsed) = toml::from_str::<Self>(&raw) {
-                return parsed;
-            }
-        }
-        Self::default()
-    }
-
-    pub fn save(&self) {
-        let path = Self::config_path();
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(raw) = toml::to_string_pretty(self) {
-            let _ = fs::write(path, raw);
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct BatteryHistorySample {
-    pub ts_secs: i64,
-    pub level_pct: u8,
-    pub charging: bool,
-    pub screen_on_mins: f64,
-}
 
 #[derive(Debug, Clone)]
 pub struct HourlySlot {
@@ -156,7 +26,7 @@ pub struct HourlySlot {
 pub struct DailySlot {
     pub weekday_letter: String,
     pub date_caption: Option<String>,
-    pub avg_energy_pct: Option<u8>,
+    pub used_pct: Option<u32>,
     pub screen_on_hours: Option<f64>,
 }
 
@@ -175,8 +45,10 @@ pub struct BatteryHardwareSnapshot {
     pub manufacturer: String,
     pub model_name: String,
     pub charge_limit_writable: bool,
+    pub smart_supported: bool,
+    pub smart_hold: bool,
+    pub app_usage: Option<impact::Log>,
     pub sysfs_charge_limit: Option<u8>,
-    pub tuned_profile: String,
     pub samples: Vec<BatteryHistorySample>,
 }
 
@@ -239,28 +111,34 @@ pub fn create_battery_pane(
         LowPowerSchedule::Always.label(),
         LowPowerSchedule::BatteryOnly.label(),
         LowPowerSchedule::PowerAdapterOnly.label(),
+        LowPowerSchedule::LowBattery.label(),
     ];
     let initial_lp_idx = cfg.borrow().low_power.to_index();
     let trigger_reload: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
 
     let (lp_btn, lp_sync_fn) = crate::select_row::compact(&low_power_options, initial_lp_idx, {
         let cfg_c = cfg.clone();
-        let snap_c = latest_snap.clone();
-        let ban_c = status_banner.clone();
         move |idx| {
-            let sched = LowPowerSchedule::from_index(idx);
-            {
-                let mut c = cfg_c.borrow_mut();
-                c.low_power = sched;
-                c.save();
-            }
-            let ac_online = snap_c.borrow().ac_online;
-            let has_bat = snap_c.borrow().has_battery;
-            apply_low_power_policy_async(sched, has_bat, ac_online, &ban_c);
+            let mut cfg = cfg_c.borrow_mut();
+            cfg.low_power = LowPowerSchedule::from_index(idx);
+            cfg.save();
         }
     });
     low_power_row.append(&lp_btn);
     low_power_card.append(&low_power_row);
+    low_power_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    let (alert_row, alert_switch) = build_option_switch(
+        t("settings_battery.alerts"), Some(t("settings_battery.alert_levels")),
+        cfg.borrow().low_battery_alerts,
+    );
+    let alert_cfg = cfg.clone();
+    alert_switch.connect_state_set(move |_, on| {
+        let mut config = alert_cfg.borrow_mut();
+        config.low_battery_alerts = on;
+        config.save();
+        glib::Propagation::Proceed
+    });
+    low_power_card.append(&alert_row);
     pane.append(&surface::section_card(
         &low_power_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
@@ -313,6 +191,8 @@ pub fn create_battery_pane(
             .build(),
     );
     let charge_info_btn = button::info(t("settings_battery.charging_tooltip"));
+    let charge_state = Label::builder().css_classes(["card-section-sub"]).xalign(1.0).build();
+    charge_row.append(&charge_state);
     charge_row.append(&charge_info_btn);
     info_card.append(&charge_row);
 
@@ -372,6 +252,14 @@ pub fn create_battery_pane(
     screen_canvas.set_hexpand(true);
     chart_card.append(&screen_canvas);
 
+    chart_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    chart_card.append(&Label::builder().label(t("settings_battery.apps_title"))
+        .css_classes(["card-section-title"]).xalign(0.0).build());
+    let app_rows = GtkBox::new(Orientation::Vertical, 8);
+    chart_card.append(&app_rows);
+    chart_card.append(&Label::builder().label(t("settings_battery.apps_description"))
+        .css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
+
     pane.append(&surface::section_card(&chart_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // =========================================================================
@@ -426,12 +314,15 @@ pub fn create_battery_pane(
     let tabs = {
         let tab = active_tab.clone();
         let title = level_chart_title.clone();
+        let apps = app_rows.clone();
+        let snapshot = latest_snap.clone();
         let (level, screen) = (level_canvas.clone(), screen_canvas.clone());
         segmented::new(
             &[t("settings_battery.tab_last_24h"), t("settings_battery.tab_last_10d")],
             0,
             move |index| {
                 tab.set(index as u8);
+                show_app_usage(&apps, &snapshot.borrow(), index == 0);
                 title.set_label(if index == 0 {
                     t("settings_battery.chart_battery_level")
                 } else {
@@ -478,9 +369,27 @@ pub fn create_battery_pane(
             let lvl_d = lvl_draw.clone();
             let scr_d = scr_draw.clone();
             let hdr_d = hdr_cb.clone();
+            let apps = app_rows.clone();
+            let tab = active_tab.clone();
+            let charge = charge_state.clone();
 
             glib::spawn_future_local(async move {
                 if let Ok(snap) = rx.recv().await {
+                    show_app_usage(&apps, &snap, tab.get() == 0);
+                    let config = cfg_d.borrow();
+                    let caption = if !snap.smart_supported || !config.optimized_charging
+                        || config.charge_limit_pct < 100
+                        || (!snap.smart_hold && snap.sysfs_charge_limit.is_some_and(|lim| lim < 100)) {
+                        snap.sysfs_charge_limit.map(|value| format!("{value}%")).unwrap_or_default()
+                    } else if snap.smart_hold {
+                        t("settings_battery.paused").to_string()
+                    } else {
+                        charging::routine(&snap.samples)
+                            .map(charging::Status::Scheduled)
+                            .unwrap_or(charging::Status::Learning).text()
+                    };
+                    drop(config);
+                    charge.set_label(&caption);
                     *snap_d.borrow_mut() = snap.clone();
 
                     cond_d.set_label(&snap.condition_label);
@@ -564,6 +473,43 @@ pub fn create_battery_pane(
 
     run_reload();
     (scrolled, run_reload)
+}
+
+fn show_app_usage(rows: &GtkBox, snap: &BatteryHardwareSnapshot, last_day: bool) {
+    while let Some(child) = rows.first_child() { rows.remove(&child); }
+    let now = now_unix_secs();
+    let start = if last_day {
+        now - 23 * 3600
+    } else {
+        glib::DateTime::from_unix_local(now).and_then(|dt| {
+            let (year, month, day) = dt.ymd();
+            glib::DateTime::from_local(year, month, day, 0, 0, 0.0)?.add_days(-9)
+        }).map(|dt| dt.to_unix()).unwrap_or(now - 9 * 86400)
+    };
+    let ranking = snap.app_usage.as_ref().map(|log| log.ranking(start, now)).unwrap_or_default();
+    if ranking.is_empty() {
+        let key = if snap.app_usage.is_some() { "settings_battery.apps_empty" }
+            else { "settings_battery.apps_disabled" };
+        rows.append(&Label::builder().label(t(key)).xalign(0.0).wrap(true)
+            .css_classes(["card-section-sub"]).build());
+        return;
+    }
+    let total: u64 = ranking.iter().map(|(_, value)| value).sum();
+    for (name, amount) in ranking {
+        let row = GtkBox::new(Orientation::Horizontal, 12);
+        let system = name == impact::SYSTEM;
+        let title = if system { t("settings_battery.apps_system") } else { &name };
+        row.append(&Label::builder().label(title).xalign(0.0).hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End).css_classes(["wifi-row-title"]).build());
+        let fraction = amount as f64 / total as f64;
+        let bar = gtk4::ProgressBar::builder().fraction(fraction).width_request(100)
+            .valign(Align::Center).build();
+        if system { bar.set_opacity(0.55); }
+        row.append(&bar);
+        row.append(&Label::builder().label(impact::format_energy(amount))
+            .width_chars(10).xalign(1.0).css_classes(["card-section-sub"]).build());
+        rows.append(&row);
+    }
 }
 
 fn build_battery_help_popover() -> Popover {
@@ -794,10 +740,11 @@ fn show_battery_charging_dialog(
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
 
-    let initial_limit = snap
-        .sysfs_charge_limit
-        .unwrap_or_else(|| cfg.borrow().charge_limit_pct)
-        .clamp(80, 100);
+    let initial_limit = if snap.smart_hold {
+        cfg.borrow().charge_limit_pct
+    } else {
+        snap.sysfs_charge_limit.unwrap_or_else(|| cfg.borrow().charge_limit_pct)
+    }.clamp(80, 100);
 
     // 1. Límite de recarga
     let lim_row = GtkBox::builder()
@@ -837,6 +784,7 @@ fn show_battery_charging_dialog(
         .css_classes(["bat-limit-slider"])
         .valign(Align::Center)
         .build();
+    slider.set_sensitive(snap.charge_limit_writable);
     malus_de_ui::range::style(&slider);
     for pct in [80, 85, 90, 95, 100] {
         slider.add_mark(
@@ -884,19 +832,34 @@ fn show_battery_charging_dialog(
             .xalign(0.0)
             .build(),
     );
-    opt_text.append(
-        &Label::builder()
+    let explanation = Label::builder()
             .label(t("settings_battery.optimized_charging_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
-            .build(),
-    );
+            .build();
+    opt_text.append(&explanation);
     let opt_sw = Switch::builder()
         .active(cfg.borrow().optimized_charging)
         .css_classes(["macos-switch"])
         .valign(Align::Center)
         .build();
+    let supported = snap.smart_supported;
+    let update_switch = {
+        let sw = opt_sw.clone();
+        move |value: u8| {
+            sw.set_sensitive(supported && value == 100);
+            explanation.set_label(t(if !supported {
+                "settings_battery.unavailable"
+            } else if value != 100 {
+                "settings_battery.manual_priority"
+            } else {
+                "settings_battery.optimized_charging_desc"
+            }));
+        }
+    };
+    update_switch(initial_limit);
+    slider.connect_value_changed(move |sc| update_switch(sc.value() as u8));
     opt_row.append(&opt_text);
     opt_row.append(&*opt_sw);
     card.append(&opt_row);
@@ -946,7 +909,7 @@ fn show_battery_charging_dialog(
         }
         crate::close_attached_modal(&d_ok);
 
-        if writable {
+        if writable && lim != initial_limit {
             if let Some(bat_dir) = sysfs_path.clone() {
                 let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
                 std::thread::spawn(move || {
@@ -1005,6 +968,12 @@ fn show_battery_options_dialog(
 
     let cur = cfg.borrow().clone();
 
+    let (motion_row, motion_sw) = build_option_switch(
+        t("settings_battery.opt_reduce_motion"), None, cur.reduce_motion_on_saver,
+    );
+    card.append(&motion_row);
+    card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+
     let (dim_row, dim_sw) = build_option_switch(
         t("settings_battery.opt_dim_display"),
         None,
@@ -1040,14 +1009,19 @@ fn show_battery_options_dialog(
             .xalign(0.0)
             .build(),
     );
-    wake_text.append(
-        &Label::builder()
-            .label(t("settings_battery.opt_wake_network_desc"))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
+    let wake_note = Label::builder()
+        .label(t("settings_battery.opt_wake_network_desc"))
+        .css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build();
+    wake_text.append(&wake_note);
+    wake_row.set_sensitive(false);
+    let weak = wake_row.downgrade();
+    glib::spawn_future_local(async move {
+        let available = gio::spawn_blocking(|| !battery::wake::adapters().is_empty()).await.unwrap_or(false);
+        if let Some(row) = weak.upgrade() {
+            row.set_sensitive(available);
+            if !available { wake_note.set_label(t("settings_battery.opt_wake_unavailable")); }
+        }
+    });
     let wake_sel = Rc::new(Cell::new(cur.wake_for_network));
     let wake_opts = [
         WakeForNetworkPolicy::Never.label(),
@@ -1063,11 +1037,13 @@ fn show_battery_options_dialog(
     card.append(&wake_row);
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
+    let supports_hdr = malus_de_common::config::DisplaysConfig::load().outputs.iter().any(|o| o.hdr_capable);
     let (hdr_row, hdr_sw) = build_option_switch(
         t("settings_battery.opt_video_streaming_title"),
-        Some(t("settings_battery.opt_video_streaming_desc")),
+        Some(t(if supports_hdr { "settings_battery.opt_video_streaming_desc" } else { "settings_battery.opt_video_sdr" })),
         cur.optimize_video_streaming_on_battery,
     );
+    hdr_row.set_sensitive(supports_hdr);
     card.append(&hdr_row);
 
     vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
@@ -1080,9 +1056,9 @@ fn show_battery_options_dialog(
     let d_ok = dialog.clone();
     let cfg_ok = cfg.clone();
     ok_btn.connect_clicked(move |_| {
-        // TODO(malus-bateria): Conectar brillo en batería, systemd-inhibit, WoL (ethtool) y preferencia SDR/HDR al entorno.
         {
             let mut c = cfg_ok.borrow_mut();
+            c.reduce_motion_on_saver = motion_sw.is_active();
             c.dim_display_on_battery = dim_sw.is_active();
             c.prevent_sleep_on_ac_display_off = sleep_sw.is_active();
             c.wake_for_network = wake_sel.get();
@@ -1266,6 +1242,16 @@ fn draw_x_axis_labels(
     }
 }
 
+fn draw_24h_axis(cr: &gtk4::cairo::Context, left: f64, base: f64, width: f64, now: i64) {
+    let start = now - 86400;
+    let times: Vec<_> = (0..8).filter_map(|i| {
+        let dt = glib::DateTime::from_unix_local(start + i * 3 * 3600).ok()?;
+        Some((i as usize, dt.format("%H:%M").ok()?))
+    }).collect();
+    let labels: Vec<_> = times.iter().map(|(i, time)| (*i, time.as_str())).collect();
+    draw_x_axis_labels(cr, left, base, width, &labels, 8, &[(0, format_short_day_month(start))]);
+}
+
 fn draw_battery_level_24h(
     cr: &gtk4::cairo::Context,
     w: f64,
@@ -1294,25 +1280,7 @@ fn draw_battery_level_24h(
         }
     }
 
-    let today_label = format_short_day_month(now_ts);
-    draw_x_axis_labels(
-        cr,
-        pad_l,
-        pad_t + gh,
-        gw,
-        &[
-            (0, t("settings_battery.axis_12am")),
-            (1, "3"),
-            (2, "6"),
-            (3, "9"),
-            (4, t("settings_battery.axis_12pm")),
-            (5, "3"),
-            (6, "6"),
-            (7, "9"),
-        ],
-        8,
-        &[(0, today_label)],
-    );
+    draw_24h_axis(cr, pad_l, pad_t + gh, gw, now_ts);
 }
 
 fn draw_screen_on_24h(cr: &gtk4::cairo::Context, w: f64, h: f64, samples: &[BatteryHistorySample]) {
@@ -1333,25 +1301,7 @@ fn draw_screen_on_24h(cr: &gtk4::cairo::Context, w: f64, h: f64, samples: &[Batt
         }
     }
 
-    let today_label = format_short_day_month(now_ts);
-    draw_x_axis_labels(
-        cr,
-        pad_l,
-        pad_t + gh,
-        gw,
-        &[
-            (0, t("settings_battery.axis_12am")),
-            (1, "3"),
-            (2, "6"),
-            (3, "9"),
-            (4, t("settings_battery.axis_12pm")),
-            (5, "3"),
-            (6, "6"),
-            (7, "9"),
-        ],
-        8,
-        &[(0, today_label)],
-    );
+    draw_24h_axis(cr, pad_l, pad_t + gh, gw, now_ts);
 }
 
 fn draw_energy_usage_10d(
@@ -1360,15 +1310,18 @@ fn draw_energy_usage_10d(
     h: f64,
     samples: &[BatteryHistorySample],
 ) {
-    let (pad_l, pad_t, gw, gh) = draw_chart_grid(cr, w, h, &["100%", "50%", "0%"], 10);
-    let now_ts = now_unix_secs();
-    let days = aggregate_10d_slots(samples, now_ts);
+    let days = aggregate_10d_slots(samples, now_unix_secs());
+    let peak = days.iter().filter_map(|d| d.used_pct).max().unwrap_or(0);
+    let top = peak.max(100).next_multiple_of(50);
+    let (pad_l, pad_t, gw, gh) = draw_chart_grid(
+        cr, w, h, &[&format!("{top}%"), &format!("{}%", top / 2), "0%"], 10,
+    );
     let col_w = gw / 10.0;
     let bar_w = (col_w * 0.62).clamp(8.0, 26.0);
 
     for (i, d) in days.iter().enumerate() {
-        if let Some(pct) = d.avg_energy_pct {
-            let bh = (gh * (pct as f64 / 100.0)).max(3.0);
+        if let Some(pct) = d.used_pct.filter(|v| *v > 0) {
+            let bh = (gh * (pct as f64 / top as f64)).max(3.0);
             let x = pad_l + i as f64 * col_w + (col_w - bar_w) * 0.5;
             let y = pad_t + gh - bh;
             cr.set_source_rgba(0.28, 0.80, 0.38, 0.92);
@@ -1390,17 +1343,20 @@ fn draw_energy_usage_10d(
 }
 
 fn draw_screen_on_10d(cr: &gtk4::cairo::Context, w: f64, h: f64, samples: &[BatteryHistorySample]) {
-    let (pad_l, pad_t, gw, gh) =
-        draw_chart_grid(cr, w, h, &[t("settings_battery.axis_4h"), t("settings_battery.axis_3h"), t("settings_battery.axis_2h"), t("settings_battery.axis_1h"), t("settings_battery.axis_0m")], 10);
-    let now_ts = now_unix_secs();
-    let days = aggregate_10d_slots(samples, now_ts);
+    let days = aggregate_10d_slots(samples, now_unix_secs());
+    let peak = days.iter().filter_map(|d| d.screen_on_hours).fold(4.0, f64::max);
+    let top = (peak.ceil() as u32).next_multiple_of(4);
+    let labels: Vec<_> = (1..=4).rev().map(|i| format!("{} h", i * top / 4)).collect();
+    let (pad_l, pad_t, gw, gh) = draw_chart_grid(
+        cr, w, h, &[&labels[0], &labels[1], &labels[2], &labels[3], t("settings_battery.axis_0m")], 10,
+    );
     let col_w = gw / 10.0;
     let bar_w = (col_w * 0.62).clamp(8.0, 26.0);
 
     for (i, d) in days.iter().enumerate() {
         if let Some(hours) = d.screen_on_hours {
             if hours > 0.02 {
-                let bh = gh * (hours / 4.0).clamp(0.03, 1.0);
+                let bh = gh * (hours / top as f64).clamp(0.03, 1.0);
                 let x = pad_l + i as f64 * col_w + (col_w - bar_w) * 0.5;
                 let y = pad_t + gh - bh;
                 cr.set_source_rgba(0.08, 0.52, 0.99, 0.94);
@@ -1432,11 +1388,6 @@ pub(crate) fn snap_charge_limit_stop(raw: i32) -> u8 {
         .iter()
         .min_by_key(|&&s| (s - raw).abs())
         .unwrap_or(&100) as u8
-}
-
-fn history_file_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".local/share/malus-de/battery-history.csv")
 }
 
 fn now_unix_secs() -> i64 {
@@ -1582,178 +1533,59 @@ fn collect_battery_snapshot() -> BatteryHardwareSnapshot {
         ..Default::default()
     };
 
-    let mut ac_online = false;
-    if let Ok(entries) = fs::read_dir("/sys/class/power_supply") {
-        let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-        dirs.sort();
-        for dir in dirs {
-            let ptype = read_sysfs_string(&dir, "type").unwrap_or_default();
-            if ptype == "Mains"
-                || dir
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("AC"))
-            {
-                if read_sysfs_string(&dir, "online").as_deref() == Some("1") {
-                    ac_online = true;
-                }
-            } else if ptype == "Battery" && !snap.has_battery {
-                snap.has_battery = true;
-                snap.sysfs_path = Some(dir.to_string_lossy().to_string());
-                snap.level_pct = read_sysfs_f64(&dir, "capacity")
-                    .map(|v| v.round().clamp(0.0, 100.0) as u8)
-                    .unwrap_or(0);
-                snap.status = read_sysfs_string(&dir, "status").unwrap_or_else(|| "Unknown".into());
-                snap.manufacturer = read_sysfs_string(&dir, "manufacturer").unwrap_or_default();
-                snap.model_name = read_sysfs_string(&dir, "model_name").unwrap_or_default();
-                snap.cycle_count =
-                    read_sysfs_string(&dir, "cycle_count").and_then(|s| s.parse().ok());
+    if let Some(pack) = battery::read() {
+        snap.has_battery = true;
+        snap.level_pct = pack.level;
+        snap.status = pack.status;
+        snap.ac_online = pack.plugged;
+        if let Some(dir) = pack.path {
+            snap.sysfs_path = Some(dir.to_string_lossy().into_owned());
+            snap.smart_supported = charging::supported(&dir);
+            snap.smart_hold = charging::managed(&dir);
+            snap.manufacturer = read_sysfs_string(&dir, "manufacturer").unwrap_or_default();
+            snap.model_name = read_sysfs_string(&dir, "model_name").unwrap_or_default();
+            snap.cycle_count =
+                read_sysfs_string(&dir, "cycle_count").and_then(|s| s.parse().ok());
 
-                let (full_val, design_val) = if let (Some(ef), Some(ed)) = (
-                    read_sysfs_f64(&dir, "energy_full"),
-                    read_sysfs_f64(&dir, "energy_full_design"),
-                ) {
-                    snap.full_wh = Some(ef / 1_000_000.0);
-                    snap.design_wh = Some(ed / 1_000_000.0);
-                    (Some(ef), Some(ed))
+            let (full_val, design_val) = if let (Some(ef), Some(ed)) = (
+                read_sysfs_f64(&dir, "energy_full"),
+                read_sysfs_f64(&dir, "energy_full_design"),
+            ) {
+                snap.full_wh = Some(ef / 1_000_000.0);
+                snap.design_wh = Some(ed / 1_000_000.0);
+                (Some(ef), Some(ed))
+            } else {
+                (
+                    read_sysfs_f64(&dir, "charge_full"),
+                    read_sysfs_f64(&dir, "charge_full_design"),
+                )
+            };
+
+            snap.max_capacity_pct =
+                compute_battery_max_capacity(full_val, design_val).unwrap_or(100);
+            let health_raw = read_sysfs_string(&dir, "health").unwrap_or_else(|| "Good".into());
+            snap.condition_label =
+                if health_raw.eq_ignore_ascii_case("Dead") || snap.max_capacity_pct < 75 {
+                    t("settings_battery.condition_service_recommended").to_string()
                 } else {
-                    (
-                        read_sysfs_f64(&dir, "charge_full"),
-                        read_sysfs_f64(&dir, "charge_full_design"),
-                    )
+                    t("settings_battery.condition_normal").to_string()
                 };
 
-                snap.max_capacity_pct =
-                    compute_battery_max_capacity(full_val, design_val).unwrap_or(100);
-                let health_raw = read_sysfs_string(&dir, "health").unwrap_or_else(|| "Good".into());
-                snap.condition_label =
-                    if health_raw.eq_ignore_ascii_case("Dead") || snap.max_capacity_pct < 75 {
-                        t("settings_battery.condition_service_recommended").to_string()
-                    } else {
-                        t("settings_battery.condition_normal").to_string()
-                    };
-
-                let lim_path = dir.join("charge_control_end_threshold");
-                if lim_path.exists() {
-                    snap.sysfs_charge_limit =
-                        read_sysfs_string(&dir, "charge_control_end_threshold")
-                            .and_then(|s| s.parse().ok());
-                    snap.charge_limit_writable = true;
-                }
+            let lim_path = dir.join("charge_control_end_threshold");
+            if lim_path.exists() {
+                snap.sysfs_charge_limit =
+                    read_sysfs_string(&dir, "charge_control_end_threshold")
+                        .and_then(|s| s.parse().ok());
+                snap.charge_limit_writable = true;
             }
         }
-    }
-    snap.ac_online = ac_online;
-
-    if !snap.has_battery {
-        if let Ok(out) = Command::new("upower")
-            .args(["-i", "/org/freedesktop/UPower/devices/DisplayDevice"])
-            .output()
-        {
-            if out.status.success() {
-                let txt = String::from_utf8_lossy(&out.stdout);
-                parse_upower_fallback(&txt, &mut snap);
-            }
-        }
-    }
-
-    if !snap.has_battery {
+        snap.samples = history::load(now_unix_secs());
+        if impact::enabled() { snap.app_usage = Some(impact::Log::load()); }
+    } else {
+        snap.ac_online = true;
         snap.condition_label = t("settings_battery.condition_no_battery").to_string();
     }
-
-    if let Ok(out) = Command::new("tuned-adm").arg("active").output() {
-        if out.status.success() {
-            snap.tuned_profile = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        }
-    }
-
-    // Registrar muestra viva si hay batería física y cargar historial persistido
-    let now_ts = now_unix_secs();
-    let mut samples = load_battery_history();
-    if snap.has_battery {
-        let should_append = samples
-            .last()
-            .is_none_or(|last| now_ts - last.ts_secs >= 300 || last.level_pct != snap.level_pct);
-        if should_append {
-            let new_sample = BatteryHistorySample {
-                ts_secs: now_ts,
-                level_pct: snap.level_pct,
-                charging: snap.status.eq_ignore_ascii_case("Charging"),
-                screen_on_mins: 5.0,
-            };
-            append_battery_history(&new_sample);
-            samples.push(new_sample);
-        }
-    }
-    snap.samples = samples;
     snap
-}
-
-pub(crate) fn parse_upower_fallback(txt: &str, snap: &mut BatteryHardwareSnapshot) {
-    for line in txt.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("percentage:") {
-            if let Ok(pct) = rest.trim().trim_end_matches('%').parse::<f64>() {
-                snap.has_battery = true;
-                snap.level_pct = pct.round().clamp(0.0, 100.0) as u8;
-                snap.condition_label = t("settings_battery.condition_normal").to_string();
-            }
-        } else if let Some(rest) = trimmed.strip_prefix("state:") {
-            let s = rest.trim();
-            if s == "charging" {
-                snap.status = "Charging".to_string();
-                snap.ac_online = true;
-            } else if s == "discharging" {
-                snap.status = "Discharging".to_string();
-            } else if s == "fully-charged" {
-                snap.status = "Full".to_string();
-                snap.ac_online = true;
-            }
-        }
-    }
-}
-
-fn parse_history_csv_line(line: &str) -> Option<BatteryHistorySample> {
-    let mut parts = line.trim().split(',');
-    let ts_secs = parts.next()?.parse::<i64>().ok()?;
-    let level_pct = parts.next()?.parse::<u8>().ok()?;
-    let charging = parts.next()?.parse::<u8>().ok()? != 0;
-    let screen_on_mins = parts.next()?.parse::<f64>().ok()?;
-    Some(BatteryHistorySample {
-        ts_secs,
-        level_pct,
-        charging,
-        screen_on_mins,
-    })
-}
-
-fn load_battery_history() -> Vec<BatteryHistorySample> {
-    let path = history_file_path();
-    let Ok(raw) = fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let cutoff = now_unix_secs() - 10 * 86_400;
-    raw.lines()
-        .filter_map(parse_history_csv_line)
-        .filter(|s| s.ts_secs >= cutoff)
-        .collect()
-}
-
-fn append_battery_history(sample: &BatteryHistorySample) {
-    let path = history_file_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(
-            f,
-            "{},{},{},{:.2}",
-            sample.ts_secs,
-            sample.level_pct,
-            if sample.charging { 1 } else { 0 },
-            sample.screen_on_mins
-        );
-    }
 }
 
 pub(crate) fn aggregate_24h_battery_slots(
@@ -1801,95 +1633,29 @@ pub(crate) fn aggregate_24h_screen_mins(samples: &[BatteryHistorySample], now_ts
 }
 
 pub(crate) fn aggregate_10d_slots(samples: &[BatteryHistorySample], now_ts: i64) -> Vec<DailySlot> {
-    let start_day_ts = now_ts - 9 * 86_400;
-    let mut buckets: Vec<Vec<&BatteryHistorySample>> = vec![Vec::new(); 10];
-    for s in samples {
-        if s.ts_secs >= start_day_ts - 43_200 && s.ts_secs <= now_ts {
-            let day_idx = ((s.ts_secs - (start_day_ts - 43_200)) / 86_400) as usize;
-            if day_idx < 10 {
-                buckets[day_idx].push(s);
-            }
-        }
-    }
+    let Ok(today) = glib::DateTime::from_unix_local(now_ts).and_then(|dt| {
+        let (year, month, day) = dt.ymd();
+        glib::DateTime::from_local(year, month, day, 0, 0, 0.0)
+    }) else {
+        return Vec::new();
+    };
     (0..10)
-        .map(|i| {
-            let day_ts = start_day_ts + i as i64 * 86_400;
-            let b = &buckets[i];
-            let (avg_energy_pct, screen_on_hours) = if b.is_empty() {
-                (None, None)
-            } else {
-                let sum_pct: u32 = b.iter().map(|s| s.level_pct as u32).sum();
-                let sum_mins: f64 = b.iter().map(|s| s.screen_on_mins).sum();
-                (
-                    Some((sum_pct / b.len() as u32) as u8),
-                    Some(sum_mins / 60.0),
-                )
-            };
-            DailySlot {
-                weekday_letter: weekday_initial_es(day_ts),
-                date_caption: if i == 0 || i == 5 {
-                    Some(format_short_day_month(day_ts))
-                } else {
-                    None
-                },
-                avg_energy_pct,
-                screen_on_hours,
-            }
+        .filter_map(|i| {
+            // Usar medianoches locales, incluso en días de 23 o 25 horas.
+            let start = today.add_days(i - 9).ok()?.to_unix();
+            let end = today.add_days(i - 8).ok()?.to_unix().min(now_ts + 1);
+            let first = samples.partition_point(|s| s.ts_secs < start);
+            let last = samples.partition_point(|s| s.ts_secs < end);
+            let day = &samples[first..last];
+            let screen_mins: f64 = day.iter().map(|s| s.screen_on_mins).sum();
+            Some(DailySlot {
+                weekday_letter: weekday_initial_es(start),
+                date_caption: matches!(i, 0 | 5).then(|| format_short_day_month(start)),
+                used_pct: (!day.is_empty()).then(|| history::used(&samples[first.saturating_sub(1)..last], start, end)),
+                screen_on_hours: (!day.is_empty()).then_some(screen_mins / 60.0),
+            })
         })
         .collect()
-}
-
-fn apply_low_power_policy_async(
-    sched: LowPowerSchedule,
-    has_battery: bool,
-    ac_online: bool,
-    banner: &Label,
-) {
-    let should_save_power = match sched {
-        LowPowerSchedule::Never => false,
-        LowPowerSchedule::Always => true,
-        LowPowerSchedule::BatteryOnly => has_battery && !ac_online,
-        LowPowerSchedule::PowerAdapterOnly => ac_online,
-    };
-
-    let tuned_profile = if should_save_power {
-        "powersave"
-    } else if has_battery {
-        "balanced-battery"
-    } else {
-        "balanced"
-    };
-
-    let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
-    std::thread::spawn(move || {
-        let out = Command::new("tuned-adm")
-            .args(["profile", tuned_profile])
-            .output();
-        match out {
-            Ok(o) if o.status.success() => {
-                let _ = tx.send_blocking(Ok(()));
-            }
-            Ok(o) => {
-                let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                let _ = tx.send_blocking(Err(err));
-            }
-            Err(e) => {
-                let _ = tx.send_blocking(Err(e.to_string()));
-            }
-        }
-    });
-
-    let ban_c = banner.clone();
-    glib::spawn_future_local(async move {
-        match rx.recv().await {
-            Ok(Ok(())) => ban_c.set_visible(false),
-            Ok(Err(_)) => {
-                // La preferencia queda guardada en MalusConfig y battery-settings.toml aunque tuned no esté activo en el entorno.
-                ban_c.set_visible(false);
-            }
-            Err(_) => {}
-        }
-    });
 }
 
 fn validate_charge_threshold_sysfs_path(bat_dir: &str) -> Result<std::path::PathBuf, String> {
@@ -1935,6 +1701,9 @@ fn write_charge_control_threshold(bat_dir: &str, limit: u8) -> Result<(), String
         return Err(t("settings_battery.err_limit_range").to_string());
     }
     let target = validate_charge_threshold_sysfs_path(bat_dir)?;
+    if charging::manual_limit(Path::new(bat_dir), limit) {
+        return Ok(());
+    }
     if let Ok(canon) = std::fs::canonicalize(&target) {
         if !canon.starts_with("/sys/") {
             return Err(t("settings_battery.err_canonical_outside_sys").to_string());
@@ -1959,7 +1728,8 @@ fn write_charge_control_threshold(bat_dir: &str, limit: u8) -> Result<(), String
     let out = child
         .wait_with_output()
         .map_err(|e| format!("pkexec: {e}"))?;
-    if out.status.success() {
+    if out.status.success() && fs::read_to_string(&target).ok()
+        .is_some_and(|raw| raw.trim() == limit.to_string()) {
         Ok(())
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -1995,18 +1765,20 @@ mod tests {
 
     #[test]
     fn aggregates_24h_and_10d_battery_samples_cleanly() {
-        let now = 1_795_136_000;
+        let now = glib::DateTime::from_local(2026, 11, 20, 12, 0, 0.0).unwrap().to_unix();
         let samples = vec![
             BatteryHistorySample {
-                ts_secs: now - 3600,
+                ts_secs: now - 2100,
                 level_pct: 64,
                 charging: true,
+                plugged: Some(true),
                 screen_on_mins: 18.0,
             },
             BatteryHistorySample {
                 ts_secs: now - 1800,
                 level_pct: 53,
                 charging: false,
+                plugged: Some(false),
                 screen_on_mins: 12.0,
             },
         ];
@@ -2024,18 +1796,23 @@ mod tests {
 
         let slots_10 = aggregate_10d_slots(&samples, now);
         assert_eq!(slots_10.len(), 10);
-        assert_eq!(slots_10[9].avg_energy_pct, Some(58));
+        assert_eq!(slots_10[9].used_pct, Some(11));
     }
 
     #[test]
-    fn parses_upower_fallback_fields() {
-        let raw = "  battery\n    state:               charging\n    percentage:          53%\n";
-        let mut snap = BatteryHardwareSnapshot::default();
-        parse_upower_fallback(raw, &mut snap);
-        assert!(snap.has_battery);
-        assert_eq!(snap.level_pct, 53);
-        assert_eq!(snap.status, "Charging");
-        assert!(snap.ac_online);
+    fn battery_usage_is_grouped_by_local_midnight() {
+        let midnight = glib::DateTime::from_local(2026, 11, 20, 0, 0, 0.0).unwrap().to_unix();
+        let sample = |offset, level_pct| BatteryHistorySample {
+            ts_secs: midnight + offset,
+            level_pct,
+            charging: false,
+            plugged: Some(false),
+            screen_on_mins: 1.0,
+        };
+        let samples = [sample(-90, 75), sample(-30, 73), sample(30, 72)];
+        let days = aggregate_10d_slots(&samples, midnight + 60);
+        assert_eq!(days[8].used_pct, Some(2));
+        assert_eq!(days[9].used_pct, Some(1));
     }
 
     #[test]
@@ -2049,5 +1826,22 @@ mod tests {
         assert!(validate_charge_threshold_sysfs_path("/tmp/BAT0").is_err());
         assert!(validate_charge_threshold_sysfs_path("/sys/class/power_supply/BAT0/extra").is_err());
         assert!(validate_charge_threshold_sysfs_path("/sys/class/power_supply/-bad").is_err());
+    }
+
+    #[test]
+    #[ignore = "Requiere GTK"]
+    fn battery_settings_ui_smoke() {
+        libadwaita::init().unwrap();
+        let rows = GtkBox::new(Orientation::Vertical, 8);
+        let mut snap = BatteryHardwareSnapshot::default();
+        let mut log = impact::Log::default();
+        let now = now_unix_secs();
+        log.add(now, impact::Energy::from([("Editor".into(), 68000), (String::new(), 120000)]));
+        log.add(now - 2 * 86400, impact::Energy::from([("Browser".into(), 400000)]));
+        snap.app_usage = Some(log);
+        show_app_usage(&rows, &snap, true);
+        assert_eq!(rows.observe_children().n_items(), 2);
+        show_app_usage(&rows, &snap, false);
+        assert_eq!(rows.observe_children().n_items(), 3);
     }
 }

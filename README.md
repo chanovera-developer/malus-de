@@ -85,14 +85,22 @@ En NixOS no se usa el instalador: Malus se declara en la configuración del sist
 - Continuidad: **PollenDrop** para enviar archivos a cualquier dispositivo con LocalSend, **Graft** entre equipos con Malus DE y duplicación de teléfonos Android.
 - Los nombres de las carpetas personales XDG estándar siguen el idioma de la interfaz y se actualizan en el siguiente inicio de sesión tras cambiarlo desde **Ajustes → General → Idioma y región**; se conservan las ubicaciones personalizadas y las carpetas existentes si hay conflictos de nombre.
 
+### Energía en portátiles
+
+- En **Ajustes → Pantalla bloqueada** puedes elegir cuándo apagar la pantalla y cuándo suspender el equipo, con tiempos distintos para batería y corriente. Ambos plazos cuentan desde la última actividad. La suspensión automática viene en «Nunca».
+- En **Ajustes → Batería** puedes activar el ahorro al desconectar el cargador o cuando la carga baje al 20 %, y reducir las animaciones durante el ahorro. En paneles compatibles, la atenuación opcional baja el brillo físico un 10 % al desconectar el cargador. Al volver a conectarlo, se recupera el brillo anterior si no lo cambiaste a mano.
+- Al cerrar la tapa, el equipo se suspende y la sesión queda bloqueada. Si hay un monitor externo activo y el portátil está conectado a la corriente, solo se apaga la pantalla integrada. Al abrir la tapa, vuelve a activarse.
+
 ## Estado actual
 
-Malus DE está enfocado en desarrollo y pruebas controladas. Aun falta validar:
+Malus DE está en desarrollo y se prueba en distintos equipos. En un equipo con **Intel Celeron N5100** sin pantalla integrada se comprobó la salida de vídeo a un monitor externo. En el portátil de pruebas con **Asahi Linux**, la salida de vídeo externa aún no está disponible.
 
-- flujo completo de inicio de sesión y recuperación en distintas máquinas;
-- soporte de hardware y monitores externos;
-- instalación empaquetada y proceso de reversión;
-- batería de pruebas automatizadas y diagnóstico del usuario final.
+Quedan pendientes las siguientes comprobaciones.
+
+- Validar el inicio de sesión y la recuperación en distintas máquinas.
+- Probar el cierre de tapa en un portátil con pantalla integrada y salida de vídeo externa compatible.
+- Verificar la instalación empaquetada y el proceso de reversión.
+- Completar las pruebas automatizadas y las herramientas de diagnóstico para el usuario final.
 
 La lista de funciones implementadas es útil para entender el alcance técnico, pero no garantiza que todo funcione igual en todas las distribuciones, GPUs o configuraciones.
 
@@ -119,8 +127,8 @@ El proyecto sigue una hoja de ruta incremental por hitos. La base del escritorio
 | M15 | Canopy reactivo | ✅ | Monitoreo reactivo nativo con `inotify` + `eventfd` en segundo plano para directorios `.desktop` (incluyendo Flatpak y carpetas creadas después del arranque), búsqueda de archivos en hilos aparte y apertura de Canopy sin I/O síncrono. Asistente opcional con el servicio que elija cada uno. |
 | M16 | Hotkeys (`XF86*`) y OSD | ✅ | Teclas de volumen, micrófono, brillo, luz de teclado, controles MPRIS2 y OSD flotante Liquid Glass squircle de 16 segmentos. |
 | M17 | Gestos, Trackpad y Hot Corners | ✅ | Gestos `GestureSwipe*`, `GesturePinch*` y `GestureHold*`, ajustes `libinput` en vivo (scroll natural, velocidad/aceleración, clic secundario y *Disable While Typing*), *shake cursor* animado, eventos táctiles `wl_touch` y Hot Corners completos (Mission Control, escritorio, bloqueo y Centro de Control). |
-| M18 | Energía, Batería e Inactividad | 🟡 | Panel de Batería, apagado de pantalla y bloqueo por inactividad y al suspender; pendientes el cierre de tapa y la suspensión automática. |
-| M19 | Night Shift y pantalla | 🟡 | Brillo real, Night Shift con horario, perfiles de color ICC, giro y duplicación de pantallas, y panel Pantallas estilo Apple con «Igualar a ojo» para cuadrar dos monitores; pendientes VRR y HDR. |
+| M18 | Energía, Batería e Inactividad | 🟡 | [Ahorro de batería, apagado de pantalla, bloqueo, suspensión automática y cierre de tapa](#energía-en-portátiles). Pasaron las pruebas en un escritorio virtual. Falta validar la suspensión automática en el portátil y el uso con la tapa cerrada, el cargador conectado y un monitor externo activo. |
+| M19 | Night Shift y pantalla | 🟡 | Brillo real, Night Shift con horario, perfiles de color ICC, giro y duplicación de pantallas, y panel Pantallas estilo Apple con «Igualar a ojo» para cuadrar dos monitores. VRR y HDR10 por pantalla en DRM, pendientes de validación física. |
 | M20 | ScreenCast PipeWire | 📋 | Compartición de pantalla/ventana vía `xdg-desktop-portal` para navegadores y OBS. |
 | M21 | IME, Emojis y Juegos | 📋 | `text-input-v3`/Fcitx5, selector de emojis y `pointer-constraints`/`relative-pointer`. |
 | M22 | Concentración (DND) y Avisos | ✅ | Enfoque con perfiles propios: personas, apps y llamadas permitidas, activación por hora, Wi-Fi, app o pantalla completa, filtros (apariencia, energía, Dock y pantalla bloqueada) y No molestar compartido con el teléfono; `malus-de-notifications` con reglas por app (escritorio, centro y pantalla bloqueada), agrupación por app y conversación (pilas `+N más`), resúmenes locales opcionales, botones de acción, miniaturas `image-data`/`image-path`, `expire_timeout`, privacidad `WhenUnlocked` y Centro de Notificaciones desplegable al pulsar el reloj o esquina activa, con **widgets** también en el escritorio. |

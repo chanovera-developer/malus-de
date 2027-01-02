@@ -2,26 +2,31 @@
 
 **Fecha:** 2026-11-20  
 **Referencias visuales:** `assets/screenshots/Bateria00.png`–`Bateria05.png`  
-**Módulo afectado:** `crates/settings/src/battery_pane.rs`
+**Módulos** · `common::battery`, `top-bar::services::battery` y `settings::battery_pane`
 
 ---
 
 ## 1. Implementado de forma funcional sobre Linux
-- **Cabecera con subtítulo dinámico (`Bateria00.png`)**: Muestra `"Nivel de batería: N%"` con icono dinámico cuando se detecta batería en `/sys/class/power_supply/BAT*` o `upower -i DisplayDevice`, o `"Corriente alterna (sin batería física)"` en equipos de escritorio.
-- **Ahorrar batería (`Bateria01.png`)**: Menú transparente con `Nunca`, `Siempre`, `Sólo al usar la batería`, `Sólo con el adaptador de corriente`. Persiste en `~/.config/malus-de/battery-settings.toml` y solicita cambio de perfil mediante `tuned-adm profile` (`powersave` / `balanced-battery` / `balanced`).
+- **Detección del equipo.** Se lee la primera batería presente con nivel disponible en `/sys/class/power_supply`, por orden de nombre. Se comprueba `type=Battery` y se excluyen los accesorios con `scope=Device`. Así se admiten tanto `BAT0` como `macsmc-battery`. Si no hay lectura, la barra y Ajustes consultan el dispositivo de presentación de UPower por D-Bus.
+- **Barra de menús.** El indicador está habilitado de fábrica y se oculta si no hay batería. Respeta las preferencias de visibilidad y porcentaje. El menú muestra la fuente, el estado y el uso de las últimas 24 horas. Si el hardware lo permite, se muestran los vatios de carga o descarga de la batería y el tiempo estimado hasta completar la carga o agotarla.
+- **Ahorrar batería.** El shell revisa cada 15 segundos la preferencia de `~/.config/malus-de/battery-settings.toml` y la alimentación, incluso con Ajustes cerrado. Permite elegir nunca, siempre, con batería, con corriente o con batería al 20 % o menos. Solicita temporalmente `power-saver` mediante `HoldProfile` y lo libera con `ReleaseProfile`. Como alternativa usa `tuned-adm` y restaura el perfil anterior si sigue activo el ahorro que solicitó. Se puede reducir el movimiento durante el ahorro.
 - **Condición de la batería (`Bateria02.png`)**: Calcula salud (`Normal` / `Se recomienda revisión`) y capacidad máxima relativa (`energy_full / energy_full_design` o `charge_full / charge_full_design`) más conteo de ciclos y capacidad en Wh en `"Obtén detalles..."`.
-- **Recarga (`Bateria03.png`)**: Deslizador por pasos (`80%`, `85%`, `90%`, `95%`, `100%`) conectado a `charge_control_end_threshold` vía `pkexec` cuando el controlador del portátil expone el nodo en `sysfs`.
-- **Gráficas `Últimas 24 horas` y `Últimos 10 días` (`Bateria00.png`, `Bateria04.png`)**: Renderizado en Cairo con barras verdes de nivel/energía y barras azules de uso con pantalla encendida alimentadas desde `~/.local/share/malus-de/battery-history.csv`.
+- **Recarga manual.** El deslizador ofrece 80, 85, 90, 95 y 100 %. Un límite inferior al 100 % tiene prioridad sobre la optimización. Los cambios manuales usan UPower cuando es posible y conservan la opción de escribir en `charge_control_end_threshold` mediante autorización explícita. Se comprueba el valor que devuelve el controlador.
+- **Recarga optimizada.** El shell observa las desconexiones tras dos horas o más con el adaptador. Cuenta la primera por fecha local en los últimos diez días y descarta desconexiones observadas con más de diez minutos de incertidumbre. Necesita tres días y una mayoría de observaciones dentro de una hora de un horario común. Usa la mediana del grupo, teniendo en cuenta la medianoche. Entre doce y dos horas antes de la desconexión prevista, solicita un límite del 80 % mediante [EnableChargeThreshold de UPower](https://upower.freedesktop.org/docs/Device.html). Solo lo hace si el dispositivo físico ofrece ese límite y el umbral actual es del 100 %. El shell guarda la identidad de la batería en `charge-hold` para retirar únicamente su propio límite temporal. «Cargar al 100% ahora» permite terminar la carga durante esta conexión. No se programa un despertar del equipo. Si el equipo está suspendido, el plan se revisa al despertar.
+- **Avisos.** El shell envía notificaciones por D-Bus al 20 % y al 5 % durante la descarga. El segundo aviso tiene prioridad crítica. Los avisos vuelven a habilitarse cuando el nivel sube tres puntos por encima de cada umbral, o al reiniciar el shell. El interruptor está en Ajustes → Batería.
+- **Consumo por aplicación.** El shell toma muestras por minuto durante la descarga. Usa la diferencia de energía o, si no hay contador, integra la potencia. Reparte la energía según los ticks de CPU de cada aplicación sobre el total de todas las CPU, incluido el reposo. Agrupa procesos auxiliares por aplicación, comprueba el instante de inicio de cada PID y descarta intervalos que incluyan suspensión. La estimación deja el resto en «Sistema y consumo sin atribuir». No hay medición independiente de pantalla, GPU o red por aplicación. La barra muestra las tres aplicaciones de mayor consumo estimado y Ajustes muestra la lista completa. Se guardan totales horarios durante diez días en `$XDG_STATE_HOME/malus-de/battery-apps.json` con permisos 0600. Desactivar el registro de actividad de Tiempo en pantalla o borrar la actividad también elimina este desglose.
+- **Historial local.** Una tarea del shell consulta el hardware cada 15 segundos y registra una muestra por minuto aunque Ajustes esté cerrado o el indicador oculto. Todas las pantallas comparten la misma lectura. El archivo `~/.local/share/malus-de/battery-history.csv` se compacta al iniciar el registro y cada día. Se conservan diez días de muestras. El tiempo se mide con reloj monótono entre los eventos `SessionLockChanged` y `DisplaysOffChanged`, descontando bloqueo, pantalla apagada y suspensión.
+- **Gráficas.** Las últimas 24 horas muestran el nivel medio por media hora y los minutos de pantalla por hora. Los últimos diez días se agrupan por fecha local. El consumo suma las bajadas de porcentaje entre muestras separadas por un máximo de diez minutos. Puede superar el 100 % si se recarga durante el día. El historial anterior conserva sus estimaciones de pantalla hasta que caduquen.
 
-## 2. Aspectos pendientes de adaptación al 100% en Linux
-1. **Daemon continuo de muestreo de pantalla encendida (`Uso con pantalla encendida`)**:
-   - Actualmente `battery_pane.rs` registra muestras al abrir o consultar el panel. Para contar con minutos continuos de pantalla activa incluso con Ajustes cerrado, falta un muestreador ligero en `malus-de-compositor` o `top-bar` que escriba en `battery-history.csv` cuando no haya bloqueo/reposo activo.
-2. **Recarga optimizada basada en rutina**:
-   - Guardada como preferencia (`optimized_charging`) en `battery-settings.toml`; requiere un servicio en segundo plano con permiso sysfs que eleve temporalmente `charge_control_end_threshold` de 80% a 100% antes de la hora habitual de desconexión.
-3. **Opciones de energía avanzadas (`Bateria05.png`)**:
-   - *Atenuar ligeramente la pantalla al usar la batería*: pendiente conectar con `brightnessctl` / control de retroiluminación de compositor al cambiar evento AC/batería de UPower.
-   - *Impedir entrar en reposo automáticamente...*: pendiente lanzar/liberar `systemd-inhibit --what=sleep` cuando esté en corriente alterna con pantalla apagada.
-   - *Activar la computadora para permitir el acceso a la red*: pendiente asociar a `ethtool -s <if> wol g` / WoWLAN (`iw phy0 wowlan enable`).
-   - *Optimizar transmisión de vídeo al usar la batería (SDR vs HDR)*: preferencia persistida para futura negociación HDR del compositor / pipeline Wayland (`wp-color-management-v1`).
-4. **Controladores sin `charge_control_end_threshold` o escritorios sin batería**:
-   - Equipos sin dicho nodo en sysfs persisten la configuración sin error; cuando no existe TuneD corriendo en D-Bus, la política queda reflejada en `MalusConfig.power`.
+## 2. Opciones de energía
+
+- **Atenuar con batería.** Al desconectar el cargador se reduce un 10 % el brillo físico del panel compatible. Al volver a conectar se recupera el nivel anterior si el usuario no lo cambió. El sensor de luz incorpora la atenuación cuando está activo.
+- **Impedir la suspensión automática con corriente.** Esta opción tiene prioridad sobre el plazo de corriente de Ajustes → Pantalla bloqueada. Se puede seguir suspendiendo desde el menú o cerrando la tapa. Los plazos de batería y corriente se guardan en `lockscreen.toml` y vienen desactivados.
+- **Activación por red.** Malus detecta mediante `iw` o `ethtool` si el adaptador admite despertar con un paquete mágico. Solicita el cambio en la conexión activa de NetworkManager mediante `nmcli device modify`. La opción se desactiva cuando no se detecta ningún adaptador compatible.
+- **Usar SDR al funcionar con batería.** Con una salida HDR10 compatible se puede pedir al compositor que pase temporalmente las pantallas a SDR al desconectar el cargador. Al recuperar la corriente se respeta la preferencia de cada monitor. El ajuste controla la salida y la preferencia comunicada a Wayland. Cada aplicación decide qué formato descarga.
+
+## 3. Limitaciones y validación pendiente
+
+- Probar el despertar por red en un equipo compatible y la suspensión con la tapa cerrada y monitor externo.
+- Probar la transición HDR10 → SDR → HDR10 con una pantalla compatible al cambiar entre corriente y batería (M19).
+- Sin umbral de carga ajustable se desactiva el deslizador. Si UPower no ofrece el límite del 80 %, se desactiva la recarga optimizada.

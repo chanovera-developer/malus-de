@@ -32,17 +32,12 @@ pub fn read() -> Vec<Power> {
 
 /// Batería del propio equipo. Las de los accesorios también salen aquí, con `scope` = `Device`.
 fn computer(root: &Path) -> Option<Power> {
-    let entries = std::fs::read_dir(root).ok()?;
-    entries.flatten().find_map(|entry| {
-        let get = |file: &str| {
-            std::fs::read_to_string(entry.path().join(file)).ok().map(|s| s.trim().to_string())
-        };
-        if get("type")? != "Battery" || get("scope").as_deref() == Some("Device") {
-            return None;
-        }
-        let level = get("capacity")?.parse::<u8>().ok()?.min(100);
-        let charging = matches!(get("status").as_deref(), Some("Charging" | "Full"));
-        Some(Power { name: t("widgets.this_computer").into(), device: Device::Computer, level, charging })
+    let pack = malus_de_common::battery::from_sysfs(root)?;
+    Some(Power {
+        name: t("widgets.this_computer").into(),
+        device: Device::Computer,
+        level: pack.level,
+        charging: pack.plugged,
     })
 }
 

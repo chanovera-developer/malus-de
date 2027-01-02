@@ -126,7 +126,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Decoraciones:** semáforo a la izquierda (cerrar, minimizar, maximizar) o a la derecha (minimizar, maximizar, cerrar) para las ventanas que no dibujan su propia barra.
 - **Pantallas:** escala fraccionaria por pantalla, conexión en caliente, disposición libre (también una encima de otra), giro, duplicación, perfiles de color, Night Shift con horario y enlace *TrueSize* 1:1 según la densidad física de cada panel. «Igualar a ojo» calcula la altura y la escala de un monitor con una ventana atravesada entre los dos.
 - **Fondo:** imagen, par claro/oscuro, degradado o color sólido. Lo dibuja el propio compositor.
-- **Pendiente:** compartir pantalla (M20), VRR y alto rango dinámico (M19), métodos de entrada y protocolos para juegos (M21), y los puntos 2–4 y 7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
+- **Pendiente:** compartir pantalla (M20), validación física de VRR y HDR10 (M19), métodos de entrada y protocolos para juegos (M21), y los puntos 2–4 y 7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
 
 ### 3.2. Ventanas y espacios (`crates/compositor`)
 
@@ -323,8 +323,8 @@ M1–M25 conservan su número original. M26–M37 recogen lo que se añadió des
 | **M15** | Índice reactivo de Canopy | ✅ | |
 | **M16** | Teclas multimedia y OSD | ✅ | |
 | **M17** | Gestos y esquinas activas | ✅ | |
-| **M18** | Energía e inactividad | 🟡 | Hay batería, perfiles, inactividad (atenuar, apagar la pantalla y bloquear) y bloqueo al suspender; faltan la tapa y suspender solo tras un tiempo. |
-| **M19** | Night Shift y pantalla | 🟡 | Hay brillo por pantalla, Night Shift con horario, perfiles de color (con asistente para calibrar), giro y duplicación; faltan VRR y el alto rango dinámico. |
+| **M18** | Energía e inactividad | 🟡 | Perfiles, apagado, bloqueo, suspensión automática y tapa implementados. Pendiente la validación física en portátil. |
+| **M19** | Night Shift y pantalla | 🟡 | Hay brillo por pantalla, Night Shift con horario, perfiles de color (con asistente para calibrar), giro, duplicación, VRR y HDR10 por pantalla. Falta validar los dos últimos en hardware compatible. |
 | **M20** | Compartir pantalla | 📋 | Sin empezar. |
 | **M21** | Métodos de entrada, emojis y juegos | 📋 | Sin empezar. |
 | **M22** | Concentración y avisos | ✅ | |
@@ -353,9 +353,9 @@ Esta es la lista única de lo que falta. Los ADR guardan el detalle, y el DEVLOG
 El orden es una propuesta: primero lo que impide usar el escritorio a diario, al final lo más grande.
 
 1. **M20, compartir pantalla:** sin esto no se puede presentar en una videollamada.
-2. **M18:** suspender solo tras un tiempo sin uso. La tapa queda para cuando haya un portátil con el que probarla.
+2. **M18**. Probar la suspensión automática y el cierre de tapa con batería, corriente y monitor externo.
 3. **Probar lo ya hecho:** M26, M27, M29, M31 y M36 dependen de pruebas en equipos reales ([5.10](#510-hecho-pero-sin-probar)).
-4. **M19 y M21:** horario de Night Shift, métodos de entrada, emojis y juegos.
+4. **M19 y M21.** Validar VRR y HDR10 y completar los métodos de entrada, emojis y protocolos para juegos.
 5. **M23, M24, M28 y M30:** terminar lo empezado ([5.9](#59-módulos-por-terminar)).
 6. **M34 y M25:** aplicaciones y servicios nuevos. El navegador es, con diferencia, el mayor.
 
@@ -367,22 +367,19 @@ El orden es una propuesta: primero lo que impide usar el escritorio a diario, al
 
 ### 5.2. Energía e inactividad (M18)
 
-**Hecho:** atenuar, apagar las pantallas y bloquear con los tiempos de Ajustes → Pantalla bloqueada. Cualquier entrada lo deshace al momento. No se apaga durante un vídeo, una llamada, una grabación o al compartir pantalla con otro equipo. Atenuar, apagar, encender, bloquear y desbloquear ya están probados con dos pantallas reales; falta probar que un vídeo lo evite ([5.10](#510-hecho-pero-sin-probar)).
+- **Inactividad.** En Ajustes → Pantalla bloqueada se elige cuándo apagar las pantallas y cuándo suspender el equipo, por separado para batería y corriente. Ambos plazos cuentan desde la última actividad. La suspensión viene en «Nunca». La demora para pedir contraseña cuenta desde el apagado de pantalla.
+- **Suspensión.** Malus bloquea la sesión antes de suspender aunque la contraseña por inactividad esté en «Nunca». Las aplicaciones pueden impedir la inactividad durante un vídeo o una llamada. Se respetan las solicitudes de mantener el equipo despierto y las grabaciones y sesiones de pantalla compartida.
+- **Tapa.** En un portátil sin monitor externo, logind gestiona la suspensión al cerrar la tapa. Con un monitor externo activo y corriente, Malus retira la pantalla interna hasta que se vuelve a abrir la tapa. Con batería o al perder la última pantalla externa mientras se trabaja con la tapa cerrada, solicita la suspensión.
+- **Pantalla de acceso.** Se atenúa y se apaga tras diez minutos sin uso. La entrada de teclado o ratón la reactiva.
+- **Batería.** Se puede activar el ahorro al desconectar el cargador o al llegar al 20 % y reducir las animaciones durante el ahorro. El [ADR 0010](docs/decisiones/0010-bateria-pendiente.md) detalla las opciones y los requisitos del hardware.
 
-También se bloquea siempre antes de suspender, se pida desde donde se pida y aunque la contraseña por inactividad esté en «Nunca». Falta probarlo suspendiendo un equipo de verdad ([5.10](#510-hecho-pero-sin-probar)).
-
-**Falta:**
-
-- **Tapa** (aplazada: no hay portátil para probarla)**:** bloquear y suspender al cerrarla. Con monitor externo y corriente, apagar solo la pantalla interna.
-- **Suspensión:** suspender solo tras un tiempo sin uso, si el usuario lo elige.
-- **Pantalla de acceso:** no se apaga sola; ahí un fallo al encender dejaría sin entrar.
-- **Perfiles:** pasar a ahorro con batería baja (20 % por defecto) o al desconectar el cargador y, si se quiere, reducir los efectos.
-- Pendientes propios del panel de Batería en el [ADR 0010](docs/decisiones/0010-bateria-pendiente.md).
+Las pruebas aisladas cubren los inhibidores de inactividad y suspensión, el bloqueo antes de suspender y la reconexión de un monitor con la sesión bloqueada. Las comprobaciones físicas pendientes figuran en [5.10](#510-hecho-pero-sin-probar).
 
 ### 5.3. Pantalla y color (M19)
 
-- **Night Shift:** encenderlo con un horario o según la salida y la puesta del sol. A mano ya funciona, con su temperatura.
-- VRR (*Adaptive Sync*), perfiles ICC y HDR.
+- **VRR (Adaptive Sync).** Validar en un monitor compatible que la frecuencia sigue a una aplicación a pantalla completa y vuelve a ser fija al salir. Probar «Siempre», la vuelta atrás, la reconexión y dos monitores con distintas capacidades. El panel integrado del equipo de desarrollo no anuncia VRR.
+- **HDR10.** Probar en un monitor compatible el cambio de modo, la confirmación y la vuelta a SDR. Comprobar el escritorio junto a una ventana Wayland con vídeo PQ BT.2020, el brillo y Night Shift. Probar dos pantallas con distintas capacidades y el cambio de alimentación. Queda por validar el color en capturas, efectos y duplicación. HLG y los metadatos dinámicos quedan fuera de esta primera implementación.
+- **Pruebas físicas.** Comprobar el giro, la duplicación y la corrección de color con perfiles ICC y Night Shift, además de la conexión de una TV y los sensores de luz.
 
 ### 5.4. Entrada, privacidad y accesibilidad (M21, M23, M24)
 
@@ -444,7 +441,7 @@ La lista sale de buscar qué preferencias no lee ningún componente. Puede falta
 | **Panel Abrir/Guardar (M31)** | Aplicaciones X11 (`x11:<xid>`), casillas y desplegables del portal (`choices`), animación de cierre y un fallo: los cambios de la carpeta no siempre se ven al momento. | [ADR 0016](docs/decisiones/0016-file-chooser-pendiente.md) |
 | **Dock (M2)** | Porcentaje de descarga de Brave y Chromium. | [ADR 0013](docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md), [0014](docs/decisiones/0014-dock-beta-pendiente.md) |
 | **Escalado (M8)** | Apps X11 y clientes sin escala fraccionaria, y desvíos de ±1 px. | [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) |
-| **Batería (M18)** | Registrar el uso con Ajustes cerrado y aplicar las opciones de energía avanzadas. | [ADR 0010](docs/decisiones/0010-bateria-pendiente.md) |
+| **Batería (M18)** | Validar la activación por red y el cambio temporal a SDR en batería con una pantalla HDR10 (M19). | [ADR 0010](docs/decisiones/0010-bateria-pendiente.md) |
 | **Branches (M11)** | Resaltar el código en Quick Look y buscar en el índice de Canopy. | [ADR 0006](docs/decisiones/0006-branches-pendiente.md) |
 | **Seguridad (M32)** | Aislar `ffplay`, la extracción de archivos y el fondo, y quitar al greeter los grupos `video` e `input`. | [ADR 0024](docs/decisiones/0024-auditoria-seguridad.md) |
 | **Portal** | `Background`, para que las apps Flatpak puedan abrirse al iniciar sesión. | [DEVLOG](docs/DEVLOG.md) |
@@ -482,6 +479,8 @@ Está implementado y con pruebas automáticas o capturas, pero no consta que se 
 - [ ] **Terminal:** cristal, pestañas, menú global y atajos.
 - [ ] **Organizador visual:** uso normal, con varias aplicaciones.
 - [ ] **Cámara y micrófono en uso:** una videollamada con una cámara real, en un navegador y en una app de Flatpak.
+- [ ] **Portátil.** Verificar la suspensión por inactividad con batería y corriente. Cerrar la tapa con y sin monitor externo. Comprobar que con corriente se conserva el monitor externo, que al abrir la tapa vuelve el panel y que quitar el cargador o el monitor con la tapa cerrada suspende el equipo.
+- [ ] **Pantalla de acceso.** Comprobar el apagado y la reactivación por teclado y ratón en el equipo físico.
 - [ ] **Bloqueo al suspender:** suspender desde el menú, con las pantallas encendidas y con ellas apagadas por inactividad. Al despertar no se ve el escritorio ni un instante, y se puede desbloquear.
 - [ ] **Inactividad:** que un vídeo o una llamada eviten el apagado, y que las ventanas sigan en su sitio al despertar.
 - [ ] **Wallet:** desbloquear con la contraseña de la cuenta, ver las tarjetas de un navegador real y agregar una propia.

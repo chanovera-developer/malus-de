@@ -1798,6 +1798,15 @@ window.cc-floating-window *:drop(active) {
     outline: none;
 }
 
+window.malus-topbar .battery-percent {
+    font-size: 12px;
+    font-feature-settings: "tnum";
+}
+
+window.malus-topbar .battery-low {
+    color: #ff453a;
+}
+
 /* Modos de energía en el panel de Batería de la barra: las filas del Centro de Control con los círculos
    de los paneles de la barra. El margen negativo pone el círculo a la altura del título. */
 .tray-power-modes {

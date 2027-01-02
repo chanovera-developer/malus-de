@@ -199,6 +199,7 @@ impl Log {
     pub fn clear() -> std::io::Result<()> {
         let Some(path) = path() else { return Ok(()) };
         let _lock = FILE.lock();
+        crate::battery::impact::Log::clear();
         write(&path, &Self::default())
     }
 

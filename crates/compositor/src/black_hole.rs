@@ -645,6 +645,7 @@ pub fn capture_closing_window_texture(
                 scale,
                 &[offscreen_rect],
                 squircle_shader,
+                None,
                 &root_id,
                 &offscreen_win_elems,
                 ssd_elem.as_ref(),

@@ -399,6 +399,10 @@ fn build_ui(app: &Application) {
         ui::theme::update_all_popovers_theme(is_dark);
     });
 
+    services::battery::start(|| {
+        ui::bar_registry::call(ui::bar_registry::Hook::Battery);
+        ui::cc_controls::refresh_battery();
+    });
     ui::cc_controls::init();
     services::focus::start();
 
@@ -582,6 +586,10 @@ fn build_ui(app: &Application) {
                 }
                 malus_de_common::ipc::IpcMessage::SessionLockChanged { locked } => {
                     services::usb_guard::set_locked(locked);
+                    services::battery::set_locked(locked);
+                }
+                malus_de_common::ipc::IpcMessage::DisplaysOffChanged { off } => {
+                    services::battery::set_displays_off(off);
                 }
                 malus_de_common::ipc::IpcMessage::ScreenRecordingStatus {
                     is_recording,

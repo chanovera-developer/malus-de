@@ -7,7 +7,8 @@ use gtk4::{
 };
 use malus_de_common::config::{
     connector_has_hardware_backlight, default_bundled_wallpaper_path, is_dark_mode_active,
-    DisplayModeConfig, DisplayOutputConfig, DisplaysConfig, TvChoice, WallpaperConfig, WallpaperMode,
+    is_builtin_connector_name, panel_brightness_min_pct, read_sysfs_backlight_pct, DisplayModeConfig,
+    DisplayOutputConfig, DisplaysConfig, TvChoice, VrrMode, WallpaperConfig, WallpaperMode, SOFTWARE_BRIGHTNESS_MIN,
 };
 use malus_de_common::edid::Edid;
 use malus_de_common::light_sensor::LightSensor;
@@ -37,55 +38,111 @@ pub(crate) fn save_displays_and_reload(cfg: &DisplaysConfig) {
     let _ = IpcClient::send_command(IpcMessage::ReloadDisplaysConfig);
 }
 
-fn read_sysfs_backlight_pct() -> Option<f64> {
-    let entries = std::fs::read_dir("/sys/class/backlight").ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let cur_path = path.join("brightness");
-        let max_path = path.join("max_brightness");
-        if let (Ok(cur_str), Ok(max_str)) = (
-            std::fs::read_to_string(&cur_path),
-            std::fs::read_to_string(&max_path),
-        ) {
-            if let (Ok(cur), Ok(max)) = (
-                cur_str.trim().parse::<f64>(),
-                max_str.trim().parse::<f64>(),
-            ) {
-                if max > 0.0 {
-                    return Some((cur / max * 100.0).clamp(5.0, 100.0));
+/// El brillo automático cambia la retroiluminación sin escribir en monitors.toml.
+/// Solo las acciones del usuario deben volver a mandar un nivel al panel.
+fn bind_brightness(
+    slider: &Scale,
+    panel_minimum: f64,
+    read_panel: impl Fn() -> Option<f64> + 'static,
+    write: impl Fn(f64) + 'static,
+) -> impl Fn(Option<&DisplayOutputConfig>) + 'static {
+    const INTERVAL: Duration = Duration::from_millis(250);
+    let hardware = Rc::new(Cell::new(false));
+    let last_edit = Rc::new(Cell::new(None));
+    let handler = slider.connect_value_changed({
+        let last_edit = last_edit.clone();
+        let hardware = hardware.clone();
+        move |slider| {
+            last_edit.set(hardware.get().then(Instant::now));
+            write(slider.value());
+        }
+    });
+    let sync = Rc::new({
+        let hardware = hardware.clone();
+        move |slider: &Scale, fallback: Option<f64>| {
+            let level = if hardware.get() {
+                // La escritura en segundo plano puede tardar más que el aviso de monitors.toml.
+                if slider.state_flags().contains(gtk4::StateFlags::ACTIVE)
+                    || last_edit.get().is_some_and(|at| at.elapsed() < INTERVAL)
+                {
+                    return;
                 }
+                read_panel().or(fallback)
+            } else {
+                fallback
+            };
+            if let Some(level) = level {
+                slider.block_signal(&handler);
+                let min = if hardware.get() { panel_minimum } else { SOFTWARE_BRIGHTNESS_MIN };
+                if slider.adjustment().lower() != min {
+                    slider.set_range(min, 100.0);
+                }
+                slider.set_value(level);
+                slider.unblock_signal(&handler);
             }
         }
-    }
-    None
-}
+    });
 
-fn read_output_brightness(_cfg: &DisplaysConfig, output: &DisplayOutputConfig) -> f64 {
-    if connector_has_hardware_backlight(&output.connector) {
-        if let Some(hw) = read_sysfs_backlight_pct() {
-            return hw;
+    // Mientras se muestre un monitor externo o se oculte la vista no hace falta sondear.
+    let timer = Cell::new(None::<glib::SourceId>);
+    let watch = Rc::new({
+        let hardware = hardware.clone();
+        let sync = sync.clone();
+        move |slider: &Scale| {
+            if let Some(id) = timer.take() {
+                id.remove();
+            }
+            if !slider.is_mapped() || !hardware.get() {
+                return;
+            }
+            let slider = slider.downgrade();
+            let sync = sync.clone();
+            timer.set(Some(glib::timeout_add_local(INTERVAL, move || {
+                let Some(slider) = slider.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                sync(&slider, None);
+                glib::ControlFlow::Continue
+            })));
         }
+    });
+    slider.connect_map({
+        let watch = watch.clone();
+        let sync = sync.clone();
+        move |slider| {
+            sync(slider, None);
+            watch(slider);
+        }
+    });
+    slider.connect_unmap({
+        let watch = watch.clone();
+        move |slider| watch(slider)
+    });
+
+    let slider = slider.clone();
+    move |output| {
+        let builtin = output.is_some_and(|out| is_builtin_connector_name(&out.connector));
+        if hardware.replace(builtin) != builtin {
+            watch(&slider);
+        }
+        sync(&slider, output.map(|out| out.brightness));
     }
-    output.brightness.clamp(5.0, 100.0)
 }
 
 fn apply_output_brightness(output_idx: usize, pct: f64) {
-    let clamped = pct.clamp(5.0, 100.0);
     let mut cfg = DisplaysConfig::load();
-    let mut connector = String::new();
-    if let Some(out) = cfg.outputs.get_mut(output_idx) {
-        connector = out.connector.clone();
-        out.brightness = clamped;
-        if out.primary {
-            cfg.brightness = clamped;
-        }
-    } else {
+    let Some(out) = cfg.outputs.get_mut(output_idx) else { return };
+    let hardware = connector_has_hardware_backlight(&out.connector);
+    let minimum = if hardware { panel_brightness_min_pct() } else { SOFTWARE_BRIGHTNESS_MIN };
+    let clamped = pct.clamp(minimum, 100.0);
+    out.brightness = clamped;
+    if out.primary {
         cfg.brightness = clamped;
     }
     let _ = cfg.save();
     let _ = IpcClient::send_command(IpcMessage::ReloadDisplayBrightness);
 
-    if connector_has_hardware_backlight(&connector) {
+    if hardware {
         malus_de_common::config::apply_hardware_backlight_pct(clamped);
     }
 }
@@ -263,6 +320,21 @@ fn make_card_separator() -> gtk4::Separator {
     gtk4::Separator::builder().css_classes(["mui-separator"]).margin_start(10).margin_end(10).build()
 }
 
+fn refresh_vrr(select: &Select, output: &DisplayOutputConfig) -> bool {
+    let choices = output.vrr_capability.choices();
+    if output.is_mirror() || choices.is_empty() {
+        return false;
+    }
+    let labels = choices.iter().map(|mode| match mode {
+        VrrMode::Off => t("settings_displays.vrr_off"),
+        VrrMode::Fullscreen => t("settings_displays.vrr_fullscreen"),
+        VrrMode::Always => t("settings_displays.vrr_always"),
+    }.to_owned()).collect();
+    let selected = choices.iter().position(|mode| *mode == output.vrr).unwrap_or(0);
+    select.set_items(labels, selected as u32);
+    true
+}
+
 /// Aplica un cambio que el monitor podría no admitir y vuelve atrás si nadie lo confirma.
 fn apply_with_confirmation(window: &ApplicationWindow, next: &DisplaysConfig, refresh: Rc<dyn Fn()>) {
     let before = DisplaysConfig::load();
@@ -396,6 +468,10 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     let bright_control = GtkBox::builder().spacing(6).build();
     bright_control.append(&sun("display-brightness-low-symbolic", 14));
     bright_control.append(&bright_slider);
+    let refresh_brightness = bind_brightness(&bright_slider, panel_brightness_min_pct(), read_sysfs_backlight_pct, {
+        let selected = selected_idx.clone();
+        move |level| schedule_output_brightness(selected.get(), level)
+    });
     bright_control.append(&sun("display-brightness-symbolic", 16));
     brightness.append(&list::row(t("settings_displays.brightness"), None, &bright_control));
     // Lo que sigue a la luz de la sala, solo si el equipo puede medirla.
@@ -443,11 +519,14 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     malus_de_ui::select::mark_while_open(&refresh_menu_btn, &refresh_popover);
     let refresh_card = list::Grouped::section(WIFI_CARD_SQUIRCLE_RADIUS);
     refresh_card.append(&list::row(t("settings_displays.refresh_rate"), None, &refresh_menu_btn));
-    let (hdr_row, _) = build_switch_row(
+    let vrr = Select::new(&[], 0);
+    let vrr_row = list::row(t("settings_displays.vrr_title"), None, vrr.widget());
+    refresh_card.append(&vrr_row);
+    let (hdr_row, hdr_sw) = build_switch_row(
         t("settings_displays.hdr_title"),
         Some(t("settings_displays.hdr_desc")),
         false,
-        true,
+        false,
         |_| {},
     );
     refresh_card.append(&hdr_row);
@@ -534,9 +613,10 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         let list_rows_c = list_rows_box.clone();
         let show_all_sw_c = show_all_res_sw.clone();
         let show_all_flag_c = show_all_res_flag(&show_all_modes);
-        let bright_sld_c = bright_slider.clone();
         let ref_val_c = refresh_val_lbl.clone();
         let ref_pop_c = refresh_popover.clone();
+        let vrr_c = vrr.clone();
+        let hdr_c = hdr_sw.clone();
         let slot_c = refresh_slot.clone();
         let (color_c, rotation_c, rot_card_c) = (color_picker.clone(), rotation.clone(), rot_card.clone());
         let (hdr_row_c, tv_card_c) = (hdr_row.clone(), tv_card.clone());
@@ -546,6 +626,9 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
             stage_c.refresh();
             let cfg = DisplaysConfig::load();
             if cfg.outputs.is_empty() {
+                vrr_row.set_visible(false);
+                hdr_row_c.set_visible(false);
+                refresh_brightness(None);
                 arrange_wrap_c.set_visible(false);
                 arrange_c.set_sensitive(false);
                 use_as_row_c.set_visible(false);
@@ -704,7 +787,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
             }
 
             // 3. Brillo (hardware sysfs o por pantalla en el compositor)
-            bright_sld_c.set_value(read_output_brightness(&cfg, output));
+            refresh_brightness(Some(output));
 
             // 5. Frecuencia de actualización (desde output.modes del DRM)
             let mut rates: Vec<f64> = output
@@ -745,8 +828,9 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
             // 6. Color, alto rango dinámico y giro
             color_c.reload(output);
-            let hdr = Edid::of_connector(&output.connector).is_some_and(|edid| edid.hdr);
-            hdr_row_c.set_visible(hdr);
+            vrr_row.set_visible(refresh_vrr(&vrr_c, output));
+            hdr_row_c.set_visible(output.hdr_capable && !output.is_mirror());
+            hdr_c.set_active(output.hdr);
             rotation_c.set_selected_silent(ROTATIONS.iter().position(|d| *d == output.rotation).unwrap_or(0) as u32);
             rot_card_c.set_visible(!is_builtin_connector(&output.connector) || output.rotation != 0);
             // La tele es de todo el equipo: sale una vez, en la pantalla principal.
@@ -766,6 +850,38 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
             if sel_c.replace(idx) != idx {
                 ref_c();
             }
+        });
+    }
+
+    {
+        let (win, sel, refresh) = (window.clone(), selected_idx.clone(), refresh_all.clone());
+        vrr.connect_changed(move |i| {
+            let mut next = DisplaysConfig::load();
+            let Some(out) = next.outputs.get_mut(sel.get()).filter(|out| !out.is_mirror()) else { return };
+            let Some(&mode) = out.vrr_capability.choices().get(i as usize) else { return };
+            out.vrr = mode;
+            if mode == VrrMode::Always {
+                apply_with_confirmation(&win, &next, refresh.clone());
+            } else {
+                save_displays_and_reload(&next);
+            }
+        });
+    }
+
+    {
+        let (win, sel, refresh) = (window.clone(), selected_idx.clone(), refresh_all.clone());
+        hdr_sw.connect_state_set(move |_, active| {
+            let mut next = DisplaysConfig::load();
+            let Some(out) = next.outputs.get_mut(sel.get()).filter(|o| o.hdr_capable && !o.is_mirror()) else {
+                return glib::Propagation::Stop;
+            };
+            out.hdr = active;
+            if active {
+                apply_with_confirmation(&win, &next, refresh.clone());
+            } else {
+                save_displays_and_reload(&next);
+            }
+            glib::Propagation::Proceed
         });
     }
 
@@ -800,17 +916,6 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
                 ref_c();
             }
             gtk4::glib::Propagation::Proceed
-        });
-    }
-
-    // Brillo, en segundo plano para que el control no se atasque
-    {
-        let sync_c = syncing_ui.clone();
-        let sel_c = selected_idx.clone();
-        bright_slider.connect_value_changed(move |slider| {
-            if !sync_c.get() {
-                schedule_output_brightness(sel_c.get(), slider.value());
-            }
         });
     }
 
@@ -936,6 +1041,83 @@ mod tests {
         assert!(list_scales(1.5, 3840).len() == 9 && list_scales(1.5, 3840).is_sorted());
         assert!(list_scales(1.53, 3840).contains(&1.53));
         assert_eq!(list_scales(1.0, 1920), [1.0, 1.125, 1.25, 1.5, 1.75]);
+    }
+
+    #[test]
+    fn brightness_follows_the_panel_without_writing_back() {
+        crate::gtk_test::run(|| {
+            let slider = Scale::with_range(Orientation::Horizontal, 5.0, 100.0, 1.0);
+            let panel = Rc::new(Cell::new(Some(55.0)));
+            let writes = Rc::new(RefCell::new(Vec::new()));
+            let minimum = 100.0 / 420.0;
+            let refresh = bind_brightness(
+                &slider,
+                minimum,
+                {
+                    let panel = panel.clone();
+                    move || panel.get()
+                },
+                {
+                    let writes = writes.clone();
+                    move |level| writes.borrow_mut().push(level)
+                },
+            );
+            let mut output = DisplayOutputConfig {
+                connector: "eDP-1".into(),
+                brightness: 80.0,
+                ..Default::default()
+            };
+            refresh(Some(&output));
+            assert_eq!(slider.value(), 55.0);
+
+            let window = gtk4::Window::builder().child(&slider).build();
+            window.present();
+            panel.set(Some(32.0));
+            let tick = || glib::MainContext::default().block_on(glib::timeout_future(Duration::from_millis(320)));
+            tick();
+            assert_eq!(slider.value(), 32.0);
+            slider.set_visible(false);
+            panel.set(Some(42.0));
+            tick();
+            assert_eq!(slider.value(), 32.0);
+            slider.set_visible(true);
+            assert_eq!(slider.value(), 42.0);
+            assert!(writes.borrow().is_empty());
+
+            slider.set_value(0.0);
+            refresh(Some(&output));
+            assert_eq!(slider.value(), minimum);
+            output.connector = "HDMI-A-1".into();
+            refresh(Some(&output));
+            tick();
+            assert_eq!(slider.value(), 80.0);
+            assert_eq!(slider.adjustment().lower(), 5.0);
+            assert_eq!(*writes.borrow(), [minimum]);
+            window.destroy();
+        });
+    }
+
+    #[test]
+    fn vrr_selection_tracks_the_monitor_without_writing_back() {
+        use malus_de_common::config::VrrCapability;
+        crate::gtk_test::run(|| {
+            let select = Select::new(&[], 0);
+            select.connect_changed(|_| panic!("actualizar las opciones no debe guardar"));
+            let mut out = DisplayOutputConfig::default();
+            assert!(!refresh_vrr(&select, &out));
+            out.vrr_capability = VrrCapability::Supported;
+            out.vrr = VrrMode::Always;
+            assert!(refresh_vrr(&select, &out));
+            assert_eq!(select.selected(), 2);
+            out.vrr_capability = VrrCapability::RequiresModeset;
+            assert!(refresh_vrr(&select, &out));
+            assert_eq!(select.selected(), 1);
+            out.vrr = VrrMode::Fullscreen;
+            assert!(refresh_vrr(&select, &out));
+            assert_eq!(select.selected(), 0);
+            out.mirror_of = Some("DP-1".into());
+            assert!(!refresh_vrr(&select, &out));
+        });
     }
 
     #[test]

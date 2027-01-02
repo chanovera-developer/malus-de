@@ -559,8 +559,8 @@ pub fn slider_icon(glyph: Glyph) -> CcGlyph {
     g
 }
 
-pub fn display_tile(brightness: f64) -> SliderTile {
-    let scale = slider(5.0, 100.0, brightness);
+pub fn display_tile(minimum: f64, brightness: f64) -> SliderTile {
+    let scale = slider(minimum, 100.0, brightness);
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .margin_start(15)
@@ -866,7 +866,7 @@ pub fn gallery_tile(kind: ControlWidgetKind, span: (u8, u8), (width, height): (i
             wrap(&tile.surface, &tile.body)
         }
         Display | KeyboardBrightness => {
-            let tile = if kind == Display { display_tile(70.0) } else { keyboard_tile(60.0) };
+            let tile = if kind == Display { display_tile(5.0, 70.0) } else { keyboard_tile(60.0) };
             tile.set_span(span);
             wrap(&tile.surface, &tile.body)
         }

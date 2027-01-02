@@ -25,6 +25,7 @@ enum SleepEvent {
     Preparing(Option<OwnedFd>),
     /// Despertó, o la suspensión se canceló.
     Resumed,
+    Lid(bool),
 }
 
 #[derive(Debug)]
@@ -36,6 +37,30 @@ struct Pending {
 #[derive(Debug, Default)]
 pub struct SleepState {
     pending: Option<Pending>,
+    pub lid: Lid,
+}
+
+/// logind ya suspende al cerrar la tapa sin pantallas externas. Con un
+/// monitor conectado suele ignorarla: ahí Malus decide según el adaptador.
+#[derive(Debug, Default)]
+pub struct Lid {
+    pub closed: bool,
+    pub external_only: bool,
+    requested: bool,
+}
+
+impl Lid {
+    /// Devuelve si hay que suspender. También se evalúa al desenchufar el
+    /// cargador o retirar la última pantalla sin abrir la tapa.
+    pub fn update(&mut self, on_battery: bool, external: bool) -> bool {
+        let was_external = self.external_only;
+        self.external_only = self.closed && external && !on_battery;
+        if !self.closed || self.external_only {
+            self.requested = false;
+            return false;
+        }
+        (external || was_external) && !std::mem::replace(&mut self.requested, true)
+    }
 }
 
 impl SleepState {
@@ -58,6 +83,13 @@ impl MalusState {
             tracing::error!("No se bloqueará al suspender: {err}");
             return;
         }
+        let lid = sender.clone();
+        std::thread::spawn(move || {
+            if let Err(err) = zbus::block_on(logind::watch_lid(&lid)) {
+                tracing::warn!("No se pudo seguir la tapa: {err}");
+                let _ = lid.send(SleepEvent::Lid(false));
+            }
+        });
         std::thread::spawn(move || {
             if let Err(err) = zbus::block_on(logind::watch(&sender)) {
                 tracing::error!("No se bloqueará al suspender: {err}");
@@ -67,6 +99,13 @@ impl MalusState {
 
     fn on_sleep_event(&mut self, event: SleepEvent) {
         match event {
+            SleepEvent::Lid(closed) => {
+                if self.sleep.lid.closed != closed {
+                    self.sleep.lid.closed = closed;
+                    self.idle.refresh_power_soon();
+                    if !closed { self.note_user_activity(); }
+                }
+            }
             SleepEvent::Preparing(inhibitor) => {
                 tracing::info!("😴 El equipo va a suspenderse");
                 self.sleep.pending = Some(Pending {
@@ -78,8 +117,21 @@ impl MalusState {
             SleepEvent::Resumed => {
                 tracing::info!("⏰ El equipo despertó");
                 self.sleep.pending = None;
+                self.note_user_activity();
             }
         }
+    }
+
+    /// La petición pasa por logind, nunca fuerza la suspensión ni pide
+    /// autenticación interactiva. PrepareForSleep sigue la ruta de bloqueo habitual.
+    pub fn request_suspend(&mut self, lid: bool) {
+        if self.sleep.is_waiting() || self.greeter_mode { return }
+        self.lock_before_sleep();
+        std::thread::spawn(move || {
+            if let Err(err) = zbus::block_on(logind::suspend(lid)) {
+                tracing::warn!("No se pudo suspender el equipo: {err}");
+            }
+        });
     }
 
     /// Deja suspender cuando ya es seguro. `desktop_hidden`: ninguna pantalla muestra el
@@ -109,15 +161,43 @@ mod logind {
     use super::*;
     use futures_lite::StreamExt;
 
+    async fn manager(bus: &zbus::Connection) -> zbus::Result<zbus::Proxy<'_>> {
+        zbus::Proxy::new(bus, "org.freedesktop.login1", "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager").await
+    }
+
+    pub(super) async fn watch_lid(events: &Sender<SleepEvent>) -> zbus::Result<()> {
+        let bus = zbus::Connection::system().await?;
+        let service = manager(&bus).await?;
+        let mut changes = service.receive_property_changed::<bool>("LidClosed").await;
+        while let Some(change) = changes.next().await {
+            if events.send(SleepEvent::Lid(change.get().await?)).is_err() { break }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn suspend(lid: bool) -> zbus::Result<()> {
+        let bus = zbus::Connection::system().await?;
+        let service = manager(&bus).await?;
+        suspend_with(&service, lid).await
+    }
+
+    pub(super) async fn suspend_with(service: &zbus::Proxy<'_>, lid: bool) -> zbus::Result<()> {
+        if service.get_property::<bool>("PreparingForSleep").await?
+            || (lid && !service.get_property::<bool>("LidClosed").await?)
+        {
+            return Ok(());
+        }
+        let blocked: String = service.get_property("BlockInhibited").await?;
+        if blocked.split(':').any(|what| what == "sleep" || (!lid && what == "idle")) {
+            return Ok(());
+        }
+        service.call("Suspend", &(false,)).await
+    }
+
     pub(super) async fn watch(events: &Sender<SleepEvent>) -> zbus::Result<()> {
         let connection = zbus::Connection::system().await?;
-        let manager = zbus::Proxy::new(
-            &connection,
-            "org.freedesktop.login1",
-            "/org/freedesktop/login1",
-            "org.freedesktop.login1.Manager",
-        )
-        .await?;
+        let manager = manager(&connection).await?;
         // Antes de pedir el inhibidor, para no perder ningún aviso.
         let mut signals = manager.receive_signal("PrepareForSleep").await?;
         let mut inhibitor = inhibit(&manager).await;
@@ -160,6 +240,96 @@ mod logind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lid_keeps_the_external_desktop_only_while_powered() {
+        let mut lid = Lid::default();
+        assert!(!lid.update(false, true));
+        lid.closed = true;
+        assert!(!lid.update(false, true));
+        assert!(lid.external_only);
+        assert!(lid.update(true, true));
+        assert!(!lid.external_only);
+        assert!(!lid.update(true, true));
+        lid.closed = false;
+        assert!(!lid.update(true, true));
+        lid.closed = true;
+        assert!(!lid.update(false, true));
+        assert!(lid.update(false, false));
+        assert!(!lid.update(false, false));
+    }
+
+    #[test]
+    fn normal_closure_is_left_to_logind_and_reopening_restores_the_panel() {
+        let mut lid = Lid { closed: true, ..Default::default() };
+        assert!(!lid.update(true, false));
+        assert!(!lid.external_only);
+        assert!(!lid.update(false, true));
+        assert!(lid.external_only);
+        lid.closed = false;
+        assert!(!lid.update(false, true));
+        assert!(!lid.external_only);
+    }
+
+    struct FakePower {
+        blocked: String,
+        requests: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    }
+
+    #[zbus::interface(name = "org.malus_de.TestPower")]
+    impl FakePower {
+        #[zbus(property)]
+        fn preparing_for_sleep(&self) -> bool { false }
+
+        #[zbus(property)]
+        fn lid_closed(&self) -> bool { false }
+
+        #[zbus(property)]
+        fn block_inhibited(&self) -> String { self.blocked.clone() }
+
+        fn suspend(&self, interactive: bool) {
+            assert!(!interactive);
+            self.requests.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    #[ignore = "requiere dbus-run-session"]
+    fn simulated_suspend_respects_inhibitors_and_rechecks_lid() {
+        use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
+        let requests = Arc::new(AtomicU32::new(0));
+        zbus::block_on(async {
+            let mut builder = zbus::connection::Builder::session().unwrap();
+            for (path, blocked) in [("/free", ""), ("/busy", "shutdown:sleep"), ("/idle", "idle")] {
+                builder = builder.serve_at(path, FakePower {
+                    blocked: blocked.into(), requests: requests.clone(),
+                }).unwrap();
+            }
+            let server = builder.build().await.unwrap();
+            let bus = zbus::Connection::session().await.unwrap();
+            for (path, lid, count) in [("/busy", false, 0), ("/idle", false, 0),
+                ("/free", true, 0), ("/free", false, 1)] {
+                let proxy = zbus::Proxy::new(&bus, server.unique_name().unwrap().as_str(), path,
+                    "org.malus_de.TestPower").await.unwrap();
+                logind::suspend_with(&proxy, lid).await.unwrap();
+                assert_eq!(requests.load(Ordering::Relaxed), count);
+            }
+        })
+    }
+
+    #[test]
+    #[ignore = "necesita logind con sensor de tapa"]
+    fn real_logind_reports_lid() {
+        use futures_lite::StreamExt;
+        zbus::block_on(async {
+            let bus = zbus::Connection::system().await.unwrap();
+            let manager = zbus::Proxy::new(&bus, "org.freedesktop.login1", "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager").await.unwrap();
+            let mut changes = manager.receive_property_changed::<bool>("LidClosed").await;
+            let lid = changes.next().await.unwrap().get().await.unwrap();
+            assert_eq!(lid, manager.get_property::<bool>("LidClosed").await.unwrap());
+        })
+    }
 
     /// Con el logind real, sin suspender: `cargo test -p malus-de-compositor real_logind -- --ignored`
     #[test]

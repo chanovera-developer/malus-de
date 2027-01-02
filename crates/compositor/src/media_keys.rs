@@ -832,16 +832,16 @@ impl MediaKeysState {
             self.cached_brightness_pct =
                 malus_de_common::config::read_hardware_or_config_brightness();
         }
-        let target = (self.cached_brightness_pct + delta_pct).clamp(5.0, 100.0);
+        let target = malus_de_common::config::set_global_and_outputs_brightness(
+            self.cached_brightness_pct + delta_pct,
+        );
         self.cached_brightness_pct = target;
-
-        malus_de_common::config::set_global_and_outputs_brightness(target);
 
         self.show_osd(
             output_name,
             OsdIconKind::Brightness,
             t("compositor.osd.brightness"),
-            format!("{}%", target.round() as i32),
+            malus_de_common::config::brightness_label(target),
             Some(target),
             false,
             now,

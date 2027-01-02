@@ -79,8 +79,11 @@ impl Edid {
             let mut at = 4;
             while at < end {
                 let (kind, length) = (extension[at] >> 5, usize::from(extension[at] & 0x1f));
+                if at + 1 + length > end {
+                    break;
+                }
                 // Bloque de metadatos HDR: el bit de PQ (SMPTE ST 2084).
-                if kind == 7 && length >= 2 && at + 2 < 128 && extension[at + 1] == 6 && extension[at + 2] & 0x04 != 0 {
+                if kind == 7 && length >= 2 && extension[at + 1] == 6 && extension[at + 2] & 0x04 != 0 {
                     out.hdr = true;
                 }
                 at += length + 1;

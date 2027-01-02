@@ -769,6 +769,7 @@ pub struct MalusState {
     pub modifier_tap: Option<crate::mission_keys::ModifierTap>,
     pub shortcuts: crate::shortcut_actions::ShortcutState,
     pub key_remap: crate::key_remap::KeyRemap,
+    pub colors: crate::color_management::Colors,
     pub text_inputs: crate::text_input::TextInputs,
     pub keyboard_light: crate::keyboard_light::KeyboardLight,
     /// Tono de las pantallas: Night Shift y su horario.
@@ -1879,6 +1880,7 @@ fn parse_reduced_motion(settings: &str) -> bool {
 /// «Reducir movimiento» (Ajustes > Accesibilidad > Movimiento): las animaciones de modales pasan a
 /// ser solo fundido (ADR 0021). Se relee el keyfile como mucho cada 500 ms y solo si cambió.
 pub fn is_reduced_motion() -> bool {
+    if crate::idle::reduce_motion_for_power() { return true; }
     static CACHE: OnceLock<Mutex<Option<(Instant, Option<std::time::SystemTime>, bool)>>> =
         OnceLock::new();
     let mut cached = CACHE
@@ -2562,6 +2564,7 @@ impl MalusState {
             modifier_tap: None,
             shortcuts: Default::default(),
             key_remap: Default::default(),
+            colors: Default::default(),
             text_inputs: Default::default(),
             keyboard_light: Default::default(),
             tone: Default::default(),
@@ -11900,7 +11903,12 @@ impl CompositorHandler for MalusState {
         );
     }
 
+    fn destroyed(&mut self, surface: &WlSurface) {
+        self.colors.remove(surface);
+    }
+
     fn commit(&mut self, surface: &WlSurface) {
+        self.colors.commit(surface);
         let mut matched_outputs: Vec<String> = Vec::new();
         for output in self.space.outputs() {
             let layer_map = smithay::desktop::layer_map_for_output(output);

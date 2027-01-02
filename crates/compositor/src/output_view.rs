@@ -5,15 +5,25 @@
 use std::sync::atomic::{AtomicU16, Ordering};
 
 use smithay::backend::allocator::{dmabuf::Dmabuf, Fourcc};
-use smithay::backend::renderer::gles::{GlesError, GlesRenderer, GlesTexture};
+use smithay::backend::renderer::gles::{GlesError, GlesRenderer, GlesTexture, GlesTexProgram, Uniform, UniformName, UniformType};
 use smithay::backend::renderer::{Bind, Color32F, Frame, Offscreen, Renderer, Texture};
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
 
 use malus_de_common::config::{DisplayOutputConfig, DisplaysConfig};
 
+pub fn hdr_program(renderer: &mut GlesRenderer) -> Result<GlesTexProgram, GlesError> {
+    renderer.compile_custom_texture_shader(include_str!("hdr_output.frag"), &[
+        UniformName::new("gains", UniformType::_3f),
+        UniformName::new("invert", UniformType::_1f),
+    ])
+}
+
 #[derive(Default)]
 pub struct OutputView {
+    pub hdr: Option<GlesTexProgram>,
+    pub hdr_gains: [f32; 3],
+    pub hdr_invert: bool,
     /// Lo que mide el panel, sin girar.
     pub panel: Size<i32, Physical>,
     /// Grados que se gira la imagen en el sentido de las agujas del reloj.
@@ -72,18 +82,29 @@ impl OutputView {
         self.rotation != 0
     }
 
+    /// Comprobar que la GPU puede renderizar en coma flotante antes de cambiar el monitor.
+    pub fn prepare_hdr(&mut self, renderer: &mut GlesRenderer) -> bool {
+        let size = self.shown_size();
+        let Ok(mut texture): Result<GlesTexture, _> =
+            renderer.create_buffer(Fourcc::Abgr16161616f, (size.w, size.h).into()) else { return false };
+        if renderer.bind(&mut texture).is_err() { return false; }
+        self.scene = Some(texture);
+        true
+    }
+
     /// Dónde dibujar el fotograma si no puede ir directo a la pantalla. `None`, y se olvida lo que
     /// hubiera, si puede.
     pub fn begin(&mut self, renderer: &mut GlesRenderer, mirrored: bool) -> Option<GlesTexture> {
-        if !mirrored && !self.is_turned() {
+        if self.hdr.is_none() && !mirrored && !self.is_turned() {
             self.scene = None;
             return None;
         }
         let size = self.shown_size();
-        let same = |t: &GlesTexture| (t.width() as i32, t.height() as i32) == (size.w, size.h);
+        let format = if self.hdr.is_some() { Fourcc::Abgr16161616f } else { Fourcc::Abgr8888 };
+        let same = |t: &GlesTexture| t.format() == Some(format) && (t.width() as i32, t.height() as i32) == (size.w, size.h);
         if !self.scene.as_ref().is_some_and(same) {
             self.scene = renderer
-                .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
+                .create_buffer(format, (size.w, size.h).into())
                 .inspect_err(|err| tracing::warn!("Sin memoria para girar o duplicar la pantalla: {err:?}"))
                 .ok();
         }
@@ -134,7 +155,15 @@ impl OutputView {
         frame.clear(Color32F::new(0.0, 0.0, 0.0, 1.0), &[screen])?;
         let whole = [Rectangle::from_size(to.size)];
         let source = Rectangle::from_size((f64::from(from.w), f64::from(from.h)).into());
-        frame.render_texture_from_to(scene, source, to, &whole, &whole, Transform::Normal, 1.0, None, &[])?;
+        if let Some(program) = &self.hdr {
+            let uniforms = [
+                Uniform::new("gains", self.hdr_gains),
+                Uniform::new("invert", if self.hdr_invert { 1.0f32 } else { 0.0 }),
+            ];
+            frame.render_texture_from_to(scene, source, to, &whole, &whole, Transform::Normal, 1.0, Some(program), &uniforms)?;
+        } else {
+            frame.render_texture_from_to(scene, source, to, &whole, &whole, Transform::Normal, 1.0, None, &[])?;
+        }
         let sync = frame.finish()?;
         if wait {
             let _ = sync.wait();
@@ -193,6 +222,53 @@ mod tests {
         let view = OutputView::new((3840, 2160).into(), Some(&output));
         assert_eq!(view.shown_size(), (2160, 3840).into());
         assert_eq!(OutputView::new((3840, 2160).into(), None).shown_size(), (3840, 2160).into());
+    }
+
+    #[test]
+    #[ignore = "necesita un nodo de renderizado EGL"]
+    fn hdr_mixed_scene_keeps_highlights_above_sdr_white() {
+        use crate::window_corners::WindowSquircleShader;
+        use smithay::backend::allocator::gbm::GbmDevice;
+        use smithay::backend::egl::{EGLContext, EGLDisplay};
+        use smithay::backend::renderer::{ExportMem, ImportMem};
+
+        let node = std::fs::OpenOptions::new().read(true).write(true).open("/dev/dri/renderD128").unwrap();
+        let display = unsafe { EGLDisplay::new(GbmDevice::new(node).unwrap()) }.unwrap();
+        let mut renderer = unsafe { GlesRenderer::new(EGLContext::new(&display).unwrap()) }.unwrap();
+        let mut view = OutputView::new((12, 4).into(), None);
+        view.hdr = Some(hdr_program(&mut renderer).unwrap());
+        view.hdr_gains = [1.0; 3];
+        assert!(view.prepare_hdr(&mut renderer));
+        let mut scene = view.begin(&mut renderer, false).unwrap();
+        let pq = WindowSquircleShader::pq(&mut renderer, true).unwrap();
+        WindowSquircleShader::pq(&mut renderer, false).unwrap();
+        // 192/255 PQ equivale a unos 1010 cd/m².
+        let input = renderer.import_memory(&[192, 192, 192, 255], Fourcc::Abgr8888, (1, 1).into(), false).unwrap();
+        {
+            let mut bound = renderer.bind(&mut scene).unwrap();
+            let mut frame = renderer.render(&mut bound, view.panel, Transform::Normal).unwrap();
+            let black = Rectangle::from_size((4,4).into());
+            let bright = Rectangle::new((8,0).into(), black.size);
+            frame.clear(Color32F::new(1.0, 1.0, 1.0, 1.0), &[Rectangle::from_size(view.panel)]).unwrap();
+            frame.clear(Color32F::new(0.0, 0.0, 0.0, 1.0), &[black]).unwrap();
+            pq.apply_to_frame(&mut frame, bright.size, (0,0).into(), bright.size, 0);
+            frame.render_texture_from_to(&input, Rectangle::from_size((1.0,1.0).into()), bright,
+                &[black], &[black], Transform::Normal, 1.0, None, &[]).unwrap();
+            frame.clear_tex_program_override();
+            let _ = frame.finish().unwrap();
+        }
+        let mut panel: GlesTexture = renderer.create_buffer(Fourcc::Abgr2101010, (12,4).into()).unwrap();
+        view.draw(&mut renderer, &scene, &mut panel, true).unwrap();
+        let bound = renderer.bind(&mut panel).unwrap();
+        let copy = renderer.copy_framebuffer(&bound, Rectangle::from_size((12,4).into()), Fourcc::Abgr2101010).unwrap();
+        let pixels = renderer.map_texture(&copy).unwrap();
+        for (x, expected) in [(2, 0), (6, 594), (10, 770)] {
+            let pixel = u32::from_ne_bytes(pixels[4*x..4*x+4].try_into().unwrap());
+            for shift in [0,10,20] {
+                let value = ((pixel >> shift) & 1023u32) as i32;
+                assert!((value - expected).abs() <= 4, "x={x}, canal {shift}: {value} vs {expected}");
+            }
+        }
     }
 
     /// Dibujado de verdad: la esquina roja de arriba a la izquierda acaba donde toca, y tocar ahí

@@ -85,6 +85,8 @@ struct Pane {
     showing: Cell<bool>,
     battery: Rc<Select>,
     adapter: Rc<Select>,
+    suspend_battery: Rc<Select>,
+    suspend_ac: Rc<Select>,
     password: Rc<Select>,
     hints: MacSwitch,
     hint_note: Label,
@@ -131,6 +133,8 @@ pub fn create_lockscreen_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc
         showing: Cell::new(false),
         battery: Select::new(&display, 0),
         adapter: Select::new(&display, 0),
+        suspend_battery: Select::new(&display, 0),
+        suspend_ac: Select::new(&display, 0),
         password: Select::new(&password, 0),
         hints: MacSwitch::new(false),
         hint_note: small(),
@@ -152,6 +156,14 @@ pub fn create_lockscreen_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc
         select_row(t("settings_lockscreen.display_off_ac"), &pane.adapter),
         select_row(t("settings_lockscreen.require_password"), &pane.password),
     ]));
+
+    column.append(&rows(&[
+        select_row(t("settings_lockscreen.suspend_battery"), &pane.suspend_battery),
+        select_row(t("settings_lockscreen.suspend_ac"), &pane.suspend_ac),
+    ]));
+    let sleep_note = note(t("settings_lockscreen.suspend_note"));
+    sleep_note.set_margin_start(INSET);
+    column.append(&sleep_note);
 
     let message_end = GtkBox::builder().spacing(10).valign(Align::Center).build();
     message_end.append(pane.message.widget());
@@ -198,6 +210,8 @@ impl Pane {
         };
         pick(&self.battery, |cfg, i| cfg.battery_display_off_secs = DISPLAY_OFF_OPTIONS[i].1);
         pick(&self.adapter, |cfg, i| cfg.ac_display_off_secs = DISPLAY_OFF_OPTIONS[i].1);
+        pick(&self.suspend_battery, |cfg, i| cfg.battery_suspend_secs = DISPLAY_OFF_OPTIONS[i].1);
+        pick(&self.suspend_ac, |cfg, i| cfg.ac_suspend_secs = DISPLAY_OFF_OPTIONS[i].1);
         pick(&self.password, |cfg, i| cfg.require_password_after_secs = REQUIRE_PASSWORD_OPTIONS[i].1);
         let flip = |switch: &MacSwitch, act: fn(&Rc<Self>, bool)| {
             let pane = self.clone();
@@ -251,6 +265,8 @@ impl Pane {
         self.showing.set(true);
         self.battery.set_selected_silent(option_for(DISPLAY_OFF_OPTIONS, cfg.battery_display_off_secs));
         self.adapter.set_selected_silent(option_for(DISPLAY_OFF_OPTIONS, cfg.ac_display_off_secs));
+        self.suspend_battery.set_selected_silent(option_for(DISPLAY_OFF_OPTIONS, cfg.battery_suspend_secs));
+        self.suspend_ac.set_selected_silent(option_for(DISPLAY_OFF_OPTIONS, cfg.ac_suspend_secs));
         self.password.set_selected_silent(option_for(REQUIRE_PASSWORD_OPTIONS, cfg.require_password_after_secs));
         self.hints.set_active(cfg.show_password_hints);
         self.hint_note.set_text(t("settings_lockscreen.no_hint"));

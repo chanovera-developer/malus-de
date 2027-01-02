@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use malus_de_common::battery::settings::BatterySettingsConfig;
 use malus_de_common::config::{LockScreenConfig, PrivacyConfig};
 use malus_de_common::ipc::IpcMessage;
 use smithay::desktop::{find_popup_root_surface, layer_map_for_output, PopupKind};
@@ -218,6 +219,7 @@ pub struct DbusInhibitors {
     apps: Mutex<HashMap<u32, (String, String)>>,
     next_cookie: AtomicU32,
     logind_idle: AtomicBool,
+    logind_sleep: AtomicBool,
     simulated_activity: AtomicBool,
 }
 
@@ -278,6 +280,46 @@ pub struct IdleState {
     told_off: bool,
     told_shared: bool,
     logout: IdleLogout,
+    energy: BatterySettingsConfig,
+    energy_mtime: Option<SystemTime>,
+    suspend: SuspendTimer,
+}
+
+/// Un inhibidor de suspensión no impide apagar la pantalla ni pedir contraseña.
+#[derive(Default)]
+struct SuspendTimer {
+    inhibited_at: Option<Instant>,
+    asked: bool,
+}
+
+impl SuspendTimer {
+    fn due(&mut self, now: Instant, idle: Duration, seconds: u32, inhibited: bool) -> bool {
+        if inhibited {
+            self.inhibited_at = Some(now);
+        }
+        let elapsed = self.inhibited_at.map_or(idle, |t| idle.min(now.saturating_duration_since(t)));
+        if seconds == 0 || elapsed < Duration::from_secs(seconds.into()) {
+            self.asked = false;
+            return false;
+        }
+        !std::mem::replace(&mut self.asked, true)
+    }
+}
+
+fn suspend_seconds(cfg: &LockScreenConfig, energy: &BatterySettingsConfig, on_battery: bool) -> u32 {
+    if on_battery {
+        cfg.battery_suspend_secs
+    } else if energy.prevent_sleep_on_ac_display_off {
+        0
+    } else {
+        cfg.ac_suspend_secs
+    }
+}
+
+static SAVER_MOTION: AtomicBool = AtomicBool::new(false);
+
+pub fn reduce_motion_for_power() -> bool {
+    SAVER_MOTION.load(Ordering::Relaxed)
 }
 
 /// «Cerrar sesión tras inactividad» (Privacidad y seguridad > Avanzado).
@@ -346,6 +388,9 @@ impl IdleState {
             told_off: false,
             told_shared: false,
             logout: IdleLogout::load(),
+            energy_mtime: modified(&BatterySettingsConfig::config_path()),
+            energy: BatterySettingsConfig::load(),
+            suspend: SuspendTimer::default(),
         }
     }
 
@@ -385,11 +430,39 @@ impl IdleState {
         self.woke_at.map(|at| now.saturating_duration_since(at))
     }
 
+    pub fn refresh_power_soon(&mut self) {
+        self.power_check_at = Instant::now();
+    }
+
+    pub fn on_battery(&self) -> bool {
+        self.on_battery
+    }
+
+    pub fn prefer_sdr(&self) -> bool {
+        self.on_battery && self.energy.optimize_video_streaming_on_battery
+    }
+
+    pub fn dim_on_battery(&self) -> bool {
+        self.on_battery && self.energy.dim_display_on_battery
+    }
+
+    fn suspend_due(&mut self, now: Instant, inhibited: bool) -> bool {
+        let seconds = suspend_seconds(&self.config, &self.energy, self.on_battery);
+        let blocked = inhibited || self.dbus.logind_sleep.load(Ordering::Relaxed);
+        self.suspend.due(now, self.machine.time_idle(now), seconds, blocked)
+    }
+
     fn refresh_config(&mut self, now: Instant) {
         let mut changed = false;
         if now >= self.config_check_at {
             self.config_check_at = now + CONFIG_CHECK;
             self.logout.reload();
+            let energy_mtime = modified(&BatterySettingsConfig::config_path());
+            if energy_mtime != self.energy_mtime {
+                self.energy_mtime = energy_mtime;
+                self.energy = BatterySettingsConfig::load();
+                self.power_check_at = now;
+            }
             let mtime = modified(&self.config_path);
             if mtime != self.config_mtime {
                 self.config_mtime = mtime;
@@ -399,7 +472,15 @@ impl IdleState {
         }
         if now >= self.power_check_at {
             self.power_check_at = now + POWER_CHECK;
-            let on_battery = runs_on_battery(Path::new(POWER_SUPPLY_DIR));
+            let pack = malus_de_common::battery::from_sysfs(Path::new(POWER_SUPPLY_DIR));
+            let on_battery = pack.as_ref().map_or_else(
+                || runs_on_battery(Path::new(POWER_SUPPLY_DIR)), |pack| !pack.plugged,
+            );
+            SAVER_MOTION.store(
+                self.energy.reduce_motion_on_saver
+                    && self.energy.low_power.active(!on_battery, pack.map_or(100, |p| p.level)),
+                Ordering::Relaxed,
+            );
             if on_battery != self.on_battery {
                 self.on_battery = on_battery;
                 changed = true;
@@ -537,12 +618,8 @@ impl MalusState {
     }
 
     /// Avanza la inactividad y bloquea la sesión cuando toca. Va en cada vuelta del bucle.
-    pub fn tick_idle(&mut self, now: Instant) {
-        // La pantalla de inicio de sesión no se apaga: ahí un fallo dejaría sin entrar.
-        if self.greeter_mode {
-            return;
-        }
-        self.idle.refresh_config(now);
+    /// Devuelve si corresponde suspender la máquina en esta vuelta.
+    pub fn tick_idle(&mut self, now: Instant) -> bool {
         // Al volver de una suspensión hay alguien delante, aunque lo despertara con el botón de
         // encendido, que no llega como entrada: sin esto la pantalla seguiría apagada.
         let slept = time_suspended();
@@ -553,6 +630,17 @@ impl MalusState {
             self.idle.woke_at = Some(now);
         }
         self.idle.slept = slept;
+        if self.greeter_mode {
+            // Sin sesión que bloquear ni suspender. Los eventos de entrada siguen
+            // pasando por el mismo mecanismo de encendido que en el escritorio.
+            let timeouts = IdleTimeouts {
+                display_off: Some(Duration::from_secs(600)),
+                lock_after: None,
+            };
+            self.idle.machine.tick(now, timeouts, false, false);
+            return false;
+        }
+        self.idle.refresh_config(now);
         if self.idle.dbus.simulated_activity.swap(false, Ordering::Relaxed)
             && !self.idle.displays_off()
         {
@@ -572,7 +660,9 @@ impl MalusState {
         if phase != before {
             tracing::info!("💤 Inactividad: {before:?} → {phase:?}");
         }
-        if lock {
+        let suspend = self.idle.suspend_due(now, inhibited);
+        // La ruta de suspensión oculta el escritorio y lanza su propio bloqueo.
+        if lock && !suspend {
             self.lock_session_with_reason("idle");
         }
         // Encendidas por un aviso, sigue sin haber nadie delante.
@@ -584,6 +674,7 @@ impl MalusState {
             tracing::info!("🚪 Inactividad: se pide cerrar la sesión");
             self.ipc_broadcaster.broadcast(&IpcMessage::IdleLogout { locked });
         }
+        suspend
     }
 
     /// Llega un aviso y se quiere ver aunque las pantallas estén apagadas.
@@ -766,7 +857,10 @@ mod dbus {
             .receive_property_changed::<String>("BlockInhibited")
             .await;
         while let Some(change) = changes.next().await {
-            let idle = change.get().await?.split(':').any(|what| what == "idle");
+            let blocked = change.get().await?;
+            let idle = blocked.split(':').any(|what| what == "idle");
+            let sleep = blocked.split(':').any(|what| what == "sleep");
+            inhibitors.logind_sleep.store(sleep, Ordering::Relaxed);
             inhibitors.logind_idle.store(idle, Ordering::Relaxed);
         }
         Ok(())
@@ -922,6 +1016,33 @@ mod tests {
     }
 
     #[test]
+    fn suspension_is_opt_in_for_each_source_and_respects_ac_prevention() {
+        let mut cfg = LockScreenConfig::default();
+        let mut power = BatterySettingsConfig::default();
+        assert_eq!(suspend_seconds(&cfg, &power, true), 0);
+        assert_eq!(suspend_seconds(&cfg, &power, false), 0);
+        cfg.battery_suspend_secs = 300;
+        cfg.ac_suspend_secs = 1800;
+        assert_eq!(suspend_seconds(&cfg, &power, false), 1800);
+        power.prevent_sleep_on_ac_display_off = true;
+        assert_eq!(suspend_seconds(&cfg, &power, false), 0);
+        assert_eq!(suspend_seconds(&cfg, &power, true), 300);
+    }
+
+    #[test]
+    fn suspension_waits_for_inhibitors_and_only_fires_once_per_absence() {
+        let now = Instant::now();
+        let mut timer = SuspendTimer::default();
+        assert!(!timer.due(now, 601 * S, 0, false));
+        assert!(!timer.due(now, 601 * S, 60, true));
+        assert!(!timer.due(now + 59 * S, 660 * S, 60, false));
+        assert!(timer.due(now + 60 * S, 661 * S, 60, false));
+        assert!(!timer.due(now + 90 * S, 691 * S, 60, false));
+        assert!(!timer.due(now + 92 * S, S, 60, false));
+        assert!(timer.due(now + 151 * S, 60 * S, 60, false));
+    }
+
+    #[test]
     fn the_fade_is_gradual_and_ends() {
         let t0 = Instant::now();
         let mut m = IdleMachine::new(t0);
@@ -1002,6 +1123,25 @@ mod tests {
         until("inhibidor de logind", &|| d.logind_idle.load(Ordering::Relaxed));
         inhibit.wait().unwrap();
         until("fin del inhibidor", &|| !d.logind_idle.load(Ordering::Relaxed));
+        let mut sleep = std::process::Command::new("systemd-inhibit")
+            .args(["--what=sleep", "--who=Prueba de Malus", "--why=prueba", "--mode=block", "sleep", "2"])
+            .spawn().unwrap();
+        until("inhibidor de suspensión", &|| d.logind_sleep.load(Ordering::Relaxed));
+        assert!(!d.logind_idle.load(Ordering::Relaxed));
+        sleep.wait().unwrap();
+        until("fin del inhibidor de suspensión", &|| !d.logind_sleep.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn hdr_battery_policy_only_forces_sdr_when_unplugged_and_enabled() {
+        let mut idle = IdleState::new();
+        idle.on_battery = true;
+        idle.energy.optimize_video_streaming_on_battery = false;
+        assert!(!idle.prefer_sdr());
+        idle.energy.optimize_video_streaming_on_battery = true;
+        assert!(idle.prefer_sdr());
+        idle.on_battery = false;
+        assert!(!idle.prefer_sdr());
     }
 
     #[test]

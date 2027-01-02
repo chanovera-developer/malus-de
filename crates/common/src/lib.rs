@@ -12,6 +12,7 @@ pub mod assistant;
 pub mod archive;
 pub mod audio;
 pub mod autostart;
+pub mod battery;
 pub mod calc;
 pub mod canopy;
 pub mod clipboard;

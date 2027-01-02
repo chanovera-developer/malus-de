@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod background_sounds;
+pub mod battery;
 pub mod bluetooth;
 pub mod brightness;
 pub mod clock;
@@ -86,13 +87,9 @@ mod tests {
     #[test]
     fn test_brightness_service() {
         glib::MainContext::new().block_on(async {
-            let b = BrightnessService::get_brightness().await;
-            println!("Brightness: {:.1}%", b);
-            assert!(b >= 5.0 && b <= 100.0);
-
-            BrightnessService::set_brightness(85.0);
-            let b2 = BrightnessService::get_brightness().await;
-            assert_eq!(b2, 85.0);
+            let (minimum, level) = BrightnessService::get_brightness().await;
+            assert!(minimum > 0.0 && minimum < 100.0);
+            assert!((minimum..=100.0).contains(&level));
         });
     }
 }

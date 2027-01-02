@@ -718,6 +718,13 @@ mod tests {
     fn inactivity_turns_the_display_off_and_locks() {
         let mut rig = Rig::new(&[("DP-1", 0)]);
         let secs = Duration::from_secs;
+        // Incluso en el escritorio virtual la fuente de alimentación es la del equipo.
+        let cfg = malus_de_common::config::LockScreenConfig::load();
+        let off = u64::from(if rig.state.idle.on_battery() {
+            cfg.battery_display_off_secs
+        } else {
+            cfg.ac_display_off_secs
+        });
         if let Some(path) = std::env::var_os("MALUS_TEST_INHIBITOR") {
             println!("1. Una ventana pide no apagar la pantalla");
             let app = rig.spawn(Path::new(&path));
@@ -729,7 +736,7 @@ mod tests {
             let win = rig.state.space.elements().next().unwrap().clone();
             rig.state.space.unmap_elem(&win);
             rig.state.note_user_activity();
-            rig.state.tick_idle(Instant::now() + secs(601));
+            rig.state.tick_idle(Instant::now() + secs(off + 1));
             assert!(rig.state.idle.displays_off());
             rig.state.note_user_activity();
             println!("3. Y cerrada también");
@@ -741,9 +748,9 @@ mod tests {
         println!("4. Apagar, y encender con una tecla que no llega a las apps");
         const ENTER: u32 = 28 + 8;
         rig.state.note_user_activity();
-        rig.state.tick_idle(Instant::now() + secs(571));
+        rig.state.tick_idle(Instant::now() + secs(off - 29));
         assert!(!rig.state.idle.displays_off());
-        rig.state.tick_idle(Instant::now() + secs(601));
+        rig.state.tick_idle(Instant::now() + secs(off + 1));
         assert!(rig.state.idle.displays_off());
         assert!(rig.state.idle_ignores_motion(1.0, 0.0));
         assert!(rig.state.idle.displays_off(), "un roce encendió la pantalla");
@@ -754,11 +761,11 @@ mod tests {
         assert!(!rig.state.idle_swallows_key(ENTER, false));
 
         println!("5. Bloquear cinco minutos después de apagar");
-        rig.state.tick_idle(Instant::now() + secs(601));
-        rig.state.tick_idle(Instant::now() + secs(890));
+        rig.state.tick_idle(Instant::now() + secs(off + 1));
+        rig.state.tick_idle(Instant::now() + secs(off + 290));
         rig.run(Duration::from_millis(500));
         assert!(!rig.state.is_session_locked());
-        rig.state.tick_idle(Instant::now() + secs(902));
+        rig.state.tick_idle(Instant::now() + secs(off + 302));
         rig.until("sesión bloqueada", 15, |s| s.is_session_locked());
         rig.until("pantalla de bloqueo", 10, |s| s.lock_focus_surface().is_some());
     }

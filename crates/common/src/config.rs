@@ -1,9 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
 #[cfg(not(test))]
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 /// Alto lógico de la barra de menús en píxeles.
 ///
@@ -3388,7 +3387,7 @@ impl Default for MenuBarConfig {
             canopy: false,
             wifi: false,
             bluetooth: false,
-            battery: false,
+            battery: true,
             airdrop: false,
             focus: false,
             focus_mode: 1,
@@ -5752,7 +5751,7 @@ pub struct DisplaysConfig {
     /// Escala maestra aplicada al monitor principal (1.0 = 100%, 1.666667 = 166.7%, 2.0 = 200%)
     #[serde(default = "default_master_scale")]
     pub master_scale: f64,
-    /// Nivel de brillo de pantalla configurado (5.0 a 100.0)
+    /// Brillo de pantalla en porcentaje, desde el primer paso del panel integrado.
     #[serde(default = "default_brightness")]
     pub brightness: f64,
     /// Mostrar las resoluciones de pantalla en forma de lista en lugar de miniaturas visuales
@@ -5799,7 +5798,7 @@ pub struct DisplayOutputConfig {
     pub y: i32,
     pub scale: f64,
     pub primary: bool,
-    /// Nivel de brillo por pantalla (5.0 a 100.0)
+    /// Brillo por pantalla en porcentaje. El mínimo por software es 5 %.
     #[serde(default = "default_output_brightness")]
     pub brightness: f64,
     /// Diagonal física real del panel en pulgadas (permite corregir datos genéricos de EDID)
@@ -5814,7 +5813,20 @@ pub struct DisplayOutputConfig {
     /// Perfil de color (`icc::Profile::id`); sin él, los colores van a la pantalla tal cual.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_profile: Option<String>,
+    /// Preferencia por pantalla. La capacidad se vuelve a consultar al conectarla.
+    #[serde(default, skip_serializing_if = "VrrMode::is_off")]
+    pub vrr: VrrMode,
+    #[serde(default, skip_serializing_if = "VrrCapability::unavailable")]
+    pub vrr_capability: VrrCapability,
+    /// Solicitar HDR10. La capacidad de la ruta completa se comprueba en cada conexión.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hdr: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hdr_capable: bool,
 }
+
+mod vrr;
+pub use vrr::{VrrCapability, VrrMode};
 
 fn is_zero(value: &u16) -> bool {
     *value == 0
@@ -5841,79 +5853,8 @@ pub fn is_builtin_connector_name(connector: &str) -> bool {
     low.starts_with("edp") || low.starts_with("lvds") || low.starts_with("dsi")
 }
 
-/// Indica si `/sys/class/backlight` expone al menos un dispositivo de brillo hardware válido.
-/// Cacheado en memoria (TTL 30 s) para evitar escanear sysfs en cada fotograma del compositor.
-pub fn system_has_sysfs_backlight() -> bool {
-    static SYSFS_BACKLIGHT_CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
-    const CACHE_TTL: Duration = Duration::from_secs(30);
-
-    let lock = SYSFS_BACKLIGHT_CACHE.get_or_init(|| Mutex::new(None));
-    let mut guard = lock
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((checked_at, cached)) = *guard {
-        if checked_at.elapsed() < CACHE_TTL {
-            return cached;
-        }
-    }
-
-    let detected = (|| {
-        let Ok(entries) = std::fs::read_dir("/sys/class/backlight") else {
-            return false;
-        };
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if let Ok(max_str) = std::fs::read_to_string(p.join("max_brightness")) {
-                if max_str.trim().parse::<f64>().is_ok_and(|v| v > 0.0)
-                    && p.join("brightness").exists()
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    })();
-
-    *guard = Some((Instant::now(), detected));
-    detected
-}
-
-/// Indica si el brillo de la salida se gestiona por backlight sysfs o por el compositor.
-pub fn connector_has_hardware_backlight(connector: &str) -> bool {
-    is_builtin_connector_name(connector) && system_has_sysfs_backlight()
-}
-
-/// Lee el porcentaje actual de brillo desde `/sys/class/backlight` (`5.0..=100.0`), si existe.
-pub fn read_sysfs_backlight_pct() -> Option<f64> {
-    let entries = std::fs::read_dir("/sys/class/backlight").ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let cur_path = path.join("brightness");
-        let max_path = path.join("max_brightness");
-        if let (Ok(cur_str), Ok(max_str)) = (
-            std::fs::read_to_string(&cur_path),
-            std::fs::read_to_string(&max_path),
-        ) {
-            if let (Ok(cur), Ok(max)) = (
-                cur_str.trim().parse::<f64>(),
-                max_str.trim().parse::<f64>(),
-            ) {
-                if max > 0.0 {
-                    return Some((cur / max * 100.0).clamp(5.0, 100.0));
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Lee el brillo actual desde `/sys/class/backlight` o, en su defecto, desde `monitors.toml`.
-pub fn read_hardware_or_config_brightness() -> f64 {
-    if let Some(hw) = read_sysfs_backlight_pct() {
-        return hw;
-    }
-    DisplaysConfig::load().brightness.clamp(5.0, 100.0)
-}
+mod backlight;
+pub use backlight::*;
 
 /// Escribe un valor crudo de brillo en un dispositivo sysfs (`backlight` o `leds`),
 /// usando `org.freedesktop.login1.Session.SetBrightness` vía `gdbus` cuando el usuario
@@ -5952,57 +5893,6 @@ pub fn write_sysfs_or_logind_brightness(
         }
     }
     false
-}
-
-/// Aplica el porcentaje de brillo (`5.0..=100.0`) a todos los controladores en `/sys/class/backlight`
-/// (vía escritura directa, `systemd-logind` SetBrightness o `brightnessctl`).
-pub fn apply_hardware_backlight_pct(pct: f64) {
-    let clamped = pct.clamp(5.0, 100.0);
-    let mut applied_any = false;
-    if let Ok(entries) = std::fs::read_dir("/sys/class/backlight") {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let dev_name = entry.file_name().to_string_lossy().to_string();
-            let cur_path = path.join("brightness");
-            let max_path = path.join("max_brightness");
-            if let Ok(max_str) = std::fs::read_to_string(&max_path) {
-                if let Ok(max) = max_str.trim().parse::<f64>() {
-                    if max > 0.0 {
-                        let target = ((clamped / 100.0) * max).round().max(1.0) as u64;
-                        if write_sysfs_or_logind_brightness(
-                            "backlight",
-                            &dev_name,
-                            &cur_path,
-                            target,
-                        ) {
-                            applied_any = true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if !applied_any {
-        let _ = std::process::Command::new("brightnessctl")
-            .args(["set", &format!("{}%", clamped.round() as u32)])
-            .output();
-    }
-}
-
-/// Actualiza el brillo en `DisplaysConfig` (`monitors.toml`) para todas las salidas activas y
-/// dispara la actualización de hardware en un hilo en segundo plano.
-pub fn set_global_and_outputs_brightness(pct: f64) {
-    let clamped = pct.clamp(5.0, 100.0);
-    let mut cfg = DisplaysConfig::load();
-    cfg.brightness = clamped;
-    for out in &mut cfg.outputs {
-        out.brightness = clamped;
-    }
-    let _ = cfg.save();
-
-    std::thread::spawn(move || {
-        apply_hardware_backlight_pct(clamped);
-    });
 }
 
 fn find_kbd_backlight_sysfs() -> Option<(String, PathBuf)> {
@@ -6690,6 +6580,8 @@ impl DisplaysConfig {
             .map(|o| {
                 let mut c = o.clone();
                 c.modes.clear();
+                c.vrr_capability = VrrCapability::None;
+                c.hdr_capable = false;
                 c
             })
             .collect();
@@ -7297,6 +7189,10 @@ pub struct LockScreenConfig {
     pub battery_display_off_secs: u32,
     /// Segundos de inactividad con adaptador de corriente antes de apagar pantalla (`0` = Nunca).
     pub ac_display_off_secs: u32,
+    /// Desde la última actividad, independientemente de cuándo se apague la pantalla.
+    /// Cero desactiva la suspensión automática para esa fuente de alimentación.
+    pub battery_suspend_secs: u32,
+    pub ac_suspend_secs: u32,
     /// Segundos tras apagar pantalla para pedir contraseña (`0` = Inmediatamente, `-1` = Nunca).
     pub require_password_after_secs: i32,
     /// Mostrar pistas de contraseña en pantalla bloqueada.
@@ -7318,6 +7214,8 @@ impl Default for LockScreenConfig {
         Self {
             battery_display_off_secs: 120,
             ac_display_off_secs: 600,
+            battery_suspend_secs: 0,
+            ac_suspend_secs: 0,
             require_password_after_secs: 300,
             show_password_hints: false,
             password_hint: String::new(),
@@ -9375,7 +9273,9 @@ apps = []
         assert!(!def.show_background);
         assert_eq!(def.recent_items_count, 10);
         assert!(def.show_gallery_suggestions);
-        assert!(!def.canopy && !def.wifi && !def.battery && !def.bluetooth && !def.airdrop);
+        assert!(!def.canopy && !def.wifi && !def.bluetooth && !def.airdrop);
+        assert!(def.battery && def.battery_show_percentage);
+        assert!(!toml::from_str::<MenuBarConfig>("battery = false").unwrap().battery);
 
         let serialized = toml::to_string_pretty(&def).unwrap();
         let parsed: MenuBarConfig = toml::from_str(&serialized).unwrap();
@@ -9525,6 +9425,8 @@ apps = []
         let mut cfg = LockScreenConfig::default();
         assert_eq!(cfg.battery_display_off_secs, 120);
         assert_eq!(cfg.ac_display_off_secs, 600);
+        let old: LockScreenConfig = toml::from_str("battery_display_off_secs = 60").unwrap();
+        assert_eq!((old.battery_suspend_secs, old.ac_suspend_secs), (0, 0));
         assert_eq!(cfg.require_password_after_secs, 300);
         assert!(!cfg.show_password_hints);
         assert!(!cfg.show_lock_message);

@@ -742,8 +742,10 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     );
     focus_tile.button.set_tooltip_text(Some(t("control_center.focus_tooltip")));
     let clipboard_tile = ButtonTile::new(Glyph::Clipboard, t("config_ui.widget_clipboard"), "");
-    let display_card =
-        display_tile(malus_de_common::config::DisplaysConfig::load().brightness);
+    let display_card = {
+        let cfg = malus_de_common::config::DisplaysConfig::load();
+        display_tile(cfg.brightness_min_pct(), cfg.current_brightness_pct())
+    };
     let sound_card = sound_tile();
     let brightness_scale = display_card.scale.clone();
     let volume_scale = sound_card.tile.scale.clone();
@@ -1911,14 +1913,15 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             let (wifi, bt, airdrop) = (wifi.clone(), bt.clone(), airdrop.clone());
             let (bright, bright_lock) = (bright.clone(), bright_lock.clone());
             glib::MainContext::default().spawn_local(async move {
+                let (minimum, level) = BrightnessService::get_brightness().await;
+                *bright_lock.borrow_mut() = true;
+                bright.set_range(minimum, 100.0);
+                bright.set_value(level);
+                *bright_lock.borrow_mut() = false;
                 update_wifi_ui_async(&wifi).await;
                 update_bluetooth_ui_async(&bt).await;
                 let mode = crate::ui::link_panel::link_mode_if_running().await;
                 update_airdrop_ui_mode(&airdrop, &mode);
-                let level = BrightnessService::get_brightness().await;
-                *bright_lock.borrow_mut() = true;
-                bright.set_value(level);
-                *bright_lock.borrow_mut() = false;
             });
         })
     };

@@ -23,6 +23,7 @@ pub mod genie;
 pub mod glass_cache;
 pub mod grabs;
 pub mod hw_cursor;
+mod color_management;
 pub mod display_color;
 pub mod idle;
 pub mod key_remap;

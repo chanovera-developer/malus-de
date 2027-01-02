@@ -2,7 +2,8 @@ use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, Image, Label, MenuButton, Orientation, Popover, Scale, Separator,
 };
-use malus_de_common::config::{DisplaysConfig, MenuBarConfig};
+use malus_de_common::config::{brightness_label, DisplaysConfig, MenuBarConfig};
+use malus_de_common::battery::{charging::Status, impact};
 use malus_de_common::focus::FocusConfig;
 use malus_de_common::i18n::{t, tf};
 use std::cell::{Cell, RefCell};
@@ -12,7 +13,9 @@ use std::rc::Rc;
 
 use crate::services::audio::MprisService;
 use crate::services::brightness::BrightnessService;
-use crate::services::{clock, keyboard_light};
+use crate::services::{battery, clock, keyboard_light};
+use crate::ui::cc_art::Art;
+use crate::ui::cc_glyphs::{CcGlyph, Glyph};
 use crate::ui::power_profile::PowerMode;
 
 pub struct MenuBarExtraWidgets {
@@ -99,51 +102,31 @@ fn launch_settings_panel(panel: &str) {
         .spawn();
 }
 
-pub fn read_system_battery() -> Option<(u8, String)> {
-    let entries = std::fs::read_dir("/sys/class/power_supply").ok()?;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.starts_with("BAT") {
-            continue;
-        }
-        let path = entry.path();
-        let cap_raw = std::fs::read_to_string(path.join("capacity")).ok()?;
-        let cap = cap_raw.trim().parse::<u8>().ok()?.clamp(0, 100);
-        let status = std::fs::read_to_string(path.join("status"))
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        return Some((cap, status));
+fn duration_text(minutes: u32) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
     }
-    None
 }
 
-pub fn battery_icon_name(pct: u8, charging: bool) -> &'static str {
-    let bucket = ((pct as f64 / 10.0).round() as u8 * 10).clamp(0, 100);
-    match (bucket, charging) {
-        (0..=5, false) => "battery-level-0-symbolic",
-        (0..=5, true) => "battery-level-0-charging-symbolic",
-        (6..=15, false) => "battery-level-10-symbolic",
-        (6..=15, true) => "battery-level-10-charging-symbolic",
-        (16..=25, false) => "battery-level-20-symbolic",
-        (16..=25, true) => "battery-level-20-charging-symbolic",
-        (26..=35, false) => "battery-level-30-symbolic",
-        (26..=35, true) => "battery-level-30-charging-symbolic",
-        (36..=45, false) => "battery-level-40-symbolic",
-        (36..=45, true) => "battery-level-40-charging-symbolic",
-        (46..=55, false) => "battery-level-50-symbolic",
-        (46..=55, true) => "battery-level-50-charging-symbolic",
-        (56..=65, false) => "battery-level-60-symbolic",
-        (56..=65, true) => "battery-level-60-charging-symbolic",
-        (66..=75, false) => "battery-level-70-symbolic",
-        (66..=75, true) => "battery-level-70-charging-symbolic",
-        (76..=85, false) => "battery-level-80-symbolic",
-        (76..=85, true) => "battery-level-80-charging-symbolic",
-        (86..=95, false) => "battery-level-90-symbolic",
-        (86..=95, true) => "battery-level-90-charging-symbolic",
-        (_, false) => "battery-level-100-symbolic",
-        (_, true) => "battery-level-100-charging-symbolic",
+fn battery_status(pack: &malus_de_common::battery::Battery) -> String {
+    let status = match pack.status.as_str() {
+        "Charging" => t("tray.battery_status_charging"),
+        "Discharging" => t("tray.battery_status_discharging"),
+        "Full" => t("tray.battery_status_full"),
+        "Not charging" => t("tray.battery_status_not_charging"),
+        _ => t("tray.battery_status_unknown"),
+    };
+    let mut parts = vec![status.to_string()];
+    if let Some(watts) = pack.watts {
+        parts.push(format!("{watts:.1} W"));
     }
+    if let Some(minutes) = pack.minutes {
+        let key = if pack.charging() { "tray.battery_until_full" } else { "tray.battery_remaining" };
+        parts.push(tf(key, &[("time", &duration_text(minutes))]));
+    }
+    parts.join(" · ")
 }
 
 fn active_focus_status_text() -> String {
@@ -176,28 +159,108 @@ fn resolve_user_names() -> (String, String) {
 
 pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     // 1. Batería
-    let (bat_btn, bat_pop, bat_box) = make_extra_menu_button(t("tray.battery_title"), 240);
+    let (bat_btn, bat_pop, bat_box) = make_extra_menu_button(t("tray.battery_title"), 260);
     let bat_pill = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(4)
         .valign(Align::Center)
         .build();
-    let bat_pct_lbl = Label::builder().css_classes(["cc-tile-subtitle"]).build();
-    let bat_icon = Image::from_icon_name("battery-level-100-symbolic");
+    let bat_pct_lbl = Label::builder().css_classes(["battery-percent"]).build();
+    let bat_icon = CcGlyph::plain(Glyph::Art(Art::Battery(0, false)), 1.0);
     bat_pill.append(&bat_pct_lbl);
-    bat_pill.append(&bat_icon);
+    bat_pill.append(&bat_icon.area);
     bat_btn.set_child(Some(&bat_pill));
 
-    let bat_pop_title = Label::builder()
-        .label(t("tray.battery_title"))
-        .css_classes(["cc-tile-title"])
-        .xalign(0.0)
-        .build();
-    let bat_pop_status = Label::builder()
-        .label(t("tray.battery_source_default"))
-        .css_classes(["cc-tile-subtitle"])
-        .xalign(0.0)
-        .build();
+    let row = |name: &str| {
+        let line = GtkBox::new(Orientation::Horizontal, 12);
+        let title = Label::builder().label(name).css_classes(["cc-tile-title"])
+            .xalign(0.0).hexpand(true).build();
+        let value = Label::builder().css_classes(["cc-tile-title"]).xalign(1.0).build();
+        line.append(&title);
+        line.append(&value);
+        bat_box.append(&line);
+        value
+    };
+    let detail = || {
+        let label = Label::builder().xalign(0.0).wrap(true).css_classes(["cc-tile-subtitle"]).build();
+        bat_box.append(&label);
+        label
+    };
+    let bat_level = row(t("tray.battery_title"));
+    let bat_source = detail();
+    let bat_status = detail();
+    let charge_plan = detail();
+    let finish = Button::builder().label(t("tray.charge_now"))
+        .css_classes(["popover-menu-item"]).has_frame(false).build();
+    finish.connect_clicked(|_| battery::charge_now());
+    bat_box.append(&finish);
+    bat_box.append(&Separator::new(Orientation::Horizontal));
+    let bat_used = row(t("tray.battery_usage"));
+    let bat_screen = detail();
+    let apps_box = GtkBox::new(Orientation::Vertical, 4);
+    apps_box.append(&Label::builder().label(t("tray.estimated_apps"))
+        .css_classes(["cc-tile-subtitle"]).xalign(0.0).build());
+    let app_rows: Vec<_> = (0..3).map(|_| {
+        let line = GtkBox::new(Orientation::Horizontal, 8);
+        let name = Label::builder().css_classes(["cc-tile-title"]).xalign(0.0)
+            .hexpand(true).ellipsize(gtk4::pango::EllipsizeMode::End).max_width_chars(24).build();
+        let value = Label::builder().css_classes(["cc-tile-subtitle"]).xalign(1.0).build();
+        line.append(&name);
+        line.append(&value);
+        apps_box.append(&line);
+        (line, name, value)
+    }).collect();
+    bat_box.append(&apps_box);
+
+    let refresh_battery: Rc<dyn Fn()> = {
+        let button = bat_btn.clone();
+        Rc::new(move || {
+            let reading = battery::latest();
+            let Some(pack) = reading.battery else {
+                button.set_visible(false);
+                return;
+            };
+            let cfg = MenuBarConfig::load();
+            let pct = format!("{}%", pack.level);
+            let status = battery_status(&pack);
+            let source = t(if pack.plugged { "tray.battery_source_ac" } else { "tray.battery_source_pack" });
+            bat_icon.set(Glyph::Art(Art::Battery(pack.level, pack.charging())));
+            if pack.level <= 20 && !pack.plugged {
+                bat_icon.area.add_css_class("battery-low");
+            } else {
+                bat_icon.area.remove_css_class("battery-low");
+            }
+            bat_pct_lbl.set_label(&pct);
+            bat_pct_lbl.set_visible(cfg.battery_show_percentage);
+            bat_level.set_label(&pct);
+            bat_source.set_label(source);
+            bat_status.set_label(&status);
+            charge_plan.set_visible(pack.plugged && matches!(reading.charge,
+                Status::Holding(_) | Status::Override | Status::Failed | Status::Unavailable));
+            charge_plan.set_label(&reading.charge.text());
+            finish.set_visible(matches!(reading.charge, Status::Holding(_)));
+            apps_box.set_visible(!reading.apps.is_empty());
+            for (index, (line, name, value)) in app_rows.iter().enumerate() {
+                line.set_visible(index < reading.apps.len());
+                if let Some((app, amount)) = reading.apps.get(index) {
+                    name.set_label(app);
+                    value.set_label(&impact::format_energy(*amount));
+                }
+            }
+            if let Some(usage) = reading.usage {
+                bat_used.set_label(&format!("{}%", usage.used_pct));
+                bat_screen.set_label(&tf("tray.battery_screen", &[("time", &duration_text(usage.screen_minutes))]));
+            } else {
+                bat_used.set_label("—");
+                bat_screen.set_label(t("settings_battery.last_charge_collecting"));
+            }
+            let description = format!("{} {pct} · {source} · {status}", t("tray.battery_title"));
+            button.set_tooltip_text(Some(&description));
+            button.update_property(&[gtk4::accessible::Property::Label(&description)]);
+            button.set_visible(cfg.battery);
+        })
+    };
+    super::bar_registry::register(super::bar_registry::Hook::Battery, refresh_battery.clone());
     let bat_settings_btn = Button::builder()
         .label(t("tray.battery_settings"))
         .css_classes(["popover-menu-item"])
@@ -208,8 +271,6 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
         bp_c.popdown();
         launch_settings_panel("battery");
     });
-    bat_box.append(&bat_pop_title);
-    bat_box.append(&bat_pop_status);
     // Modo de energía: siempre o, si se elige en Ajustes, solo cuando no es el equilibrado.
     let modes = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).build();
     modes.append(&Separator::new(Orientation::Horizontal));
@@ -310,11 +371,12 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
             .build(),
     );
     disp_hdr.append(&disp_pct_lbl);
-    let disp_scale = Scale::with_range(Orientation::Horizontal, 5.0, 100.0, 1.0);
+    let displays = DisplaysConfig::load();
+    let disp_scale = Scale::with_range(Orientation::Horizontal, displays.brightness_min_pct(), 100.0, 1.0);
     malus_de_ui::range::style(&disp_scale);
     crate::ui::control_center::disable_scale_scroll(&disp_scale);
     disp_scale.set_draw_value(false);
-    disp_scale.set_value(DisplaysConfig::load().brightness.clamp(5.0, 100.0));
+    disp_scale.set_value(displays.current_brightness_pct());
     let disp_lock = Rc::new(Cell::new(false));
     {
         let dl = disp_lock.clone();
@@ -324,7 +386,7 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
                 return;
             }
             let v = sc.value();
-            dpl.set_label(&format!("{}%", v.round() as i32));
+            dpl.set_label(&brightness_label(v));
             BrightnessService::set_brightness(v);
         });
     }
@@ -347,10 +409,12 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
         let ds = disp_scale;
         let dpl = disp_pct_lbl;
         disp_pop.connect_show(move |_| {
-            let b = DisplaysConfig::load().brightness.clamp(5.0, 100.0);
+            let displays = DisplaysConfig::load();
+            let b = displays.current_brightness_pct();
             dl.set(true);
+            ds.set_range(displays.brightness_min_pct(), 100.0);
             ds.set_value(b);
-            dpl.set_label(&format!("{}%", b.round() as i32));
+            dpl.set_label(&brightness_label(b));
             dl.set(false);
         });
     }
@@ -575,10 +639,6 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     let np_active = Rc::new(Cell::new(false));
 
     let refresh_fn: Rc<dyn Fn()> = {
-        let bat_btn_c = bat_btn.clone();
-        let bat_pct_c = bat_pct_lbl.clone();
-        let bat_ico_c = bat_icon.clone();
-        let bat_stat_c = bat_pop_status.clone();
         let focus_btn_c = focus_btn.clone();
         let focus_ico_c = focus_icon.clone();
         let focus_stat_c = focus_status_lbl.clone();
@@ -602,23 +662,7 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
 
         Rc::new(move || {
             let cfg = MenuBarConfig::load();
-            if let Some((pct, status)) = read_system_battery() {
-                let charging = status.eq_ignore_ascii_case("Charging");
-                bat_ico_c.set_icon_name(Some(battery_icon_name(pct, charging)));
-                bat_pct_c.set_label(&format!("{pct}%"));
-                bat_pct_c.set_visible(cfg.battery_show_percentage);
-                let localized_status = match status.to_ascii_lowercase().as_str() {
-                    "charging" => t("tray.battery_status_charging"),
-                    "discharging" => t("tray.battery_status_discharging"),
-                    "full" => t("tray.battery_status_full"),
-                    "not charging" => t("tray.battery_status_not_charging"),
-                    _ => t("tray.battery_status_unknown"),
-                };
-                bat_stat_c.set_label(&format!("{pct}% · {localized_status}"));
-                bat_btn_c.set_visible(cfg.battery);
-            } else {
-                bat_btn_c.set_visible(false);
-            }
+            refresh_battery();
 
             let focus_cfg = FocusConfig::load();
             let active_mode = focus_cfg.active_mode_now();
@@ -640,7 +684,7 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
             };
             mirror_info_c.set_label(&mirror_txt);
             mirror_btn_c.set_visible(cfg.screen_mirroring && (cfg.screen_mirroring_mode == 0 || outs > 1));
-            disp_btn_c.set_visible(cfg.display && (cfg.display_mode == 0 || dcfg.brightness < 99.5));
+            disp_btn_c.set_visible(cfg.display && (cfg.display_mode == 0 || dcfg.current_brightness_pct() < 99.5));
 
             np_btn_c.set_visible(cfg.now_playing && (cfg.now_playing_mode == 0 || np_act_c.get()));
 

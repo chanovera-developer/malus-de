@@ -396,6 +396,19 @@ pub struct WindowSquircleShader {
 
 impl WindowSquircleShader {
     pub fn new(renderer: &mut GlesRenderer) -> Option<Self> {
+        Self::compile(renderer, WINDOW_SQUIRCLE_FRAG_SRC)
+    }
+
+    pub fn pq(renderer: &mut GlesRenderer, hdr: bool) -> Option<Self> {
+        let define = if hdr { "#define HDR_OUTPUT" } else { "" };
+        let source = WINDOW_SQUIRCLE_FRAG_SRC
+            .replace("uniform sampler2D tex;", "uniform highp sampler2D tex;")
+            .replace("void main() {", &format!("{define}\n{}\nvoid main() {{", include_str!("hdr_input.glsl")))
+            .replace("vec4 color = texture2D(tex, v_coords);", "vec4 color = decode_pq(texture2D(tex, v_coords));");
+        Self::compile(renderer, &source)
+    }
+
+    fn compile(renderer: &mut GlesRenderer, source: &str) -> Option<Self> {
         let uniforms = [
             UniformName::new("u_inv_tex_matrix", UniformType::Matrix3x3),
             UniformName::new("u_offset", UniformType::_2f),
@@ -408,7 +421,7 @@ impl WindowSquircleShader {
             UniformName::new("u_preserve_outside", UniformType::_1f),
         ];
 
-        match renderer.compile_custom_texture_shader(WINDOW_SQUIRCLE_FRAG_SRC, &uniforms) {
+        match renderer.compile_custom_texture_shader(source, &uniforms) {
             Ok(program) => {
                 info!("✨ [WindowSquircleShader] Pipeline de recorte Squircle UV local inicializado en GPU para ventanas");
                 Some(Self { program })
@@ -695,6 +708,7 @@ pub fn render_window_elements(
     scale: f64,
     damage: &[Rectangle<i32, Physical>],
     shader: Option<&WindowSquircleShader>,
+    pq: Option<(&std::collections::HashSet<Id>, &WindowSquircleShader)>,
     root_id: &Id,
     win_elems: &[WaylandSurfaceRenderElement<GlesRenderer>],
     ssd_elem: Option<&MemoryRenderBufferRenderElement<GlesRenderer>>,
@@ -761,6 +775,11 @@ pub fn render_window_elements(
                 return;
             }
             let elem_geo = elem_geometry(elem);
+            let pq_shader = pq.filter(|(ids, _)| ids.contains(elem.id())).map(|(_, sh)| sh);
+            let shader = pq_shader.or(shader);
+            let clip_params = clip_params.or_else(|| {
+                pq_shader.map(|_| ((0, 0).into(), elem_geo.size, 0, WindowBorder::NONE))
+            });
             let applied_shader = if let (Some((offset, size, r, border)), Some(sh)) =
                 (clip_params, shader)
             {
@@ -853,7 +872,11 @@ pub fn render_window_elements(
         }
     } else {
         if !surface_damage.is_empty() {
-            if zoom.is_some() {
+            if pq.is_some_and(|(ids, _)| win_elems.iter().any(|el| ids.contains(el.id()))) {
+                for element in win_elems.iter().rev() {
+                    draw_surface(frame, element, None);
+                }
+            } else if zoom.is_some() {
                 let rescaled: Vec<_> = win_elems.iter().filter_map(|e| zoom_element(e, zoom)).collect();
                 let _ = draw_render_elements(frame, scale, &rescaled, surface_damage);
             } else {

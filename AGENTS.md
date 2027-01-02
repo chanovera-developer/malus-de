@@ -18,5 +18,6 @@
 ## 2. Gestión de Commits y Control de Versiones
 
 * **Regla estricta:** NUNCA ejecutes `git commit` sin autorización explícita previa del usuario en el turno actual.
-* **Instalación de binarios del sistema:** El binario del compositor en producción se encuentra en `/usr/local/bin/malus-de-compositor`. La copia requiere elevación de permisos fuera del sandbox (`sudo cp malus-de/target/release/malus-de-compositor /usr/local/bin/malus-de-compositor`).
+* **Instalación por defecto.** Cuando modifiques un componente de Malus DE, compila en modo `release`, ejecuta las pruebas pertinentes e instala los binarios afectados en su ruta de producción, salvo indicación contraria del usuario. Verifica que cada binario instalado coincida con el compilado.
+* La instalación en `/usr/local/bin` requiere permisos de administrador fuera del sandbox. Ajustes se instala en `/usr/local/bin/malus-de-settings` y el compositor en `/usr/local/bin/malus-de-compositor`.
 

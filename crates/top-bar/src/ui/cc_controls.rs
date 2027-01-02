@@ -22,7 +22,7 @@ use crate::ui::cc_art::Art;
 use crate::ui::cc_glyphs::{CcGlyph, Glyph};
 use crate::ui::cc_panel::open_settings;
 use crate::ui::cc_tiles::{keyboard_tile, ButtonTile, CircleTile};
-use crate::ui::menubar_extras::read_system_battery;
+use crate::services::battery;
 use crate::ui::power_profile::{self, PowerMode};
 
 /// Lo que tarda el Centro de Control en irse: lo que actúa sobre la pantalla espera a que no se vea.
@@ -154,7 +154,7 @@ pub fn unavailable_reason(kind: ControlWidgetKind) -> Option<&'static str> {
         return Some(t("cc_editor.card_pending_tooltip"));
     }
     let missing = match kind {
-        Battery if read_system_battery().is_none() => "cc_editor.card_no_battery",
+        Battery if battery::latest().battery.is_none() => "cc_editor.card_no_battery",
         KeyboardBrightness if keyboard_light::device().is_none() => "cc_editor.card_no_kbd_light",
         Calculator if calculator().is_none() => "cc_editor.card_no_calculator",
         ScreenReader if !has_program("orca") => "cc_editor.card_no_orca",
@@ -214,10 +214,12 @@ pub fn state(kind: ControlWidgetKind) -> State {
             mode == PowerMode::Performance
         }
         Battery => {
-            if let Some((level, status)) = read_system_battery() {
-                let plugged = status.eq_ignore_ascii_case("charging");
-                state.glyph = Glyph::Art(Art::Battery(level, plugged));
-                state.detail = Some(battery_detail(level, &status));
+            if let Some(pack) = battery::latest().battery {
+                state.glyph = Glyph::Art(Art::Battery(pack.level, pack.charging()));
+                state.detail = Some(battery_detail(pack.level, &pack.status));
+            } else {
+                state.glyph = Glyph::Art(Art::Battery(0, false));
+                state.detail = Some(t("cc_editor.card_no_battery").into());
             }
             false
         }
@@ -300,6 +302,10 @@ pub fn watch(kind: ControlWidgetKind, view: impl Fn() -> bool + 'static) {
 /// Pone al día todas las tarjetas e iconos.
 pub fn refresh() {
     refresh_only(|_| true);
+}
+
+pub fn refresh_battery() {
+    refresh_only(|kind| kind == ControlWidgetKind::Battery);
 }
 
 fn refresh_only(wanted: impl Fn(ControlWidgetKind) -> bool) {
@@ -565,6 +571,9 @@ pub fn build_tile(kind: ControlWidgetKind, press: Rc<dyn Fn()>, menu: Rc<dyn Fn(
             let (view, last) = (tile.clone(), Cell::new(None));
             watch(kind, move || {
                 let now = state(kind);
+                if kind == ControlWidgetKind::Battery {
+                    view.button.set_tooltip_text(Some(unavailable_reason(kind).unwrap_or(full)));
+                }
                 if last.replace(Some(now.glyph)) != Some(now.glyph) {
                     view.set_icon(&CcGlyph::new(now.glyph, 0.8).area, now.on == Some(true), false);
                 }

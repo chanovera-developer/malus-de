@@ -12,6 +12,7 @@ use std::rc::Rc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hook {
     TrayVisibility,
+    Battery,
     Volume,
     KeyboardLabel,
     TrayDropSlot,

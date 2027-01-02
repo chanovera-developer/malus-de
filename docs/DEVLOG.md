@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2027-01-01] — Primera implementación de HDR10 por pantalla (M19)
+
+- En Ajustes → Pantallas, HDR viene apagado y se confirma en 15 segundos. Hace falta PQ en EDID, KMS atómico con metadatos HDR, RGB BT.2020 y 10 bits por canal, un formato de salida compatible y renderizado de coma flotante. La [salida DRM](../crates/compositor/src/backend/drm/hdr.rs) prueba las propiedades con `TEST_ONLY` y solicita volver a SDR si falla la presentación.
+- [Wayland](../crates/compositor/src/color_management.rs) ofrece la versión 1 de `wp_color_manager_v1` al detectar una salida compatible. Las ventanas pueden declarar sRGB o BT.2020 PQ mediante descripciones paramétricas. La [entrada](../crates/compositor/src/hdr_input.glsl) adapta el vídeo PQ a la pantalla de destino. Para HDR se compone el escritorio en RGBA16F con sRGB extendido y se [codifica en PQ](../crates/compositor/src/hdr_output.frag) con el blanco SDR a 203 cd/m². En HDR se mantienen el brillo y Night Shift y se omite la corrección ICC de SDR.
+- En Batería → Opciones se puede solicitar SDR temporalmente. Se conserva la preferencia de cada conector. Las aplicaciones deciden si cambian también la transmisión.
+- Pasaron 54 pruebas, incluidas las solicitudes de un cliente Wayland y la composición de negro, blanco SDR y una luz PQ sobre una textura de 10 bits en la GPU. Se verificó que guardar con `malus-de-ctl` conserva las preferencias de VRR y HDR de cada pantalla. El conector integrado no expone `HDR_OUTPUT_METADATA`, `Colorspace` ni `max bpc`. Queda pendiente ver la señal en una pantalla HDR10 y probar reconexión, suspensión, batería, capturas y duplicación. Esta versión no gestiona HLG ni metadatos dinámicos.
+
+## [2027-01-01] — Frecuencia de actualización variable por pantalla (M19)
+
+- El [compositor DRM](../crates/compositor/src/backend/drm/vrr.rs) consulta la compatibilidad de cada conector y su CRTC al iniciar y al cambiar las pantallas. Solicita VRR con el siguiente fotograma e informa del intervalo a los clientes Wayland mediante `wp_presentation`. Si falla la presentación con VRR y la gráfica no está ocupada, intenta volver a frecuencia fija.
+- En [Ajustes → Pantallas](../crates/settings/src/displays_pane.rs) se puede elegir «Desactivada» (predeterminada), «Solo en pantalla completa» o «Siempre». La última opción pide confirmación durante 15 segundos. En las salidas que requieren cambiar el modo de vídeo se omite la opción automática. Las duplicadas usan frecuencia fija.
+- [Los perfiles](../crates/common/src/config/vrr.rs) recuerdan la preferencia. La compatibilidad la determina el controlador en cada conexión. La barra y `malus-de-ctl` también escriben en `monitors.toml` y deben actualizarse junto con el compositor y Ajustes.
+- Pasaron 36 pruebas de configuración, DRM, color, giro en GPU y Ajustes con GTK aislado. Se comprobó que `malus-de-ctl` conserva la preferencia al guardar. **Pendiente de prueba física** con una pantalla VRR. En el equipo de desarrollo, el CRTC expone `VRR_ENABLED` y el conector eDP-1 carece de `vrr_capable`.
+
 ## [2026-12-31] — Aplicaciones nativas Reloj y Contactos, icono vivo de Reloj en el Dock y mejoras del compositor
 
 - **Reloj (`malus-de-clock`, `dev.malus.Clock`)** ([`crates/clock/`](../crates/clock/src/app/mod.rs), [`locales/*/clock.toml`](../crates/common/locales/es/clock.toml), [`dev.malus.Clock.desktop`](../data/dev.malus.Clock.desktop), [`clock-logo.svg`](../data/icons/clock-logo.svg), [`clocks.rs`](../crates/widgets/src/paint/clocks.rs)):

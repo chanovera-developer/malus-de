@@ -608,6 +608,9 @@ fn is_flip_busy<E: std::error::Error + Send + Sync + 'static>(
         if access.source.kind() == std::io::ErrorKind::ResourceBusy)
 }
 
+mod hdr;
+mod vrr;
+
 struct DrmOutputSurface {
     output: Output,
     connector: connector::Handle,
@@ -617,7 +620,9 @@ struct DrmOutputSurface {
     hw_cursor: Option<crate::hw_cursor::HwCursor>,
     /// El cursor lo muestra el plano de la gráfica: no se dibuja en el fotograma.
     cursor_on_plane: bool,
+    hdr: Option<hdr::Hdr>,
     surface: GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, ()>,
+    vrr: vrr::Vrr,
     crtc: crtc::Handle,
     modes: Vec<smithay::reexports::drm::control::Mode>,
     /// Lo que mide la imagen, con la pantalla ya girada.
@@ -1069,13 +1074,18 @@ fn create_gbm_surface_with_fallback(
     available_modes: &[smithay::reexports::drm::control::Mode],
     renderer_formats: &[Format],
     output_name: &str,
+    try_hdr: bool,
 ) -> Option<(
     GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, ()>,
     smithay::reexports::drm::control::Mode,
 )> {
-    let color_formats = [Fourcc::Argb8888, Fourcc::Xrgb8888];
+    let mut color_formats = Vec::new();
+    if try_hdr {
+        color_formats.extend(hdr::TEN_BIT);
+    }
+    color_formats.extend([Fourcc::Argb8888, Fourcc::Xrgb8888]);
     let mut format_candidates = vec![None];
-    for color_format in color_formats {
+    for &color_format in &color_formats {
         for format in renderer_formats
             .iter()
             .filter(|format| format.code == color_format)
@@ -1361,6 +1371,10 @@ fn sync_displays_config_from_connectors_with_pinned_primary(
             rotation: previous.map_or(0, |output| output.rotation),
             mirror_of: layout_source.and_then(|output| output.mirror_of.clone()),
             color_profile: previous.and_then(|output| output.color_profile.clone()),
+            vrr: previous.map(|output| output.vrr).unwrap_or_default(),
+            vrr_capability: Default::default(),
+            hdr: previous.is_some_and(|o| o.hdr),
+            hdr_capable: false,
             diagonal_inches: previous
                 .and_then(|output| output.diagonal_inches)
                 .or(detected_diagonal),
@@ -1398,9 +1412,6 @@ fn sync_displays_config_from_connectors_with_pinned_primary(
                 TvChoice::Extend => {}
             }
         }
-    }
-    if let Err(err) = displays_cfg.save() {
-        warn!("No se pudo guardar la detección de pantallas: {}", err);
     }
 }
 
@@ -1489,7 +1500,14 @@ fn create_drm_output_surface_for_connector(
         mode.vrefresh()
     );
 
-    let renderer_formats = renderer.dmabuf_formats().into_iter().collect::<Vec<_>>();
+    let hdr = hdr::Hdr::probe(drm_device, conn_handle, conn_name, renderer);
+    let mut renderer_formats = renderer.dmabuf_formats().into_iter().collect::<Vec<_>>();
+    if hdr.is_some() {
+        use smithay::backend::allocator::dmabuf::Dmabuf;
+        let targets = <GlesRenderer as Bind<Dmabuf>>::supported_formats(renderer);
+        renderer_formats.retain(|f| !hdr::TEN_BIT.contains(&f.code)
+            || targets.as_ref().is_some_and(|set| set.contains(f)));
+    }
     let (gbm_surface, mode) = create_gbm_surface_with_fallback(
         drm_device,
         gbm_device,
@@ -1499,7 +1517,9 @@ fn create_drm_output_surface_for_connector(
         conn_info.modes(),
         &renderer_formats,
         conn_name,
+        hdr.is_some(),
     )?;
+    let hdr = hdr.filter(|_| hdr::TEN_BIT.contains(&gbm_surface.format()));
 
     let (mode_w, mode_h) = mode.size();
     let edid_mm = conn_info
@@ -1590,7 +1610,9 @@ fn create_drm_output_surface_for_connector(
         global,
         hw_cursor,
         cursor_on_plane: false,
+        hdr,
         surface: gbm_surface,
+        vrr: vrr::Vrr::default(),
         crtc,
         modes: conn_info.modes().to_vec(),
         size,
@@ -1651,6 +1673,14 @@ fn apply_drm_crtc_brightness_to_surface(
             .clamp(5.0, 100.0)
             / 100.0
     } * s.idle_dim;
+    if s.view.hdr.is_some() {
+        let color = crate::display_color::DisplayColor::current();
+        s.view.hdr_gains = color.gains.map(|gain| (gain * factor) as f32);
+        s.view.hdr_invert = color.invert;
+        s.hw_gamma_brightness_applied = true;
+        s.pending_damage_buffers = s.pending_damage_buffers.max(1);
+        return true;
+    }
     let wanted = cfg.find_for_connector(&out_name).and_then(|o| o.color_profile.clone());
     if s.color_profile.as_ref().map(|(id, _)| id) != wanted.as_ref() {
         s.color_profile = wanted.and_then(|id| Some((id.clone(), malus_de_common::icc::Profile::load(&id)?)));
@@ -1856,6 +1886,7 @@ fn apply_output_config_to_surface(
     retired: &mut Retired,
 ) -> (Point<i32, Logical>, f64) {
     let out_name = s.output.name();
+    s.configure_vrr(new_cfg);
     let (loc_x, loc_y, scale, requested_mode) =
         if let Some(cfg) = new_cfg.find_for_connector(&out_name) {
             let requested_mode = s
@@ -2007,6 +2038,7 @@ fn show_mirror(
     if let Err(err) = s.view.copy(renderer, source, &mut dmabuf, wait) {
         warn!("No se pudo duplicar en {}: {err:?}", s.output.name());
     }
+    s.apply_vrr(false);
     match s.surface.queue_buffer(None, None, ()) {
         Ok(()) => {
             s.flip_pending = Some(Instant::now());
@@ -2036,6 +2068,18 @@ fn reconcile_drm_outputs(
     };
     let mut displays_cfg = DisplaysConfig::load();
     let mut connected_list = scan_connected_drm_connectors(drm_device, &res_handles, &displays_cfg);
+    // Retirar la integrada como en una desconexión física: migra ventanas,
+    // puntero y barra, y conserva el perfil para cuando vuelva a abrirse.
+    // No retirar nunca la última salida si desaparece el monitor externo.
+    if state.sleep.lid.external_only && shared_surfaces.lock().is_ok_and(|surfs| {
+        connected_list.iter().any(|(handle, info, name, _)| {
+            !malus_de_common::config::is_builtin_connector_name(name)
+                && !info.modes().is_empty()
+                && surfs.iter().any(|s| s.connector == *handle)
+        })
+    }) {
+        connected_list.retain(|(_, _, name, _)| !malus_de_common::config::is_builtin_connector_name(name));
+    }
     let connected_handles: HashSet<connector::Handle> =
         connected_list.iter().map(|(h, ..)| *h).collect();
 
@@ -2085,12 +2129,14 @@ fn reconcile_drm_outputs(
         info!("🔌 Monitor físico desconectado: {}", removed.output.name());
         take_off_desktop(&removed.output, state, !connected_list.is_empty(), &mut retired);
         let DrmOutputSurface {
+            hdr,
             global,
             surface,
             hw_cursor,
             ..
         } = removed;
         drop(hw_cursor);
+        drop(hdr);
         drop(surface);
         retired.globals.extend(global);
     }
@@ -2146,6 +2192,7 @@ fn reconcile_drm_outputs(
             let _ = apply_drm_crtc_brightness_to_surface(drm_device, s, &displays_cfg);
             s.background_dirty = true;
         }
+        vrr::publish(&mut surfs, &mut displays_cfg);
     }
 
     state.relocate_primary_shell_layers_for_config(&displays_cfg, retired.layers);
@@ -3524,6 +3571,9 @@ pub fn run_drm() -> Result<()> {
         }
     }
 
+    vrr::publish(&mut surfaces, &mut displays_cfg);
+    let mut pq_shaders = surfaces.iter().find_map(|s| s.hdr.as_ref().map(|h| h.inputs.clone()));
+    crate::color_management::update(&mut state, pq_shaders.is_some(), HashSet::new());
     if surfaces.is_empty() {
         warn!("⚠️ No se detectó ninguna pantalla activa conectada en DRM.");
     }
@@ -3623,6 +3673,9 @@ pub fn run_drm() -> Result<()> {
                     info!("⏸️ Sesión TTY pausada (VT switch away)");
                     session_active_vt.store(false, Ordering::Relaxed);
                     if let Ok(mut surfs) = surfaces_for_vt.lock() {
+                        for hdr in surfs.iter_mut().filter_map(|s| s.hdr.as_mut()) {
+                            hdr.pause();
+                        }
                         for hw_cursor in surfs.iter_mut().filter_map(|s| s.hw_cursor.as_mut()) {
                             hw_cursor.invalidate();
                         }
@@ -4271,6 +4324,11 @@ pub fn run_drm() -> Result<()> {
         .ok();
     let mut last_config_check = Instant::now();
     let mut current_displays_cfg = DisplaysConfig::load();
+    // Solo las salidas que KMS pudo activar cuentan para el uso con tapa cerrada.
+    let has_external = || shared_surfaces.lock().is_ok_and(|surfs| {
+        surfs.iter().any(|s| !malus_de_common::config::is_builtin_connector_name(&s.output.name()))
+    });
+    let mut external_active = has_external();
     let mut squircle_corner_cache: std::collections::HashMap<i32, [GlesTexture; 4]> =
         std::collections::HashMap::new();
     let mut named_cursor_cache = NamedCursors::new();
@@ -4319,10 +4377,22 @@ pub fn run_drm() -> Result<()> {
         state.frame_stats.next_iteration();
         let frame_start = Instant::now();
         state.check_session_lock_liveness();
-        state.tick_idle(frame_start);
+        let idle_suspend = state.tick_idle(frame_start);
         state.tick_keyboard_light(frame_start);
-        if let Some(room) = state.room_light.tick(&current_displays_cfg, frame_start) {
-            state.tone.set_room(room, frame_start);
+        if session.is_active() && !state.greeter_mode {
+            let was_external = state.sleep.lid.external_only;
+            let lid_suspend = state.sleep.lid.update(state.idle.on_battery(), external_active);
+            if was_external != state.sleep.lid.external_only {
+                state.pending_drm_hotplug = true;
+            }
+            if lid_suspend || idle_suspend {
+                state.request_suspend(lid_suspend);
+            }
+            if let Some(room) = state.room_light.tick(
+                &current_displays_cfg, state.idle.dim_on_battery(), frame_start,
+            ) {
+                state.tone.set_room(room, frame_start);
+            }
         }
         if state.tone.tick(frame_start) {
             if let Ok(mut surfs) = shared_surfaces.lock() {
@@ -4413,6 +4483,7 @@ pub fn run_drm() -> Result<()> {
                 &mut state,
             ) {
                 current_displays_cfg = updated_cfg;
+                external_active = has_external();
                 last_monitors_mtime = std::fs::metadata(&monitors_toml_path)
                     .and_then(|m| m.modified())
                     .ok();
@@ -4488,6 +4559,7 @@ pub fn run_drm() -> Result<()> {
                 if structural_unchanged {
                     if let Ok(mut surfs) = shared_surfaces.lock() {
                         for s in surfs.iter_mut() {
+                            s.configure_vrr(new_cfg);
                             if !apply_drm_crtc_brightness_to_surface(&drm_device, s, new_cfg) {
                                 s.full_damage_buffers = if ENABLE_DAMAGE_TRACKING { 3 } else { 1 };
                                 s.pending_damage_buffers = 1;
@@ -4735,6 +4807,8 @@ pub fn run_drm() -> Result<()> {
             IDLE_DISPATCH_TIMEOUT
         };
         let _ = event_loop.dispatch(Some(dispatch_timeout), &mut state);
+        // La VT puede haberse cedido durante dispatch. En ese caso ya se restauró SDR.
+        if !session.is_active() { continue; }
         state.frame_stats.work_begins();
         let _ = display.flush_clients();
 
@@ -4786,7 +4860,7 @@ pub fn run_drm() -> Result<()> {
         let mut visible_surface_ids = std::collections::HashSet::new();
         // Pantallas con todos los widgets del escritorio tapados: no hace falta que se animen.
         let mut covered_widgets: Vec<String> = Vec::new();
-        let mut rendered_outputs = std::collections::HashSet::new();
+        let mut rendered_outputs = std::collections::HashMap::new();
         if let Ok(mut surfs) = shared_surfaces.lock() {
             if matches!(&state.cursor_status, CursorImageStatus::Surface(s) if !s.alive()) {
                 state.cursor_status = CursorImageStatus::default_named();
@@ -4812,6 +4886,7 @@ pub fn run_drm() -> Result<()> {
                 surfs.iter().filter_map(|s| s.view.mirror_of.clone()).collect();
             // Lo primero, para que el puntero no espere a los fotogramas de esta vuelta.
             for s in surfs.iter_mut().filter(|s| !s.is_asleep(&state.idle)) {
+                s.sync_hdr(&drm_device, &mut renderer, &current_displays_cfg, state.idle.prefer_sdr());
                 let mirrored = mirrored.contains(&s.output.name());
                 sync_hw_cursor(
                     s,
@@ -4820,8 +4895,15 @@ pub fn run_drm() -> Result<()> {
                     cursor_texture.as_ref(),
                     cursor_theme_generation,
                     cursor_size,
-                    mirrored || shake_cursor_animating || cursor_scale_milli != 1000 || state.zoom.factor().is_some(),
+                    s.view.hdr.is_some() || mirrored || shake_cursor_animating || cursor_scale_milli != 1000 || state.zoom.factor().is_some(),
                 );
+            }
+            if pq_shaders.is_none() {
+                pq_shaders = surfs.iter().find_map(|s| s.hdr.as_ref().map(|h| h.inputs.clone()));
+            }
+            if pq_shaders.is_some() {
+                let outputs = surfs.iter().filter(|s| s.view.hdr.is_some()).map(|s| s.output.clone()).collect();
+                crate::color_management::update(&mut state, true, outputs);
             }
             let ssd_hover = state.ssd.visible_hover();
             let output_sizes: Vec<_> =
@@ -7517,6 +7599,11 @@ pub fn run_drm() -> Result<()> {
                 // Girada o duplicada en otra, se dibuja aparte y se copia al terminar.
                 let mirrored = mirrored.contains(&out_surface.output.name());
                 let mut scene = out_surface.view.begin(&mut renderer, mirrored);
+                if out_surface.view.hdr.is_some() && scene.is_none() {
+                    drop(layer_map);
+                    out_surface.fallback_hdr(&drm_device, &current_displays_cfg);
+                    continue;
+                }
                 let mut screen = dmabuf.clone();
                 let bound = match scene.as_mut() {
                     Some(scene) => renderer.bind(scene),
@@ -8138,6 +8225,9 @@ pub fn run_drm() -> Result<()> {
                                             scale,
                                             damage,
                                             window_squircle_shader.as_deref(),
+                                            pq_shaders.as_ref().map(|(sdr, hdr)| {
+                                                (&state.colors.pq, if out_surface.view.hdr.is_some() { hdr } else { sdr })
+                                            }),
                                             root_id,
                                             win_elems,
                                             ssd_elem.as_ref(),
@@ -10499,16 +10589,30 @@ pub fn run_drm() -> Result<()> {
                     }
                 }
 
+                drop(layer_map);
+                if !frame_rendered && out_surface.view.hdr.is_some() {
+                    out_surface.fallback_hdr(&drm_device, &current_displays_cfg);
+                    continue;
+                }
                 if frame_rendered {
                     if let Err(error) = out_surface.view.finish(&mut renderer, &mut screen, software_rendering) {
                         warn!("No se pudo llevar el fotograma a {}: {error:?}", out_surface.output.name());
+                        if out_surface.view.hdr.is_some() {
+                            out_surface.fallback_hdr(&drm_device, &current_displays_cfg);
+                            continue;
+                        }
                     }
                 }
 
+                out_surface.apply_vrr(has_fullscreen_window && !hide_desktop && !state.expose.active);
                 if let Err(e) = out_surface.surface.queue_buffer(None, None, ()) {
                     // Ocupada: se espera al VBlank del anterior. Reintentar enseguida repintaría la
                     // pantalla entera una y otra vez, y con la gráfica ya saturada.
                     let busy = is_flip_busy(&e);
+                    if !busy {
+                        out_surface.fallback_vrr();
+                        out_surface.fallback_hdr(&drm_device, &current_displays_cfg);
+                    }
                     warn!("Error al encolar buffer en DRM: {:?}", e);
                     let _ = out_surface.surface.frame_submitted();
                     out_surface.flip_pending = busy.then(Instant::now);
@@ -10567,7 +10671,11 @@ pub fn run_drm() -> Result<()> {
                         .window_redraw_shadow_blur
                         .retain(|_, count| *count > 0);
 
-                    rendered_outputs.insert(out_surface.output.clone());
+                    let refresh = vrr::presentation_refresh(
+                        out_surface.output.current_mode().map(|mode| mode.refresh),
+                        out_surface.surface.vrr_enabled(),
+                    );
+                    rendered_outputs.insert(out_surface.output.clone(), refresh);
 
                     out_surface.last_window_geometries.clear();
                     for (root_id, _, _, _, _, is_active, win_rect, ..) in &window_render_data {
@@ -10717,14 +10825,7 @@ pub fn run_drm() -> Result<()> {
                 }
 
                 if let Some(output) = state.space.outputs_for_element(window).first() {
-                    if rendered_outputs.contains(output) {
-                        let refresh_nanos = output
-                            .current_mode()
-                            .map(|m| 1_000_000_000_000 / m.refresh.max(1) as u64)
-                            .unwrap_or(16_666_666);
-                        let refresh = smithay::wayland::presentation::Refresh::fixed(
-                            std::time::Duration::from_nanos(refresh_nanos),
-                        );
+                    if let Some(&refresh) = rendered_outputs.get(output) {
                         send_presentation_feedback_surface_tree(
                             surface.as_ref(),
                             output,
@@ -10749,18 +10850,10 @@ pub fn run_drm() -> Result<()> {
         }
 
         for output in state.space.outputs() {
-            let output_rendered = rendered_outputs.contains(output);
-            if !output_rendered {
+            let Some(&refresh) = rendered_outputs.get(output) else {
                 continue;
-            }
+            };
             let has_fullscreen = state.has_fullscreen_window_on_output(output);
-            let refresh_nanos = output
-                .current_mode()
-                .map(|m| 1_000_000_000_000 / m.refresh.max(1) as u64)
-                .unwrap_or(16_666_666);
-            let refresh = smithay::wayland::presentation::Refresh::fixed(
-                std::time::Duration::from_nanos(refresh_nanos),
-            );
             let layer_map = smithay::desktop::layer_map_for_output(output);
             for layer in layer_map.layers() {
                 if has_fullscreen
@@ -10777,28 +10870,24 @@ pub fn run_drm() -> Result<()> {
                     continue;
                 }
                 send_frames_surface_tree(layer.wl_surface(), now_ms);
-                if output_rendered {
+                send_presentation_feedback_surface_tree(
+                    layer.wl_surface(),
+                    output,
+                    pres_time,
+                    refresh,
+                    0,
+                );
+                for (popup, _) in
+                    smithay::desktop::PopupManager::popups_for_surface(layer.wl_surface())
+                {
+                    send_frames_surface_tree(popup.wl_surface(), now_ms);
                     send_presentation_feedback_surface_tree(
-                        layer.wl_surface(),
+                        popup.wl_surface(),
                         output,
                         pres_time,
                         refresh,
                         0,
                     );
-                }
-                for (popup, _) in
-                    smithay::desktop::PopupManager::popups_for_surface(layer.wl_surface())
-                {
-                    send_frames_surface_tree(popup.wl_surface(), now_ms);
-                    if output_rendered {
-                        send_presentation_feedback_surface_tree(
-                            popup.wl_surface(),
-                            output,
-                            pres_time,
-                            refresh,
-                            0,
-                        );
-                    }
                 }
             }
             // Lo que se arrastra puede estar animado.
@@ -10807,15 +10896,13 @@ pub fn run_drm() -> Result<()> {
             }
             if let Some(ext_ls) = state.authorized_ext_lock_surface_for_output(&output.name()) {
                 send_frames_surface_tree(ext_ls.wl_surface(), now_ms);
-                if output_rendered {
-                    send_presentation_feedback_surface_tree(
-                        ext_ls.wl_surface(),
-                        output,
-                        pres_time,
-                        refresh,
-                        0,
-                    );
-                }
+                send_presentation_feedback_surface_tree(
+                    ext_ls.wl_surface(),
+                    output,
+                    pres_time,
+                    refresh,
+                    0,
+                );
             }
         }
 
