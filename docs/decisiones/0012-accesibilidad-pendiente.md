@@ -48,3 +48,8 @@
 GSettings solo guarda la preferencia: quien aplica el tecleado fácil, las teclas lentas, las teclas para el mouse y el zoom en GNOME es Mutter. En Malus los aplica su compositor (`access_keys.rs`, `zoom.rs`), que recibe la configuración por IPC al cambiarla. Así valen con cualquier aplicación y también en la ventana de inicio de sesión, donde no hay GSettings de nadie.
 
 Quedan «por implementar» los estilos de zoom que no son a pantalla completa y el teclado en pantalla dentro de la sesión; el de la ventana de inicio (`crates/session-lock/src/screen_keyboard.rs`) escribe solo en sus propios campos.
+
+---
+
+## 4. Actualización del 2027-01-01: Reducir movimiento en el compositor
+`is_reduced_motion()` en `crates/compositor/src/state.rs` ya se consulta en las animaciones GPU de modales ([ADR 0021](./0021-animacion-modales.md)), apertura de ventanas de aplicaciones (`ZoomProfile::AppOpen` en `quicklook_zoom.rs`) y apertura de menús y globos (`popup_motion.rs`): cuando está activo (o durante el ahorro de batería con movimiento reducido), se eliminan escala y desplazamiento y se aplica únicamente el fundido de opacidad.

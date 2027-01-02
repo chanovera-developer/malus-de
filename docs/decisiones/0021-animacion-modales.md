@@ -115,3 +115,10 @@ El criterio actual de `is_dialog_or_modal_window` también da por modal cualquie
 - [x] El compositor anuncia `xdg_wm_dialog_v1` (`XdgDialogState` de Smithay 0.7, `delegate_xdg_dialog!`, `XdgDialogHandler` en `state.rs`).
 - [x] `is_modal_window` usa la marca `modal` de `xdg_dialog_v1.set_modal` (`toplevel_is_modal`) como criterio adicional al padre. El protocolo dice que la marca solo tiene efecto con padre, así que en la práctica coincide con `set_parent`; sirve para clientes que la declaran aunque el padre llegue después.
 - [ ] Comprobar en pantalla que el global aparece (`wayland-info | grep xdg_wm_dialog`) y que GTK 4.16 o posterior lo usa en sus diálogos.
+
+---
+
+## Actualización del 2027-01-01 — Apertura de ventanas de aplicaciones y menús/globos
+- **Ventanas de aplicaciones (`ZoomProfile::AppOpen`):** el mismo pipeline GPU de `quicklook_zoom.rs` y `drm.rs` anima ahora la apertura de ventanas normales recién mapeadas (`240 ms`, escala `0.88 → 1.0`, elevación `14 px` y fundido en el primer 55 %, excluyendo popups `override_redirect` de X11 y evitando solapamientos con Genie/Snap o falsas reaperturas al cambiar de espacio). El blur Liquid Glass de barras laterales escala en vivo sin caché y las ventanas en fundido no añaden oclusión opaca.
+- **Menús y globos (`popup_motion.rs`):** los menús de cristal (ventanas, barra superior, escritorio y Centro de Notificaciones) y los globos/menús normales no-cristal se abren en `170 ms` con escala `0.95 → 1.0` y fundido, conservando sombra, desenfoque y recorte squircle durante el movimiento.
+- **Reducir movimiento:** tanto `AppOpen` como la apertura de menús respetan `is_reduced_motion()`, conservando únicamente el fundido de opacidad.

@@ -215,6 +215,7 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
   - Quedan fuera las 35 reglas `cc-*` y los dibujos de `cc_dnd` y del editor: son del Centro de Control.
   - Las reglas `modelbutton` solo alcanzan los menús internos de GTK (el clic derecho de un campo): la barra no tiene menús `gio`.
 - [ ] El rango del Centro de Control como variante del rango del crate. Después, su globo de cristal al activarlo.
+- [x] **Cabecera canónica con semáforo (`malus_de_ui::lights`, 2026-12-31):** `HEADER_HEIGHT` (`53 px`), `HEADER_CLASS` (`.mui-window-header`), `window_header`, `header_bar` y `header_controls` unifican la posición exacta del semáforo y el relleno simétrico en Contactos, Reloj, Notas, Contraseñas, Vista Previa y Branches.
 - [x] Prueba de las hojas CSS: ningún `border-radius` mayor que 0 salvo en las cápsulas (de 99 px en adelante). Cubre todas las hojas del crate, también `sidebar_window.css` y las que van dentro del código (semáforo y filas de la barra lateral).
   - Encontró el `border-radius: 9px` circular de las filas de la barra lateral. `sidebar_window::nav_button` dibuja ahora su fondo squircle (radio de botón): la elegida en acento al 16 % (22 % con el ratón encima) con filo al 28 %, y las demás al 5,5 % con el ratón encima, como antes. La fila trae su hoja completa a `USER + 4` (texto, elegida, icono y desactivada), así que no depende de la de la app; la copia de Ajustes se borra.
 
