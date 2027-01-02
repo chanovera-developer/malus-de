@@ -357,12 +357,18 @@ pub fn up_down() -> DrawingArea {
 /// Menú de cristal de un selector, que se arma cada vez que se abre: opciones con `✓` (y con
 /// icono si `icons`), títulos, separadores y acciones. [`Menu::popup`] lo abre como en macOS:
 /// el texto alineado con el del botón y la opción marcada justo encima de él.
+#[derive(Clone)]
 pub struct Menu {
     popover: Popover,
     body: GtkBox,
     icons: bool,
-    checked: RefCell<Option<gtk4::Widget>>,
+    checked: Rc<RefCell<Option<gtk4::Widget>>>,
+    /// En un submenú, el menú del que cuelga: al elegir se cierra entero.
+    root: glib::WeakRef<Popover>,
 }
+
+/// Aire entre un menú más alto que la pantalla y sus bordes (arriba y abajo, en total).
+const SCREEN_MARGIN: i32 = 96;
 
 impl Menu {
     /// Menú vacío. Con `icons`, las filas dejan sitio a un icono entre la `✓` y el texto.
@@ -375,7 +381,8 @@ impl Menu {
             .child(&body)
             .build();
         popover::style(&popover);
-        Self { popover, body, icons, checked: RefCell::new(None) }
+        let root = popover.downgrade();
+        Self { popover, body, icons, checked: Rc::new(RefCell::new(None)), root }
     }
 
     /// Fija el ancho mínimo del menú.
@@ -386,9 +393,10 @@ impl Menu {
     /// Opción elegible. Al pulsarla se cierra el menú y se llama a `on_pick`.
     pub fn append_option(&self, label: &str, icon: Option<&str>, checked: bool, on_pick: impl Fn() + 'static) -> Button {
         let row = self.row(label, icon, checked);
-        let pop = self.popover.downgrade();
+        // De dentro afuera: Wayland no deja cerrar un menú con un submenú suyo abierto.
+        let menus = [self.popover.downgrade(), self.root.clone()];
         row.connect_clicked(move |_| {
-            if let Some(p) = pop.upgrade() {
+            for p in menus.iter().filter_map(glib::WeakRef::upgrade) {
                 p.popdown();
             }
             on_pick();
@@ -415,6 +423,103 @@ impl Menu {
             glib::idle_add_local_once(move || cb());
         });
         self.body.append(&row);
+    }
+
+    /// Fila con `›` que abre otro menú a su derecha al pasar el cursor o pulsarla. `fill` lo
+    /// llena la primera vez que se abre.
+    pub fn append_submenu(&self, label: &str, fill: impl Fn(&Menu) + 'static) {
+        let row = self.row(label, None, false);
+        if let Some(content) = button::content(&row).and_downcast::<GtkBox>() {
+            content.append(&Image::builder().icon_name("pan-end-symbolic").pixel_size(12).build());
+        }
+        let mut sub = Menu::new(false);
+        sub.root = self.root.clone();
+        sub.popover.set_autohide(false);
+        sub.popover.set_parent(&row);
+        mark_while_open(&row, &sub.popover);
+
+        let filled = Cell::new(false);
+        let (weak_row, menu) = (row.downgrade(), sub.clone());
+        let open = Rc::new(move || {
+            let Some(row) = weak_row.upgrade() else { return };
+            if menu.popover.is_visible() {
+                return;
+            }
+            if !filled.replace(true) {
+                fill(&menu);
+            }
+            menu.fit_to_screen(row.upcast_ref());
+            menu.popover.set_offset(0, 0);
+            menu.popover.set_pointing_to(Some(&gdk::Rectangle::new(0, 0, row.width().max(1), row.height().max(1))));
+            menu.popover.popup();
+        });
+        {
+            let open = open.clone();
+            row.connect_clicked(move |_| open());
+        }
+        let hover = gtk4::EventControllerMotion::new();
+        hover.connect_enter(move |_, _, _| open());
+        row.add_controller(hover);
+
+        // Pasar por otra fila de este menú lo cierra.
+        let (pop, own) = (sub.popover.downgrade(), row.downgrade());
+        let motion = gtk4::EventControllerMotion::new();
+        motion.connect_motion(move |ctrl, _, y| {
+            let (Some(pop), Some(own), Some(body)) = (pop.upgrade(), own.upgrade(), ctrl.widget()) else { return };
+            let inside = own.compute_bounds(&body).is_some_and(|b| y >= f64::from(b.y()) && y <= f64::from(b.y() + b.height()));
+            if !inside && pop.is_visible() {
+                pop.popdown();
+            }
+        });
+        self.body.add_controller(motion);
+        let pop = sub.popover.clone();
+        self.popover.connect_closed(move |_| {
+            pop.popdown();
+            if pop.parent().is_some() {
+                pop.unparent();
+            }
+        });
+        self.body.append(&row);
+    }
+
+    /// Si el menú no cabe en la pantalla, lo deja con desplazamiento y la opción marcada a media
+    /// altura. Devuelve si ha hecho falta.
+    fn fit_to_screen(&self, anchor: &gtk4::Widget) -> bool {
+        let (_, menu_h, _, _) = self.body.measure(Orientation::Vertical, -1);
+        let Some(screen_h) = anchor
+            .native()
+            .and_then(|n| n.surface())
+            .and_then(|s| s.display().monitor_at_surface(&s))
+            .map(|m| m.geometry().height())
+        else {
+            return false;
+        };
+        let limit = screen_h - SCREEN_MARGIN;
+        if menu_h <= limit {
+            return false;
+        }
+        if let Some(holder) = self.body.parent().and_downcast::<GtkBox>() {
+            holder.remove(&self.body);
+            let scroll = gtk4::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk4::PolicyType::Never)
+                .propagate_natural_width(true)
+                .min_content_height(limit)
+                .max_content_height(limit)
+                .child(&self.body)
+                .build();
+            holder.append(&scroll);
+            let checked = self.checked.borrow().clone();
+            let body = self.body.clone();
+            scroll.connect_map(move |scroll| {
+                let (scroll, checked, body) = (scroll.clone(), checked.clone(), body.clone());
+                glib::idle_add_local_once(move || {
+                    let Some(bounds) = checked.and_then(|c| c.compute_bounds(&body)) else { return };
+                    let middle = f64::from(bounds.y() + bounds.height() / 2.0);
+                    scroll.vadjustment().set_value(middle - f64::from(limit) / 2.0);
+                });
+            });
+        }
+        true
     }
 
     /// Línea de separación.
@@ -468,6 +573,7 @@ impl Menu {
         let Self { popover, body, checked, .. } = &self;
         popover.set_parent(anchor);
         mark_while_open(anchor, popover);
+        let scrolls = self.fit_to_screen(anchor.upcast_ref());
         popover.connect_closed(|p| {
             let p = p.clone();
             glib::idle_add_local_once(move || p.unparent());
@@ -489,7 +595,7 @@ impl Menu {
         }
         popover.set_pointing_to(Some(&gdk::Rectangle::new(point_x, bh / 2, 1, 1)));
         // El menú se centra en el botón; se desplaza para que la opción marcada quede encima.
-        let dy = y_checked.map(|yc| menu_h / 2 - yc).unwrap_or(0);
+        let dy = if scrolls { 0 } else { y_checked.map(|yc| menu_h / 2 - yc).unwrap_or(0) };
         popover.set_offset(0, dy);
         popover.popup();
     }

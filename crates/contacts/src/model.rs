@@ -1,5 +1,6 @@
 //! Modelo de datos de Contactos: tarjetas, listas, listas inteligentes, ajustes, duplicados y deshacer.
 
+use crate::countries::{self, AddressLayout};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -322,6 +323,75 @@ pub struct Contact {
     pub created_at: u64,
     #[serde(default)]
     pub updated_at: u64,
+    /// Lo último que mandó el servidor de esta tarjeta ([`synced_fields`]). Un campo que ya no
+    /// coincide lo ha cambiado el usuario, y al sincronizar se respeta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_base: Option<serde_json::Value>,
+}
+
+/// Campos que son solo de este equipo: la sincronización nunca los toca.
+const LOCAL_FIELDS: &[&str] = &[
+    "id",
+    "account_id",
+    "remote_uid",
+    "poster_palette",
+    "is_me",
+    "allowed_contact",
+    "blocked",
+    "show_last_before_first_override",
+    "last_import_batch",
+    "created_at",
+    "updated_at",
+    "remote_base",
+];
+
+/// Los campos de una tarjeta que vienen del servidor. De la foto, solo su huella.
+fn synced_fields(c: &Contact) -> serde_json::Map<String, serde_json::Value> {
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::to_value(c) else {
+        return serde_json::Map::new();
+    };
+    fields.retain(|k, _| !LOCAL_FIELDS.contains(&k.as_str()));
+    if let Some(photo) = &c.photo_b64 {
+        // FNV-1a: se guarda en disco, así que no puede cambiar de una versión a otra.
+        let hash = photo.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+        fields.insert("photo_b64".into(), format!("{hash:016x}").into());
+    }
+    fields
+}
+
+/// Lleva a `existing` lo que manda el servidor, campo por campo, sin pisar los que ha cambiado el
+/// usuario.
+fn merge_remote(existing: &mut Contact, mut incoming: Contact) {
+    let mut server = synced_fields(&incoming);
+    let local = synced_fields(existing);
+    let base = existing.remote_base.take();
+    let edited = |k: &str| {
+        base.as_ref().and_then(|b| b.get(k)).is_some_and(|before| local.get(k) != Some(before))
+    };
+    if incoming.photo_b64.is_none() {
+        // Sin foto en la respuesta (o no se pudo bajar): vale la que había.
+        incoming.photo_b64.clone_from(&existing.photo_b64);
+        if let Some(before) = base.as_ref().and_then(|b| b.get("photo_b64")) {
+            server.insert("photo_b64".into(), before.clone());
+        }
+    }
+    if let (Ok(serde_json::Value::Object(mut merged)), Ok(serde_json::Value::Object(mut new))) =
+        (serde_json::to_value(&*existing), serde_json::to_value(&incoming))
+    {
+        for k in server.keys().filter(|k| !edited(k)) {
+            if let Some(v) = new.remove(k) {
+                merged.insert(k.clone(), v);
+            }
+        }
+        if let Ok(c) = serde_json::from_value::<Contact>(merged.into()) {
+            let changed = synced_fields(&c) != local;
+            *existing = c;
+            if changed {
+                existing.updated_at = now_unix();
+            }
+        }
+    }
+    existing.remote_base = Some(server.into());
 }
 
 impl Default for Contact {
@@ -370,6 +440,7 @@ impl Default for Contact {
             last_import_batch: None,
             created_at: now,
             updated_at: now,
+            remote_base: None,
         }
     }
 }
@@ -976,6 +1047,23 @@ pub struct ContactsAccount {
 }
 
 impl ContactsAccount {
+    /// Segundos entre dos sincronizaciones. «Automáticamente» es cada cuarto de hora.
+    pub fn fetch_seconds(&self) -> u64 {
+        60 * match self.fetch_interval.as_str() {
+            "Cada minuto" => 1,
+            "Cada 5 minutos" => 5,
+            "Cada 30 minutos" => 30,
+            "Cada hora" => 60,
+            _ => 15,
+        }
+    }
+
+    /// Si toca sincronizarla: está activa, es de un servidor y su última vez (`last`, en segundos
+    /// Unix) queda lejos. Un reloj que ha retrocedido no la deja esperando.
+    pub fn is_due(&self, last: Option<u64>, now: u64) -> bool {
+        self.enabled && self.id != "local" && last.is_none_or(|t| now < t || now - t >= self.fetch_seconds())
+    }
+
     pub fn local_default() -> Self {
         Self {
             id: "local".to_string(),
@@ -1049,6 +1137,9 @@ pub struct ContactsSettings {
     pub template_labels: Vec<String>,
     #[serde(default)]
     pub template_services: Vec<String>,
+    /// Formato de dirección (país) de cada fila Dirección; vacío, el de `address_country`.
+    #[serde(default)]
+    pub template_countries: Vec<String>,
     #[serde(default = "default_true")]
     pub show_sidebar: bool,
     #[serde(default)]
@@ -1073,6 +1164,7 @@ impl Default for ContactsSettings {
             template_fields: default_template_fields(),
             template_labels: Vec::new(),
             template_services: Vec::new(),
+            template_countries: Vec::new(),
             show_sidebar: true,
             show_last_import: false,
         }
@@ -1084,6 +1176,7 @@ impl ContactsSettings {
         let len = self.template_fields.len();
         self.template_labels.resize(len, String::new());
         self.template_services.resize(len, String::new());
+        self.template_countries.resize(len, String::new());
     }
 
     pub fn template_label_at(&self, idx: usize) -> String {
@@ -1121,6 +1214,34 @@ impl ContactsSettings {
         }
     }
 
+    /// País que da el orden de los campos a la dirección de la fila `idx`.
+    pub fn template_country_at(&self, idx: usize) -> &str {
+        self.template_countries.get(idx).filter(|s| !s.is_empty()).unwrap_or(&self.address_country)
+    }
+
+    pub fn set_template_country_at(&mut self, idx: usize, country: String) {
+        if idx < self.template_fields.len() {
+            self.sync_template_meta_len();
+            self.template_countries[idx] = country;
+        }
+    }
+
+    /// Orden de los campos de la dirección número `nth` de una tarjeta: el de su país si se
+    /// reconoce; si no, el de la fila Dirección `nth` de la plantilla o el general.
+    pub fn address_layout(&self, nth: usize, country: &str) -> AddressLayout {
+        if let Some(known) = countries::find(country) {
+            return known.layout;
+        }
+        let row = self
+            .template_fields
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| **k == FieldKind::Address)
+            .map(|(i, _)| i)
+            .nth(nth);
+        countries::layout_of(row.map_or(self.address_country.as_str(), |i| self.template_country_at(i)))
+    }
+
     pub fn add_template_field(&mut self, kind: FieldKind) {
         if self.template_fields.contains(&kind) {
             return;
@@ -1129,6 +1250,7 @@ impl ContactsSettings {
         self.template_fields.push(kind);
         self.template_labels.push(String::new());
         self.template_services.push(String::new());
+        self.template_countries.push(String::new());
     }
 
     pub fn insert_template_field_after(&mut self, idx: usize, kind: FieldKind) {
@@ -1182,6 +1304,7 @@ impl ContactsSettings {
         self.template_fields.insert(pos, kind);
         self.template_labels.insert(pos, next_label);
         self.template_services.insert(pos, String::new());
+        self.template_countries.insert(pos, String::new());
     }
 
     pub fn remove_template_field_at(&mut self, idx: usize) {
@@ -1190,6 +1313,7 @@ impl ContactsSettings {
             self.template_fields.remove(idx);
             self.template_labels.remove(idx);
             self.template_services.remove(idx);
+            self.template_countries.remove(idx);
         }
     }
 }
@@ -1209,6 +1333,10 @@ pub struct ContactsBook {
     pub settings: ContactsSettings,
     #[serde(default)]
     pub last_import_batch: Option<u64>,
+    /// Tarjetas de cuentas en línea que el usuario ha borrado aquí (cuenta e identificador
+    /// remoto): siguen en el servidor, y sin esto volverían en la siguiente sincronización.
+    #[serde(default)]
+    pub deleted_remote: HashSet<(String, String)>,
 }
 
 /// Filtro activo seleccionado en la barra lateral de listas.
@@ -1361,6 +1489,7 @@ impl ContactsBook {
             return None;
         }
         let remove_set: HashSet<&str> = ids[1..].iter().map(String::as_str).collect();
+        self.remember_deleted(|c| remove_set.contains(c.id.as_str()));
         self.contacts.retain(|c| !remove_set.contains(c.id.as_str()));
         for list in &mut self.lists {
             let had_other = list
@@ -1377,6 +1506,18 @@ impl ContactsBook {
 
     /// Elimina una tarjeta y la retira de todas las listas manuales.
     pub fn remove_contact(&mut self, id: &str) -> bool {
+        self.remember_deleted(|c| c.id == id);
+        self.drop_contact(id)
+    }
+
+    /// Apunta como borradas por el usuario las tarjetas en línea que cumplen `which`.
+    fn remember_deleted(&mut self, which: impl Fn(&Contact) -> bool) {
+        let gone = self.contacts.iter().filter(|c| which(c));
+        let keys: Vec<_> = gone.filter_map(|c| Some((c.account_id.clone(), c.remote_uid.clone()?))).collect();
+        self.deleted_remote.extend(keys);
+    }
+
+    fn drop_contact(&mut self, id: &str) -> bool {
         let before = self.contacts.len();
         self.contacts.retain(|c| c.id != id);
         for list in &mut self.lists {
@@ -1386,11 +1527,13 @@ impl ContactsBook {
     }
 
     /// Reconcilia las tarjetas descargadas de una cuenta remota (`account_id`) preservando
-    /// tarjetas locales y metadatos propios (`id`, `poster_palette`, `allowed_contact`, `blocked`, `is_me`).
+    /// tarjetas locales, metadatos propios (`id`, `poster_palette`, `blocked`…) y lo editado aquí.
+    /// Con `complete`, `fetched` es la libreta entera y lo que falte en ella se retira.
     pub fn merge_remote_account_contacts(
         &mut self,
         account_id: &str,
         fetched: Vec<Contact>,
+        complete: bool,
     ) -> usize {
         let mut seen_uids: HashSet<String> = HashSet::new();
         let mut updated_or_added = 0usize;
@@ -1401,37 +1544,27 @@ impl ContactsBook {
                 continue;
             };
             seen_uids.insert(uid.clone());
+            if self.deleted_remote.contains(&(account_id.to_string(), uid.clone())) {
+                continue;
+            }
 
             if let Some(existing) = self
                 .contacts
                 .iter_mut()
                 .find(|c| c.account_id == account_id && c.remote_uid.as_deref() == Some(uid.as_str()))
             {
-                let keep_id = existing.id.clone();
-                let keep_palette = existing.poster_palette;
-                let keep_allowed = existing.allowed_contact;
-                let keep_blocked = existing.blocked;
-                let keep_me = existing.is_me;
-                let keep_override = existing.show_last_before_first_override;
-                let keep_photo = existing.photo_b64.clone();
-
-                *existing = incoming;
-                existing.id = keep_id;
-                existing.poster_palette = keep_palette;
-                existing.allowed_contact = keep_allowed;
-                existing.blocked = keep_blocked;
-                existing.is_me = keep_me;
-                existing.show_last_before_first_override = keep_override;
-                if existing.photo_b64.is_none() {
-                    existing.photo_b64 = keep_photo;
-                }
+                merge_remote(existing, incoming);
                 updated_or_added += 1;
             } else {
+                incoming.remote_base = Some(synced_fields(&incoming).into());
                 self.contacts.push(incoming);
                 updated_or_added += 1;
             }
         }
 
+        if !complete {
+            return updated_or_added;
+        }
         // Retirar tarjetas remotas de esta cuenta que ya no existen en el servidor
         let removed_ids: Vec<String> = self
             .contacts
@@ -1445,7 +1578,7 @@ impl ContactsBook {
             .map(|c| c.id.clone())
             .collect();
         for rid in removed_ids {
-            self.remove_contact(&rid);
+            self.drop_contact(&rid);
         }
 
         updated_or_added
@@ -1583,6 +1716,65 @@ mod tests {
         let merged = book.contact(&merged_id).unwrap();
         assert_eq!(merged.phones.len(), 1);
         assert_eq!(merged.emails.len(), 1);
+    }
+
+    fn remote(uid: &str, name: &str, company: &str) -> Contact {
+        Contact { remote_uid: Some(uid.into()), first_name: name.into(), company: company.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_sync_keeps_what_the_user_edited() {
+        let mut book = ContactsBook::default();
+        let mut first = remote("u1", "Ana", "Vieja");
+        first.photo_b64 = Some("foto".into());
+        book.merge_remote_account_contacts("goa:1", vec![first], true);
+        let id = book.contacts[0].id.clone();
+        book.contacts[0].first_name = "Anita".into();
+        book.contacts[0].notes = "amiga".into();
+        book.contacts[0].blocked = true;
+
+        // El servidor cambia la empresa: llega. El nombre y las notas son del usuario: se quedan,
+        // también la segunda vez.
+        for _ in 0..2 {
+            book.merge_remote_account_contacts("goa:1", vec![remote("u1", "Ana", "Nueva")], true);
+            let c = &book.contacts[0];
+            assert_eq!((c.first_name.as_str(), c.company.as_str(), c.notes.as_str()), ("Anita", "Nueva", "amiga"));
+            assert!(c.blocked && c.id == id && c.photo_b64.as_deref() == Some("foto"));
+        }
+        // Y tras guardar y volver a cargar.
+        let mut book: ContactsBook = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
+        let before = book.clone();
+        book.merge_remote_account_contacts("goa:1", vec![remote("u1", "Ana", "Nueva")], true);
+        assert_eq!(book, before, "sin cambios en el servidor no cambia nada");
+    }
+
+    #[test]
+    fn a_deleted_online_contact_does_not_come_back() {
+        let mut book = ContactsBook::default();
+        book.merge_remote_account_contacts("goa:1", vec![remote("u1", "Ana", ""), remote("u2", "Beto", "")], true);
+        let id = book.contacts[0].id.clone();
+        book.remove_contact(&id);
+        // Cada uno desaparece por su lado: u1 lo borró el usuario; u2, el servidor.
+        book.merge_remote_account_contacts("goa:1", vec![remote("u1", "Ana", "")], true);
+        assert!(book.contacts.is_empty());
+        book.merge_remote_account_contacts("goa:1", vec![remote("u1", "Ana", ""), remote("u2", "Beto", "")], true);
+        assert_eq!(book.contacts.len(), 1);
+        assert_eq!(book.contacts[0].first_name, "Beto");
+        // Una respuesta a medias no borra nada.
+        book.merge_remote_account_contacts("goa:1", vec![], false);
+        assert_eq!(book.contacts.len(), 1);
+    }
+
+    #[test]
+    fn accounts_are_due_at_their_interval() {
+        let mut a = ContactsAccount { id: "goa:1".into(), fetch_interval: "Cada 5 minutos".into(), ..ContactsAccount::local_default() };
+        assert!(a.is_due(None, 1000));
+        assert!(!a.is_due(Some(1000), 1299));
+        assert!(a.is_due(Some(1000), 1300));
+        assert!(a.is_due(Some(1000), 900));
+        a.enabled = false;
+        assert!(!a.is_due(None, 1000));
+        assert!(!ContactsAccount::local_default().is_due(None, 1000));
     }
 
     #[test]

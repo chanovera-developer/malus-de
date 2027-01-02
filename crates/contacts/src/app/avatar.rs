@@ -17,6 +17,8 @@ pub enum AvatarStyle {
     Poster,
     /// Cabecera en modo edición (68 px, clicable para cambiar imagen).
     Editor,
+    /// Silueta de muestra en Configuración → Plantilla (degradado azul-lavanda).
+    Template,
 }
 
 /// Decodifica una imagen base64 a `gdk_pixbuf::Pixbuf` (o `None` si es inválida).
@@ -126,7 +128,9 @@ pub fn build_avatar(contact: &Contact, size: i32, style: AvatarStyle) -> Drawing
         cr.arc(cx, cy, r - 0.5, 0.0, TAU);
         cr.clip();
 
-        if let Some(ref pix) = pixbuf {
+        if style == AvatarStyle::Template {
+            draw_template_silhouette(cr, cx, cy, side);
+        } else if let Some(ref pix) = pixbuf {
             let pw = f64::from(pix.width()).max(1.0);
             let ph = f64::from(pix.height()).max(1.0);
             let sc = (side / pw).max(side / ph);
@@ -149,6 +153,28 @@ pub fn build_avatar(contact: &Contact, size: i32, style: AvatarStyle) -> Drawing
     });
 
     area
+}
+
+/// Cabeza y hombros blancos, con los hombros separados del borde del círculo.
+fn draw_template_silhouette(cr: &gtk4::cairo::Context, cx: f64, cy: f64, side: f64) {
+    let g = LinearGradient::new(cx, cy - side * 0.5, cx, cy + side * 0.5);
+    g.add_color_stop_rgb(0.0, 0.725, 0.796, 0.894);
+    g.add_color_stop_rgb(1.0, 0.541, 0.565, 0.769);
+    let _ = cr.set_source(&g);
+    let _ = cr.paint();
+
+    cr.set_source_rgb(1.0, 1.0, 1.0);
+    cr.arc(cx, cy - side * 0.117, side * 0.188, 0.0, TAU);
+    let _ = cr.fill();
+
+    let _ = cr.save();
+    cr.arc(cx, cy, side * 0.435, 0.0, TAU);
+    cr.clip();
+    cr.translate(cx, cy + side * 0.318);
+    cr.scale(side * 0.33, side * 0.17);
+    cr.arc(0.0, 0.0, 1.0, 0.0, TAU);
+    let _ = cr.fill();
+    let _ = cr.restore();
 }
 
 fn draw_glyph_content(

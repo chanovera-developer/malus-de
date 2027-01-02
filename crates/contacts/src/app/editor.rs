@@ -1,7 +1,9 @@
 //! Modo Edición de la tarjeta del contacto (fiel al diseño, alineación en rejilla y menús de macOS Tahoe).
 
 use super::avatar::{build_avatar, AvatarStyle};
+use super::modals::address_part_name;
 use super::glass_fx::wrap_cc_glass_accent_button;
+use contacts_core::countries::AddressPart;
 use contacts_core::model::{
     Contact, ContactsSettings, FieldKind, LabeledValue, PostalAddress, ServiceHandle,
     POSTER_PALETTES,
@@ -13,7 +15,6 @@ use gtk4::{
     PolicyType, ScrolledWindow, TextView, WindowHandle,
 };
 use malus_de_common::i18n::t;
-use malus_de_ui::bubble::Bubble;
 use malus_de_ui::checkbox;
 use malus_de_ui::select;
 use std::cell::RefCell;
@@ -45,6 +46,9 @@ pub const URL_LABELS: &[&str] = &["página web", "casa", "trabajo", "otro"];
 
 /// Menú exacto de etiquetas de mensajería instantánea y dirección.
 pub const ADDR_LABELS: &[&str] = &["casa", "trabajo", "otro"];
+
+/// Etiquetas de una dirección postal.
+pub const ADDRESS_LABELS: &[&str] = &["casa", "trabajo", "escuela", "otro"];
 
 pub const DATE_LABELS: &[&str] = &["aniversario", "otro"];
 
@@ -646,7 +650,7 @@ pub fn build_editor_view(
             None,
             false,
             if muted_val { PickerLook::MutedChevronDown } else { PickerLook::Value },
-            false,
+            None,
             {
                 let st = state.clone();
                 let on_redraft = cb.on_draft_changed.clone();
@@ -677,7 +681,7 @@ pub fn build_editor_view(
             Some(("Predeterminado", "Reflejo")),
             false,
             PickerLook::Value,
-            true,
+            None,
             {
                 let st = state.clone();
                 move |chosen| st.borrow_mut().ringtone = chosen
@@ -699,7 +703,7 @@ pub fn build_editor_view(
             Some(("Predeterminado", "Nota")),
             false,
             PickerLook::Value,
-            true,
+            None,
             {
                 let st = state.clone();
                 move |chosen| st.borrow_mut().text_tone = chosen
@@ -919,7 +923,7 @@ pub fn build_editor_view(
             None,
             false,
             PickerLook::Value,
-            false,
+            None,
             {
                 let st = state.clone();
                 move |srv| {
@@ -978,7 +982,7 @@ pub fn build_editor_view(
         let cur = state.borrow().addresses[idx].clone();
         let show_minus = !cur.is_empty() || addr_len > 1;
         let left = make_left_label_widget(
-            ADDR_LABELS,
+            ADDRESS_LABELS,
             &cur.label,
             show_minus,
             {
@@ -1007,48 +1011,31 @@ pub fn build_editor_view(
             .orientation(Orientation::Vertical)
             .spacing(2)
             .build();
-        col.append(&bound_entry(&cur.street, t("contacts.ph_street"), "ct-edit-val", 22, {
-            let st = state.clone();
-            move |v| {
-                if let Some(a) = st.borrow_mut().addresses.get_mut(idx) {
-                    a.street = v;
-                }
+        for line in settings.address_layout(idx, &cur.country).lines() {
+            let row = GtkBox::new(Orientation::Horizontal, 2);
+            for &part in *line {
+                let (value, chars): (&str, i32) = match part {
+                    AddressPart::Street => (&cur.street, 22),
+                    AddressPart::PostalCode => (&cur.postal_code, 5),
+                    AddressPart::City => (&cur.city, 8),
+                    AddressPart::State => (&cur.state, 8),
+                    AddressPart::Country => (&cur.country, 22),
+                };
+                let st = state.clone();
+                row.append(&bound_entry(value, address_part_name(part), "ct-edit-val", chars, move |v| {
+                    if let Some(a) = st.borrow_mut().addresses.get_mut(idx) {
+                        match part {
+                            AddressPart::Street => a.street = v,
+                            AddressPart::PostalCode => a.postal_code = v,
+                            AddressPart::City => a.city = v,
+                            AddressPart::State => a.state = v,
+                            AddressPart::Country => a.country = v,
+                        }
+                    }
+                }));
             }
-        }));
-        let city_line = GtkBox::new(Orientation::Horizontal, 2);
-        city_line.append(&bound_entry(&cur.postal_code, t("contacts.ph_postal_code"), "ct-edit-val", 5, {
-            let st = state.clone();
-            move |v| {
-                if let Some(a) = st.borrow_mut().addresses.get_mut(idx) {
-                    a.postal_code = v;
-                }
-            }
-        }));
-        city_line.append(&bound_entry(&cur.city, t("contacts.ph_city"), "ct-edit-val", 8, {
-            let st = state.clone();
-            move |v| {
-                if let Some(a) = st.borrow_mut().addresses.get_mut(idx) {
-                    a.city = v;
-                }
-            }
-        }));
-        city_line.append(&bound_entry(&cur.state, t("contacts.ph_state"), "ct-edit-val", 8, {
-            let st = state.clone();
-            move |v| {
-                if let Some(a) = st.borrow_mut().addresses.get_mut(idx) {
-                    a.state = v;
-                }
-            }
-        }));
-        col.append(&city_line);
-        col.append(&bound_entry(&cur.country, t("contacts.ph_country"), "ct-edit-val", 22, {
-            let st = state.clone();
-            move |v| {
-                if let Some(a) = st.borrow_mut().addresses.get_mut(idx) {
-                    a.country = v;
-                }
-            }
-        }));
+            col.append(&row);
+        }
         push_pair!(&left, &col);
     }
 
@@ -1279,13 +1266,16 @@ pub(super) enum PickerLook {
     MutedChevronDown,
 }
 
+/// Añade entradas al final del menú de un [`inline_menu_picker`].
+pub(super) type PickerExtra = Rc<dyn Fn(&select::Menu)>;
+
 pub(super) fn inline_menu_picker(
     initial: &str,
     options: &'static [&'static str],
     default_header: Option<(&'static str, &'static str)>,
     allow_custom: bool,
     look: PickerLook,
-    _scrollable: bool,
+    extra: Option<PickerExtra>,
     on_choose: impl Fn(String) + 'static,
 ) -> Button {
     let current = Rc::new(RefCell::new(initial.to_string()));
@@ -1362,72 +1352,25 @@ pub(super) fn inline_menu_picker(
             let cb = on_choose.clone();
             menu.append_action("Personalizar...", true, move || {
                 if let Some(a) = anchor_w.upgrade() {
-                    open_custom_label_popover(&a, &cur_r, &lbl_r, cb.clone());
+                    let (cur_r, lbl_r, cb) = (cur_r.clone(), lbl_r.clone(), cb.clone());
+                    super::prefs_ui::ask_custom_label(&a, move |txt| {
+                        *cur_r.borrow_mut() = txt.clone();
+                        lbl_r.set_label(&txt);
+                        cb(txt);
+                    });
                 }
             });
+        }
+
+        if let Some(extra) = &extra {
+            menu.append_separator();
+            extra(&menu);
         }
 
         menu.popup(anchor, &lbl_c);
     });
 
     btn
-}
-
-fn open_custom_label_popover(
-    anchor: &Button,
-    current: &Rc<RefCell<String>>,
-    label_widget: &Label,
-    on_choose: Rc<dyn Fn(String)>,
-) {
-    let bubble = Bubble::menu();
-    bubble.popover.set_parent(anchor);
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .margin_top(4)
-        .margin_bottom(4)
-        .margin_start(4)
-        .margin_end(4)
-        .build();
-    let entry = Entry::builder()
-        .text(&*current.borrow())
-        .placeholder_text("Etiqueta personalizada")
-        .width_chars(16)
-        .build();
-    let ok = Button::builder()
-        .label("OK")
-        .css_classes(["ct-modal-btn", "suggested"])
-        .build();
-    let commit = {
-        let p = bubble.popover.clone();
-        let cur = current.clone();
-        let lbl = label_widget.clone();
-        let e = entry.clone();
-        let cb = on_choose;
-        Rc::new(move || {
-            let txt = e.text().trim().to_string();
-            if !txt.is_empty() {
-                *cur.borrow_mut() = txt.clone();
-                lbl.set_label(&txt);
-                cb(txt);
-            }
-            p.popdown();
-        })
-    };
-    {
-        let c = commit.clone();
-        ok.connect_clicked(move |_| c());
-    }
-    {
-        let c = commit;
-        entry.connect_activate(move |_| c());
-    }
-    row.append(&malus_de_ui::field::wrap(&entry, None));
-    row.append(&ok);
-    bubble.body.append(&row);
-    bubble.popover.connect_closed(|p| p.unparent());
-    bubble.popover.popup();
-    entry.grab_focus();
 }
 
 fn make_left_label_widget(
@@ -1452,7 +1395,7 @@ fn make_left_label_widget(
         None,
         true,
         PickerLook::BlueLabel,
-        false,
+        None,
         on_label,
     );
     slot.append(&picker);

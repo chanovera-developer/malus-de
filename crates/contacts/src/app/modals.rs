@@ -2,33 +2,36 @@
 
 use super::avatar::{build_avatar, AvatarStyle};
 use super::editor::{
-    inline_menu_picker, make_chevron_glyph, PickerLook, ADDR_LABELS, DATE_LABELS, EMAIL_LABELS,
+    inline_menu_picker, make_chevron_glyph, PickerExtra, PickerLook, ADDRESS_LABELS, ADDR_LABELS, DATE_LABELS, EMAIL_LABELS,
     IM_SERVICES, PHONE_LABELS, RELATION_LABELS, SOCIAL_SERVICES, URL_LABELS,
 };
 use super::poster::{build_poster_view, PosterCallbacks};
+use super::prefs_ui::{self, Resizer};
+use contacts_core::countries::{layout_of, AddressPart, Country, COUNTRIES};
 use contacts_core::model::{
     new_id, Contact, ContactsAccount, ContactsBook, ContactsSettings, DuplicateGroup, FieldKind,
     ShortNameFormat, SmartField, SmartList, SmartOp, SmartRule,
 };
 use gtk4::prelude::*;
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, Entry, Grid, Image, Label,
-    ListBox, Orientation, PolicyType, ScrolledWindow, Stack, Window, WindowHandle,
+    glib, Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, Entry, Fixed, Grid, Image, Label,
+    ListBox, Orientation, PolicyType, ScrolledWindow, Window, WindowHandle,
 };
-use malus_de_common::i18n::{t, tf};
-use malus_de_ui::bubble::Bubble;
+use malus_de_common::i18n::{current_language, t, tf, Language};
 use malus_de_ui::checkbox;
 use malus_de_ui::field;
 use malus_de_ui::lights::{self, Lights};
 use malus_de_ui::modal::{self, Scrim};
 use malus_de_ui::select::{self, Select};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 #[derive(Clone)]
 pub struct ModalHost {
     pub window: ApplicationWindow,
     pub scrim: Scrim,
+    /// Avisa a la ventana de Configuración, si está abierta, de que han cambiado las cuentas.
+    pub accounts_changed: Rc<RefCell<Option<Rc<dyn Fn(Vec<ContactsAccount>)>>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,26 +42,14 @@ pub enum SettingsTab {
     VCard,
 }
 
-const COUNTRIES: &[&str] = &[
-    "México",
-    "España",
-    "Estados Unidos",
-    "Argentina",
-    "Chile",
-    "Colombia",
-    "Perú",
-    "Uruguay",
-    "Canadá",
-    "Reino Unido",
-    "Francia",
-    "Alemania",
-];
-
-const FETCH_INTERVALS: &[&str] = &[
-    "Automáticamente",
-    "Cada 15 minutos",
-    "Cada hora",
-    "Manualmente",
+/// Cada cuánto se obtienen los contactos: lo que se guarda y la clave de su nombre.
+const FETCH_INTERVALS: &[(&str, &str)] = &[
+    ("Automáticamente", "contacts.fetch_auto"),
+    ("Cada minuto", "contacts.fetch_1"),
+    ("Cada 5 minutos", "contacts.fetch_5"),
+    ("Cada 15 minutos", "contacts.fetch_15"),
+    ("Cada 30 minutos", "contacts.fetch_30"),
+    ("Cada hora", "contacts.fetch_60"),
 ];
 
 const VCARD_ENCODINGS: &[&str] = &[
@@ -103,404 +94,429 @@ fn make_modal_window(host: &ModalHost, title: &str, width: i32, height: i32) -> 
     (win, root)
 }
 
-/// Ventana modal de Configuración con 4 pestañas: General, Cuentas, Plantilla y vCard.
-pub fn show_settings_modal(
+thread_local! {
+    /// La ventana de Configuración abierta y cómo llevarla a otra sección.
+    static OPEN_SETTINGS: RefCell<Option<(glib::WeakRef<Window>, Rc<dyn Fn(SettingsTab)>)>> = const { RefCell::new(None) };
+}
+
+/// Nombre de un país en el idioma de la interfaz.
+fn country_name(c: &Country) -> &'static str {
+    if current_language() == Language::En { c.en } else { c.es }
+}
+
+/// Los países por orden alfabético en el idioma de la interfaz.
+fn countries_sorted() -> Vec<&'static Country> {
+    let mut all: Vec<_> = COUNTRIES.iter().collect();
+    if current_language() == Language::En {
+        all.sort_by_key(|c| c.en);
+    }
+    all
+}
+
+/// Ventana de Configuración: General, Cuentas, Plantilla y vCard, cada una con su tamaño.
+///
+/// Es un modal de la ventana de Contactos. Al pasar de sección cambia de tamaño con la esquina
+/// superior izquierda quieta y después el compositor la desliza al centro de su ventana
+/// (`TransientResize`). `on_apply` recibe lo cambiado.
+pub fn show_settings_window(
     host: &ModalHost,
     initial_tab: SettingsTab,
     settings: ContactsSettings,
     accounts: Vec<ContactsAccount>,
     on_apply: Rc<dyn Fn(ContactsSettings, Vec<ContactsAccount>)>,
 ) {
+    let open = OPEN_SETTINGS.with_borrow(|o| o.as_ref().and_then(|(w, go)| Some((w.upgrade()?, go.clone()))));
+    if let Some((win, go)) = open {
+        go(initial_tab);
+        win.present();
+        return;
+    }
+
     let st = Rc::new(RefCell::new(settings));
     let accs = Rc::new(RefCell::new(accounts));
-    let (win, root) = make_modal_window(host, t("contacts.prefs_title"), 540, 445);
 
-    // Barra de pestañas con icono + etiqueta (General / Cuentas / Plantilla / vCard)
-    let tab_bar = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .halign(Align::Center)
-        .margin_bottom(10)
+    let win = Window::builder()
+        .transient_for(&host.window)
+        .modal(true)
+        .destroy_with_parent(true)
+        .decorated(false)
+        .resizable(false)
+        .css_classes(["ct-modal-window", "ct-prefs-window"])
         .build();
-    let stack = Stack::builder().hexpand(true).vexpand(true).build();
+    if let Some(app) = host.window.application() {
+        win.set_application(Some(&app));
+    }
+    let root = GtkBox::new(Orientation::Vertical, 0);
+    let scrim = Scrim::new();
+    let overlay = gtk4::Overlay::builder().child(&root).build();
+    overlay.add_overlay(scrim.widget());
+    win.set_child(Some(&overlay));
+    prefs_ui::register_scrim(&win, &scrim);
 
-    let tabs_spec = [
-        (SettingsTab::General, "general", "emblem-system-symbolic", t("contacts.prefs_general")),
-        (SettingsTab::Accounts, "accounts", "mail-unread-symbolic", t("contacts.prefs_accounts")),
-        (SettingsTab::Template, "template", "x-office-address-book-symbolic", t("contacts.prefs_template")),
-        (SettingsTab::VCard, "vcard", "contact-new-symbolic", t("contacts.prefs_vcard")),
+    // Cabecera: semáforo y título, secciones y línea.
+    let header = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .height_request(prefs_ui::HEADER_H)
+        .css_classes(["ct-prefs-header"])
+        .build();
+    let title = Label::builder().css_classes(["ct-prefs-title"]).build();
+    let title_bar = gtk4::CenterBox::builder().height_request(32).build();
+    title_bar.set_center_widget(Some(&title));
+    let lights_box = lights::traffic_lights(Lights::CloseWithDimmed);
+    title_bar.set_start_widget(Some(&lights_box));
+    header.append(&title_bar);
+    let tab_bar = GtkBox::builder().halign(Align::Center).build();
+    header.append(&tab_bar);
+    root.append(&WindowHandle::builder().child(&header).build());
+    let resizer = Resizer::new(&win, &title, &root);
+
+    let tabs = [
+        (SettingsTab::General, "general", t("contacts.prefs_general")),
+        (SettingsTab::Accounts, "accounts", t("contacts.prefs_accounts")),
+        (SettingsTab::Template, "template", t("contacts.prefs_template")),
+        (SettingsTab::VCard, "vcard", t("contacts.prefs_vcard")),
     ];
-
-    let tab_btns: Rc<RefCell<Vec<(SettingsTab, Button)>>> = Rc::new(RefCell::new(Vec::new()));
-    for (kind, name, icon, label) in tabs_spec {
-        let col = GtkBox::new(Orientation::Vertical, 3);
-        col.append(&Image::builder().icon_name(icon).pixel_size(20).build());
-        col.append(&Label::builder().label(label).css_classes(["ct-prefs-tab-lbl"]).build());
-        let btn = Button::builder()
-            .child(&col)
-            .css_classes(if kind == initial_tab {
-                vec!["ct-prefs-tab", "active"]
-            } else {
-                vec!["ct-prefs-tab"]
-            })
-            .build();
-        btn.set_focus_on_click(false);
-        let stack_c = stack.clone();
-        let all_btns = tab_btns.clone();
-        let win_c = win.clone();
-        let title_str = label.to_string();
-        btn.connect_clicked(move |_| {
-            stack_c.set_visible_child_name(name);
-            win_c.set_title(Some(&title_str));
-            for (k, b) in all_btns.borrow().iter() {
-                if *k == kind {
-                    b.add_css_class("active");
+    let tab_btns: Vec<(SettingsTab, Button)> = tabs
+        .iter()
+        .map(|&(kind, _, label)| {
+            let col = GtkBox::builder().orientation(Orientation::Vertical).spacing(1).valign(Align::Center).build();
+            col.append(&prefs_ui::tab_icon(kind));
+            col.append(&Label::builder().label(label).css_classes(["ct-prefs-tab-lbl"]).build());
+            let btn = Button::builder().child(&col).css_classes(["ct-prefs-tab"]).build();
+            btn.set_size_request(56, 49);
+            btn.set_focus_on_click(false);
+            tab_bar.append(&btn);
+            (kind, btn)
+        })
+        .collect();
+    let current = Cell::new(None::<SettingsTab>);
+    let go: Rc<dyn Fn(SettingsTab)> = {
+        let btns: Vec<_> = tab_btns.iter().map(|(k, b)| (*k, b.downgrade())).collect();
+        let resizer = Rc::downgrade(&resizer);
+        Rc::new(move |tab| {
+            let before = current.replace(Some(tab));
+            if before == Some(tab) {
+                return;
+            }
+            for (kind, btn) in &btns {
+                let Some(btn) = btn.upgrade() else { continue };
+                if *kind == tab {
+                    btn.add_css_class("active");
                 } else {
-                    b.remove_css_class("active");
+                    btn.remove_css_class("active");
                 }
             }
-        });
-        tab_bar.append(&btn);
-        tab_btns.borrow_mut().push((kind, btn));
+            let Some(resizer) = resizer.upgrade() else { return };
+            if let Some(&(_, name, title)) = tabs.iter().find(|(k, ..)| *k == tab) {
+                resizer.show(name, title, prefs_ui::window_size(tab), before.is_some());
+            }
+        })
+    };
+    for (kind, btn) in &tab_btns {
+        let (kind, go) = (*kind, go.clone());
+        btn.connect_clicked(move |_| go(kind));
     }
-    root.append(&tab_bar);
 
     let emit = {
         let st = st.clone();
         let accs = accs.clone();
-        let on_apply = on_apply.clone();
-        Rc::new(move || on_apply(st.borrow().clone(), accs.borrow().clone()))
+        Rc::new(move || {
+            let (settings, accounts) = (st.borrow().clone(), accs.borrow().clone());
+            on_apply(settings, accounts);
+        })
     };
-
-    // ---- Pestaña 1: General ----
-    let gen_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_start(28)
-        .margin_end(28)
-        .margin_top(6)
-        .margin_bottom(18)
-        .build();
-
-    let name_row = GtkBox::new(Orientation::Horizontal, 12);
-    name_row.append(&prefs_label(t("contacts.prefs_show_name")));
-    let radios = GtkBox::new(Orientation::Vertical, 4);
-    let r_before = CheckButton::with_label(t("contacts.prefs_before_last"));
-    let r_after = CheckButton::with_label(t("contacts.prefs_after_last"));
-    r_after.set_group(Some(&r_before));
-    if st.borrow().show_first_before_last {
-        r_before.set_active(true);
-    } else {
-        r_after.set_active(true);
-    }
-    {
-        let st = st.clone();
-        let emit = emit.clone();
-        r_before.connect_toggled(move |b| {
-            if b.is_active() {
-                st.borrow_mut().show_first_before_last = true;
+    // Guarda un cambio de la configuración.
+    macro_rules! on_change {
+        ($arg:ident, $s:ident => $body:expr) => {{
+            let st = st.clone();
+            let emit = emit.clone();
+            move |$arg| {
+                {
+                    let $s = &mut *st.borrow_mut();
+                    $body;
+                }
                 emit();
+            }
+        }};
+    }
+
+    // ---- General ----
+    let general = Fixed::new();
+    const G_LABEL: i32 = 176;
+    const G_X: i32 = 184;
+    const G_W: i32 = 334;
+    let label = |key: &str, y: f64| prefs_ui::place_label(&general, t(key), G_LABEL, y, "ct-prefs-lbl");
+
+    label("contacts.prefs_show_name", 113.5);
+    let before = CheckButton::with_label(t("contacts.prefs_before_last"));
+    let after = CheckButton::with_label(t("contacts.prefs_after_last"));
+    after.set_group(Some(&before));
+    if st.borrow().show_first_before_last { &before } else { &after }.set_active(true);
+    before.connect_toggled(on_change!(b, s => s.show_first_before_last = b.is_active()));
+    prefs_ui::place(&general, &before, G_X, 113.5, 0);
+    prefs_ui::place(&general, &after, G_X, 132.5, 0);
+
+    label("contacts.prefs_sort_by", 165.5);
+    let sort = Select::wide_hover(
+        &[t("contacts.ph_last_name"), t("contacts.ph_first_name")],
+        u32::from(!st.borrow().sort_by_last),
+    );
+    sort.connect_changed(on_change!(i, s => s.sort_by_last = i == 0));
+    prefs_ui::place(&general, sort.widget(), G_X, 165.5, G_W);
+
+    label("contacts.prefs_short_name", 204.5);
+    let format = st.borrow().short_name_format;
+    let short = Select::wide_hover(
+        &[
+            t("contacts.short_full"),
+            t("contacts.short_first_last_init"),
+            t("contacts.short_first_init_last"),
+            t("contacts.short_first_only"),
+            t("contacts.short_last_only"),
+        ],
+        ShortNameFormat::ALL.iter().position(|&f| f == format).unwrap_or(3) as u32,
+    );
+    short.connect_changed(on_change!(i, s => if let Some(&f) = ShortNameFormat::ALL.get(i as usize) {
+        s.short_name_format = f;
+    }));
+    prefs_ui::place(&general, short.widget(), G_X, 204.5, G_W);
+
+    let nicknames = checkbox::small(t("contacts.prefs_prefer_nicknames"), st.borrow().prefer_nicknames);
+    nicknames.connect_toggled(on_change!(b, s => s.prefer_nicknames = b.is_active()));
+    prefs_ui::place(&general, &nicknames, G_X, 239.5, 0);
+    let suggestions = checkbox::small(t("contacts.prefs_suggestions"), st.borrow().show_suggestions);
+    suggestions.connect_toggled(on_change!(b, s => s.show_suggestions = b.is_active()));
+    prefs_ui::place(&general, &suggestions, G_X, 270.5, 0);
+
+    // La plantilla muestra las direcciones con este formato: se rehace al cambiarlo.
+    let rebuild_tpl: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    label("contacts.prefs_address_format", 305.5);
+    let countries = Rc::new(countries_sorted());
+    let country_names: Vec<&str> = countries.iter().map(|c| country_name(c)).collect();
+    let chosen = countries.iter().position(|c| c.es == st.borrow().address_country).unwrap_or(0) as u32;
+    let country = Select::wide_hover(&country_names, chosen);
+    {
+        let save = on_change!(name, s => s.address_country = name);
+        let rebuild = rebuild_tpl.clone();
+        let countries = countries.clone();
+        country.connect_changed(move |i| {
+            let Some(c) = countries.get(i as usize) else { return };
+            save(c.es.to_string());
+            let rebuild = rebuild.borrow().clone();
+            if let Some(rebuild) = rebuild {
+                rebuild();
             }
         });
     }
-    {
-        let st = st.clone();
-        let emit = emit.clone();
-        r_after.connect_toggled(move |b| {
-            if b.is_active() {
-                st.borrow_mut().show_first_before_last = false;
-                emit();
-            }
-        });
-    }
-    radios.append(&r_before);
-    radios.append(&r_after);
-    name_row.append(&radios);
-    gen_box.append(&name_row);
+    prefs_ui::place(&general, country.widget(), G_X, 305.5, G_W);
 
-    let sort_row = GtkBox::new(Orientation::Horizontal, 12);
-    sort_row.append(&prefs_label(t("contacts.prefs_sort_by")));
-    let sort_opts = [t("contacts.ph_last_name"), t("contacts.ph_first_name")];
-    let sort_sel = Select::wide(&sort_opts, if st.borrow().sort_by_last { 0 } else { 1 });
+    label("contacts.prefs_default_account", 344.5);
+    let default_account = Select::wide_hover(&[], 0);
     {
-        let st = st.clone();
-        let emit = emit.clone();
-        sort_sel.connect_changed(move |idx| {
-            st.borrow_mut().sort_by_last = idx == 0;
-            emit();
-        });
-    }
-    sort_row.append(sort_sel.widget());
-    gen_box.append(&sort_row);
-
-    let short_row = GtkBox::new(Orientation::Horizontal, 12);
-    short_row.append(&prefs_label(t("contacts.prefs_short_name")));
-    let short_opts = [
-        t("contacts.short_full"),
-        t("contacts.short_first_last_init"),
-        t("contacts.short_first_init_last"),
-        t("contacts.short_first_only"),
-        t("contacts.short_last_only"),
-    ];
-    let short_idx = ShortNameFormat::ALL
-        .iter()
-        .position(|&f| f == st.borrow().short_name_format)
-        .unwrap_or(3) as u32;
-    let short_sel = Select::wide(&short_opts, short_idx);
-    {
-        let st = st.clone();
-        let emit = emit.clone();
-        short_sel.connect_changed(move |idx| {
-            if let Some(&fmt) = ShortNameFormat::ALL.get(idx as usize) {
-                st.borrow_mut().short_name_format = fmt;
-                emit();
-            }
-        });
-    }
-    short_row.append(short_sel.widget());
-    gen_box.append(&short_row);
-
-    let chk_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(6)
-        .margin_start(176)
-        .build();
-    let nick_chk = checkbox::new(t("contacts.prefs_prefer_nicknames"), st.borrow().prefer_nicknames);
-    {
-        let st = st.clone();
-        let emit = emit.clone();
-        nick_chk.connect_toggled(move |b| {
-            st.borrow_mut().prefer_nicknames = b.is_active();
-            emit();
-        });
-    }
-    let sug_chk = checkbox::new(t("contacts.prefs_suggestions"), st.borrow().show_suggestions);
-    {
-        let st = st.clone();
-        let emit = emit.clone();
-        sug_chk.connect_toggled(move |b| {
-            st.borrow_mut().show_suggestions = b.is_active();
-            emit();
-        });
-    }
-    chk_box.append(&nick_chk);
-    chk_box.append(&sug_chk);
-    gen_box.append(&chk_box);
-
-    let country_row = GtkBox::new(Orientation::Horizontal, 12);
-    country_row.append(&prefs_label(t("contacts.prefs_address_format")));
-    let c_idx = COUNTRIES
-        .iter()
-        .position(|&c| c == st.borrow().address_country)
-        .unwrap_or(0) as u32;
-    let country_sel = Select::wide(COUNTRIES, c_idx);
-    {
-        let st = st.clone();
-        let emit = emit.clone();
-        country_sel.connect_changed(move |idx| {
-            if let Some(&c) = COUNTRIES.get(idx as usize) {
-                st.borrow_mut().address_country = c.to_string();
-                emit();
-            }
-        });
-    }
-    country_row.append(country_sel.widget());
-    gen_box.append(&country_row);
-
-    let acc_row = GtkBox::new(Orientation::Horizontal, 12);
-    acc_row.append(&prefs_label(t("contacts.prefs_default_account")));
-    let acc_names: Vec<String> = accs.borrow().iter().map(|a| a.name.clone()).collect();
-    let acc_refs: Vec<&str> = acc_names.iter().map(String::as_str).collect();
-    let a_idx = accs
-        .borrow()
-        .iter()
-        .position(|a| a.id == st.borrow().default_account)
-        .unwrap_or(0) as u32;
-    let acc_sel = Select::wide(&acc_refs, a_idx);
-    {
-        let st = st.clone();
         let accs = accs.clone();
-        let emit = emit.clone();
-        acc_sel.connect_changed(move |idx| {
-            if let Some(a) = accs.borrow().get(idx as usize) {
-                st.borrow_mut().default_account = a.id.clone();
-                emit();
-            }
-        });
+        default_account.connect_changed(on_change!(i, s => if let Some(a) = accs.borrow().get(i as usize) {
+            s.default_account = a.id.clone();
+        }));
     }
-    acc_row.append(acc_sel.widget());
-    gen_box.append(&acc_row);
+    prefs_ui::place(&general, default_account.widget(), G_X, 344.5, G_W);
+    prefs_ui::place_help(&general, t("contacts.help_general"), 543, 344.5);
+    resizer.add("general", &general);
 
-    stack.add_named(&gen_box, Some("general"));
-
-    // ---- Pestaña 2: Cuentas ----
-    let acc_pane = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .margin_start(20)
-        .margin_end(20)
-        .margin_top(4)
-        .margin_bottom(16)
+    // ---- Cuentas ----
+    const ACC_SIDEBAR_W: i32 = 176;
+    const ACC_CARD_X: f64 = 192.0;
+    const ACC_CARD_W: i32 = 322;
+    let pane = Fixed::new();
+    let y0 = f64::from(prefs_ui::HEADER_H);
+    let list = ListBox::builder().css_classes(["ct-acc-list"]).build();
+    let list_scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vexpand(true)
+        .child(&list)
         .build();
+    // Barra lateral de borde a borde, desde la línea de la cabecera hasta el pie de la ventana.
+    let sidebar = GtkBox::builder().orientation(Orientation::Vertical).css_classes(["ct-acc-sidebar"]).build();
+    sidebar.set_size_request(ACC_SIDEBAR_W, prefs_ui::window_size(SettingsTab::Accounts).1 - prefs_ui::HEADER_H);
+    sidebar.append(&list_scroll);
+    pane.put(&sidebar, 0.0, 0.0);
 
-    let acc_left = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .width_request(168)
-        .css_classes(["ct-prefs-card"])
-        .build();
-    let acc_list = ListBox::builder().vexpand(true).build();
-    malus_de_ui::list::style(&acc_list);
-    for a in accs.borrow().iter() {
-        let r = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(1)
-            .margin_start(6)
-            .margin_end(6)
-            .margin_top(4)
-            .margin_bottom(4)
-            .build();
-        r.append(&Label::builder().label(&a.name).xalign(0.0).css_classes(["ct-row-name"]).build());
-        r.append(&Label::builder().label(&a.kind).xalign(0.0).css_classes(["ct-row-sub"]).build());
-        acc_list.append(&r);
-    }
-    if let Some(first) = acc_list.row_at_index(0) {
-        acc_list.select_row(Some(&first));
-    }
-    acc_left.append(&acc_list);
-
-    let sync_acc_btn = Button::builder()
-        .label(t("contacts.menu_sync_accounts"))
-        .margin_top(8)
-        .css_classes(["ct-modal-btn"])
-        .build();
+    let tools = GtkBox::builder().spacing(2).css_classes(["ct-acc-tools"]).build();
+    sidebar.append(&tools);
+    let visited_settings = Rc::new(Cell::new(false));
     {
-        let win_ref = host.window.downgrade();
-        sync_acc_btn.connect_clicked(move |_| {
-            if let Some(w) = win_ref.upgrade() {
-                if let Some(app) = w.application() {
-                    app.activate_action("sync-accounts", None);
+        // De vuelta de Ajustes, busca las cuentas que se hayan agregado o quitado.
+        let visited = visited_settings.clone();
+        let app = host.window.application();
+        win.connect_is_active_notify(move |w| {
+            if w.is_active() && visited.take() {
+                if let Some(app) = &app {
+                    app.activate_action("discover-accounts", None);
                 }
             }
         });
     }
-    acc_left.append(&sync_acc_btn);
-
-    let add_acc_btn = Button::builder()
-        .label(t("contacts.prefs_open_internet_accounts"))
-        .margin_top(6)
-        .css_classes(["ct-modal-btn"])
-        .build();
-    add_acc_btn.connect_clicked(|_| {
-        let _ = std::process::Command::new("malus-de-settings").spawn();
-    });
-    acc_left.append(&add_acc_btn);
-    acc_pane.append(&acc_left);
-
-    let acc_detail = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(10)
-        .hexpand(true)
-        .css_classes(["ct-prefs-card"])
-        .build();
-    let render_acc_detail = {
-        let acc_detail = acc_detail.clone();
-        let accs = accs.clone();
-        let emit = emit.clone();
-        Rc::new(move |index: usize| {
-            while let Some(c) = acc_detail.first_child() {
-                acc_detail.remove(&c);
+    let tool = |icon: &str, tip: &str| {
+        let image = Image::builder().icon_name(icon).pixel_size(14).build();
+        let b = Button::builder().child(&image).tooltip_text(tip).css_classes(["ct-acc-tool"]).build();
+        b.set_focus_on_click(false);
+        // Las cuentas las guarda Ajustes, para todo el sistema: se agregan y se quitan ahí.
+        let visited = visited_settings.clone();
+        b.connect_clicked(move |_| {
+            visited.set(true);
+            if let Err(err) = std::process::Command::new("malus-de-settings").args(["--panel", "accounts"]).spawn() {
+                tracing::warn!("No se pudo abrir Cuentas de Internet: {err}");
             }
-            let Some(acc) = accs.borrow().get(index).cloned() else {
-                return;
-            };
-            acc_detail.append(
-                &Label::builder()
-                    .label(t("contacts.prefs_account_info"))
-                    .halign(Align::Center)
-                    .css_classes(["ct-row-sub"])
-                    .build(),
+        });
+        tools.append(&b);
+        b
+    };
+    tool("list-add-symbolic", t("contacts.account_add_tip"));
+    let remove = tool("list-remove-symbolic", t("contacts.account_remove_tip"));
+
+    let card = GtkBox::builder().css_classes(["ct-acc-card"]).build();
+    card.set_size_request(ACC_CARD_W, 308);
+    pane.put(&card, ACC_CARD_X, 125.0 - y0);
+    let badge = Label::builder().label(t("contacts.prefs_account_info")).css_classes(["ct-acc-badge"]).build();
+    let badge_row = GtkBox::builder().build();
+    badge_row.set_size_request(ACC_CARD_W, 20);
+    badge.set_hexpand(true);
+    badge.set_halign(Align::Center);
+    badge_row.append(&badge);
+    pane.put(&badge_row, ACC_CARD_X, 115.0 - y0);
+
+    const A_LABEL: i32 = 302;
+    const A_X: i32 = 310;
+    let enabled = checkbox::small(t("contacts.prefs_enable_account"), false);
+    prefs_ui::small_text(&enabled);
+    prefs_ui::place(&pane, &enabled, A_X, 170.0, 0);
+    prefs_ui::place_label(&pane, t("contacts.prefs_description"), A_LABEL, 191.5, "ct-acc-text");
+    prefs_ui::place_label(&pane, t("contacts.prefs_user"), A_LABEL, 213.5, "ct-acc-text");
+    prefs_ui::place_label(&pane, t("contacts.prefs_fetch"), A_LABEL, 268.0, "ct-acc-text");
+    let value = |y: f64| {
+        let l = Label::builder()
+            .xalign(0.0)
+            .ellipsize(gtk4::pango::EllipsizeMode::Middle)
+            .css_classes(["ct-acc-text"])
+            .build();
+        prefs_ui::place(&pane, &l, A_X, y, 198);
+        l
+    };
+    let description = value(191.5);
+    let user = value(213.5);
+    let fetch_names: Vec<&str> = FETCH_INTERVALS.iter().map(|(_, key)| t(key)).collect();
+    let fetch = Select::wide_hover(&fetch_names, 0).with_separator_before(1);
+    prefs_ui::small_text(fetch.widget());
+    prefs_ui::place(&pane, fetch.widget(), A_X, 268.0, 192);
+    prefs_ui::place_help(&pane, t("contacts.help_accounts"), 507, 450.0);
+    resizer.add("accounts", &pane);
+
+    // La cuenta elegida, por su identificador: la lista puede cambiar con la ventana abierta.
+    let chosen = Rc::new(RefCell::new(String::new()));
+    let filling = Rc::new(Cell::new(false));
+    let show_account: Rc<dyn Fn()> = {
+        let (accs, chosen, filling) = (accs.clone(), chosen.clone(), filling.clone());
+        let (enabled, fetch) = (enabled.clone(), fetch.clone());
+        Rc::new(move || {
+            let Some(acc) = accs.borrow().iter().find(|a| a.id == *chosen.borrow()).cloned() else { return };
+            filling.set(true);
+            enabled.set_active(acc.enabled);
+            filling.set(false);
+            description.set_label(&acc.name);
+            user.set_label(&acc.username);
+            fetch.set_selected_silent(
+                FETCH_INTERVALS.iter().position(|(v, _)| *v == acc.fetch_interval).unwrap_or(0) as u32,
             );
-            let en = checkbox::new(t("contacts.prefs_enable_account"), acc.enabled);
-            {
-                let accs = accs.clone();
-                let emit = emit.clone();
-                en.connect_toggled(move |b| {
-                    if let Some(a) = accs.borrow_mut().get_mut(index) {
-                        a.enabled = b.is_active();
-                        emit();
-                    }
-                });
-            }
-            acc_detail.append(&en);
-
-            let desc_row = GtkBox::new(Orientation::Horizontal, 8);
-            desc_row.append(&Label::builder().label(t("contacts.prefs_description")).width_request(90).xalign(1.0).build());
-            desc_row.append(&Label::builder().label(&acc.name).xalign(0.0).build());
-            acc_detail.append(&desc_row);
-
-            let usr_row = GtkBox::new(Orientation::Horizontal, 8);
-            usr_row.append(&Label::builder().label(t("contacts.prefs_user")).width_request(90).xalign(1.0).build());
-            usr_row.append(&Label::builder().label(&acc.username).xalign(0.0).build());
-            acc_detail.append(&usr_row);
-
-            let fetch_row = GtkBox::new(Orientation::Horizontal, 8);
-            fetch_row.append(&Label::builder().label(t("contacts.prefs_fetch")).width_request(90).xalign(1.0).build());
-            let f_idx = FETCH_INTERVALS
-                .iter()
-                .position(|&f| f == acc.fetch_interval)
-                .unwrap_or(0) as u32;
-            let f_sel = Select::wide(FETCH_INTERVALS, f_idx);
-            {
-                let accs = accs.clone();
-                let emit = emit.clone();
-                f_sel.connect_changed(move |i| {
-                    if let (Some(a), Some(&v)) = (accs.borrow_mut().get_mut(index), FETCH_INTERVALS.get(i as usize)) {
-                        a.fetch_interval = v.to_string();
-                        emit();
-                    }
-                });
-            }
-            fetch_row.append(f_sel.widget());
-            acc_detail.append(&fetch_row);
+            // La de este equipo no se descarga de ningún sitio ni se puede quitar.
+            let online = acc.id != "local";
+            fetch.set_sensitive(online);
+            remove.set_sensitive(online);
         })
     };
-    render_acc_detail(0);
+    let change_account = {
+        let (accs, chosen, emit) = (accs.clone(), chosen.clone(), emit.clone());
+        Rc::new(move |f: &dyn Fn(&mut ContactsAccount)| {
+            if let Some(a) = accs.borrow_mut().iter_mut().find(|a| a.id == *chosen.borrow()) {
+                f(a);
+            }
+            emit();
+        })
+    };
     {
-        let render = render_acc_detail.clone();
-        acc_list.connect_row_selected(move |_, row| {
-            if let Some(r) = row {
-                render(r.index().max(0) as usize);
+        let (change, filling) = (change_account.clone(), filling.clone());
+        enabled.connect_toggled(move |b| {
+            if !filling.get() {
+                let on = b.is_active();
+                change(&|a| a.enabled = on);
             }
         });
     }
-    acc_pane.append(&acc_detail);
-    stack.add_named(&acc_pane, Some("accounts"));
+    fetch.connect_changed(move |i| {
+        if let Some((name, _)) = FETCH_INTERVALS.get(i as usize) {
+            change_account(&|a| a.fetch_interval = (*name).to_string());
+        }
+    });
+    {
+        let (chosen, show, filling) = (chosen.clone(), show_account.clone(), filling.clone());
+        list.connect_row_selected(move |_, row| {
+            if let Some(row) = row.filter(|_| !filling.get()) {
+                *chosen.borrow_mut() = row.widget_name().to_string();
+                show();
+            }
+        });
+    }
+    // Rehace lo que depende de la lista de cuentas; vale también si llegan nuevas de Ajustes.
+    let fill_accounts: Rc<dyn Fn()> = {
+        let (accs, st) = (accs.clone(), st.clone());
+        Rc::new(move || {
+            filling.set(true);
+            while let Some(row) = list.row_at_index(0) {
+                list.remove(&row);
+            }
+            let all = accs.borrow().clone();
+            if !all.iter().any(|a| a.id == *chosen.borrow()) {
+                *chosen.borrow_mut() = all.first().map(|a| a.id.clone()).unwrap_or_default();
+            }
+            for a in &all {
+                let row = account_row(a);
+                list.append(&row);
+                if a.id == *chosen.borrow() {
+                    list.select_row(Some(&row));
+                }
+            }
+            filling.set(false);
+            let default = all.iter().position(|a| a.id == st.borrow().default_account).unwrap_or(0);
+            default_account.set_items(all.iter().map(|a| a.name.clone()).collect(), default as u32);
+            show_account();
+        })
+    };
+    fill_accounts();
+    {
+        let accs = accs.clone();
+        *host.accounts_changed.borrow_mut() = Some(Rc::new(move |new| {
+            if *accs.borrow() != new {
+                *accs.borrow_mut() = new;
+                fill_accounts();
+            }
+        }));
+    }
 
     // ---- Pestaña 3: Plantilla (fiel a macOS Contactos) ----
-    let tpl_pane = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(10)
-        .margin_start(16)
-        .margin_end(16)
-        .margin_top(6)
-        .margin_bottom(12)
-        .build();
+    let tpl_pane = GtkBox::new(Orientation::Vertical, 0);
 
     let tpl_card_body = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_top(14)
-        .margin_bottom(14)
-        .margin_start(16)
+        .margin_top(20)
+        .margin_bottom(16)
+        .margin_start(21)
         .margin_end(16)
         .build();
 
-    let rebuild_tpl: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     {
         let tpl_card_body = tpl_card_body.clone();
         let st = st.clone();
         let emit = emit.clone();
         let slot = rebuild_tpl.clone();
+        let resizer = Rc::downgrade(&resizer);
         let f = Rc::new(move || {
             while let Some(c) = tpl_card_body.first_child() {
                 tpl_card_body.remove(&c);
@@ -508,24 +524,20 @@ pub fn show_settings_modal(
             let snap = st.borrow().clone();
 
             // Cabecera de la tarjeta de plantilla: avatar silueta + Nombre Apellidos / Empresa
-            let head_grid = Grid::builder()
-                .column_spacing(12)
-                .row_spacing(2)
-                .margin_bottom(6)
-                .build();
-            let avatar_wrap = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .halign(Align::End)
-                .valign(Align::Center)
-                .width_request(164)
-                .build();
-            avatar_wrap.append(&build_avatar(&Contact::default(), 54, AvatarStyle::Editor));
-            head_grid.attach(&avatar_wrap, 0, 0, 1, 1);
+            // Una sola rejilla para cabecera y campos: el avatar y las etiquetas comparten borde
+            // derecho, y el nombre y los valores comparten borde izquierdo.
+            let grid = Grid::builder().column_spacing(9).row_spacing(5).build();
+            let avatar = build_avatar(&Contact::default(), 64, AvatarStyle::Template);
+            avatar.set_halign(Align::End);
+            avatar.set_valign(Align::Start);
+            avatar.set_margin_bottom(24);
+            grid.attach(&avatar, 0, 0, 2, 1);
 
             let name_col = GtkBox::builder()
                 .orientation(Orientation::Vertical)
-                .spacing(3)
+                .spacing(2)
                 .valign(Align::Center)
+                .margin_bottom(24)
                 .hexpand(true)
                 .build();
 
@@ -556,12 +568,7 @@ pub fn show_settings_modal(
                     FieldKind::PhoneticName | FieldKind::Nickname | FieldKind::MaidenName
                 ) {
                     let extra_row = GtkBox::new(Orientation::Horizontal, 6);
-                    let minus = Button::builder()
-                        .label("−")
-                        .valign(Align::Center)
-                        .css_classes(["ct-minus-circle"])
-                        .build();
-                    minus.set_focus_on_click(false);
+                    let minus = tpl_round_button(false);
                     {
                         let st = st.clone();
                         let emit = emit.clone();
@@ -630,12 +637,7 @@ pub fn show_settings_modal(
                 .collect();
             for (idx, kind) in inline_header_extras {
                 let extra_row = GtkBox::new(Orientation::Horizontal, 6);
-                let minus = Button::builder()
-                    .label("−")
-                    .valign(Align::Center)
-                    .css_classes(["ct-minus-circle"])
-                    .build();
-                minus.set_focus_on_click(false);
+                let minus = tpl_round_button(false);
                 {
                     let st = st.clone();
                     let emit = emit.clone();
@@ -659,15 +661,10 @@ pub fn show_settings_modal(
                 name_col.append(&extra_row);
             }
 
-            head_grid.attach(&name_col, 1, 0, 1, 1);
-            tpl_card_body.append(&head_grid);
+            grid.attach(&name_col, 2, 0, 1, 1);
 
-            // Filas de campos del cuerpo en rejilla de 3 columnas: [−/+] | [etiqueta] | [placeholder]
-            let grid = Grid::builder()
-                .column_spacing(10)
-                .row_spacing(6)
-                .build();
-            let mut row_i = 0i32;
+            // Filas de campos del cuerpo en las 3 columnas: [−/+] | [etiqueta] | [placeholder]
+            let mut row_i = 1i32;
 
             for (idx, &field_kind) in snap.template_fields.iter().enumerate() {
                 if field_kind.is_header_field() {
@@ -677,22 +674,18 @@ pub fn show_settings_modal(
                 // Columna 0: botón rojo − y (solo en campos repetibles) botón verde +
                 let btns = GtkBox::builder()
                     .orientation(Orientation::Horizontal)
-                    .spacing(6)
+                    .spacing(7)
                     .halign(Align::Start)
+                    .height_request(TPL_LINE)
                     .valign(if field_kind == FieldKind::Address {
                         Align::Start
                     } else {
                         Align::Center
                     })
-                    .width_request(46)
+                    .width_request(36)
                     .build();
 
-                let minus = Button::builder()
-                    .label("−")
-                    .valign(Align::Center)
-                    .css_classes(["ct-minus-circle"])
-                    .build();
-                minus.set_focus_on_click(false);
+                let minus = tpl_round_button(false);
                 {
                     let st = st.clone();
                     let emit = emit.clone();
@@ -708,12 +701,7 @@ pub fn show_settings_modal(
                 btns.append(&minus);
 
                 if field_kind.is_repeatable() {
-                    let plus = Button::builder()
-                        .label("+")
-                        .valign(Align::Center)
-                        .css_classes(["ct-plus-circle"])
-                        .build();
-                    plus.set_focus_on_click(false);
+                    let plus = tpl_round_button(true);
                     {
                         let st = st.clone();
                         let emit = emit.clone();
@@ -735,7 +723,8 @@ pub fn show_settings_modal(
                     FieldKind::Phone => Some(PHONE_LABELS),
                     FieldKind::Email => Some(EMAIL_LABELS),
                     FieldKind::Url => Some(URL_LABELS),
-                    FieldKind::Address | FieldKind::InstantMessage => Some(ADDR_LABELS),
+                    FieldKind::Address => Some(ADDRESS_LABELS),
+                    FieldKind::InstantMessage => Some(ADDR_LABELS),
                     FieldKind::Date => Some(DATE_LABELS),
                     FieldKind::Relation => Some(RELATION_LABELS),
                     FieldKind::Twitter | FieldKind::SocialProfile => Some(ADDR_LABELS),
@@ -744,13 +733,15 @@ pub fn show_settings_modal(
 
                 let label_cell = GtkBox::builder()
                     .orientation(Orientation::Horizontal)
-                    .halign(Align::End)
+                    .height_request(TPL_LINE)
                     .valign(if field_kind == FieldKind::Address {
                         Align::Start
                     } else {
                         Align::Center
                     })
-                    .width_request(108)
+                    .width_request(117)
+                    // Sin esto, el `hexpand` de su contenido ensancharía la columna entera.
+                    .hexpand(false)
                     .build();
 
                 if let Some(opts) = label_opts {
@@ -763,12 +754,22 @@ pub fn show_settings_modal(
                         None,
                         true,
                         PickerLook::BlueLabel,
-                        false,
+                        (field_kind == FieldKind::Address).then(|| {
+                            let (st, emit, slot) = (st.clone(), emit.clone(), slot.clone());
+                            address_format_menu(st, idx, Rc::new(move || {
+                                emit();
+                                let rebuild = slot.borrow().clone();
+                                if let Some(rebuild) = rebuild {
+                                    rebuild();
+                                }
+                            }))
+                        }),
                         move |chosen| {
                             st_c.borrow_mut().set_template_label_at(idx, chosen);
                             emit_c();
                         },
                     );
+                    picker.set_hexpand(true);
                     label_cell.append(&picker);
                 } else {
                     let muted_lbl = match field_kind {
@@ -784,6 +785,7 @@ pub fn show_settings_modal(
                         &Label::builder()
                             .label(muted_lbl)
                             .xalign(1.0)
+                            .hexpand(true)
                             .css_classes(["ct-tpl-muted-lbl"])
                             .build(),
                     );
@@ -801,21 +803,18 @@ pub fn show_settings_modal(
 
                 match field_kind {
                     FieldKind::Address => {
-                        let addr_col = GtkBox::new(Orientation::Vertical, 3);
-                        addr_col.append(
-                            &Label::builder()
-                                .label("Calle")
-                                .xalign(0.0)
-                                .css_classes(["ct-tpl-placeholder"])
-                                .build(),
-                        );
-                        addr_col.append(
-                            &Label::builder()
-                                .label("C.P.   Ciudad   Estado")
-                                .xalign(0.0)
-                                .css_classes(["ct-tpl-placeholder"])
-                                .build(),
-                        );
+                        let addr_col = GtkBox::new(Orientation::Vertical, 0);
+                        for line in layout_of(snap.template_country_at(idx)).lines() {
+                            let names: Vec<&str> = line.iter().map(|&part| address_part_name(part)).collect();
+                            addr_col.append(
+                                &Label::builder()
+                                    .label(names.join("   "))
+                                    .xalign(0.0)
+                                    .height_request(TPL_LINE)
+                                    .css_classes(["ct-tpl-placeholder"])
+                                    .build(),
+                            );
+                        }
                         val_cell.append(&addr_col);
                     }
                     FieldKind::InstantMessage | FieldKind::SocialProfile | FieldKind::Twitter => {
@@ -840,7 +839,7 @@ pub fn show_settings_modal(
                             None,
                             false,
                             PickerLook::Value,
-                            false,
+                            None,
                             move |chosen| {
                                 st_c.borrow_mut().set_template_service_at(idx, chosen);
                                 emit_c();
@@ -877,6 +876,9 @@ pub fn show_settings_modal(
             }
 
             tpl_card_body.append(&grid);
+            if let Some(resizer) = resizer.upgrade() {
+                resizer.refit("template");
+            }
         });
         f();
         *rebuild_tpl.borrow_mut() = Some(f);
@@ -967,177 +969,209 @@ pub fn show_settings_modal(
             menu.popup_left(anchor);
         });
     }
-    tpl_pane.append(&add_menu_btn);
-
+    add_lbl.set_hexpand(true);
+    // Encima y debajo de la ficha: «Agregar campo» y la ayuda.
+    const TPL_TOP: i32 = 39;
+    const TPL_BOTTOM: i32 = 41;
+    let above = Fixed::new();
+    above.set_size_request(-1, TPL_TOP);
+    prefs_ui::place(&above, &add_menu_btn, 8, 108.0, 140);
+    tpl_pane.append(&above);
     let tpl_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::External)
         .vexpand(true)
+        .margin_start(10)
+        .margin_end(10)
         .css_classes(["ct-tpl-card"])
         .child(&tpl_card_body)
         .build();
     tpl_pane.append(&tpl_scroll);
+    let below = Fixed::new();
+    below.set_size_request(-1, TPL_BOTTOM);
+    prefs_ui::place_help(&below, t("contacts.help_template"), 504, f64::from(prefs_ui::HEADER_H) + 18.0);
+    tpl_pane.append(&below);
+    {
+        // La ventana mide lo que la ficha: solo se desplaza si no cabe en la pantalla.
+        let host_win = host.window.clone();
+        resizer.fit("template", move || {
+            let (w, min_h) = prefs_ui::window_size(SettingsTab::Template);
+            let (_, card_h, _, _) = tpl_card_body.measure(Orientation::Vertical, w - 20);
+            let want = prefs_ui::HEADER_H + TPL_TOP + card_h + TPL_BOTTOM;
+            let screen = host_win
+                .surface()
+                .and_then(|s| s.display().monitor_at_surface(&s))
+                .map_or(i32::MAX, |m| m.geometry().height() - SCREEN_MARGIN);
+            tpl_scroll.set_vscrollbar_policy(if want > screen { PolicyType::Automatic } else { PolicyType::External });
+            (w, want.min(screen).max(min_h))
+        });
+    }
+    resizer.add("template", &tpl_pane);
 
-    // Botón circular `?` abajo a la derecha (como en macOS)
-    let help_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .halign(Align::End)
-        .build();
-    let help_btn = Button::builder()
-        .label("?")
-        .css_classes(["ct-tpl-help-btn"])
-        .build();
-    help_btn.set_focus_on_click(false);
-    help_btn.connect_clicked(|anchor| {
-        let bubble = Bubble::menu();
-        bubble.popover.set_parent(anchor);
-        let tip = Label::builder()
-            .label("La plantilla define los campos que aparecen por defecto al crear o editar un contacto.")
-            .wrap(true)
-            .max_width_chars(34)
-            .xalign(0.0)
-            .margin_top(6)
-            .margin_bottom(6)
-            .margin_start(8)
-            .margin_end(8)
-            .build();
-        bubble.body.append(&tip);
-        bubble.popover.popup();
+    // ---- vCard ----
+    let vcard = Fixed::new();
+    const V_LABEL: i32 = 149;
+    const V_X: i32 = 157;
+    prefs_ui::place_label(&vcard, t("contacts.prefs_vcard_format"), V_LABEL, 115.0, "ct-prefs-lbl");
+    let v3 = CheckButton::with_label("3.0");
+    let v21 = CheckButton::with_label("2.1");
+    v21.set_group(Some(&v3));
+    if st.borrow().vcard_version_3 { &v3 } else { &v21 }.set_active(true);
+    prefs_ui::place(&vcard, &v3, V_X, 115.0, 0);
+    prefs_ui::place(&vcard, &v21, V_X, 134.0, 0);
+
+    prefs_ui::place_label(&vcard, t("contacts.prefs_vcard_encoding"), V_LABEL, 160.0, "ct-prefs-lbl");
+    let encoding = Select::wide_hover(
+        VCARD_ENCODINGS,
+        VCARD_ENCODINGS.iter().position(|&e| e == st.borrow().vcard_21_encoding).unwrap_or(0) as u32,
+    );
+    encoding.set_sensitive(!st.borrow().vcard_version_3);
+    encoding.connect_changed(on_change!(i, s => if let Some(&e) = VCARD_ENCODINGS.get(i as usize) {
+        s.vcard_21_encoding = e.to_string();
+    }));
+    prefs_ui::place(&vcard, encoding.widget(), V_X, 160.0, 270);
+    {
+        let save = on_change!(on, s => s.vcard_version_3 = on);
+        let encoding = encoding.widget().clone();
+        v3.connect_toggled(move |b| {
+            encoding.set_sensitive(!b.is_active());
+            save(b.is_active());
+        });
+    }
+
+    let private_me = checkbox::small(t("contacts.prefs_private_me"), st.borrow().private_me_card);
+    private_me.connect_toggled(on_change!(b, s => s.private_me_card = b.is_active()));
+    prefs_ui::place(&vcard, &private_me, V_X, 198.0, 0);
+    let notes = checkbox::small(t("contacts.prefs_export_notes"), st.borrow().export_notes_vcard);
+    notes.connect_toggled(on_change!(b, s => s.export_notes_vcard = b.is_active()));
+    prefs_ui::place(&vcard, &notes, V_X, 222.0, 0);
+    let photos = checkbox::small(t("contacts.prefs_export_photos"), st.borrow().export_photos_vcard);
+    photos.connect_toggled(on_change!(b, s => s.export_photos_vcard = b.is_active()));
+    prefs_ui::place(&vcard, &photos, V_X, 246.0, 0);
+    prefs_ui::place_help(&vcard, t("contacts.help_vcard"), 517, 242.0);
+    resizer.add("vcard", &vcard);
+
+    go(initial_tab);
+    OPEN_SETTINGS.with_borrow_mut(|o| *o = Some((win.downgrade(), go)));
+    // El que anima tiene la ventana y la ventana a él: al cerrarse se sueltan. `destroy` no vale
+    // para esto, porque solo llega cuando ya nadie la tiene.
+    let resizer = RefCell::new(Some(resizer));
+    let slot = host.accounts_changed.clone();
+    win.connect_unrealize(move |_| {
+        resizer.borrow_mut().take();
+        slot.borrow_mut().take();
+        OPEN_SETTINGS.with_borrow_mut(Option::take);
     });
-    help_row.append(&help_btn);
-    tpl_pane.append(&help_row);
-
-    stack.add_named(&tpl_pane, Some("template"));
-
-    // ---- Pestaña 4: vCard ----
-    let vc_pane = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_start(28)
-        .margin_end(28)
-        .margin_top(10)
-        .margin_bottom(18)
-        .build();
-
-    let fmt_row = GtkBox::new(Orientation::Horizontal, 12);
-    fmt_row.append(&prefs_label(t("contacts.prefs_vcard_format")));
-    let v_radios = GtkBox::new(Orientation::Vertical, 4);
-    let r_v3 = CheckButton::with_label("3.0");
-    let r_v21 = CheckButton::with_label("2.1");
-    r_v21.set_group(Some(&r_v3));
-    if st.borrow().vcard_version_3 {
-        r_v3.set_active(true);
-    } else {
-        r_v21.set_active(true);
-    }
-    v_radios.append(&r_v3);
-    v_radios.append(&r_v21);
-    fmt_row.append(&v_radios);
-    vc_pane.append(&fmt_row);
-
-    let enc_row = GtkBox::new(Orientation::Horizontal, 12);
-    enc_row.append(&prefs_label(t("contacts.prefs_vcard_encoding")));
-    let e_idx = VCARD_ENCODINGS
-        .iter()
-        .position(|&e| e == st.borrow().vcard_21_encoding)
-        .unwrap_or(0) as u32;
-    let enc_sel = Select::wide(VCARD_ENCODINGS, e_idx);
-    enc_sel.widget().set_sensitive(!st.borrow().vcard_version_3);
-    {
-        let st = st.clone();
-        let emit = emit.clone();
-        enc_sel.connect_changed(move |i| {
-            if let Some(&enc) = VCARD_ENCODINGS.get(i as usize) {
-                st.borrow_mut().vcard_21_encoding = enc.to_string();
-                emit();
-            }
-        });
-    }
-    {
-        let st = st.clone();
-        let emit = emit.clone();
-        let enc_w = enc_sel.widget().clone();
-        r_v3.connect_toggled(move |b| {
-            if b.is_active() {
-                st.borrow_mut().vcard_version_3 = true;
-                enc_w.set_sensitive(false);
-                emit();
-            }
-        });
-    }
-    {
-        let st = st.clone();
-        let emit = emit.clone();
-        let enc_w = enc_sel.widget().clone();
-        r_v21.connect_toggled(move |b| {
-            if b.is_active() {
-                st.borrow_mut().vcard_version_3 = false;
-                enc_w.set_sensitive(true);
-                emit();
-            }
-        });
-    }
-    enc_row.append(enc_sel.widget());
-    vc_pane.append(&enc_row);
-
-    let vc_chks = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(8)
-        .margin_start(176)
-        .build();
-    let priv_me = checkbox::new(t("contacts.prefs_private_me"), st.borrow().private_me_card);
-    {
-        let st = st.clone();
-        let emit = emit.clone();
-        priv_me.connect_toggled(move |b| {
-            st.borrow_mut().private_me_card = b.is_active();
-            emit();
-        });
-    }
-    let exp_notes = checkbox::new(t("contacts.prefs_export_notes"), st.borrow().export_notes_vcard);
-    {
-        let st = st.clone();
-        let emit = emit.clone();
-        exp_notes.connect_toggled(move |b| {
-            st.borrow_mut().export_notes_vcard = b.is_active();
-            emit();
-        });
-    }
-    let exp_photos = checkbox::new(t("contacts.prefs_export_photos"), st.borrow().export_photos_vcard);
-    {
-        let st = st.clone();
-        let emit = emit.clone();
-        exp_photos.connect_toggled(move |b| {
-            st.borrow_mut().export_photos_vcard = b.is_active();
-            emit();
-        });
-    }
-    vc_chks.append(&priv_me);
-    vc_chks.append(&exp_notes);
-    vc_chks.append(&exp_photos);
-    vc_pane.append(&vc_chks);
-
-    stack.add_named(&vc_pane, Some("vcard"));
-
-    let init_name = match initial_tab {
-        SettingsTab::General => "general",
-        SettingsTab::Accounts => "accounts",
-        SettingsTab::Template => "template",
-        SettingsTab::VCard => "vcard",
-    };
-    stack.set_visible_child_name(init_name);
-    root.append(&stack);
-
     modal::keys(&win, None);
     host.scrim.present(&win);
+    gtk4::prelude::GtkWindowExt::set_focus(&win, None::<&gtk4::Widget>);
 }
 
-fn prefs_label(text: &str) -> Label {
-    Label::builder()
-        .label(text)
-        .xalign(1.0)
-        .width_request(164)
-        .css_classes(["ct-prefs-lbl"])
-        .build()
+/// Fila de la lista de Cuentas: icono, nombre y tipo.
+fn account_row(a: &ContactsAccount) -> gtk4::ListBoxRow {
+    let logo = match a.kind.as_str() {
+        "Google" => "goa-account-google",
+        "Microsoft 365" => "goa-account-ms365",
+        "Microsoft Exchange" => "goa-account-exchange",
+        "Nextcloud CardDAV" => "goa-account-owncloud",
+        _ => "",
+    };
+    let themed = !logo.is_empty()
+        && gtk4::gdk::Display::default().is_some_and(|d| gtk4::IconTheme::for_display(&d).has_icon(logo));
+    let icon: gtk4::Widget = if themed {
+        Image::builder().icon_name(logo).pixel_size(24).build().upcast()
+    } else {
+        let (symbol, top, bottom) = match a.id.as_str() {
+            "local" => ("computer-symbolic", (0.56, 0.57, 0.60), (0.43, 0.44, 0.48)),
+            _ => ("weather-overcast-symbolic", (0.24, 0.72, 0.98), (0.10, 0.54, 0.88)),
+        };
+        malus_de_ui::badge::badge(24, symbol, 14, 7.0, top, bottom).upcast()
+    };
+    icon.set_valign(Align::Center);
+    let texts = GtkBox::builder().orientation(Orientation::Vertical).valign(Align::Center).build();
+    for (text, css) in [(&a.name, "ct-acc-name"), (&a.kind, "ct-acc-kind")] {
+        texts.append(
+            &Label::builder()
+                .label(text)
+                .xalign(0.0)
+                .ellipsize(gtk4::pango::EllipsizeMode::End)
+                .css_classes([css])
+                .build(),
+        );
+    }
+    let content = GtkBox::builder().spacing(8).margin_start(7).margin_end(7).build();
+    content.append(&icon);
+    content.append(&texts);
+    let row = gtk4::ListBoxRow::builder().child(&content).height_request(40).build();
+    row.set_widget_name(&a.id);
+    row
+}
+
+/// Lo que se deja libre de la pantalla (barra, Dock y aire) cuando la plantilla es muy larga.
+const SCREEN_MARGIN: i32 = 130;
+
+/// Alto de una línea de la ficha de plantilla.
+const TPL_LINE: i32 = 20;
+
+/// Botón redondo de la plantilla: rojo con «−» o verde con «+», con el signo dibujado en Cairo
+/// para que quede centrado y fino con cualquier tipografía.
+fn tpl_round_button(plus: bool) -> Button {
+    let glyph = DrawingArea::builder()
+        .content_width(13)
+        .content_height(13)
+        .can_target(false)
+        .build();
+    glyph.set_draw_func(move |_, cr, w, h| {
+        let (cx, cy) = (f64::from(w) * 0.5, f64::from(h) * 0.5);
+        cr.set_source_rgb(1.0, 1.0, 1.0);
+        cr.set_line_width(1.2);
+        cr.set_line_cap(gtk4::cairo::LineCap::Round);
+        cr.move_to(cx - 2.9, cy);
+        cr.line_to(cx + 2.9, cy);
+        if plus {
+            cr.move_to(cx, cy - 2.9);
+            cr.line_to(cx, cy + 2.9);
+        }
+        let _ = cr.stroke();
+    });
+    let btn = Button::builder()
+        .child(&glyph)
+        .valign(Align::Center)
+        .css_classes([if plus { "ct-plus-circle" } else { "ct-minus-circle" }])
+        .build();
+    btn.set_focus_on_click(false);
+    btn
+}
+
+/// Nombre de un campo de la dirección, el mismo que lleva vacío en el editor.
+pub(super) fn address_part_name(part: AddressPart) -> &'static str {
+    t(match part {
+        AddressPart::Street => "contacts.ph_street",
+        AddressPart::PostalCode => "contacts.ph_postal_code",
+        AddressPart::City => "contacts.ph_city",
+        AddressPart::State => "contacts.ph_state",
+        AddressPart::Country => "contacts.ph_country",
+    })
+}
+
+/// Submenú «Cambiar formato de la dirección» de la fila `idx` de la plantilla.
+fn address_format_menu(st: Rc<RefCell<ContactsSettings>>, idx: usize, done: Rc<dyn Fn()>) -> PickerExtra {
+    Rc::new(move |menu| {
+        let (st, done) = (st.clone(), done.clone());
+        menu.append_submenu(t("contacts.change_address_format"), move |sub| {
+            let now = st.borrow().template_country_at(idx).to_string();
+            for c in countries_sorted() {
+                let (st, done) = (st.clone(), done.clone());
+                sub.append_option(country_name(c), None, c.es == now, move || {
+                    st.borrow_mut().set_template_country_at(idx, c.es.to_string());
+                    // `done` rehace la ficha y con ella el botón del que cuelga el menú: después
+                    // de que el menú, al cerrarse, se haya soltado de él.
+                    let done = done.clone();
+                    glib::idle_add_local_once(move || done());
+                });
+            }
+        });
+    })
 }
 
 /// Modal simple para crear o renombrar una lista manual.

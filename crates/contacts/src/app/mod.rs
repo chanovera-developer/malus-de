@@ -6,18 +6,20 @@ mod glass_fx;
 mod menu;
 mod modals;
 mod poster;
+mod prefs_ui;
 
 use self::avatar::{build_avatar, encode_image_file, AvatarStyle};
 use self::editor::{build_editor_view, prepare_draft, EditorCallbacks};
 use self::menu::{MenuExport, MenuState};
 use self::modals::{
-    show_detached_card_window, show_duplicates_modal, show_list_name_modal, show_settings_modal,
+    show_detached_card_window, show_duplicates_modal, show_list_name_modal, show_settings_window,
     show_smart_list_modal, ModalHost, SettingsTab,
 };
 use self::poster::{build_poster_view, PosterCallbacks};
 
 use contacts_core::model::{
-    now_unix, Contact, ContactList, ContactsBook, FieldKind, SidebarFilter, UndoStack,
+    now_unix, Contact, ContactList, ContactsAccount, ContactsBook, FieldKind, SidebarFilter,
+    UndoStack,
 };
 use contacts_core::{store, sync, vcard};
 use gtk4::gdk;
@@ -43,7 +45,7 @@ use malus_de_ui::shape;
 use malus_de_ui::toast::Toast;
 use malus_de_ui::tokens::{concentric_radius, Rgba};
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub const APP_ID: &str = "dev.malus.Contacts";
@@ -98,6 +100,8 @@ struct AppCtx {
     suppress_list_select: Rc<Cell<bool>>,
     suppress_side_select: Rc<Cell<bool>>,
     syncing: Rc<Cell<bool>>,
+    /// Cuándo se sincronizó cada cuenta por última vez, en segundos Unix.
+    last_sync: Rc<RefCell<HashMap<String, u64>>>,
 }
 
 pub fn run() -> gtk4::glib::ExitCode {
@@ -254,7 +258,9 @@ fn build_main_window(app: &Application) {
     let host = ModalHost {
         window: window.clone(),
         scrim: scrim.clone(),
+        accounts_changed: Rc::default(),
     };
+    prefs_ui::register_scrim(&window, &scrim);
     let menu = Rc::new(MenuExport::start(app, MenuState::default()));
 
     // ---- Columna 1: Barra lateral de cuentas y listas (cristal esmerilado con distorsión) ----
@@ -423,6 +429,7 @@ fn build_main_window(app: &Application) {
         suppress_list_select: Rc::new(Cell::new(false)),
         suppress_side_select: Rc::new(Cell::new(false)),
         syncing: Rc::new(Cell::new(false)),
+        last_sync: Rc::default(),
     };
 
     // Botón `+` despliega el menú de Nuevo contacto / Nueva lista / Agregar campo a tarjeta
@@ -521,18 +528,67 @@ fn build_main_window(app: &Application) {
 
     refresh_all(&ctx);
     window.present();
-    trigger_accounts_sync(&ctx, false);
+    trigger_accounts_sync(&ctx, SyncMode::Startup);
+
+    // Mientras la ventana exista, cada cuenta se vuelve a obtener con el intervalo elegido.
+    let c = ctx.clone();
+    gtk4::glib::timeout_add_seconds_local(SYNC_CHECK_SECS, move || {
+        if !c.window.is_realized() {
+            return gtk4::glib::ControlFlow::Break;
+        }
+        trigger_accounts_sync(&c, SyncMode::Due);
+        gtk4::glib::ControlFlow::Continue
+    });
 }
 
-fn trigger_accounts_sync(ctx: &AppCtx, show_feedback: bool) {
+/// Cada cuánto se mira si a alguna cuenta le toca sincronizarse.
+const SYNC_CHECK_SECS: u32 = 15;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SyncMode {
+    /// Al abrir: todas las cuentas activas; avisa solo si falla.
+    Startup,
+    /// La pide el usuario: todas las activas, y dice cómo ha ido.
+    Asked,
+    /// De fondo: las activas a las que les toca por su intervalo, sin avisos.
+    Due,
+    /// De fondo, para encontrar las cuentas agregadas o quitadas en Ajustes.
+    Discover,
+}
+
+fn trigger_accounts_sync(ctx: &AppCtx, mode: SyncMode) {
+    let now = now_unix();
+    let skip: HashSet<String> = {
+        let st = ctx.state.borrow();
+        // De fondo, nunca a mitad de una edición: espera a que termine.
+        if mode == SyncMode::Due && st.editing {
+            return;
+        }
+        let last = ctx.last_sync.borrow();
+        let wanted = |a: &ContactsAccount| match mode {
+            SyncMode::Startup | SyncMode::Asked => a.enabled,
+            SyncMode::Due | SyncMode::Discover => a.is_due(last.get(&a.id).copied(), now),
+        };
+        if mode == SyncMode::Due && !st.book.accounts.iter().any(wanted) {
+            return;
+        }
+        st.book.accounts.iter().filter(|a| !wanted(a)).map(|a| a.id.clone()).collect()
+    };
     if ctx.syncing.replace(true) {
         return;
+    }
+    let show_feedback = mode == SyncMode::Asked;
+    {
+        // Cuenta el intento, no el acierto: una cuenta que falla no se reintenta sin parar.
+        let st = ctx.state.borrow();
+        let tried = st.book.accounts.iter().filter(|a| !skip.contains(&a.id)).map(|a| (a.id.clone(), now));
+        ctx.last_sync.borrow_mut().extend(tried);
     }
     let (tx, rx) = async_channel::bounded::<sync::SyncReport>(1);
     let _ = std::thread::Builder::new()
         .name("contacts-goa-sync".into())
         .spawn(move || {
-            let report = sync::sync_all_goa_accounts();
+            let report = sync::sync_goa_accounts(&skip);
             let _ = tx.send_blocking(report);
         });
 
@@ -550,6 +606,7 @@ fn trigger_accounts_sync(ctx: &AppCtx, show_feedback: bool) {
 
         let mut total_synced = 0usize;
         let mut first_error: Option<String> = None;
+        let changed;
         let active_goa_ids: HashSet<String> = report
             .outcomes
             .iter()
@@ -557,7 +614,9 @@ fn trigger_accounts_sync(ctx: &AppCtx, show_feedback: bool) {
             .collect();
 
         {
-            let mut st = c.state.borrow_mut();
+            let mut guard = c.state.borrow_mut();
+            let st = &mut *guard;
+            let before = (st.book.contacts.clone(), st.book.accounts.clone());
 
             // Quitar cuentas GOA que hayan sido eliminadas en Ajustes del sistema
             st.book
@@ -578,13 +637,15 @@ fn trigger_accounts_sync(ctx: &AppCtx, show_feedback: bool) {
                         existing.enabled = false;
                     }
                 } else {
+                    // Cuenta recién encontrada: se acaba de descargar por primera vez.
+                    c.last_sync.borrow_mut().insert(outcome.account.id.clone(), now);
                     st.book.accounts.push(outcome.account.clone());
                 }
 
                 if let Some(contacts) = outcome.contacts {
                     let count = st
                         .book
-                        .merge_remote_account_contacts(&outcome.account.id, contacts);
+                        .merge_remote_account_contacts(&outcome.account.id, contacts, outcome.complete);
                     total_synced += count;
                 } else if let Some(err) = outcome.error {
                     if first_error.is_none() {
@@ -600,13 +661,28 @@ fn trigger_accounts_sync(ctx: &AppCtx, show_feedback: bool) {
                     .first()
                     .map(|ct| ct.id.clone());
             }
+            changed = before != (st.book.contacts.clone(), st.book.accounts.clone());
         }
 
-        persist(&c);
-        refresh_all(&c);
+        // Sin novedades no se toca nada: la lista no salta mientras el usuario la recorre.
+        if changed {
+            persist(&c);
+            if c.state.borrow().editing {
+                // Rehacer la ficha perdería lo que se está escribiendo en ella.
+                refresh_sidebar(&c);
+                refresh_contacts_list(&c);
+            } else {
+                refresh_all(&c);
+            }
+        }
+        let accounts = c.state.borrow().book.accounts.clone();
+        let changed = c.host.accounts_changed.borrow().clone();
+        if let Some(changed) = changed {
+            changed(accounts);
+        }
 
         if let Some(err) = first_error {
-            if show_feedback || total_synced == 0 {
+            if show_feedback || (mode == SyncMode::Startup && total_synced == 0) {
                 c.toast.show(&tf("contacts.toast_sync_error", &[("msg", &err)]));
             }
         } else if show_feedback {
@@ -1880,7 +1956,7 @@ fn open_prefs(ctx: &AppCtx, tab: SettingsTab) {
         (st.book.settings.clone(), st.book.accounts.clone())
     };
     let c = ctx.clone();
-    show_settings_modal(
+    show_settings_window(
         &ctx.host,
         tab,
         settings,
@@ -1888,11 +1964,22 @@ fn open_prefs(ctx: &AppCtx, tab: SettingsTab) {
         Rc::new(move |new_settings, new_accounts| {
             {
                 let mut st = c.state.borrow_mut();
-                st.book.settings = new_settings;
-                st.book.accounts = new_accounts;
+                // Con Configuración abierta puede terminar una sincronización: de las cuentas solo se
+                // toma lo que se edita allí, y se respeta lo que solo cambia la ventana principal.
+                let live = &st.book.settings;
+                let (show_sidebar, show_last_import) = (live.show_sidebar, live.show_last_import);
+                st.book.settings = contacts_core::model::ContactsSettings { show_sidebar, show_last_import, ..new_settings };
+                for new in new_accounts {
+                    if let Some(a) = st.book.accounts.iter_mut().find(|a| a.id == new.id) {
+                        a.enabled = new.enabled;
+                        a.fetch_interval = new.fetch_interval;
+                    }
+                }
             }
             persist(&c);
             refresh_all(&c);
+            // Una cuenta recién activada, o con un intervalo más corto, puede tocar ya.
+            trigger_accounts_sync(&c, SyncMode::Due);
         }),
     );
 }
@@ -2042,7 +2129,8 @@ fn register_actions(ctx: &AppCtx) {
     });
 
     add!("import", |c| import_dialog(c));
-    add!("sync-accounts", |c| trigger_accounts_sync(c, true));
+    add!("discover-accounts", |c| trigger_accounts_sync(c, SyncMode::Discover));
+    add!("sync-accounts", |c| trigger_accounts_sync(c, SyncMode::Asked));
     add!("export-vcard", |c| export_vcard_dialog(c, None));
     add!("export-archive", |c| export_archive_dialog(c));
     add!("export-pdf", |c| export_pdf_dialog(c));

@@ -41,6 +41,8 @@ pub struct GoaContactsAccount {
 pub struct AccountSyncOutcome {
     pub account: ContactsAccount,
     pub contacts: Option<Vec<Contact>>,
+    /// Si `contacts` es la libreta entera: solo entonces lo que falta está borrado del servidor.
+    pub complete: bool,
     pub error: Option<String>,
 }
 
@@ -52,23 +54,25 @@ pub struct SyncReport {
 }
 
 /// Descubre y sincroniza todas las cuentas de `org.gnome.OnlineAccounts` con Contactos habilitados.
+/// Las de `skip` se listan, pero no se descargan: aún no les toca o están desactivadas aquí.
 /// Pensado para ejecutarse en un hilo secundario (bloqueante por D-Bus/HTTPS).
-pub fn sync_all_goa_accounts() -> SyncReport {
+pub fn sync_goa_accounts(skip: &std::collections::HashSet<String>) -> SyncReport {
     let Ok(goa_accounts) = list_goa_contacts_accounts() else {
         return SyncReport::default();
     };
     let mut outcomes = Vec::with_capacity(goa_accounts.len());
     for acc in goa_accounts {
-        if !acc.account.enabled {
+        if !acc.account.enabled || skip.contains(&acc.account.id) {
             outcomes.push(AccountSyncOutcome {
                 account: acc.account,
                 contacts: None,
+                complete: false,
                 error: None,
             });
             continue;
         }
         match sync_single_account(&acc) {
-            Ok(contacts) => {
+            Ok(Fetched { contacts, complete }) => {
                 tracing::info!(
                     "☁️ [Contactos] Sincronizados {} contactos de {} ({})",
                     contacts.len(),
@@ -78,6 +82,7 @@ pub fn sync_all_goa_accounts() -> SyncReport {
                 outcomes.push(AccountSyncOutcome {
                     account: acc.account,
                     contacts: Some(contacts),
+                    complete,
                     error: None,
                 });
             }
@@ -91,6 +96,7 @@ pub fn sync_all_goa_accounts() -> SyncReport {
                 outcomes.push(AccountSyncOutcome {
                     account: acc.account,
                     contacts: None,
+                    complete: false,
                     error: Some(err),
                 });
             }
@@ -279,7 +285,20 @@ fn get_goa_password(path: &str) -> Result<String, String> {
         .ok_or_else(|| "Contraseña vacía".to_string())
 }
 
-fn sync_single_account(acc: &GoaContactsAccount) -> Result<Vec<Contact>, String> {
+/// Lo descargado de un servidor.
+struct Fetched {
+    contacts: Vec<Contact>,
+    /// `false` si falló o quedó por bajar una parte.
+    complete: bool,
+}
+
+impl Fetched {
+    fn is_empty(&self) -> bool {
+        self.contacts.is_empty()
+    }
+}
+
+fn sync_single_account(acc: &GoaContactsAccount) -> Result<Fetched, String> {
     match acc.provider.as_str() {
         "google" => {
             let token = get_oauth2_token(&acc.path)?;
@@ -409,9 +428,10 @@ fn curl_request(
 // Google: People API (connections + otherContacts) + respaldo Google CardDAV
 // ============================================================================
 
-fn sync_google(account_id: &str, email: &str, token: &str) -> Result<Vec<Contact>, String> {
+fn sync_google(account_id: &str, email: &str, token: &str) -> Result<Fetched, String> {
     let mut all = Vec::new();
     let mut people_ok = false;
+    let mut complete = true;
 
     // 1. Intentar Google People API: connections
     let mut page_token: Option<String> = None;
@@ -433,6 +453,10 @@ fn sync_google(account_id: &str, email: &str, token: &str) -> Result<Vec<Contact
             if page_token.is_none() {
                 break;
             }
+        } else if people_ok || code == 429 || code >= 500 {
+            // Fallo pasajero. Ni media lista ni el respaldo: CardDAV usa otros identificadores, y
+            // cambiar de uno a otro repondría todas las tarjetas.
+            return Err(format!("Google People API HTTP {code}"));
         } else {
             tracing::info!(
                 "☁️ [Contactos] Google People API devolvió HTTP {code}; usando respaldo Google CardDAV"
@@ -450,13 +474,15 @@ fn sync_google(account_id: &str, email: &str, token: &str) -> Result<Vec<Contact
                 url.push_str("&pageToken=");
                 url.push_str(&percent_encode(pt));
             }
-            if let Ok((200, body)) =
-                curl_request("GET", &url, AuthMethod::Bearer(token), &[], None)
-            {
+            let reply = curl_request("GET", &url, AuthMethod::Bearer(token), &[], None);
+            // Sin permiso para verlos no hay ninguno que conservar; cualquier otro fallo los deja.
+            complete = matches!(reply, Ok((401 | 403, _)));
+            if let Ok((200, body)) = reply {
                 if let Ok((mut batch, next)) = parse_google_people_json(&body, account_id, true) {
                     all.append(&mut batch);
                     other_pt = next;
                     if other_pt.is_none() {
+                        complete = true;
                         break;
                     }
                     continue;
@@ -464,7 +490,7 @@ fn sync_google(account_id: &str, email: &str, token: &str) -> Result<Vec<Contact
             }
             break;
         }
-        return Ok(all);
+        return Ok(Fetched { contacts: all, complete });
     }
 
     // 3. Respaldo: Google CardDAV API (el alcance estándar de GOA `auth/carddav`)
@@ -709,11 +735,11 @@ const PROPFIND_COLLECTIONS_BODY: &str = r#"<?xml version="1.0" encoding="utf-8" 
   </D:prop>
 </D:propfind>"#;
 
-fn sync_carddav(account_id: &str, uri: &str, auth: AuthMethod<'_>) -> Result<Vec<Contact>, String> {
+fn sync_carddav(account_id: &str, uri: &str, auth: AuthMethod<'_>) -> Result<Fetched, String> {
     // 1. Intentar leer la URI directamente como libreta (PROPFIND Depth:1 + addressbook-multiget)
     let direct_res = fetch_carddav_collection(account_id, uri, auth);
-    if let Ok(ref contacts) = direct_res {
-        if !contacts.is_empty() {
+    if let Ok(ref fetched) = direct_res {
+        if !fetched.is_empty() {
             return direct_res;
         }
     }
@@ -778,12 +804,14 @@ fn sync_carddav(account_id: &str, uri: &str, auth: AuthMethod<'_>) -> Result<Vec
 
     let mut all = Vec::new();
     let mut any_ok = false;
+    let mut complete = true;
     let mut last_err: Option<String> = None;
     for book_url in candidate_books {
         match fetch_carddav_collection(account_id, &book_url, auth) {
             Ok(mut batch) => {
                 any_ok = true;
-                all.append(&mut batch);
+                complete &= batch.complete;
+                all.append(&mut batch.contacts);
             }
             Err(e) => {
                 tracing::warn!("☁️ [Contactos] CardDAV falló en colección {book_url}: {e}");
@@ -792,7 +820,7 @@ fn sync_carddav(account_id: &str, uri: &str, auth: AuthMethod<'_>) -> Result<Vec
         }
     }
     if any_ok {
-        Ok(all)
+        Ok(Fetched { contacts: all, complete: complete && last_err.is_none() })
     } else if let Some(e) = last_err {
         Err(e)
     } else {
@@ -808,9 +836,10 @@ fn fetch_carddav_collection(
     account_id: &str,
     url: &str,
     auth: AuthMethod<'_>,
-) -> Result<Vec<Contact>, String> {
+) -> Result<Fetched, String> {
     // Paso A: PROPFIND Depth: 1 para obtener los hrefs de cada vCard
     let mut propfind_err: Option<String> = None;
+    let mut listed = 0;
     match curl_request(
         "PROPFIND",
         url,
@@ -827,6 +856,7 @@ fn fetch_carddav_collection(
                 "☁️ [Contactos] CardDAV PROPFIND HTTP {code} en {url}: {} tarjeta(s) detectada(s)",
                 hrefs.len()
             );
+            listed = hrefs.len();
             if !hrefs.is_empty() {
                 match fetch_carddav_multiget(account_id, url, &hrefs, auth) {
                     Ok(contacts) if !contacts.is_empty() => return Ok(contacts),
@@ -867,7 +897,7 @@ fn fetch_carddav_collection(
             Ok((code, xml)) if (200..=299).contains(&code) => {
                 let parsed = parse_carddav_multistatus(&xml, account_id);
                 if !parsed.is_empty() {
-                    return Ok(parsed);
+                    return Ok(Fetched { complete: parsed.len() >= listed, contacts: parsed });
                 }
             }
             Ok((code, _)) => {
@@ -881,7 +911,8 @@ fn fetch_carddav_collection(
 
     match last_err {
         Some(e) => Err(e),
-        None => Ok(Vec::new()),
+        // Con tarjetas en la lista y ninguna legible, no es que la libreta esté vacía.
+        None => Ok(Fetched { contacts: Vec::new(), complete: listed == 0 }),
     }
 }
 
@@ -890,7 +921,7 @@ fn fetch_carddav_multiget(
     collection_url: &str,
     hrefs: &[String],
     auth: AuthMethod<'_>,
-) -> Result<Vec<Contact>, String> {
+) -> Result<Fetched, String> {
     const BATCH_SIZE: usize = 50;
     let mut all = Vec::new();
     let mut last_err: Option<String> = None;
@@ -921,7 +952,7 @@ fn fetch_carddav_multiget(
     }
 
     if !all.is_empty() || last_err.is_none() {
-        Ok(all)
+        Ok(Fetched { contacts: all, complete: last_err.is_none() })
     } else {
         Err(last_err.unwrap_or_else(|| "CardDAV multiget sin resultados".into()))
     }
@@ -1025,7 +1056,7 @@ pub fn parse_carddav_multistatus(xml: &str, account_id: &str) -> Vec<Contact> {
 // Microsoft 365 (Microsoft Graph API)
 // ============================================================================
 
-fn sync_ms_graph(account_id: &str, token: &str) -> Result<Vec<Contact>, String> {
+fn sync_ms_graph(account_id: &str, token: &str) -> Result<Fetched, String> {
     let mut url = "https://graph.microsoft.com/v1.0/me/contacts?$top=500".to_string();
     let mut all = Vec::new();
     for _ in 0..10 {
@@ -1037,10 +1068,10 @@ fn sync_ms_graph(account_id: &str, token: &str) -> Result<Vec<Contact>, String> 
         all.append(&mut batch);
         match next {
             Some(n) => url = n,
-            None => break,
+            None => return Ok(Fetched { contacts: all, complete: true }),
         }
     }
-    Ok(all)
+    Ok(Fetched { contacts: all, complete: false })
 }
 
 /// Parsea una respuesta JSON de Microsoft Graph `/v1.0/me/contacts`.

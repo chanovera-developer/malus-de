@@ -11,6 +11,8 @@ use gtk4::{Align, Box as GtkBox, DrawingArea, Label, Orientation, StateFlags, To
 
 /// Lado del recuadro squircle de la casilla, en píxeles lógicos.
 const BOX_SIZE: i32 = 15;
+/// Lado en [`small`]: el alto de las mayúsculas de un texto de 13 px, y un poco más.
+const SMALL_BOX_SIZE: i32 = 12;
 /// Separación entre el recuadro y la etiqueta.
 const SPACING: i32 = 8;
 /// Margen izquierdo para alinear una descripción secundaria con el texto de la casilla.
@@ -18,6 +20,15 @@ pub const LABEL_OFFSET: i32 = BOX_SIZE + SPACING;
 
 /// Crea una casilla de verificación estilo macOS con `label` y estado inicial `active`.
 pub fn new(label: &str, active: bool) -> ToggleButton {
+    with_size(label, active, BOX_SIZE)
+}
+
+/// Como [`new`], con el recuadro más pequeño, a la medida del texto.
+pub fn small(label: &str, active: bool) -> ToggleButton {
+    with_size(label, active, SMALL_BOX_SIZE)
+}
+
+fn with_size(label: &str, active: bool, size: i32) -> ToggleButton {
     crate::style::ensure();
     let btn = ToggleButton::builder()
         .active(active)
@@ -28,8 +39,8 @@ pub fn new(label: &str, active: bool) -> ToggleButton {
         .build();
 
     let box_area = DrawingArea::builder()
-        .content_width(BOX_SIZE)
-        .content_height(BOX_SIZE)
+        .content_width(size)
+        .content_height(size)
         .valign(Align::Center)
         .can_target(false)
         .build();
@@ -105,7 +116,7 @@ fn draw_box(cr: &gtk4::cairo::Context, area: &DrawingArea, btn: &ToggleButton, w
         };
         cr.save().ok();
         cr.set_source_rgba(check_color.r, check_color.g, check_color.b, check_color.a);
-        cr.set_line_width((side * 0.125).max(1.75));
+        cr.set_line_width((side * 0.125).max(1.5));
         cr.set_line_cap(LineCap::Round);
         cr.set_line_join(LineJoin::Round);
         cr.move_to(ox + side * 0.24, oy + side * 0.53);

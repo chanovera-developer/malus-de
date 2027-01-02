@@ -176,9 +176,12 @@ window.malus-contacts-window windowhandle,
     box-shadow: none;
 }
 
-.ct-poster-edit-btn {
+/* «Editar» y «OK» ocupan el mismo sitio al pasar de ver a editar: miden lo mismo. */
+.ct-poster-edit-btn,
+.ct-ok-btn {
+    min-width: 42px;
     min-height: 32px;
-    padding: 0 16px;
+    padding: 0 14px;
     background: transparent;
     border: none;
     box-shadow: none;
@@ -306,17 +309,6 @@ textview.ct-poster-notes-tv text {
     background: transparent;
     border: none;
     box-shadow: none;
-}
-
-.ct-ok-btn {
-    min-height: 30px;
-    padding: 0 15px;
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    color: #ffffff;
-    font-size: 12.5px;
-    font-weight: 700;
 }
 
 window.malus-contacts-window entry.flat.ct-edit-primary,
@@ -506,13 +498,26 @@ window.ct-modal-window list.mui-list:focus-within > row:selected .ct-row-sub {
     color: @accent_fg_color;
 }
 
+/* ---- Ventana de Configuración ---- */
+.ct-prefs-header {
+    border-bottom: 1px solid alpha(@window_fg_color, 0.10);
+}
+
+window.ct-modal-window .ct-prefs-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: alpha(@window_fg_color, 0.80);
+}
+
 window.ct-modal-window button.ct-prefs-tab {
-    padding: 6px 12px;
-    border-radius: 10px;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    border-radius: 11px;
     background: transparent;
-    border: none;
+    border: 1px solid transparent;
     box-shadow: none;
-    color: @window_fg_color;
+    color: alpha(@window_fg_color, 0.55);
 }
 
 window.ct-modal-window button.ct-prefs-tab label,
@@ -521,36 +526,138 @@ window.ct-modal-window button.ct-prefs-tab image {
 }
 
 window.ct-modal-window button.ct-prefs-tab:hover {
-    background-color: alpha(@window_fg_color, 0.06);
+    color: alpha(@window_fg_color, 0.80);
 }
 
 window.ct-modal-window button.ct-prefs-tab.active {
-    background-color: alpha(@accent_bg_color, 0.14);
     color: @accent_bg_color;
+    border-color: alpha(@window_fg_color, 0.10);
+    background-color: alpha(@window_fg_color, 0.015);
+    box-shadow: 0 3px 8px alpha(black, 0.05);
 }
 
 .ct-prefs-tab-lbl {
     font-size: 11px;
-    font-weight: 600;
+    font-weight: 500;
 }
 
-.ct-prefs-card {
+window.ct-prefs-window checkbutton {
+    font-size: 13px;
+    padding: 0;
+    min-height: 0;
+}
+
+window.ct-prefs-window checkbutton radio {
+    min-width: 10px;
+    min-height: 10px;
+    padding: 0;
+    margin: 0 4px 0 0;
+    -gtk-icon-size: 10px;
+    border: 1px solid transparent;
+    background-color: alpha(@window_fg_color, 0.12);
+    box-shadow: none;
+}
+
+window.ct-prefs-window checkbutton radio:checked {
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+}
+
+/* Sección Cuentas */
+/* Barra lateral: el mismo papel que la de la ventana principal, sin marco propio. */
+.ct-acc-sidebar {
     background-color: alpha(@window_fg_color, 0.035);
-    border: 1px solid alpha(@window_fg_color, 0.08);
-    border-radius: 12px;
-    padding: 14px;
+    border-right: 1px solid alpha(@window_fg_color, 0.09);
+}
+
+list.ct-acc-list {
+    background-color: transparent;
+    padding: 8px;
+}
+
+list.ct-acc-list > row {
+    margin: 0 0 2px 0;
+    padding: 0;
+    border-radius: 9px;
+    background-color: transparent;
+    color: @window_fg_color;
+    outline: none;
+}
+
+list.ct-acc-list > row:hover {
+    background-color: alpha(@window_fg_color, 0.05);
+}
+
+list.ct-acc-list > row:selected {
+    background-color: alpha(@window_fg_color, 0.10);
+}
+
+list.ct-acc-list > row:focus-visible {
+    box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.75);
+}
+
+.ct-acc-name { font-size: 12.5px; font-weight: 500; }
+.ct-acc-kind { font-size: 10.5px; opacity: 0.60; }
+
+.ct-acc-tools {
+    padding: 6px 8px 8px 8px;
+}
+
+window.ct-modal-window button.ct-acc-tool {
+    min-width: 26px;
+    min-height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 7px;
+    background: none;
+    box-shadow: none;
+    color: alpha(@window_fg_color, 0.70);
+}
+
+window.ct-modal-window button.ct-acc-tool image {
+    color: inherit;
+}
+
+window.ct-modal-window button.ct-acc-tool:hover {
+    background-color: alpha(@window_fg_color, 0.08);
+    color: @window_fg_color;
+}
+
+window.ct-modal-window button.ct-acc-tool:disabled {
+    color: alpha(@window_fg_color, 0.28);
+}
+
+.ct-acc-card {
+    background-color: alpha(@window_fg_color, 0.04);
+    border: 1px solid alpha(@window_fg_color, 0.07);
+    border-radius: 6px;
+}
+
+window.ct-modal-window .ct-acc-badge {
+    background-color: mix(@view_bg_color, @window_fg_color, 0.02);
+    border: 1px solid alpha(@window_fg_color, 0.14);
+    box-shadow: 0 1px 2px alpha(black, 0.12);
+    border-radius: 5px;
+    padding: 1px 10px;
+    font-size: 11px;
+    color: @window_fg_color;
+}
+
+window.ct-modal-window .ct-acc-text {
+    font-size: 11px;
+    color: @window_fg_color;
 }
 
 /* ---- Pestaña Plantilla (Configuración de Contactos) ---- */
 window.ct-modal-window button.ct-tpl-add-btn {
     min-height: 24px;
-    padding: 0 10px;
+    padding: 0 9px 0 12px;
     border-radius: 6px;
-    background-color: alpha(@window_fg_color, 0.09);
-    border: 1px solid alpha(@window_fg_color, 0.08);
+    background-color: alpha(@window_fg_color, 0.08);
+    border: none;
     color: @window_fg_color;
-    font-size: 12px;
-    font-weight: 500;
+    font-size: 13px;
+    font-weight: 400;
     box-shadow: none;
 }
 
@@ -563,9 +670,9 @@ window.ct-modal-window button.ct-tpl-add-btn label {
 }
 
 scrolledwindow.ct-tpl-card {
-    background-color: alpha(@window_fg_color, 0.035);
-    border: 1px solid alpha(@window_fg_color, 0.09);
-    border-radius: 10px;
+    background-color: alpha(@window_fg_color, 0.055);
+    border: none;
+    border-radius: 16px;
 }
 
 scrolledwindow.ct-tpl-card > viewport {
@@ -573,38 +680,59 @@ scrolledwindow.ct-tpl-card > viewport {
 }
 
 window.ct-modal-window .ct-tpl-name-placeholder {
-    font-size: 13px;
-    font-weight: 500;
-    color: alpha(@window_fg_color, 0.42);
+    font-size: 15px;
+    color: alpha(@window_fg_color, 0.34);
 }
 
-window.ct-modal-window .ct-tpl-sub-placeholder {
-    font-size: 12px;
-    color: alpha(@window_fg_color, 0.40);
+window.ct-modal-window .ct-tpl-sub-placeholder,
+window.ct-modal-window .ct-tpl-muted-lbl,
+window.ct-modal-window .ct-tpl-placeholder {
+    font-size: 13px;
+    color: alpha(@window_fg_color, 0.34);
 }
 
 window.ct-modal-window .ct-tpl-muted-lbl {
-    font-size: 11.5px;
-    font-weight: 500;
-    color: alpha(@window_fg_color, 0.42);
-    padding-right: 4px;
+    padding-right: 2px;
 }
 
-window.ct-modal-window .ct-tpl-placeholder {
-    font-size: 11.5px;
-    color: alpha(@window_fg_color, 0.42);
+window.ct-modal-window .ct-tpl-card button.ct-inline-select {
+    padding: 0 4px;
+    font-size: 13px;
+    font-weight: 400;
+}
+
+window.ct-modal-window .ct-tpl-card button.ct-minus-circle,
+window.ct-modal-window .ct-tpl-card button.ct-plus-circle {
+    min-width: 13px;
+    min-height: 13px;
+}
+
+window.ct-modal-window .ct-tpl-card button.ct-minus-circle {
+    background-color: #eb4e47;
+}
+
+window.ct-modal-window .ct-tpl-card button.ct-minus-circle:hover {
+    background-color: #d8423b;
+}
+
+window.ct-modal-window .ct-tpl-card button.ct-plus-circle {
+    background-color: #62c466;
+}
+
+window.ct-modal-window .ct-tpl-card button.ct-plus-circle:hover {
+    background-color: #52b156;
 }
 
 window.ct-modal-window button.ct-tpl-help-btn {
-    min-width: 22px;
-    min-height: 22px;
+    min-width: 24px;
+    min-height: 24px;
     padding: 0;
     border-radius: 999px;
     background-color: alpha(@window_fg_color, 0.08);
-    border: 1px solid alpha(@window_fg_color, 0.08);
-    color: alpha(@window_fg_color, 0.78);
-    font-size: 12px;
-    font-weight: 700;
+    border: none;
+    color: @window_fg_color;
+    font-size: 14px;
+    font-weight: 500;
     box-shadow: none;
 }
 
