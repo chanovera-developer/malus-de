@@ -377,6 +377,8 @@ Las pruebas aisladas cubren los inhibidores de inactividad y suspensión, el blo
 
 ### 5.3. Pantalla y color (M19)
 
+El [ADR 0031](docs/decisiones/0031-vrr-y-hdr10-por-pantalla.md) detalla las pruebas de cierre y qué registrar en cada equipo.
+
 - **VRR (Adaptive Sync).** Validar en un monitor compatible que la frecuencia sigue a una aplicación a pantalla completa y vuelve a ser fija al salir. Probar «Siempre», la vuelta atrás, la reconexión y dos monitores con distintas capacidades. El panel integrado del equipo de desarrollo no anuncia VRR.
 - **HDR10.** Probar en un monitor compatible el cambio de modo, la confirmación y la vuelta a SDR. Comprobar el escritorio junto a una ventana Wayland con vídeo PQ BT.2020, el brillo y Night Shift. Probar dos pantallas con distintas capacidades y el cambio de alimentación. Queda por validar el color en capturas, efectos y duplicación. HLG y los metadatos dinámicos quedan fuera de esta primera implementación.
 - **Pruebas físicas.** Comprobar el giro, la duplicación y la corrección de color con perfiles ICC y Night Shift, además de la conexión de una TV y los sensores de luz.

@@ -4,6 +4,12 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2027-01-02] — Estado de M19 y validación en monitores
+
+- El [ADR 0031](decisiones/0031-vrr-y-hdr10-por-pantalla.md) reúne las decisiones de VRR y HDR10 y la lista de pruebas físicas. El código está en `93be8165`.
+- En la verificación del 1 de enero pasaron 54 pruebas de configuración, compositor, Pantallas y Batería. La prueba general del panel emitió avisos de GTK al crear la ventana y liberar un menú. Se verificó que las copias instaladas de compositor, Ajustes, shell y `malus-de-ctl` coincidían con los binarios de producción compilados entonces.
+- M19 sigue abierto. Falta comprobar la señal de salida en hardware compatible, el uso con varias pantallas, el cambio de alimentación y los sensores. El [ADR 0010](decisiones/0010-bateria-pendiente.md) cubre el paso temporal a SDR.
+
 ## [2027-01-01] — Batería avanzada (M18), animaciones GPU de ventanas y menús, iconos dinámicos, Contactos y soporte Asahi/Fedora
 
 - **Energía, Batería e Inactividad (M18)** ([`common/src/battery/`](../crates/common/src/battery.rs), [`top-bar/src/services/battery/`](../crates/top-bar/src/services/battery.rs), [`config/backlight.rs`](../crates/common/src/config/backlight.rs), [`settings/src/battery_pane.rs`](../crates/settings/src/battery_pane.rs), [`lockscreen_pane.rs`](../crates/settings/src/lockscreen_pane.rs), [`compositor/src/idle.rs`](../crates/compositor/src/idle.rs), [`sleep.rs`](../crates/compositor/src/sleep.rs), [`room_light.rs`](../crates/compositor/src/room_light.rs), [ADR 0010](./decisiones/0010-bateria-pendiente.md)):
