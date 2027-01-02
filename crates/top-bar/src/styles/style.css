@@ -1807,6 +1807,17 @@ window.malus-topbar .battery-low {
     color: #ff453a;
 }
 
+.battery-menu-pct {
+    font-size: 13px;
+    font-weight: 500;
+    font-feature-settings: "tnum";
+}
+
+.battery-menu-section {
+    font-weight: 600;
+    margin-top: 2px;
+}
+
 /* Modos de energía en el panel de Batería de la barra: las filas del Centro de Control con los círculos
    de los paneles de la barra. El margen negativo pone el círculo a la altura del título. */
 .tray-power-modes {

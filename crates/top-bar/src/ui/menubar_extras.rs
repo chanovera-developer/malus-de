@@ -158,8 +158,8 @@ fn resolve_user_names() -> (String, String) {
 }
 
 pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
-    // 1. Batería
-    let (bat_btn, bat_pop, bat_box) = make_extra_menu_button(t("tray.battery_title"), 260);
+    // 1. Batería (diseño compacto estilo macOS Tahoe)
+    let (bat_btn, bat_pop, bat_box) = make_extra_menu_button(t("tray.battery_title"), 296);
     let bat_pill = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(4)
@@ -171,46 +171,112 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     bat_pill.append(&bat_icon.area);
     bat_btn.set_child(Some(&bat_pill));
 
-    let row = |name: &str| {
-        let line = GtkBox::new(Orientation::Horizontal, 12);
-        let title = Label::builder().label(name).css_classes(["cc-tile-title"])
-            .xalign(0.0).hexpand(true).build();
-        let value = Label::builder().css_classes(["cc-tile-title"]).xalign(1.0).build();
-        line.append(&title);
-        line.append(&value);
-        bat_box.append(&line);
-        value
-    };
-    let detail = || {
-        let label = Label::builder().xalign(0.0).wrap(true).css_classes(["cc-tile-subtitle"]).build();
-        bat_box.append(&label);
-        label
-    };
-    let bat_level = row(t("tray.battery_title"));
-    let bat_source = detail();
-    let bat_status = detail();
-    let charge_plan = detail();
-    let finish = Button::builder().label(t("tray.charge_now"))
-        .css_classes(["popover-menu-item"]).has_frame(false).build();
+    // Cabecera: «Batería» (izq) + «100%» (der) + Fuente de alimentación + Estado
+    let bat_header = GtkBox::builder().orientation(Orientation::Vertical).spacing(3).build();
+    let bat_title_row = GtkBox::new(Orientation::Horizontal, 12);
+    let bat_title_lbl = Label::builder()
+        .label(t("tray.battery_title"))
+        .css_classes(["cc-tile-title"])
+        .xalign(0.0)
+        .hexpand(true)
+        .build();
+    let bat_level = Label::builder()
+        .css_classes(["cc-tile-subtitle", "battery-menu-pct"])
+        .xalign(1.0)
+        .build();
+    bat_title_row.append(&bat_title_lbl);
+    bat_title_row.append(&bat_level);
+    bat_header.append(&bat_title_row);
+
+    let bat_source = Label::builder()
+        .xalign(0.0)
+        .wrap(true)
+        .margin_top(2)
+        .css_classes(["cc-tile-subtitle"])
+        .build();
+    let bat_status = Label::builder()
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["cc-tile-subtitle"])
+        .build();
+    let charge_plan = Label::builder()
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["cc-tile-subtitle"])
+        .build();
+    let finish = Button::builder()
+        .label(t("tray.charge_now"))
+        .css_classes(["popover-menu-item"])
+        .has_frame(false)
+        .build();
     finish.connect_clicked(|_| battery::charge_now());
-    bat_box.append(&finish);
+    bat_header.append(&bat_source);
+    bat_header.append(&bat_status);
+    bat_header.append(&charge_plan);
+    bat_header.append(&finish);
+    bat_box.append(&bat_header);
+
+    // Modo de energía (justo debajo del estado, como en macOS)
+    let modes = GtkBox::builder().orientation(Orientation::Vertical).spacing(4).build();
+    modes.append(&Separator::new(Orientation::Horizontal));
+    modes.append(
+        &Label::builder()
+            .label(t("control_center.panel_power_mode"))
+            .css_classes(["cc-tile-subtitle", "battery-menu-section"])
+            .xalign(0.0)
+            .build(),
+    );
+    let mode_list =
+        GtkBox::builder().orientation(Orientation::Vertical).css_classes(["tray-power-modes"]).build();
+    modes.append(&mode_list);
+    let refresh_modes = super::cc_control_panels::power_modes(&mode_list);
+    let modes_shown = modes.clone();
+    bat_pop.connect_show(move |_| {
+        let always = MenuBarConfig::load().battery_energy_mode == 0;
+        modes_shown.set_visible(always || super::cc_controls::power_mode() != PowerMode::Balanced);
+        refresh_modes();
+    });
+    bat_box.append(&modes);
+
+    // Apps que usan mucha energía (o aviso «No hay apps que usen mucha energía»)
     bat_box.append(&Separator::new(Orientation::Horizontal));
-    let bat_used = row(t("tray.battery_usage"));
-    let bat_screen = detail();
-    let apps_box = GtkBox::new(Orientation::Vertical, 4);
-    apps_box.append(&Label::builder().label(t("tray.estimated_apps"))
-        .css_classes(["cc-tile-subtitle"]).xalign(0.0).build());
-    let app_rows: Vec<_> = (0..3).map(|_| {
-        let line = GtkBox::new(Orientation::Horizontal, 8);
-        let name = Label::builder().css_classes(["cc-tile-title"]).xalign(0.0)
-            .hexpand(true).ellipsize(gtk4::pango::EllipsizeMode::End).max_width_chars(24).build();
-        let value = Label::builder().css_classes(["cc-tile-subtitle"]).xalign(1.0).build();
-        line.append(&name);
-        line.append(&value);
-        apps_box.append(&line);
-        (line, name, value)
-    }).collect();
-    bat_box.append(&apps_box);
+    let apps_section = GtkBox::builder().orientation(Orientation::Vertical).spacing(4).build();
+    let apps_empty_lbl = Label::builder()
+        .label(t("tray.battery_apps_none"))
+        .css_classes(["cc-tile-subtitle"])
+        .xalign(0.0)
+        .wrap(true)
+        .build();
+    let apps_heading = Label::builder()
+        .label(t("tray.battery_apps_significant"))
+        .css_classes(["cc-tile-subtitle", "battery-menu-section"])
+        .xalign(0.0)
+        .build();
+    let app_rows: Vec<_> = (0..3)
+        .map(|_| {
+            let line = GtkBox::new(Orientation::Horizontal, 8);
+            let name = Label::builder()
+                .css_classes(["cc-tile-title"])
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(gtk4::pango::EllipsizeMode::End)
+                .max_width_chars(24)
+                .build();
+            let value = Label::builder()
+                .css_classes(["cc-tile-subtitle"])
+                .xalign(1.0)
+                .build();
+            line.append(&name);
+            line.append(&value);
+            (line, name, value)
+        })
+        .collect();
+    apps_section.append(&apps_empty_lbl);
+    apps_section.append(&apps_heading);
+    for (line, _, _) in &app_rows {
+        apps_section.append(line);
+    }
+    bat_box.append(&apps_section);
 
     let refresh_battery: Rc<dyn Fn()> = {
         let button = bat_btn.clone();
@@ -223,7 +289,16 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
             let cfg = MenuBarConfig::load();
             let pct = format!("{}%", pack.level);
             let status = battery_status(&pack);
-            let source = t(if pack.plugged { "tray.battery_source_ac" } else { "tray.battery_source_pack" });
+            let source_line = t(if pack.plugged {
+                "tray.battery_source_label_ac"
+            } else {
+                "tray.battery_source_label_pack"
+            });
+            let source_short = t(if pack.plugged {
+                "tray.battery_source_ac"
+            } else {
+                "tray.battery_source_pack"
+            });
             bat_icon.set(Glyph::Art(Art::Battery(pack.level, pack.charging())));
             if pack.level <= 20 && !pack.plugged {
                 bat_icon.area.add_css_class("battery-low");
@@ -233,13 +308,16 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
             bat_pct_lbl.set_label(&pct);
             bat_pct_lbl.set_visible(cfg.battery_show_percentage);
             bat_level.set_label(&pct);
-            bat_source.set_label(source);
+            bat_source.set_label(source_line);
             bat_status.set_label(&status);
             charge_plan.set_visible(pack.plugged && matches!(reading.charge,
                 Status::Holding(_) | Status::Override | Status::Failed | Status::Unavailable));
             charge_plan.set_label(&reading.charge.text());
             finish.set_visible(matches!(reading.charge, Status::Holding(_)));
-            apps_box.set_visible(!reading.apps.is_empty());
+
+            let has_apps = !reading.apps.is_empty();
+            apps_empty_lbl.set_visible(!has_apps);
+            apps_heading.set_visible(has_apps);
             for (index, (line, name, value)) in app_rows.iter().enumerate() {
                 line.set_visible(index < reading.apps.len());
                 if let Some((app, amount)) = reading.apps.get(index) {
@@ -247,14 +325,8 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
                     value.set_label(&impact::format_energy(*amount));
                 }
             }
-            if let Some(usage) = reading.usage {
-                bat_used.set_label(&format!("{}%", usage.used_pct));
-                bat_screen.set_label(&tf("tray.battery_screen", &[("time", &duration_text(usage.screen_minutes))]));
-            } else {
-                bat_used.set_label("—");
-                bat_screen.set_label(t("settings_battery.last_charge_collecting"));
-            }
-            let description = format!("{} {pct} · {source} · {status}", t("tray.battery_title"));
+
+            let description = format!("{} {pct} · {source_short} · {status}", t("tray.battery_title"));
             button.set_tooltip_text(Some(&description));
             button.update_property(&[gtk4::accessible::Property::Label(&description)]);
             button.set_visible(cfg.battery);
@@ -271,27 +343,6 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
         bp_c.popdown();
         launch_settings_panel("battery");
     });
-    // Modo de energía: siempre o, si se elige en Ajustes, solo cuando no es el equilibrado.
-    let modes = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).build();
-    modes.append(&Separator::new(Orientation::Horizontal));
-    modes.append(
-        &Label::builder()
-            .label(t("control_center.panel_power_mode"))
-            .css_classes(["cc-tile-subtitle"])
-            .xalign(0.0)
-            .build(),
-    );
-    let mode_list =
-        GtkBox::builder().orientation(Orientation::Vertical).css_classes(["tray-power-modes"]).build();
-    modes.append(&mode_list);
-    let refresh_modes = super::cc_control_panels::power_modes(&mode_list);
-    let modes_shown = modes.clone();
-    bat_pop.connect_show(move |_| {
-        let always = MenuBarConfig::load().battery_energy_mode == 0;
-        modes_shown.set_visible(always || super::cc_controls::power_mode() != PowerMode::Balanced);
-        refresh_modes();
-    });
-    bat_box.append(&modes);
     bat_box.append(&Separator::new(Orientation::Horizontal));
     bat_box.append(&bat_settings_btn);
 
