@@ -7388,6 +7388,10 @@ impl MalusState {
             self.touch_mouse.clicked();
             return Some(self.trackpad.press_mouse(button, &self.input_cfg));
         };
+        if button == 0x112 && contacts.is_empty() && self.zoom.on_trackpad_middle_tap(Instant::now()) {
+            self.trackpad.swallow_press(button);
+            return None;
+        }
         match self.trackpad.press(button, &contacts, &self.input_cfg, Instant::now()) {
             Click::Deliver(button) => Some(button),
             Click::Swallow => None,

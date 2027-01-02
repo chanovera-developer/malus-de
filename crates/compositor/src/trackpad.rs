@@ -262,6 +262,11 @@ impl Trackpad {
         given
     }
 
+    /// Marca `button` como consumido para que al soltarse tampoco se entregue a las ventanas.
+    pub fn swallow_press(&mut self, button: u32) {
+        self.pressed.insert(button, None);
+    }
+
     /// Se suelta `button`: el botón que hay que soltar, si se llegó a entregar.
     pub fn release(&mut self, button: u32) -> Option<u32> {
         self.pressed.remove(&button).unwrap_or(Some(button))

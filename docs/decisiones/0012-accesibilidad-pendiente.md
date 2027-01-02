@@ -49,7 +49,9 @@ GSettings solo guarda la preferencia: quien aplica el tecleado fácil, las tecla
 
 El indicador visual de teclas retenidas (`sticky_keys_hud.rs`) también se renderiza en el compositor con Liquid Glass en la esquina superior derecha, mostrando en orden canónico (`⌃`, `⌥`, `⇧`, `⌘`) cada modificador retenido y diferenciando visualmente entre retenido para la siguiente tecla (`Once`) y bloqueado por doble pulsación (`Locked`), incluso sobre aplicaciones a pantalla completa y en la pantalla de acceso.
 
-Quedan «por implementar» los estilos de zoom que no son a pantalla completa y el teclado en pantalla dentro de la sesión; el de la ventana de inicio (`crates/session-lock/src/screen_keyboard.rs`) escribe solo en sus propios campos.
+El zoom del compositor (`zoom.rs`) admite ya los tres estilos configurables desde Ajustes (*Pantalla completa*, *Pantalla dividida* e *Imagen dentro de otra*) y el gesto de trackpad (doble toque con tres dedos para alternar y pellizco con tres dedos para ajustar el aumento).
+
+Queda «por implementar» el teclado en pantalla dentro de la sesión; el de la ventana de inicio (`crates/session-lock/src/screen_keyboard.rs`) escribe solo en sus propios campos.
 
 ---
 

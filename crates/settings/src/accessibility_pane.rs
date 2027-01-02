@@ -705,7 +705,7 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
         t("settings_accessibility.zoom_trackpad_title"),
         Some(t("settings_accessibility.zoom_trackpad_desc")),
         cfg.borrow().zoom_trackpad_gesture,
-        true,
+        false,
         {
             let c = cfg.clone();
             move |val| {
@@ -758,8 +758,6 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
             }
         },
     );
-    // Solo está hecho el de pantalla completa.
-    style_row.insert_child_after(&crate::general_pane::make_pending_badge(), style_row.first_child().as_ref());
     card.append(&style_row);
 
     let adv_row = GtkBox::builder()

@@ -4115,7 +4115,8 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             InputEvent::GesturePinchBegin { event } => {
-                if !state.handle_gesture_pinch_begin(event.fingers())
+                if !state.zoom.on_trackpad_pinch_begin(event.fingers())
+                    && !state.handle_gesture_pinch_begin(event.fingers())
                     && (state.input_cfg.trackpad_pinch_zoom
                         || state.input_cfg.trackpad_rotate_gesture)
                 {
@@ -4132,7 +4133,8 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             InputEvent::GesturePinchUpdate { event } => {
-                if !state.handle_gesture_pinch_update(event.scale())
+                if !state.zoom.on_trackpad_pinch_update(event.scale())
+                    && !state.handle_gesture_pinch_update(event.scale())
                     && (state.input_cfg.trackpad_pinch_zoom
                         || state.input_cfg.trackpad_rotate_gesture)
                 {
@@ -4158,7 +4160,8 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             InputEvent::GesturePinchEnd { event } => {
-                if !state.handle_gesture_pinch_end(event.cancelled())
+                if !state.zoom.on_trackpad_pinch_end(event.cancelled())
+                    && !state.handle_gesture_pinch_end(event.cancelled())
                     && (state.input_cfg.trackpad_pinch_zoom
                         || state.input_cfg.trackpad_rotate_gesture)
                 {
@@ -4175,27 +4178,31 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             InputEvent::GestureHoldBegin { event } => {
-                if let Some(pointer) = state.seat.get_pointer() {
-                    pointer.gesture_hold_begin(
-                        state,
-                        &smithay::input::pointer::GestureHoldBeginEvent {
-                            serial: SERIAL_COUNTER.next_serial(),
-                            time: event.time_msec(),
-                            fingers: event.fingers(),
-                        },
-                    );
+                if !state.zoom.on_trackpad_hold_begin(event.fingers(), Instant::now()) {
+                    if let Some(pointer) = state.seat.get_pointer() {
+                        pointer.gesture_hold_begin(
+                            state,
+                            &smithay::input::pointer::GestureHoldBeginEvent {
+                                serial: SERIAL_COUNTER.next_serial(),
+                                time: event.time_msec(),
+                                fingers: event.fingers(),
+                            },
+                        );
+                    }
                 }
             }
             InputEvent::GestureHoldEnd { event } => {
-                if let Some(pointer) = state.seat.get_pointer() {
-                    pointer.gesture_hold_end(
-                        state,
-                        &smithay::input::pointer::GestureHoldEndEvent {
-                            serial: SERIAL_COUNTER.next_serial(),
-                            time: event.time_msec(),
-                            cancelled: event.cancelled(),
-                        },
-                    );
+                if !state.zoom.on_trackpad_hold_end(event.cancelled(), Instant::now()) {
+                    if let Some(pointer) = state.seat.get_pointer() {
+                        pointer.gesture_hold_end(
+                            state,
+                            &smithay::input::pointer::GestureHoldEndEvent {
+                                serial: SERIAL_COUNTER.next_serial(),
+                                time: event.time_msec(),
+                                cancelled: event.cancelled(),
+                            },
+                        );
+                    }
                 }
             }
             InputEvent::TouchDown { event } => {
@@ -10818,16 +10825,16 @@ pub fn run_drm() -> Result<()> {
                     // El zoom, lo último: ni las capturas ni las grabaciones lo llevan.
                     let zoomed = state.zoom.factor().and_then(|factor| {
                         let pointer = state.seat.get_pointer()?.current_location();
-                        Some((physical_point_on_output(pointer, output_geo, scale)?, factor))
+                        Some((physical_point_on_output(pointer, output_geo, scale)?, factor, state.zoom.style()))
                     });
-                    if let Some((center, factor)) = zoomed {
+                    if let Some((center, factor, style)) = zoomed {
                         if let Ok(mut frame) = renderer.render(&mut target, out_surface.size, Transform::Normal) {
                             let drawn = frame.with_context(|gl| {
                                 if zoom_pass.is_none() {
                                     zoom_pass = Some(crate::zoom::ZoomPass::new(gl));
                                 }
                                 if let Some(Some(pass)) = zoom_pass.as_mut() {
-                                    pass.draw(gl, out_surface.size, center, factor);
+                                    pass.draw(gl, out_surface.size, center, factor, style, scale);
                                 }
                             });
                             if let Err(error) = drawn {

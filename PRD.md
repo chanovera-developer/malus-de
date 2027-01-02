@@ -389,7 +389,7 @@ El [ADR 0031](docs/decisiones/0031-vrr-y-hdr10-por-pantalla.md) detalla las prue
 - **[Emojis y símbolos](docs/decisiones/0034-selector-emojis-y-simbolos.md).** `Ctrl + Super + Espacio` abre el selector junto al cursor de texto o, si falta su ubicación, junto al puntero. Admite búsqueda en español e inglés, símbolos matemáticos, flechas, divisas y kaomojis.
 - **[Juegos y escritorio remoto](docs/decisiones/0033-puntero-relativo-y-restricciones.md).** El compositor admite `pointer-constraints-v1` y `relative-pointer-v1`. `Super + Esc` libera el puntero. Falta validar la captura en juegos nativos, XWayland y clientes remotos.
 - **Privacidad:** avisos activos para cámara (incluyendo la del teléfono por PipeWire sin `v4l2loopback`), micrófono y pantalla compartida; faltan pruebas con apps Flatpak y cámara en PipeWire.
-- **Accesibilidad:** reducir movimiento ya cubre todo el sistema (compositor, shell y aplicaciones GTK) y el tecleado fácil ya muestra en pantalla el indicador flotante de modificadores retenidos y bloqueados; quedan pendientes el teclado en pantalla dentro de la sesión y los otros estilos de zoom con su gesto en el trackpad. El detalle está en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
+- **Accesibilidad:** reducir movimiento cubre todo el sistema (compositor, shell y aplicaciones GTK), el tecleado fácil muestra el indicador flotante de modificadores retenidos y bloqueados, y el zoom admite pantalla completa, pantalla dividida, imagen dentro de otra y gesto en el trackpad; queda pendiente el teclado en pantalla dentro de la sesión. El detalle está en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
 
 ### 5.5. Ajustes que se guardan pero no hacen nada
 

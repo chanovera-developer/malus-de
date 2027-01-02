@@ -220,6 +220,16 @@ pub enum ZoomModifier {
     Command,
 }
 
+/// Estilo visual del zoom de accesibilidad. En el orden en que se ofrecen en Ajustes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ZoomStyle {
+    #[default]
+    FullScreen,
+    SplitScreen,
+    PictureInPicture,
+}
+
 /// Las ayudas que hace el compositor con el teclado, el puntero y la pantalla.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -229,6 +239,8 @@ pub struct InputAids {
     pub mouse: bool,
     pub zoom_keys: bool,
     pub zoom_wheel: Option<ZoomModifier>,
+    pub zoom_trackpad: bool,
+    pub zoom_style: ZoomStyle,
 }
 
 impl InputAids {
@@ -245,6 +257,8 @@ impl InputAids {
             mouse: on(Aid::MouseKeys),
             zoom_keys: on(Aid::Zoom),
             zoom_wheel: on(Aid::Zoom).then_some(ZoomModifier::Control),
+            zoom_trackpad: false,
+            zoom_style: ZoomStyle::FullScreen,
         }
     }
 }
@@ -252,12 +266,15 @@ impl InputAids {
 impl From<&AccessibilityConfig> for InputAids {
     fn from(cfg: &AccessibilityConfig) -> Self {
         let modifier = [ZoomModifier::Control, ZoomModifier::Option, ZoomModifier::Command];
+        let style = [ZoomStyle::FullScreen, ZoomStyle::SplitScreen, ZoomStyle::PictureInPicture];
         Self {
             sticky: cfg.sticky_keys,
             slow: cfg.slow_keys,
             mouse: cfg.mouse_keys,
             zoom_keys: cfg.zoom_shortcuts,
             zoom_wheel: cfg.zoom_scroll_gesture.then(|| modifier.get(cfg.zoom_modifier_idx).copied().unwrap_or_default()),
+            zoom_trackpad: cfg.zoom_trackpad_gesture,
+            zoom_style: style.get(cfg.zoom_style_idx).copied().unwrap_or_default(),
         }
     }
 }
