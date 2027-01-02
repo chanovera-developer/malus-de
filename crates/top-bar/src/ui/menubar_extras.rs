@@ -118,8 +118,11 @@ fn battery_status(pack: &malus_de_common::battery::Battery) -> String {
         "Not charging" => t("tray.battery_status_not_charging"),
         _ => t("tray.battery_status_unknown"),
     };
+    if pack.status == "Full" {
+        return status.to_string();
+    }
     let mut parts = vec![status.to_string()];
-    if let Some(watts) = pack.watts {
+    if let Some(watts) = pack.watts.filter(|w| *w >= 0.1) {
         parts.push(format!("{watts:.1} W"));
     }
     if let Some(minutes) = pack.minutes {
@@ -158,8 +161,30 @@ fn resolve_user_names() -> (String, String) {
 }
 
 pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
-    // 1. Batería (diseño compacto estilo macOS Tahoe)
-    let (bat_btn, bat_pop, bat_box) = make_extra_menu_button(t("tray.battery_title"), 296);
+    // 1. Batería — mismo patrón estructural que Wi-Fi, Bluetooth y Sonido
+    // (`SOUND_PANEL_PADDING`, `sound-menu-*` y `attach_tray_squircle_button`).
+    let bat_btn = MenuButton::builder()
+        .css_classes(["network-pill", "topbar-btn"])
+        .tooltip_text(t("tray.battery_title"))
+        .has_frame(false)
+        .always_show_arrow(false)
+        .build();
+
+    let bat_pop = Popover::builder()
+        .css_classes(["control-center-popover", "sound-menu-popover"])
+        .has_arrow(false)
+        .position(gtk4::PositionType::Bottom)
+        .halign(Align::End)
+        .build();
+    bat_pop.set_offset(0, 4);
+    crate::ui::theme::register_popover(&bat_pop);
+
+    let bat_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .width_request(308)
+        .spacing(7)
+        .build();
+
     let bat_pill = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(4)
@@ -171,99 +196,216 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     bat_pill.append(&bat_icon.area);
     bat_btn.set_child(Some(&bat_pill));
 
+    let bat_sep = || {
+        Separator::builder()
+            .orientation(Orientation::Horizontal)
+            .css_classes(["sound-menu-sep"])
+            .margin_start(6)
+            .margin_end(6)
+            .build()
+    };
+
     // Cabecera: «Batería» (izq) + «100%» (der) + Fuente de alimentación + Estado
-    let bat_header = GtkBox::builder().orientation(Orientation::Vertical).spacing(3).build();
-    let bat_title_row = GtkBox::new(Orientation::Horizontal, 12);
+    let bat_header = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(2)
+        .margin_start(6)
+        .margin_end(6)
+        .build();
+    let bat_title_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(12)
+        .valign(Align::Center)
+        .build();
     let bat_title_lbl = Label::builder()
         .label(t("tray.battery_title"))
-        .css_classes(["cc-tile-title"])
+        .css_classes(["sound-menu-title"])
         .xalign(0.0)
         .hexpand(true)
+        .valign(Align::Center)
         .build();
     let bat_level = Label::builder()
-        .css_classes(["cc-tile-subtitle", "battery-menu-pct"])
+        .css_classes(["battery-menu-pct"])
         .xalign(1.0)
+        .valign(Align::Center)
         .build();
     bat_title_row.append(&bat_title_lbl);
     bat_title_row.append(&bat_level);
     bat_header.append(&bat_title_row);
 
+    // Sin `wrap(true)` para evitar la altura fantasma de GtkOverlay/GtkLabel en popovers.
     let bat_source = Label::builder()
         .xalign(0.0)
-        .wrap(true)
-        .margin_top(2)
-        .css_classes(["cc-tile-subtitle"])
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .margin_top(3)
+        .css_classes(["battery-menu-meta"])
         .build();
     let bat_status = Label::builder()
         .xalign(0.0)
-        .wrap(true)
-        .css_classes(["cc-tile-subtitle"])
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .css_classes(["battery-menu-meta"])
         .build();
     let charge_plan = Label::builder()
         .xalign(0.0)
-        .wrap(true)
-        .css_classes(["cc-tile-subtitle"])
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .css_classes(["battery-menu-meta"])
         .build();
     let finish = Button::builder()
-        .label(t("tray.charge_now"))
-        .css_classes(["popover-menu-item"])
+        .css_classes(["sound-menu-footer-btn"])
         .has_frame(false)
+        .halign(Align::Fill)
+        .hexpand(true)
         .build();
+    finish.set_child(Some(
+        &Label::builder()
+            .label(t("tray.charge_now"))
+            .xalign(0.0)
+            .halign(Align::Start)
+            .hexpand(true)
+            .build(),
+    ));
+    crate::ui::system_menu::attach_tray_squircle_button(&finish, false, false, 4, 6);
     finish.connect_clicked(|_| battery::charge_now());
     bat_header.append(&bat_source);
     bat_header.append(&bat_status);
     bat_header.append(&charge_plan);
-    bat_header.append(&finish);
     bat_box.append(&bat_header);
+    bat_box.append(&finish);
 
-    // Modo de energía (justo debajo del estado, como en macOS)
-    let modes = GtkBox::builder().orientation(Orientation::Vertical).spacing(4).build();
-    modes.append(&Separator::new(Orientation::Horizontal));
+    // Modo de energía: encabezado + fila compacta «Ahorrar batería» estilo macOS Tahoe
+    let modes = GtkBox::builder().orientation(Orientation::Vertical).spacing(6).build();
+    modes.append(&bat_sep());
     modes.append(
         &Label::builder()
             .label(t("control_center.panel_power_mode"))
-            .css_classes(["cc-tile-subtitle", "battery-menu-section"])
+            .css_classes(["sound-menu-section"])
             .xalign(0.0)
+            .margin_start(6)
+            .margin_end(6)
             .build(),
     );
-    let mode_list =
-        GtkBox::builder().orientation(Orientation::Vertical).css_classes(["tray-power-modes"]).build();
-    modes.append(&mode_list);
-    let refresh_modes = super::cc_control_panels::power_modes(&mode_list);
+
+    // El glifo interno se expande para centrarse; el círculo NO debe expandirse.
+    let low_power_circle = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .width_request(24)
+        .height_request(24)
+        .hexpand(false)
+        .vexpand(false)
+        .halign(Align::Start)
+        .valign(Align::Center)
+        .css_classes(["sound-menu-device-circle"])
+        .build();
+    let low_power_glyph = CcGlyph::plain(Glyph::Art(Art::Battery(28, false)), 0.64);
+    low_power_glyph.area.set_halign(Align::Center);
+    low_power_glyph.area.set_valign(Align::Center);
+    low_power_glyph.area.set_hexpand(true);
+    low_power_glyph.area.set_vexpand(true);
+    low_power_circle.append(&low_power_glyph.area);
+
+    let low_power_lbl = Label::builder()
+        .label(t("tray.battery_low_power"))
+        .xalign(0.0)
+        .halign(Align::Start)
+        .hexpand(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .css_classes(["sound-menu-device-name"])
+        .build();
+    let low_power_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(8)
+        .hexpand(true)
+        .halign(Align::Fill)
+        .valign(Align::Center)
+        .build();
+    low_power_row.append(&low_power_circle);
+    low_power_row.append(&low_power_lbl);
+
+    let low_power_btn = Button::builder()
+        .css_classes(["sound-menu-footer-btn"])
+        .has_frame(false)
+        .halign(Align::Fill)
+        .hexpand(true)
+        .build();
+    low_power_btn.set_child(Some(&low_power_row));
+    crate::ui::system_menu::attach_tray_squircle_button(&low_power_btn, false, false, 4, 6);
+
+    let sync_low_power_visual: Rc<dyn Fn()> = {
+        let circle = low_power_circle.clone();
+        Rc::new(move || {
+            let active = super::cc_controls::power_mode() == PowerMode::PowerSaver;
+            if active {
+                circle.add_css_class("battery-low-power-active");
+            } else {
+                circle.remove_css_class("battery-low-power-active");
+            }
+        })
+    };
+    {
+        let sync = sync_low_power_visual.clone();
+        low_power_btn.connect_clicked(move |_| {
+            let next = if super::cc_controls::power_mode() == PowerMode::PowerSaver {
+                PowerMode::Balanced
+            } else {
+                PowerMode::PowerSaver
+            };
+            super::cc_controls::set_power_mode(next);
+            sync();
+        });
+    }
+    {
+        let sync = sync_low_power_visual.clone();
+        super::cc_controls::watch(
+            malus_de_common::config::ControlWidgetKind::PowerProfile,
+            move || {
+                sync();
+                true
+            },
+        );
+    }
+    modes.append(&low_power_btn);
+
     let modes_shown = modes.clone();
+    let sync_on_show = sync_low_power_visual.clone();
     bat_pop.connect_show(move |_| {
+        super::cc_controls::sync_power_mode();
         let always = MenuBarConfig::load().battery_energy_mode == 0;
         modes_shown.set_visible(always || super::cc_controls::power_mode() != PowerMode::Balanced);
-        refresh_modes();
+        sync_on_show();
     });
     bat_box.append(&modes);
 
     // Apps que usan mucha energía (o aviso «No hay apps que usen mucha energía»)
-    bat_box.append(&Separator::new(Orientation::Horizontal));
-    let apps_section = GtkBox::builder().orientation(Orientation::Vertical).spacing(4).build();
+    bat_box.append(&bat_sep());
+    let apps_section = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(4)
+        .margin_start(6)
+        .margin_end(6)
+        .build();
     let apps_empty_lbl = Label::builder()
         .label(t("tray.battery_apps_none"))
-        .css_classes(["cc-tile-subtitle"])
+        .css_classes(["battery-menu-meta"])
         .xalign(0.0)
-        .wrap(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
     let apps_heading = Label::builder()
         .label(t("tray.battery_apps_significant"))
-        .css_classes(["cc-tile-subtitle", "battery-menu-section"])
+        .css_classes(["sound-menu-section"])
         .xalign(0.0)
         .build();
     let app_rows: Vec<_> = (0..3)
         .map(|_| {
             let line = GtkBox::new(Orientation::Horizontal, 8);
             let name = Label::builder()
-                .css_classes(["cc-tile-title"])
+                .css_classes(["sound-menu-device-name"])
                 .xalign(0.0)
                 .hexpand(true)
                 .ellipsize(gtk4::pango::EllipsizeMode::End)
                 .max_width_chars(24)
                 .build();
             let value = Label::builder()
-                .css_classes(["cc-tile-subtitle"])
+                .css_classes(["battery-menu-meta"])
                 .xalign(1.0)
                 .build();
             line.append(&name);
@@ -333,18 +475,36 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
         })
     };
     super::bar_registry::register(super::bar_registry::Hook::Battery, refresh_battery.clone());
+
     let bat_settings_btn = Button::builder()
-        .label(t("tray.battery_settings"))
-        .css_classes(["popover-menu-item"])
+        .css_classes(["sound-menu-footer-btn"])
         .has_frame(false)
+        .halign(Align::Fill)
+        .hexpand(true)
         .build();
+    bat_settings_btn.set_child(Some(
+        &Label::builder()
+            .label(t("tray.battery_settings"))
+            .xalign(0.0)
+            .halign(Align::Start)
+            .hexpand(true)
+            .build(),
+    ));
+    crate::ui::system_menu::attach_tray_squircle_button(&bat_settings_btn, false, false, 4, 6);
     let bp_c = bat_pop.clone();
     bat_settings_btn.connect_clicked(move |_| {
         bp_c.popdown();
         launch_settings_panel("battery");
     });
-    bat_box.append(&Separator::new(Orientation::Horizontal));
+    bat_box.append(&bat_sep());
     bat_box.append(&bat_settings_btn);
+
+    crate::ui::status_tray::set_tray_panel(
+        &bat_pop,
+        &bat_box,
+        crate::ui::status_tray::SOUND_PANEL_PADDING,
+    );
+    bat_btn.set_popover(Some(&bat_pop));
 
     // 2. Enfoque (selector dinámico de perfiles: No molestar, Menos interrupciones y personalizados)
     let (focus_btn, focus_pop, focus_box) = make_extra_menu_button(t("tray.focus_title"), 240);

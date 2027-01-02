@@ -1807,15 +1807,33 @@ window.malus-topbar .battery-low {
     color: #ff453a;
 }
 
+/* Menú de Batería en la barra superior (comparte clases `sound-menu-*` con Wi-Fi y Bluetooth) */
 .battery-menu-pct {
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 400;
     font-feature-settings: "tnum";
+    color: rgba(244, 244, 245, 0.56);
 }
 
-.battery-menu-section {
-    font-weight: 600;
-    margin-top: 2px;
+popover.light-popover .battery-menu-pct,
+.light-mode .battery-menu-pct {
+    color: rgba(20, 22, 26, 0.54);
+}
+
+.battery-menu-meta {
+    font-size: 12px;
+    font-weight: 400;
+    color: rgba(244, 244, 245, 0.64);
+}
+
+popover.light-popover .battery-menu-meta,
+.light-mode .battery-menu-meta {
+    color: rgba(20, 22, 26, 0.60);
+}
+
+.sound-menu-device-circle.battery-low-power-active {
+    background-color: #ff9f0a;
+    color: #ffffff;
 }
 
 /* Modos de energía en el panel de Batería de la barra: las filas del Centro de Control con los círculos
