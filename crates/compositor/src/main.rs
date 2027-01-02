@@ -276,9 +276,15 @@ pub fn start_clipboard_manager(socket_name: &str) -> Option<ClipboardManagerProc
 }
 
 fn main() -> anyhow::Result<()> {
+    let mem_profile = malus_de_common::memory::configure_allocator();
     init_logging("malus_de_compositor");
     let _ = malus_de_common::i18n::init();
-    info!("Iniciando Malus DE Compositor (Smithay Wayland)...");
+    info!(
+        "Iniciando Malus DE Compositor (Smithay Wayland, RAM {} MiB, página {} KiB, perfil {:?})...",
+        mem_profile.total_ram_mib,
+        mem_profile.page_size_bytes / 1024,
+        mem_profile.tier
+    );
 
     // Limpiar sockets huérfanos de sesiones Wayland previas antes de inicializar backends
     malus_de_common::wayland::cleanup_stale_wayland_sockets();

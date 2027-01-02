@@ -97,6 +97,7 @@ fn cancel_active(active: &mut ActiveDialog) {
 }
 
 fn main() {
+    malus_de_common::memory::configure_allocator();
     malus_de_common::logging::init_logging("malus_de_polkit_agent");
 
     let (agent_tx, agent_rx) = async_channel::unbounded::<AgentEvent>();

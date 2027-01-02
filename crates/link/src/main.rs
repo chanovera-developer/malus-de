@@ -855,6 +855,7 @@ fn add_own_folder_to_path() {
 }
 
 fn main() -> Result<()> {
+    malus_de_common::memory::configure_allocator();
     init_logging("malus_de_link");
     let _ = malus_de_common::i18n::init();
     let on_demand = match Launch::from_args(std::env::args()) {

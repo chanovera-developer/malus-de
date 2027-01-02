@@ -595,6 +595,7 @@ impl ScreenshotUiState {
         self.target = None;
         self.active_handle = HandleType::None;
         self.painted = paint::Painted::default();
+        malus_de_common::memory::release_free_heap();
         info!("Barra de captura cerrada");
     }
 

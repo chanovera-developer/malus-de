@@ -285,10 +285,12 @@ impl GlassCache {
             return;
         }
         self.track(wanted);
+        let budget = malus_de_common::memory::MemoryProfile::current()
+            .glass_cache_budget_pixels(area(screen));
         let mut used: i64 = self.entries.iter().map(Entry::pixels).sum();
         for entry in &mut self.entries {
             let size = entry.key.area.size;
-            if entry.seen < STABLE_FRAMES || entry.texture.is_some() || used + area(size) > area(screen) {
+            if entry.seen < STABLE_FRAMES || entry.texture.is_some() || used + area(size) > budget {
                 continue;
             }
             entry.texture = renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into()).ok();

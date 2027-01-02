@@ -292,6 +292,7 @@ impl Manager {
 }
 
 fn main() -> Result<()> {
+    malus_de_common::memory::configure_allocator();
     init_logging("malus_de_clipboard");
     let _ = malus_de_common::i18n::init();
 

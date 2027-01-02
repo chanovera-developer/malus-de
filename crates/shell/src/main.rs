@@ -76,6 +76,7 @@ fn spawn_language_restart_watcher() {
 }
 
 fn main() {
+    let mem_profile = malus_de_common::memory::configure_allocator();
     if let Some(connector) = parse_secondary_output_arg() {
         malus_de_dock::run_secondary(&connector);
         return;
@@ -83,7 +84,12 @@ fn main() {
 
     init_logging("malus_de_shell");
     let _ = malus_de_common::i18n::init();
-    info!("Iniciando Malus DE Shell unificado (GTK4 / Layer Shell)...");
+    info!(
+        "Iniciando Malus DE Shell unificado (GTK4 / Layer Shell, RAM {} MiB, página {} KiB, perfil {:?})...",
+        mem_profile.total_ram_mib,
+        mem_profile.page_size_bytes / 1024,
+        mem_profile.tier
+    );
 
     let _ = malus_de_common::config::setup_isolated_session_environment();
     malus_de_common::wayland::wait_for_wayland(10);
@@ -130,6 +136,15 @@ fn main() {
         // Construir los paneles deja varios MB libres en el montón: devolverlos al sistema.
         glib::timeout_add_local_once(Duration::from_secs(10), || {
             malus_de_common::memory::release_free_heap();
+        });
+
+        // Recorte periódico en baja prioridad para no retener memoria tras picos (ADR 0030).
+        let trim_interval = malus_de_common::memory::MemoryProfile::current().idle_trim_interval();
+        glib::timeout_add_local(trim_interval, || {
+            glib::idle_add_local_once(|| {
+                malus_de_common::memory::release_free_heap();
+            });
+            glib::ControlFlow::Continue
         });
     });
 
