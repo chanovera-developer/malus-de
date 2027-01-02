@@ -329,6 +329,11 @@ pub fn run_winit() -> Result<()> {
                 state.note_user_activity();
                 match event {
                 InputEvent::Keyboard { event } => {
+                    let pressed = event.state() == smithay::backend::input::KeyState::Pressed;
+                    if state.access_keys.is_active() {
+                        state.access_key(event.key_code().raw(), pressed);
+                        return;
+                    }
                     crate::shortcuts::dispatch_keyboard_input(
                         &mut state,
                         &keyboard,
@@ -1835,6 +1840,31 @@ pub fn run_winit() -> Result<()> {
                 } else {
                     None
                 };
+                let _ = state.sticky_hud.tick(now);
+                let _ = state.sticky_hud.take_dirty();
+                let sticky_hud_frame =
+                    if state.sticky_hud.should_render_on_output(&output.name(), now) {
+                        let usable_zone = state.usable_zone_from_layer_map(&output, &layer_map);
+                        let glass_ready = blur_pipeline
+                            .as_ref()
+                            .is_some_and(|b| b.has_control_center_glass());
+                        state.sticky_hud.prepare_frame(
+                            renderer,
+                            &output.name(),
+                            output_geo,
+                            usable_zone,
+                            1.0,
+                            crate::media_keys::OsdLook::new(
+                                &state.control_center_cfg,
+                                is_dark_theme,
+                                glass_ready,
+                            ),
+                            media_osd_frame.is_some(),
+                            now,
+                        )
+                    } else {
+                        None
+                    };
                 state.tick_pending_hot_corner();
                 let quick_note_peek_frame = if state
                     .quick_note_peek
@@ -3523,6 +3553,19 @@ pub fn run_winit() -> Result<()> {
                                 blur_pipeline.as_mut(),
                                 shadow_pipeline.as_ref(),
                                 osd,
+                            );
+                        }
+
+                        if let Some(hud) = &sticky_hud_frame {
+                            crate::sticky_keys_hud::render_sticky_hud_frame(
+                                &mut frame,
+                                &projection,
+                                size,
+                                1.0,
+                                &[damage],
+                                blur_pipeline.as_mut(),
+                                shadow_pipeline.as_ref(),
+                                hud,
                             );
                         }
 

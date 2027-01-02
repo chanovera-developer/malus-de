@@ -47,6 +47,8 @@
 ## 3. Actualización del 2026-12-28: las ayudas de entrada y el zoom son del compositor
 GSettings solo guarda la preferencia: quien aplica el tecleado fácil, las teclas lentas, las teclas para el mouse y el zoom en GNOME es Mutter. En Malus los aplica su compositor (`access_keys.rs`, `zoom.rs`), que recibe la configuración por IPC al cambiarla. Así valen con cualquier aplicación y también en la ventana de inicio de sesión, donde no hay GSettings de nadie.
 
+El indicador visual de teclas retenidas (`sticky_keys_hud.rs`) también se renderiza en el compositor con Liquid Glass en la esquina superior derecha, mostrando en orden canónico (`⌃`, `⌥`, `⇧`, `⌘`) cada modificador retenido y diferenciando visualmente entre retenido para la siguiente tecla (`Once`) y bloqueado por doble pulsación (`Locked`), incluso sobre aplicaciones a pantalla completa y en la pantalla de acceso.
+
 Quedan «por implementar» los estilos de zoom que no son a pantalla completa y el teclado en pantalla dentro de la sesión; el de la ventana de inicio (`crates/session-lock/src/screen_keyboard.rs`) escribe solo en sus propios campos.
 
 ---

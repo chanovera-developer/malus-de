@@ -722,6 +722,7 @@ pub struct MalusState {
     pub session_locked_flag: Arc<AtomicBool>,
     pub greeter_mode: bool,
     pub access_keys: crate::access_keys::AccessKeys,
+    pub sticky_hud: crate::sticky_keys_hud::StickyKeysHud,
     pub zoom: crate::zoom::Zoom,
     /// Terminal virtual pedida con una tecla que ha pasado por [`crate::access_keys`].
     pub wanted_terminal: Option<i32>,
@@ -2541,6 +2542,7 @@ impl MalusState {
             session_locked_flag: Arc::new(AtomicBool::new(false)),
             greeter_mode: crate::is_greeter_mode(),
             access_keys: Default::default(),
+            sticky_hud: Default::default(),
             zoom: Default::default(),
             wanted_terminal: None,
             fractional_scale_manager_state,

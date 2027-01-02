@@ -1,4 +1,5 @@
 mod access_keys;
+pub mod sticky_keys_hud;
 pub mod app_switcher;
 pub mod app_switcher_bar;
 mod app_switcher_row;

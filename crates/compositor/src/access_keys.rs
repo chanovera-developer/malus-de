@@ -25,13 +25,42 @@ const RAMP: f64 = 1.6;
 const LEFT: u32 = 0x110;
 const RIGHT: u32 = 0x111;
 
+#[cfg(test)]
 const fn evdev(code: u32) -> u32 {
     code + 8
 }
 
+/// Modificador físico retenido por Tecleado fácil, en orden canónico (`⌃`, `⌥`, `⇧`, `⌘`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StickyModifier {
+    Control,
+    Option,
+    Shift,
+    Command,
+}
+
+/// Estado de retención de un modificador en Tecleado fácil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StickyState {
+    /// Retenido hasta la próxima tecla o clic.
+    Once,
+    /// Bloqueado tras doble pulsación hasta volver a pulsarlo.
+    Locked,
+}
+
+fn modifier_kind(code: u32) -> Option<StickyModifier> {
+    match code.checked_sub(8)? {
+        29 | 97 => Some(StickyModifier::Control),
+        56 | 100 => Some(StickyModifier::Option),
+        42 | 54 => Some(StickyModifier::Shift),
+        125 | 126 => Some(StickyModifier::Command),
+        _ => None,
+    }
+}
+
 /// Mayúsculas, Control, Alt, AltGr y Super, a los dos lados.
 fn is_modifier(code: u32) -> bool {
-    [42, 54, 29, 97, 56, 100, 125, 126].map(evdev).contains(&code)
+    modifier_kind(code).is_some()
 }
 
 /// Hacia dónde lleva el puntero cada tecla del teclado numérico.
@@ -97,6 +126,28 @@ impl AccessKeys {
     /// Si hay algo que hacer con las teclas; si no, van directas.
     pub fn is_active(&self) -> bool {
         self.aids.sticky || self.aids.slow || self.aids.mouse || !self.stuck.is_empty() || !self.held.is_empty()
+    }
+
+    /// Modificadores retenidos actualmente en orden canónico (`⌃`, `⌥`, `⇧`, `⌘`).
+    /// Si ambos lados (izquierdo y derecho) están retenidos, prevalece `Locked`.
+    pub fn sticky_indicators(&self) -> Vec<(StickyModifier, StickyState)> {
+        let mut out: Vec<(StickyModifier, StickyState)> = Vec::new();
+        for &(code, stuck) in &self.stuck {
+            let Some(kind) = modifier_kind(code) else { continue };
+            let state = match stuck {
+                Stuck::Once => StickyState::Once,
+                Stuck::Locked => StickyState::Locked,
+            };
+            if let Some(entry) = out.iter_mut().find(|(k, _)| *k == kind) {
+                if state == StickyState::Locked {
+                    entry.1 = StickyState::Locked;
+                }
+            } else {
+                out.push((kind, state));
+            }
+        }
+        out.sort_by_key(|(k, _)| *k);
+        out
     }
 
     /// Cambia las ayudas y suelta lo que tuvieran cogido las que se apagan.
@@ -288,12 +339,14 @@ impl MalusState {
         self.zoom.configure(&aids);
         let out = self.access_keys.set(aids);
         self.deliver(out);
+        self.sync_sticky_hud();
     }
 
     /// Una tecla del teclado físico, con alguna ayuda activa.
     pub(crate) fn access_key(&mut self, code: u32, pressed: bool) {
         let out = self.access_keys.key(code, pressed);
         self.deliver(out);
+        self.sync_sticky_hud();
     }
 
     /// Se ha soltado un botón del ratón: los modificadores que esperaban a una tecla ya han servido.
@@ -301,7 +354,14 @@ impl MalusState {
         if !self.access_keys.stuck.is_empty() {
             let out = self.access_keys.let_go();
             self.deliver(out);
+            self.sync_sticky_hud();
         }
+    }
+
+    pub(crate) fn sync_sticky_hud(&mut self) {
+        let items = self.access_keys.sticky_indicators();
+        let output_name = self.preferred_osd_output_name();
+        self.sticky_hud.sync(&items, output_name, Instant::now());
     }
 
     fn deliver(&mut self, out: Vec<Out>) {
@@ -311,6 +371,7 @@ impl MalusState {
                 Out::Wait(code, token) => self.after(SLOW, move |state| {
                     let out = state.access_keys.ripen(code, token);
                     state.deliver(out);
+                    state.sync_sticky_hud();
                     None
                 }),
                 Out::Button(button, pressed) => {
@@ -390,12 +451,44 @@ mod tests {
     fn a_tapped_modifier_waits_for_the_next_key() {
         let mut keys = with(true, false, false);
         assert_eq!(tap(&mut keys, SHIFT), [Out::Key(SHIFT, true)]);
+        assert_eq!(keys.sticky_indicators(), [(StickyModifier::Shift, StickyState::Once)]);
         assert_eq!(tap(&mut keys, SUPER), [Out::Key(SUPER, true)]);
+        assert_eq!(
+            keys.sticky_indicators(),
+            [
+                (StickyModifier::Shift, StickyState::Once),
+                (StickyModifier::Command, StickyState::Once),
+            ]
+        );
         assert_eq!(
             tap(&mut keys, A),
             [Out::Key(A, true), Out::Key(A, false), Out::Key(SHIFT, false), Out::Key(SUPER, false)]
         );
+        assert!(keys.sticky_indicators().is_empty());
         assert_eq!(tap(&mut keys, A), [Out::Key(A, true), Out::Key(A, false)]);
+    }
+
+    #[test]
+    fn sticky_indicators_order_and_track_locked_modifiers() {
+        let mut keys = with(true, false, false);
+        let _ = tap(&mut keys, SUPER);
+        let _ = tap(&mut keys, SHIFT);
+        let _ = tap(&mut keys, SHIFT); // doble pulsación -> bloqueado
+        let _ = tap(&mut keys, evdev(29)); // Control
+        assert_eq!(
+            keys.sticky_indicators(),
+            [
+                (StickyModifier::Control, StickyState::Once),
+                (StickyModifier::Shift, StickyState::Locked),
+                (StickyModifier::Command, StickyState::Once),
+            ]
+        );
+        // Al pulsar una tecla normal se sueltan Control y Command, pero Shift sigue bloqueado.
+        let _ = tap(&mut keys, A);
+        assert_eq!(keys.sticky_indicators(), [(StickyModifier::Shift, StickyState::Locked)]);
+        // Una tercera pulsación de Shift lo libera por completo.
+        let _ = tap(&mut keys, SHIFT);
+        assert!(keys.sticky_indicators().is_empty());
     }
 
     #[test]

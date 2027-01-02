@@ -4462,12 +4462,14 @@ pub fn run_drm() -> Result<()> {
             }
         }
         let gallery_dirty = state.tick_gallery_windows(frame_start);
+        let sticky_dirty = state.sticky_hud.tick(frame_start) || state.sticky_hud.take_dirty();
         state.tick_snap_refit(frame_start);
         if show_desktop_dirty
             || stage_dirty
             || jelly_dirty
             || zoom_dirty
             || gallery_dirty
+            || sticky_dirty
             || state.snap_layouts.take_closed_dirty()
             || state.media_keys.take_closed_dirty()
             || state.take_app_switcher_dirty()
@@ -4756,6 +4758,7 @@ pub fn run_drm() -> Result<()> {
             || state.snap_layouts.is_open()
             || state.media_keys.is_osd_open()
             || state.media_keys.has_active_repeat()
+            || state.sticky_hud.is_animating(frame_start)
             || state.app_switcher.deck.active
             || state.app_switcher.bar.needs_frame()
             || state.show_desktop.is_animating()
@@ -5054,6 +5057,7 @@ pub fn run_drm() -> Result<()> {
                         || state.screenshot_ui.should_render_on_output(&out_name)
                         || state.snap_layouts.should_render_on_output(&out_name)
                         || state.media_keys.should_render_on_output(&out_name)
+                        || state.sticky_hud.is_animating(frame_start)
                         || state.deck_should_render_on_output(&out_name)
                         || state.app_switcher.bar.needs_frame()
                         || state.show_desktop.is_animating()
@@ -6115,6 +6119,31 @@ pub fn run_drm() -> Result<()> {
                 } else {
                     None
                 };
+                let sticky_hud_frame =
+                    if state.sticky_hud.should_render_on_output(&out_surface.output.name(), now) {
+                        let usable_zone =
+                            state.usable_zone_from_layer_map(&out_surface.output, &layer_map);
+                        let glass_ready = blur_pipeline
+                            .as_ref()
+                            .and_then(|b| b.lock().ok())
+                            .is_some_and(|b| b.has_control_center_glass());
+                        state.sticky_hud.prepare_frame(
+                            &mut renderer,
+                            &out_surface.output.name(),
+                            output_geo,
+                            usable_zone,
+                            scale,
+                            crate::media_keys::OsdLook::new(
+                                &state.control_center_cfg,
+                                is_dark_theme,
+                                glass_ready,
+                            ),
+                            media_osd_frame.is_some(),
+                            now,
+                        )
+                    } else {
+                        None
+                    };
                 let app_switcher_deck_frame =
                     if state.deck_should_render_on_output(&out_surface.output.name()) {
                         let deck_windows = state.deck_windows_for_render();
@@ -7732,6 +7761,20 @@ pub fn run_drm() -> Result<()> {
                                     blur.as_deref_mut(),
                                     shadow_pipeline.as_deref(),
                                     osd,
+                                );
+                            }
+                            if let Some(hud) = &sticky_hud_frame {
+                                let projection = *frame.projection();
+                                let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                crate::sticky_keys_hud::render_sticky_hud_frame(
+                                    &mut frame,
+                                    &projection,
+                                    out_surface.size,
+                                    scale,
+                                    damage,
+                                    blur.as_deref_mut(),
+                                    shadow_pipeline.as_deref(),
+                                    hud,
                                 );
                             }
                         } else {
@@ -10200,6 +10243,20 @@ pub fn run_drm() -> Result<()> {
                                     blur.as_deref_mut(),
                                     shadow_pipeline.as_deref(),
                                     osd,
+                                );
+                            }
+
+                            if let Some(hud) = &sticky_hud_frame {
+                                let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                crate::sticky_keys_hud::render_sticky_hud_frame(
+                                    &mut frame,
+                                    &projection,
+                                    out_surface.size,
+                                    scale,
+                                    damage,
+                                    blur.as_deref_mut(),
+                                    shadow_pipeline.as_deref(),
+                                    hud,
                                 );
                             }
 
