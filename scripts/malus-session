@@ -557,6 +557,10 @@ pkill -f malus-de-canopy 2>/dev/null || true
 pkill -f malus-de-wallpaper 2>/dev/null || true
 pkill -f malus-de-notifications 2>/dev/null || true
 pkill -f malus-de-link 2>/dev/null || true
+# Al volver a entrar antes de 10 s, systemd no ha cerrado aún los servicios de la sesión anterior,
+# pero PAM ya ha abierto un llavero nuevo: las Cuentas de Internet (GOA) siguen hablando con el
+# viejo, no leen sus claves y dan todas las cuentas por desconectadas. D-Bus las reabre a demanda.
+pkill -u "$(id -u)" -f '/\.?goa-(daemon|identity-service)(-wrapped)?$' 2>/dev/null || true
 
 # ------------------------------------------------------------------------------
 # 1. Iniciar Compositor Wayland Smithay (DRM nativo o Winit anidado)
