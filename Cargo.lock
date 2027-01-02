@@ -2903,9 +2903,13 @@ name = "malus-de-portal"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel",
+ "async-io",
  "async-process",
+ "gtk4",
  "libc",
  "malus-de-common",
+ "serde_json",
  "tracing",
  "zbus",
 ]

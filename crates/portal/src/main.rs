@@ -1,3 +1,4 @@
+//! ScreenCast con selección explícita y vídeo por PipeWire (ADR 0032).
 //! Backend de `xdg-desktop-portal` de Malus DE (ADR 0016, fase 2).
 //!
 //! Implementa `org.freedesktop.impl.portal.FileChooser`: cada `OpenFile`, `SaveFile` o
@@ -359,12 +360,19 @@ impl FileChooser {
     }
 }
 
+mod screencast;
+mod picker;
+
 fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--pick-source") {
+        return picker::run();
+    }
     malus_de_common::logging::init_logging_stderr("malus_de_portal");
     spawn_idle_watchdog();
     zbus::block_on(async {
         let connection = zbus::connection::Builder::session()?
             .serve_at(OBJECT_PATH, FileChooser)?
+            .serve_at(OBJECT_PATH, screencast::ScreenCast::default())?
             .name(BUS_NAME)?
             .build()
             .await?;
