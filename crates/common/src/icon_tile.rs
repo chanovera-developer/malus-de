@@ -682,12 +682,14 @@ pub fn style_branches_tile_bgra_with(
                     0.16,
                     0.86,
                 );
-                let canopy_a = (sky_a + 0.20).min(0.92);
+                // Las sombras de las ramas (tonos bajos) son más opacas y oscuras que el cielo
+                // de cristal para que se distingan sobre cualquier fondo.
+                let canopy_a = (sky_a + 0.36).min(0.96);
                 let ta = canopy_a + (sky_a - canopy_a) * tone;
                 if dark {
-                    (0.08 + 0.14 * tone, 0.10 + 0.15 * tone, 0.14 + 0.18 * tone, ta)
+                    (0.02 + 0.20 * tone, 0.03 + 0.22 * tone, 0.06 + 0.26 * tone, ta)
                 } else {
-                    (0.56 + 0.36 * tone, 0.60 + 0.34 * tone, 0.68 + 0.28 * tone, ta)
+                    (0.22 + 0.70 * tone, 0.26 + 0.68 * tone, 0.36 + 0.58 * tone, ta)
                 }
             }
             // Teñido con el color de énfasis activo (cielo luminoso + copa en tono profundo).
