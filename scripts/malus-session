@@ -175,6 +175,7 @@ cat << 'EOF' > "$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf"
 [preferred]
 default=gtk;
 org.freedesktop.impl.portal.FileChooser=malus;gtk;
+org.freedesktop.impl.portal.ScreenCast=malus
 org.freedesktop.impl.portal.Settings=gtk;
 org.freedesktop.impl.portal.Secret=gnome-keyring;
 EOF

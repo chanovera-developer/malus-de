@@ -1540,6 +1540,7 @@ pub fn setup_isolated_session_environment() -> std::io::Result<PathBuf> {
     let portal_content = r#"[preferred]
 default=gtk;
 org.freedesktop.impl.portal.FileChooser=malus;gtk;
+org.freedesktop.impl.portal.ScreenCast=malus
 org.freedesktop.impl.portal.Settings=gtk;
 org.freedesktop.impl.portal.Secret=gnome-keyring;
 "#;

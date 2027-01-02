@@ -154,6 +154,7 @@ PKGS_FEDORA=(
     gtk4 libadwaita gtk4-layer-shell gsettings-desktop-schemas adwaita-icon-theme
     rsms-inter-fonts rsms-inter-vf-fonts
     pipewire wireplumber pipewire-utils pipewire-pulseaudio
+    gstreamer1 gstreamer1-plugins-base pipewire-gstreamer
     NetworkManager NetworkManager-wifi NetworkManager-config-connectivity-fedora bluez bluez-tools
     NetworkManager-l2tp go-l2tp libreswan kernel-modules-extra NetworkManager-vpnc NetworkManager-strongswan
     gvfs gvfs-goa gvfs-fuse udisks2 libcanberra-gtk3
@@ -171,6 +172,7 @@ PKGS_FEDORA=(
 PKGS_ARCH=(
     mesa vulkan-radeon vulkan-intel libva-mesa-driver xorg-xwayland seatd
     pipewire pipewire-pulse wireplumber networkmanager bluez bluez-utils
+    gstreamer gst-plugins-base gst-plugin-pipewire
     networkmanager-l2tp xl2tpd strongswan networkmanager-vpnc networkmanager-strongswan
     power-profiles-daemon polkit gnome-keyring libsecret gnome-online-accounts
     gtk4 libadwaita gtk4-layer-shell
@@ -186,6 +188,7 @@ PKGS_ARCH=(
 PKGS_DEBIAN=(
     mesa-va-drivers mesa-vulkan-drivers xwayland libseat1
     pipewire pipewire-pulse wireplumber network-manager network-manager-config-connectivity-debian bluez bluez-tools
+    pipewire-bin gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
     network-manager-l2tp xl2tpd strongswan network-manager-vpnc network-manager-strongswan
     power-profiles-daemon policykit-1 gnome-keyring libpam-gnome-keyring gnome-online-accounts
     libsecret-1-0 libsecret-tools libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0
