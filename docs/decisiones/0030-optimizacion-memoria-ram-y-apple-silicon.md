@@ -1,6 +1,6 @@
 # ADR 0030 — Optimización de memoria RAM global y en equipos con páginas de 16 KiB / ≤ 8 GiB (Apple Silicon y modestos)
 
-- **Estado:** En curso (Fases 1, 2 y 3 implementadas el 2027-01-02; Fase 4 propuesta)
+- **Estado:** Implementado (Fases 1–3 completadas el 2027-01-02; Fase 4 descartada/diferida)
 - **Fecha:** 2027-01-02
 - **Relacionados:** [ADR 0002](0002-arquitectura-damage-tracking-y-desenfoque-gpu.md) (desenfoque GPU), [ADR 0026](0026-arquitectura-ligera-shell-unificado.md) (shell unificado y demonios headless), [ADR 0027](0027-fluidez-equipos-modestos.md) (fluidez y memoria en equipos modestos)
 
@@ -8,7 +8,7 @@
 
 ## Contexto y medición base
 
-Tras consolidar el shell en un único proceso GTK4 ([ADR 0026](0026-arquitectura-ligera-shell-unificado.md)) y pasar PollenDrop a arranque bajo demanda ([ADR 0027](0027-fluidez-equipos-modestos.md)), se midió el consumo real de Malus DE en un equipo **Apple Silicon con Fedora Asahi Remix** (kernel `7.3.9-400.asahi.fc45.aarch64+16k`, páginas de **16 KiB**, **7,3 GiB** de memoria unificada CPU+GPU, pantalla Retina HiDPI 2× y `zram` de 8 GiB):
+Tras consolidar el shell en un único proceso GTK4 ([ADR 0026](0026-arquitectura-ligera-shell-unificado.md)) y pasar PollenDrop a arranque bajo demanda ([ADR 0027](0027-fluidez-equipos-modestos.md)), se midió el consumo real de Malus DE en un equipo **Apple Silicon con Fedora Asahi Remix** (kernel `7.3.9-400.asahi.fc45.aarch64+16k`, páginas de **16 KiB**, **7,3 GiB** de memoria unificada CPU+GPU, pantalla Retina HiDPI 2× y `/var/swap/swapfile` de 8 GiB):
 
 | Proceso | PSS | RSS | Anon (privada) | Hilos | Hallazgo principal |
 |---|---:|---:|---:|---:|---|
@@ -84,8 +84,8 @@ De este modo, tanto un Mac Apple Silicon de 8 GB como un portátil x86 modesto d
 - [x] **Cachés de miniaturas y trabajadores acotados según `MemoryProfile` (`crates/common/src/memory.rs`, `crates/dock/src/folders.rs`, `crates/wallpaper/src/lib.rs`):**
   - En `MemoryTier::Tight` (≤ 8 GiB): las cachés LRU de pilas del Dock (`384 → 128`, iconos en abanico `128 → 42`, precarga `36 → 18`) y del escritorio (`256 → 85`) se reducen a un tercio, y el decodificador de miniaturas del escritorio usa **1** hilo en lugar de **2**.
 
-### Fase 4 — XWayland bajo demanda (~5–33 MiB potenciales) ⏳
-- [ ] Coordinado con Fase 6 del [ADR 0027](0027-fluidez-equipos-modestos.md): crear los sockets X11 en el compositor y lanzar `Xwayland` solo cuando se conecte el primer cliente X11.
+### Fase 4 — XWayland bajo demanda (Descartada / diferida) 🚫
+- [~] **Decisión (2027-01-02):** descartada en favor de mantener `XWayland::spawn` de Smithay 0.7. En la sesión real de Apple Silicon `Xwayland` en reposo solo consume `5,3 MiB` de PSS (`0 MiB` de memoria privada anónima), el ahorro desaparece en cuanto cualquier app X11 toca `$DISPLAY`, y mantener manualmente los sockets `/tmp/.X11-unix/X{N}`, bloqueos `.X{N}-lock`, `-listenfd` y sincronización diferida de `X11Wm` introduce fragilidad innecesaria frente al bajo retorno (coherente con [ADR 0027](0027-fluidez-equipos-modestos.md)). Se reconsiderará solo si una futura versión de Smithay ofrece activación por socket de forma nativa.
 
 ---
 
