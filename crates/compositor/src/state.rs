@@ -233,6 +233,46 @@ const PENDING_GLASS_POPUPS_MAX: usize = 32;
 /// siga contando como abierta (ver `dock_folder_popup_lost_at`).
 const DOCK_FOLDER_POPUP_RECREATE_GRACE: Duration = Duration::from_millis(300);
 
+/// Sin cambios de tamaño durante este tiempo, un diálogo que se redimensionaba solo ha terminado.
+const TRANSIENT_RESIZE_GAP: Duration = Duration::from_millis(90);
+/// Recién abierto, un diálogo aún ajusta su tamaño al contenido: se centra sin más.
+const TRANSIENT_OPENING: Duration = Duration::from_millis(300);
+
+/// Diálogo centrado en su ventana que cambia de tamaño por su cuenta, fotograma a fotograma (la
+/// Configuración de Contactos al pasar de sección). Recentrarlo en cada paso movería los botones
+/// que se acaban de pulsar: se queda con la esquina quieta y al terminar se desliza al centro.
+/// Un cambio suelto, de un solo paso, se recentra al momento.
+#[derive(Debug, Clone, Copy)]
+pub struct TransientResize {
+    opened: Instant,
+    /// Último cambio de tamaño; `None` si aún no ha habido ninguno.
+    last: Option<Instant>,
+    /// Con la esquina quieta, a la espera de terminar.
+    held: bool,
+    /// Ya hay un temporizador que mira si ha terminado.
+    watched: bool,
+}
+
+impl TransientResize {
+    fn new(now: Instant) -> Self {
+        Self { opened: now, last: None, held: false, watched: false }
+    }
+
+    /// Apunta un cambio de tamaño. Devuelve si la esquina se queda quieta. `gliding`: volvía ya al
+    /// centro, así que el cambio continúa el de antes.
+    fn resized(&mut self, now: Instant, gliding: bool) -> bool {
+        let goes_on = self.last.is_some_and(|last| now.saturating_duration_since(last) < TRANSIENT_RESIZE_GAP);
+        self.last = Some(now);
+        self.held = (self.held || gliding || goes_on) && now.saturating_duration_since(self.opened) >= TRANSIENT_OPENING;
+        self.held
+    }
+
+    /// Lo que falta para darlo por terminado.
+    fn remaining(&self, now: Instant) -> Duration {
+        self.last.map_or(Duration::ZERO, |last| TRANSIENT_RESIZE_GAP.saturating_sub(now.saturating_duration_since(last)))
+    }
+}
+
 /// Sincronización de una `SnapTransition` con el búfer del cliente, para que el contenido cubra
 /// siempre el rectángulo animado y el desenfoque no vaya a otro ritmo que la ventana. Guarda el
 /// tamaño que tenía la ventana al empezar: el búfer nuevo ha llegado cuando cambia.
@@ -788,6 +828,8 @@ pub struct MalusState {
     /// Hojas y diálogos centrados que el usuario está redimensionando: al soltar el borde
     /// vuelven al centro de su ventana padre con un desplazamiento animado.
     pub recenter_after_resize: HashSet<WlSurface>,
+    /// Diálogos centrados que cambian de tamaño ellos solos (ver [`TransientResize`]).
+    pub transient_resizes: HashMap<WlSurface, TransientResize>,
     /// Hojas ancladas de otro proceso (paneles Abrir/Guardar de Branches) y la ventana que las
     /// pidió: la hoja se centra sobre ella y el render la oscurece mientras la hoja exista.
     pub sheet_parents: HashMap<WlSurface, WlSurface>,
@@ -2589,6 +2631,7 @@ impl MalusState {
             window_restore_geometries: HashMap::new(),
             centered_transient_windows: HashMap::new(),
             recenter_after_resize: HashSet::new(),
+            transient_resizes: HashMap::new(),
             sheet_parents: HashMap::new(),
             shields: HashMap::new(),
             focus_before_toplevel: None,
@@ -5899,6 +5942,194 @@ impl MalusState {
             toplevel.send_configure();
         } else {
             self.deferred_snap_configures.push(toplevel.clone());
+        }
+    }
+
+    /// Un diálogo centrado ha cambiado de tamaño sin que lo agarre nadie. Si lo está haciendo poco
+    /// a poco, lo deja con la esquina quieta y devuelve `true`; al parar, vuelve al centro.
+    fn hold_transient_resize(&mut self, surface: &WlSurface, window: &smithay::desktop::Window, is_sheet: bool) -> bool {
+        use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+        let now = Instant::now();
+        let geometry = window.geometry();
+        let previous = self.centered_transient_windows.get(surface).copied();
+        let resize = self.transient_resizes.entry(surface.clone()).or_insert_with(|| TransientResize::new(now));
+        let (Some(handle), Some((_, size)), false) = (self.loop_handle.clone(), previous, is_sheet) else {
+            return false;
+        };
+        if size == geometry.size {
+            return resize.held;
+        }
+        // Si volvía al centro, sigue desde donde se ve ahora.
+        let glide = self.snap_transitions.get(surface).filter(|t| t.start_size == t.target_size && !t.is_finished(now));
+        let seen_at = glide.map(|t| t.current_geometry(now).0);
+        if !resize.resized(now, seen_at.is_some()) {
+            return false;
+        }
+        let watch = !std::mem::replace(&mut resize.watched, true);
+        if let Some(loc) = seen_at {
+            self.snap_transitions.remove(surface);
+            self.space.map_element(window.clone(), loc, false);
+        }
+        self.centered_transient_windows.insert(surface.clone(), (geometry.loc, geometry.size));
+        if watch {
+            let surface = surface.clone();
+            let _ = handle.insert_source(Timer::from_duration(TRANSIENT_RESIZE_GAP), move |_, _, state: &mut MalusState| {
+                let Some(resize) = state.transient_resizes.get_mut(&surface) else { return TimeoutAction::Drop };
+                let left = resize.remaining(Instant::now());
+                if !left.is_zero() {
+                    return TimeoutAction::ToDuration(left);
+                }
+                (resize.held, resize.watched) = (false, false);
+                // Salvo que el usuario la haya agarrado de un borde entretanto: eso ya la recentra.
+                if state.centered_transient_windows.contains_key(&surface) {
+                    if let Some(window) = state.window_for_surface(&surface) {
+                        state.recenter_after_resize.insert(surface.clone());
+                        state.center_transient(&surface, &window, None);
+                    }
+                }
+                TimeoutAction::Drop
+            });
+        }
+        true
+    }
+
+    /// Centra un diálogo sobre su ventana (o en la pantalla, si no tiene) y lo pone delante.
+    fn center_transient(&mut self, surface: &WlSurface, window: &smithay::desktop::Window, sheet_parent: Option<WlSurface>) {
+        let Some(toplevel) = window.toplevel() else { return };
+        let geometry = window.geometry();
+        if geometry.size.w > 1 && geometry.size.h > 1 {
+            let parent_win = toplevel
+                .parent()
+                .and_then(|parent| {
+                    let parent_surface = parent.wl_surface();
+                    parent_surface
+                        .as_deref()
+                        .and_then(|surface| self.window_for_surface(surface))
+                })
+                .or_else(|| {
+                    sheet_parent
+                        .as_ref()
+                        .and_then(|p| self.window_for_surface(p))
+                });
+            // Rectángulo visible del padre: su posición ya es la de la geometría.
+            let parent_rect = parent_win.as_ref().and_then(|parent| {
+                let location = self.space.element_location(parent)?;
+                Some(Rectangle::new(location, parent.geometry().size))
+            });
+            let parent_output = parent_rect.and_then(|pr| {
+                let center = Point::<i32, Logical>::from((
+                    pr.loc.x + pr.size.w / 2,
+                    pr.loc.y + pr.size.h / 2,
+                ));
+                self.space.outputs().find(|output| {
+                    self.space
+                        .output_geometry(output)
+                        .map(|output_geometry| output_geometry.contains(center))
+                        .unwrap_or(false)
+                })
+            });
+            let window_location =
+                self.space.element_location(&window).unwrap_or_default();
+            // Tamaño visible anterior de la hoja (si ya estaba colocada).
+            let previous_sheet_rect = sheet_parent
+                .as_ref()
+                .and(self.centered_transient_windows.get(surface).copied())
+                .map(|(_, prev_size)| (window_location, prev_size));
+            let current_center = Point::<i32, Logical>::from((
+                window_location.x + geometry.size.w / 2,
+                window_location.y + geometry.size.h / 2,
+            ));
+            let output = parent_output
+                .or_else(|| {
+                    self.space.outputs().find(|output| {
+                        self.space
+                            .output_geometry(output)
+                            .map(|output_geometry| {
+                                output_geometry.contains(current_center)
+                            })
+                            .unwrap_or(false)
+                    })
+                })
+                .cloned();
+
+            if let Some(output) = output {
+                if let Some(output_geometry) = self.space.output_geometry(&output) {
+                    let usable = self.usable_zone_for_output(&output);
+                    // La posición de un elemento del `Space` es la esquina de su
+                    // geometría visible (el búfer se dibuja en `loc - geometry.loc`),
+                    // así que no se resta el margen de sombra CSD: antes la hoja
+                    // quedaba desplazada esos píxeles arriba a la izquierda.
+                    let mut centered_location = if let Some(pr) = parent_rect {
+                        Point::<i32, Logical>::from((
+                            pr.loc.x + (pr.size.w - geometry.size.w) / 2,
+                            pr.loc.y + (pr.size.h - geometry.size.h) / 2,
+                        ))
+                    } else if is_alert_window(&window) {
+                        alert_location(usable, geometry.size)
+                    } else {
+                        Point::<i32, Logical>::from((
+                            output_geometry.loc.x
+                                + (output_geometry.size.w - geometry.size.w) / 2,
+                            output_geometry.loc.y
+                                + (output_geometry.size.h - geometry.size.h) / 2,
+                        ))
+                    };
+                    let min_x = usable.loc.x;
+                    let max_x =
+                        (usable.loc.x + usable.size.w - geometry.size.w).max(min_x);
+                    let min_y = usable.loc.y;
+                    let max_y =
+                        (usable.loc.y + usable.size.h - geometry.size.h).max(min_y);
+                    centered_location.x = centered_location.x.clamp(min_x, max_x);
+                    centered_location.y = centered_location.y.clamp(min_y, max_y);
+
+                    // Fin de un redimensionado a mano: desplazamiento animado de
+                    // donde quedó al centro (mismo tamaño, el búfer se mueve).
+                    if self.recenter_after_resize.remove(surface) {
+                        let from = window_location;
+                        let to = centered_location;
+                        if from != to {
+                            self.snap_transitions.insert(
+                                surface.clone(),
+                                SnapTransition::new(
+                                    from,
+                                    geometry.size,
+                                    to,
+                                    geometry.size,
+                                    SNAP_TRANSITION_DURATION,
+                                ),
+                            );
+                        }
+                    }
+                    // Hoja que cambia de tamaño (Guardar compacto ↔ expandido):
+                    // el rectángulo visible pasa del tamaño anterior al nuevo.
+                    if let Some((prev_loc, prev_size)) = previous_sheet_rect
+                        .filter(|(_, size)| *size != geometry.size)
+                    {
+                        let now = Instant::now();
+                        let (start_loc, start_size) = self
+                            .snap_transitions
+                            .get(surface)
+                            .filter(|t| t.centered_reveal && !t.is_finished(now))
+                            .map(|t| t.current_geometry(now))
+                            .unwrap_or((prev_loc, prev_size));
+                        self.snap_transitions.insert(
+                            surface.clone(),
+                            SnapTransition::sheet_resize(
+                                start_loc,
+                                start_size,
+                                centered_location,
+                                geometry.size,
+                            ),
+                        );
+                    }
+                    self.space
+                        .map_element(window.clone(), centered_location, true);
+                    self.space.raise_element(&window, true);
+                    self.centered_transient_windows
+                        .insert(surface.clone(), (geometry.loc, geometry.size));
+                }
+            }
         }
     }
 
@@ -11337,6 +11568,7 @@ impl MalusState {
         self.snap_placements.retain(|s, _| s.alive());
         self.centered_transient_windows.retain(|s, _| s.alive());
         self.recenter_after_resize.retain(|s| s.alive());
+        self.transient_resizes.retain(|s, _| s.alive());
         self.sheet_parents.retain(|s, p| s.alive() && p.alive());
         self.shields.retain(|s, _| s.alive());
         self.initially_placed_windows.retain(|s| s.alive());
@@ -12165,139 +12397,8 @@ impl CompositorHandler for MalusState {
                         && self.centered_transient_windows.get(surface)
                             != Some(&(geometry.loc, geometry.size))
                     {
-                        if geometry.size.w > 1 && geometry.size.h > 1 {
-                            let parent_win = toplevel
-                                .parent()
-                                .and_then(|parent| {
-                                    let parent_surface = parent.wl_surface();
-                                    parent_surface
-                                        .as_deref()
-                                        .and_then(|surface| self.window_for_surface(surface))
-                                })
-                                .or_else(|| {
-                                    sheet_parent
-                                        .as_ref()
-                                        .and_then(|p| self.window_for_surface(p))
-                                });
-                            // Rectángulo visible del padre: su posición ya es la de la geometría.
-                            let parent_rect = parent_win.as_ref().and_then(|parent| {
-                                let location = self.space.element_location(parent)?;
-                                Some(Rectangle::new(location, parent.geometry().size))
-                            });
-                            let parent_output = parent_rect.and_then(|pr| {
-                                let center = Point::<i32, Logical>::from((
-                                    pr.loc.x + pr.size.w / 2,
-                                    pr.loc.y + pr.size.h / 2,
-                                ));
-                                self.space.outputs().find(|output| {
-                                    self.space
-                                        .output_geometry(output)
-                                        .map(|output_geometry| output_geometry.contains(center))
-                                        .unwrap_or(false)
-                                })
-                            });
-                            let window_location =
-                                self.space.element_location(&window).unwrap_or_default();
-                            // Tamaño visible anterior de la hoja (si ya estaba colocada).
-                            let previous_sheet_rect = sheet_parent
-                                .as_ref()
-                                .and(self.centered_transient_windows.get(surface).copied())
-                                .map(|(_, prev_size)| (window_location, prev_size));
-                            let current_center = Point::<i32, Logical>::from((
-                                window_location.x + geometry.size.w / 2,
-                                window_location.y + geometry.size.h / 2,
-                            ));
-                            let output = parent_output
-                                .or_else(|| {
-                                    self.space.outputs().find(|output| {
-                                        self.space
-                                            .output_geometry(output)
-                                            .map(|output_geometry| {
-                                                output_geometry.contains(current_center)
-                                            })
-                                            .unwrap_or(false)
-                                    })
-                                })
-                                .cloned();
-
-                            if let Some(output) = output {
-                                if let Some(output_geometry) = self.space.output_geometry(&output) {
-                                    let usable = self.usable_zone_for_output(&output);
-                                    // La posición de un elemento del `Space` es la esquina de su
-                                    // geometría visible (el búfer se dibuja en `loc - geometry.loc`),
-                                    // así que no se resta el margen de sombra CSD: antes la hoja
-                                    // quedaba desplazada esos píxeles arriba a la izquierda.
-                                    let mut centered_location = if let Some(pr) = parent_rect {
-                                        Point::<i32, Logical>::from((
-                                            pr.loc.x + (pr.size.w - geometry.size.w) / 2,
-                                            pr.loc.y + (pr.size.h - geometry.size.h) / 2,
-                                        ))
-                                    } else if is_alert_window(&window) {
-                                        alert_location(usable, geometry.size)
-                                    } else {
-                                        Point::<i32, Logical>::from((
-                                            output_geometry.loc.x
-                                                + (output_geometry.size.w - geometry.size.w) / 2,
-                                            output_geometry.loc.y
-                                                + (output_geometry.size.h - geometry.size.h) / 2,
-                                        ))
-                                    };
-                                    let min_x = usable.loc.x;
-                                    let max_x =
-                                        (usable.loc.x + usable.size.w - geometry.size.w).max(min_x);
-                                    let min_y = usable.loc.y;
-                                    let max_y =
-                                        (usable.loc.y + usable.size.h - geometry.size.h).max(min_y);
-                                    centered_location.x = centered_location.x.clamp(min_x, max_x);
-                                    centered_location.y = centered_location.y.clamp(min_y, max_y);
-
-                                    // Fin de un redimensionado a mano: desplazamiento animado de
-                                    // donde quedó al centro (mismo tamaño, el búfer se mueve).
-                                    if self.recenter_after_resize.remove(surface) {
-                                        let from = window_location;
-                                        let to = centered_location;
-                                        if from != to {
-                                            self.snap_transitions.insert(
-                                                surface.clone(),
-                                                SnapTransition::new(
-                                                    from,
-                                                    geometry.size,
-                                                    to,
-                                                    geometry.size,
-                                                    SNAP_TRANSITION_DURATION,
-                                                ),
-                                            );
-                                        }
-                                    }
-                                    // Hoja que cambia de tamaño (Guardar compacto ↔ expandido):
-                                    // el rectángulo visible pasa del tamaño anterior al nuevo.
-                                    if let Some((prev_loc, prev_size)) = previous_sheet_rect
-                                        .filter(|(_, size)| *size != geometry.size)
-                                    {
-                                        let now = Instant::now();
-                                        let (start_loc, start_size) = self
-                                            .snap_transitions
-                                            .get(surface)
-                                            .filter(|t| t.centered_reveal && !t.is_finished(now))
-                                            .map(|t| t.current_geometry(now))
-                                            .unwrap_or((prev_loc, prev_size));
-                                        self.snap_transitions.insert(
-                                            surface.clone(),
-                                            SnapTransition::sheet_resize(
-                                                start_loc,
-                                                start_size,
-                                                centered_location,
-                                                geometry.size,
-                                            ),
-                                        );
-                                    }
-                                    self.space
-                                        .map_element(window.clone(), centered_location, true);
-                                    self.space.raise_element(&window, true);
-                                    self.centered_transient_windows
-                                        .insert(surface.clone(), (geometry.loc, geometry.size));
-                                }
-                            }
+                        if !self.hold_transient_resize(surface, &window, sheet_parent.is_some()) {
+                            self.center_transient(surface, &window, sheet_parent);
                         }
                     } else if !is_system_action_confirmation
                         && !self.initially_placed_windows.contains(surface)
@@ -13253,6 +13354,7 @@ impl XdgShellHandler for MalusState {
         if self.shield_destroyed(surf) {
             return;
         }
+        self.transient_resizes.remove(surf);
         self.centered_transient_windows.remove(surf);
         self.sheet_parents.remove(surf);
         self.initially_placed_windows.remove(surf);
@@ -15314,6 +15416,27 @@ mod tests {
         assert!(trans.is_finished(end + super::SNAP_BUFFER_GRACE));
         trans.on_client_commit(small, end);
         assert!(trans.is_finished(end));
+    }
+
+    #[test]
+    fn a_dialog_that_resizes_itself_keeps_its_corner_until_it_stops() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut r = super::TransientResize::new(t0);
+        // Ajustes de tamaño al abrirse: siempre centrado.
+        assert!(!r.resized(at(10), false));
+        assert!(!r.resized(at(26), false));
+        // Un cambio suelto se recentra; los que le siguen de cerca dejan la esquina quieta.
+        assert!(!r.resized(at(1000), false));
+        assert!(r.resized(at(1016), false));
+        assert!(r.resized(at(1032), false));
+        assert_eq!(r.remaining(at(1062)), Duration::from_millis(60));
+        assert!(r.remaining(at(1122)).is_zero());
+        // Terminado: otro cambio suelto se recentra, salvo que aún volviera al centro.
+        r.held = false;
+        assert!(!r.resized(at(2000), false));
+        assert!(r.resized(at(3000), true));
     }
 
     #[test]
