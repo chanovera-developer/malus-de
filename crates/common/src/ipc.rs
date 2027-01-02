@@ -663,6 +663,10 @@ pub enum IpcMessage {
     SetOnScreenKeyboard {
         visible: bool,
     },
+    /// Tarjeta de cristal líquido (squircle + refracción + esmerilado) del teclado en pantalla
+    SetOnScreenKeyboardGlass {
+        glass: Option<NotificationBannerGlass>,
+    },
     /// Inyecta una pulsación o liberación de tecla (código evdev) desde el teclado en pantalla
     InjectVirtualKey {
         keycode: u32,

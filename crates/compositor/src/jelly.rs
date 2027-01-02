@@ -4,6 +4,7 @@
 //! La forma es una superficie de Bézier de 4 × 4 puntos. De cada uno se guarda cuánto se aparta de su sitio
 //! y un muelle lo devuelve. Aquí se calcula y se fotografía la ventana; la dibuja [`crate::stage_draw`].
 
+pub mod overlay;
 pub mod tiles;
 
 use std::time::Instant;
@@ -345,16 +346,21 @@ pub struct JellyWindows {
     zones: Vec<(Rectangle<i32, Logical>, Rectangle<i32, Logical>)>,
     /// Los widgets del escritorio.
     tiles: Vec<tiles::JellyTile>,
+    /// Capas flotantes arrastrables (teclado en pantalla).
+    overlays: Vec<overlay::JellyOverlay>,
 }
 
 impl JellyWindows {
     pub fn is_animating(&self) -> bool {
-        self.windows.iter().any(Jelly::is_moving) || self.tiles.iter().any(tiles::JellyTile::is_moving)
+        self.windows.iter().any(Jelly::is_moving)
+            || self.tiles.iter().any(tiles::JellyTile::is_moving)
+            || self.overlays.iter().any(overlay::JellyOverlay::is_moving)
     }
 
     pub fn clear(&mut self) {
         self.windows.clear();
         self.tiles.clear();
+        self.overlays.clear();
     }
 
     /// Lo que la forma de la ventana se sale de su rectángulo por cada lado, en píxeles lógicos.
@@ -549,6 +555,7 @@ impl MalusState {
         self.jelly_take_off();
         let was_moving = self.jelly.is_animating();
         self.tick_jelly_tiles(now);
+        self.tick_jelly_overlays(now);
         if self.jelly.windows.is_empty() {
             return was_moving || self.jelly.is_animating();
         }

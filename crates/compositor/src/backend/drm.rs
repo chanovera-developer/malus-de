@@ -5888,6 +5888,20 @@ pub fn run_drm() -> Result<()> {
                     &desk_glass,
                     &lower_elements,
                 );
+                let osk_blur_has_glass = blur_pipeline
+                    .as_ref()
+                    .and_then(|b| b.lock().ok())
+                    .is_some_and(|b| b.has_control_center_glass());
+                let bent_osk = crate::jelly::overlay::prepare(
+                    &mut state,
+                    &mut renderer,
+                    (&out_surface.output.name(), &layer_map, output_geo),
+                    out_surface.size,
+                    scale,
+                    is_dark_theme,
+                    osk_blur_has_glass,
+                    &upper_elements,
+                );
 
                 // Inicializar shaders y pipelines declarativos de renderizado una sola vez por contexto GL
                 if state.renderer_context_id.is_none() {
@@ -7525,10 +7539,14 @@ pub fn run_drm() -> Result<()> {
                         surface.namespace(),
                         "malus-notifications"
                             | crate::shelf::NAMESPACE
+                            | "malus-onscreen-keyboard"
                             | "malus-control-center-editor"
                             | "malus-widget-gallery"
                     ) {
-                        let small = matches!(surface.namespace(), "malus-notifications" | crate::shelf::NAMESPACE);
+                        let small = matches!(
+                            surface.namespace(),
+                            "malus-notifications" | crate::shelf::NAMESPACE | "malus-onscreen-keyboard"
+                        );
                         let notif_shadow_pad = if small {
                             notif_shadow_pad
                         } else {
@@ -8640,7 +8658,13 @@ pub fn run_drm() -> Result<()> {
                                                 }
                                                 continue;
                                             }
-                                            if matches!(ns.as_ref(), "malus-notifications" | crate::shelf::NAMESPACE)
+                                            if matches!(
+                                                ns.as_ref(),
+                                                "malus-notifications"
+                                                    | crate::shelf::NAMESPACE
+                                                    | "malus-onscreen-keyboard"
+                                            )
+                                                && !(ns == "malus-onscreen-keyboard" && bent_osk.is_some())
                                                 && blur.has_control_center_glass()
                                             {
                                                 if let Some((geo, cards)) = layer_map
@@ -9575,6 +9599,14 @@ pub fn run_drm() -> Result<()> {
                                     }
                                     if let Some(editor) = editor {
                                         editor.draw(&mut frame, elem, scale, damage);
+                                    } else if let Some(osk) = bent_osk.as_ref().filter(|b| b.holds(elem.id())) {
+                                        let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                        osk.draw(
+                                            &mut frame,
+                                            &state.stage.painter,
+                                            blur.as_deref_mut(),
+                                            out_surface.size,
+                                        );
                                     } else if let Some((_, pivot)) = cc.filter(|_| state.control_center_zoom != 1.0) {
                                         super::draw_zoomed(&mut frame, elem, (*pivot, state.control_center_zoom), scale, damage);
                                     } else {

@@ -950,6 +950,7 @@ pub struct MalusState {
     /// Cristal de los globos de notificación que no pintan su relleno.
     pub notification_banner_glass: Vec<malus_de_common::ipc::NotificationBannerGlass>,
     pub shelf: crate::shelf::ShelfState,
+    pub onscreen_keyboard_glass: Option<malus_de_common::ipc::NotificationBannerGlass>,
     pub input_cfg: malus_de_common::config::InputConfig,
     pub trackpad: crate::trackpad::Trackpad,
     pub touch_mouse: crate::touch_mouse::TouchMouse,
@@ -2696,6 +2697,7 @@ impl MalusState {
             desktop_widgets: Default::default(),
             notification_banner_glass: Vec::new(),
             shelf: Default::default(),
+            onscreen_keyboard_glass: None,
             input_cfg,
             trackpad: crate::trackpad::Trackpad::new(malus_de_common::config::TrackpadPrefsConfig::load()),
             touch_mouse: crate::touch_mouse::TouchMouse::new(malus_de_common::config::MousePrefsConfig::load()),
@@ -4338,6 +4340,13 @@ impl MalusState {
                     tracing::info!("📥 IPC SetOnScreenKeyboard recibido: visible={visible}");
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::SetOnScreenKeyboard { visible });
+                }
+                IpcMessage::SetOnScreenKeyboardGlass { glass } => {
+                    if self.onscreen_keyboard_glass.is_none() {
+                        self.announce_control_center_glass();
+                    }
+                    self.onscreen_keyboard_glass = glass;
+                    self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
                 IpcMessage::InjectVirtualKey { keycode, pressed } => {
                     self.inject_virtual_key(keycode, pressed);
@@ -9002,6 +9011,7 @@ impl MalusState {
         self.notification_banner_glass
             .iter()
             .chain(&self.shelf.glass)
+            .chain(&self.onscreen_keyboard_glass)
             .find(|b| b.surface == id)
             .map(|b| b.regions.as_slice())
             .filter(|r| !r.is_empty())

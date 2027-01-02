@@ -21,6 +21,12 @@ pub struct ShelfState {
     following: Option<Option<Point<f64, Logical>>>,
 }
 
+impl ShelfState {
+    pub fn is_following(&self) -> bool {
+        self.following.is_some()
+    }
+}
+
 #[derive(Default)]
 struct Drag {
     last: Option<Point<f64, Logical>>,

@@ -2512,7 +2512,12 @@ pub fn run_winit() -> Result<()> {
                                         }
                                         continue;
                                     }
-                                    if matches!(ns.as_ref(), "malus-notifications" | crate::shelf::NAMESPACE)
+                                    if matches!(
+                                        ns.as_ref(),
+                                        "malus-notifications"
+                                            | crate::shelf::NAMESPACE
+                                            | "malus-onscreen-keyboard"
+                                    )
                                         && blur.has_control_center_glass()
                                     {
                                         if let Some((geo, cards)) = layer_map

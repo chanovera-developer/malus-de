@@ -379,6 +379,11 @@ pub unsafe fn store_region(gl: &ffi::Gles2, texture: &GlesTexture, area: Rectang
     copy(gl, texture, area, Direction::Store)
 }
 
+/// Restaura en `area` de la pantalla los píxeles guardados en `texture`.
+pub unsafe fn restore_region(gl: &ffi::Gles2, texture: &GlesTexture, area: Rectangle<i32, Physical>) -> bool {
+    copy(gl, texture, area, Direction::Restore)
+}
+
 enum Direction {
     Store,
     Restore,

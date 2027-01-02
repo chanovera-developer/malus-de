@@ -65,10 +65,13 @@ enum ShellIpcEvent {
     LanguageChanged(String),
     OnScreenKeyboard(bool),
     KeyboardLayoutChanged,
+    Pointer { output: String, x: f64, y: f64 },
+    BackdropGlass(bool),
+    ThemeChanged,
 }
 
 fn spawn_language_restart_watcher() {
-    let (tx, rx) = async_channel::bounded::<ShellIpcEvent>(16);
+    let (tx, rx) = async_channel::bounded::<ShellIpcEvent>(64);
     std::thread::Builder::new()
         .name("malus-shell-lang-ipc".to_string())
         .spawn(move || loop {
@@ -85,6 +88,15 @@ fn spawn_language_restart_watcher() {
                         }
                         Ok(IpcMessage::KeyboardLayoutChanged { .. }) => {
                             let _ = tx.send_blocking(ShellIpcEvent::KeyboardLayoutChanged);
+                        }
+                        Ok(IpcMessage::ShelfPointer { output, x, y }) => {
+                            let _ = tx.try_send(ShellIpcEvent::Pointer { output, x, y });
+                        }
+                        Ok(IpcMessage::BackdropLuminance { vibrant_text, .. }) => {
+                            let _ = tx.try_send(ShellIpcEvent::BackdropGlass(vibrant_text));
+                        }
+                        Ok(IpcMessage::ThemeChanged { .. }) => {
+                            let _ = tx.try_send(ShellIpcEvent::ThemeChanged);
                         }
                         _ => {}
                     }
@@ -116,6 +128,15 @@ fn spawn_language_restart_watcher() {
                 }
                 ShellIpcEvent::KeyboardLayoutChanged => {
                     onscreen_keyboard::notify_layout_changed();
+                }
+                ShellIpcEvent::Pointer { output, x, y } => {
+                    onscreen_keyboard::follow_pointer(output, x, y);
+                }
+                ShellIpcEvent::BackdropGlass(ready) => {
+                    onscreen_keyboard::set_glass_ready(ready);
+                }
+                ShellIpcEvent::ThemeChanged => {
+                    onscreen_keyboard::notify_theme_changed();
                 }
             }
         }
