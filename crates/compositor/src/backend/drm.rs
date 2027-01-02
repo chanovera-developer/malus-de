@@ -657,6 +657,8 @@ struct DrmOutputSurface {
     popup_motion: crate::popup_motion::PopupMotion,
     /// Menús contextuales del Dock que se abren o se cierran.
     dock_menu_motion: crate::popup_motion::PopupMotion,
+    /// Menús de cristal de la barra superior, del escritorio y del Centro de Notificaciones.
+    topbar_menu_motion: crate::popup_motion::PopupMotion,
     last_popup_count: usize,
     last_dock_rect: Option<Rectangle<i32, Physical>>,
     dock_redraw_buffers: usize,
@@ -1628,6 +1630,7 @@ fn create_drm_output_surface_for_connector(
         dock_stack_popup_opened_at: std::collections::HashMap::new(),
         popup_motion: Default::default(),
         dock_menu_motion: Default::default(),
+        topbar_menu_motion: Default::default(),
         last_popup_count: 0,
         last_dock_rect: None,
         dock_redraw_buffers: if ENABLE_DAMAGE_TRACKING { 3 } else { 0 },
@@ -4759,6 +4762,7 @@ pub fn run_drm() -> Result<()> {
                     || dock_stack_opening
                     || s.popup_motion.is_animating()
                     || s.dock_menu_motion.is_animating()
+                    || s.topbar_menu_motion.is_animating()
                     || state.active_screen_recording.as_ref().is_some_and(|rec| {
                         rec.matches_output(&out_name) && rec.needs_render_wakeup(Instant::now())
                     })
@@ -6695,13 +6699,22 @@ pub fn run_drm() -> Result<()> {
                     popup_now,
                     scale,
                     window_render_data.iter().flat_map(|(root, _, popups, ..)| {
-                        popups.iter().filter_map(move |(elems, body, _, arrow)| {
-                            arrow.filter(|a| a.glass).map(|arrow| crate::popup_motion::Popup {
+                        popups.iter().filter_map(move |(elems, body, effects, arrow)| {
+                            // Todos los globos se animan: los de cristal llevan su contorno y el
+                            // resto, el radio con el que el compositor les recorta las esquinas.
+                            let arrow = arrow.unwrap_or_else(|| super::PopupArrowDraw {
+                                strip: Rectangle::new(body.loc, (0, 0).into()),
+                                radius: super::window_popup_corner_radius(*body, win_phys_r, scale),
+                                outline: None,
+                                glass: false,
+                            });
+                            Some(crate::popup_motion::Popup {
                                 root,
                                 elems,
                                 body: *body,
                                 arrow,
                                 dock: None,
+                                styled: *effects && !arrow.glass,
                             })
                         })
                     }),
@@ -6728,6 +6741,34 @@ pub fn run_drm() -> Result<()> {
                                 glass: *glass,
                             },
                             dock: Some(dock_position),
+                            styled: false,
+                        })
+                    }),
+                    |_| true,
+                );
+
+                out_surface.topbar_menu_motion.track(
+                    popup_now,
+                    scale,
+                    topbar_popups.iter().filter_map(|(elems, popup_rect, shape)| {
+                        let shape = shape.filter(|s| s.glass)?;
+                        Some(crate::popup_motion::Popup {
+                            root: elems.first()?.id(),
+                            elems,
+                            body: *popup_rect,
+                            arrow: super::PopupArrowDraw {
+                                strip: Rectangle::new(popup_rect.loc, (0, 0).into()),
+                                radius: super::topbar_popup_radius(
+                                    *popup_rect,
+                                    out_surface.size,
+                                    scale,
+                                    Some(shape.radius),
+                                ),
+                                outline: None,
+                                glass: true,
+                            },
+                            dock: None,
+                            styled: false,
                         })
                     }),
                     |_| true,
@@ -6846,6 +6887,7 @@ pub fn run_drm() -> Result<()> {
                     || popup_count_changed
                     || out_surface.popup_motion.is_animating()
                     || out_surface.dock_menu_motion.is_animating()
+                    || out_surface.topbar_menu_motion.is_animating()
                     || state.canopy.has_active_drag_or_poof()
                     || state
                         .dock_folder_popup_closing
@@ -9119,6 +9161,57 @@ pub fn run_drm() -> Result<()> {
                                     if popup.is_hidden() {
                                         return;
                                     }
+                                    if !popup.has_glass() {
+                                        // Globo normal: el compositor le añade, si toca, desenfoque,
+                                        // sombra y esquinas, todo a la escala y opacidad del fotograma.
+                                        let body = popup.body();
+                                        let (radius, alpha) = (popup.radius(), popup.alpha());
+                                        if popup.is_styled() {
+                                            if let Some(mut blur) =
+                                                blur_pipeline.as_ref().and_then(|b| b.lock().ok())
+                                            {
+                                                let _ = frame.with_context(|gl| {
+                                                    blur.capture_background_region(
+                                                        gl,
+                                                        &projection,
+                                                        out_surface.size,
+                                                        body,
+                                                    );
+                                                    blur.render_captured_blur_alpha(
+                                                        gl,
+                                                        &projection,
+                                                        out_surface.size,
+                                                        body,
+                                                        radius,
+                                                        alpha,
+                                                    );
+                                                });
+                                            }
+                                            if let Some(shadow) = shadow_pipeline.as_ref() {
+                                                let outline = popup.outline();
+                                                let _ = frame.with_context(|gl| {
+                                                    shadow.render_menu_shadow_with_arrow(
+                                                        gl,
+                                                        &projection,
+                                                        body,
+                                                        radius,
+                                                        4.2,
+                                                        scale,
+                                                        alpha,
+                                                        outline.as_ref().map_or(&[][..], |o| &o[..]),
+                                                    );
+                                                });
+                                            }
+                                        }
+                                        popup.draw_content_clipped(
+                                            frame,
+                                            window_squircle_shader
+                                                .as_deref()
+                                                .filter(|_| popup.is_styled()),
+                                            radius.round() as i32,
+                                        );
+                                        return;
+                                    }
                                     let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
                                     super::draw_menu_glass(
                                         frame,
@@ -9718,8 +9811,52 @@ pub fn run_drm() -> Result<()> {
                                 .dock_stack_popup_opened_at
                                 .retain(|k, _| live_dock_stack_keys.contains(k));
 
+                            for popup in out_surface.topbar_menu_motion.closing(popup_now) {
+                                let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                if !popup.is_hidden() {
+                                    super::draw_menu_glass(
+                                        &mut frame,
+                                        blur.as_deref_mut(),
+                                        shadow_pipeline.as_deref(),
+                                        &projection,
+                                        out_surface.size,
+                                        popup.body(),
+                                        popup.radius(),
+                                        None,
+                                        scale,
+                                        is_dark_theme,
+                                        1.0,
+                                        popup.alpha(),
+                                    );
+                                    popup.draw_content(&mut frame);
+                                }
+                            }
                             for (popup_elems, popup_rect, shape) in &topbar_popups {
                                 if !damage.iter().any(|d| d.overlaps(*popup_rect)) {
+                                    continue;
+                                }
+                                if let Some(popup) =
+                                    out_surface.topbar_menu_motion.opening(popup_elems, popup_now)
+                                {
+                                    if !popup.is_hidden() {
+                                        let mut blur =
+                                            blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                        super::draw_menu_glass(
+                                            &mut frame,
+                                            blur.as_deref_mut(),
+                                            shadow_pipeline.as_deref(),
+                                            &projection,
+                                            out_surface.size,
+                                            popup.body(),
+                                            popup.radius(),
+                                            None,
+                                            scale,
+                                            is_dark_theme,
+                                            1.0,
+                                            popup.alpha(),
+                                        );
+                                        popup.draw_content(&mut frame);
+                                    }
                                     continue;
                                 }
                                 let topbar_popup_r = super::topbar_popup_radius(
@@ -10624,6 +10761,7 @@ pub fn run_drm() -> Result<()> {
                     state.frame_stats.glass(out_surface.glass_cache.take_counts());
                     out_surface.popup_motion.presented(popup_now);
                     out_surface.dock_menu_motion.presented(popup_now);
+                    out_surface.topbar_menu_motion.presented(popup_now);
                     out_surface.last_commit_counter = state.surface_commit_counter;
                     out_surface.last_output_commit_counter = current_output_commit_counter;
                     out_surface.last_cursor_draw_point = cursor_draw_point;

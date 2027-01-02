@@ -1,5 +1,6 @@
 //! Animación de los globos y menús de cristal de las ventanas, medida en el Finder de macOS Tahoe: un
-//! globo crece desde la punta de su pico y se encoge hacia ella; un menú sin pico aparece de golpe y al
+//! globo crece desde la punta de su pico y se encoge hacia ella; un menú sin pico (menús, menús
+//! contextuales y desplegables) se abre con un leve zoom desde su borde superior y un fundido, y al
 //! cerrarse se desvanece. Los menús del Dock salen de él y vuelven a él, como las carpetas.
 //!
 //! Al cerrarse, el cliente ya ha retirado su superficie: se sigue dibujando la última textura que mostró.
@@ -16,6 +17,12 @@ use std::time::{Duration, Instant};
 const OPEN: Duration = Duration::from_millis(220);
 const CLOSE_BUBBLE: Duration = Duration::from_millis(120);
 const CLOSE_MENU: Duration = Duration::from_millis(150);
+/// Apertura de un menú sin pico: breve, para que no retrase a quien lo usa.
+const OPEN_MENU: Duration = Duration::from_millis(170);
+/// Escala con la que empieza a abrirse un menú.
+const MENU_START_SCALE: f64 = 0.95;
+/// Fracción de la apertura en la que el menú alcanza su opacidad completa.
+const MENU_FADE_END: f64 = 0.55;
 /// Lo que se espera a que el cliente diga dónde cae el pico antes de abrir un globo desde su centro.
 const TIP_WAIT: Duration = Duration::from_millis(60);
 
@@ -52,8 +59,20 @@ fn opening(elapsed: Duration, style: Style) -> Option<Pose> {
             let k = 1.0 - (1.0 - progress(elapsed, OPEN)).powi(2);
             Some(Pose { scale: k, alpha: k as f32, sink: 0.0 })
         }
+        Style::Menu if elapsed < OPEN_MENU => Some(menu_open_pose(progress(elapsed, OPEN_MENU))),
         Style::Dock if elapsed < DOCK => Some(dock_pose(progress(elapsed, DOCK))),
         _ => None,
+    }
+}
+
+/// Un menú abierto en la fracción `t`: zoom con frenado cúbico desde `MENU_START_SCALE` y fundido.
+fn menu_open_pose(t: f64) -> Pose {
+    let k = 1.0 - (1.0 - t).powi(3);
+    let a = (t / MENU_FADE_END).min(1.0);
+    Pose {
+        scale: MENU_START_SCALE + (1.0 - MENU_START_SCALE) * k,
+        alpha: (a * a * (3.0 - 2.0 * a)) as f32,
+        sink: 0.0,
     }
 }
 
@@ -111,6 +130,8 @@ struct Shown {
     dock: Option<DockPosition>,
     /// Escala de la pantalla.
     scale: f64,
+    /// El compositor le da sombra, desenfoque y esquinas (no es un menú de cristal ni uno sin estilo).
+    styled: bool,
 }
 
 impl Shown {
@@ -129,7 +150,7 @@ impl Shown {
                 WaylandSurfaceTexture::SolidColor(_) => None,
             })
             .collect();
-        Self { pieces, body: popup.body, arrow: popup.arrow, dock: popup.dock, scale }
+        Self { pieces, body: popup.body, arrow: popup.arrow, dock: popup.dock, scale, styled: popup.styled }
     }
 
     fn style(&self) -> Style {
@@ -178,6 +199,8 @@ pub struct Popup<'a> {
     pub arrow: PopupArrowDraw,
     /// Lado de la pantalla en el que está el Dock, si el globo es suyo.
     pub dock: Option<DockPosition>,
+    /// Lleva los efectos del compositor (sombra, desenfoque y esquinas redondeadas).
+    pub styled: bool,
 }
 
 /// Globos de una pantalla que se abren o se cierran.
@@ -207,7 +230,7 @@ impl PopupMotion {
             let ready = style != Style::Bubble || shown.arrow.outline.is_some() || now.duration_since(seen_at) >= TIP_WAIT;
             let live = Live {
                 opened_at: old.as_ref().and_then(|l| l.opened_at).or(ready.then_some(now)),
-                settled: old.as_ref().map_or(style == Style::Menu, |l| l.settled),
+                settled: old.as_ref().is_some_and(|l| l.settled),
                 shown,
                 root: popup.root.clone(),
                 seen_at,
@@ -234,10 +257,15 @@ impl PopupMotion {
     /// Si el globo de `elems` se está abriendo, cómo dibujarlo ahora.
     pub fn opening(&self, elems: &[WaylandSurfaceRenderElement<GlesRenderer>], now: Instant) -> Option<Drawn<'_>> {
         let live = self.live.get(elems.first()?.id()).filter(|l| !l.settled)?;
-        let pose = match live.opened_at {
-            Some(at) => opening(now.duration_since(at), live.shown.style())?,
+        let style = live.shown.style();
+        let mut pose = match live.opened_at {
+            Some(at) => opening(now.duration_since(at), style)?,
             None => Pose { scale: 0.0, alpha: 0.0, sink: 0.0 },
         };
+        // «Reducir movimiento»: el menú solo se funde, sin zoom.
+        if style == Style::Menu && crate::state::is_reduced_motion() {
+            pose.scale = 1.0;
+        }
         Some(Drawn { shown: &live.shown, pose })
     }
 
@@ -268,6 +296,11 @@ impl Drawn<'_> {
     /// El cristal (relleno, filo y sombra) lo dibuja el compositor, no el cliente.
     pub fn has_glass(&self) -> bool {
         self.shown.arrow.glass
+    }
+
+    /// Un globo normal al que el compositor añade sombra, desenfoque y esquinas.
+    pub fn is_styled(&self) -> bool {
+        self.shown.styled
     }
 
     /// Intensidad de la sombra de un menú del Dock: crece con él.
@@ -304,8 +337,24 @@ impl Drawn<'_> {
 
     /// Dibuja el contenido del globo (el cristal va antes).
     pub fn draw_content(&self, frame: &mut GlesFrame<'_, '_>) {
+        self.draw_content_clipped(frame, None, 0);
+    }
+
+    /// Igual que [`Drawn::draw_content`], recortando el cuerpo con esquinas de `radius` px si hay
+    /// `shader` y el globo no lleva pico (la flecha sobresale del cuerpo y no se recorta).
+    pub fn draw_content_clipped(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        shader: Option<&crate::window_corners::WindowSquircleShader>,
+        radius: i32,
+    ) {
+        let body = self.body();
+        let clip = shader.filter(|_| radius > 0 && self.shown.arrow.strip.size.h == 0);
         for piece in &self.shown.pieces {
             let dst = self.place(piece.dst);
+            if let Some(shader) = clip {
+                shader.apply_clip_to_frame(frame, dst.size, body.loc - dst.loc, body.size, radius);
+            }
             let _ = frame.render_texture_from_to(
                 &piece.texture,
                 piece.src,
@@ -317,6 +366,9 @@ impl Drawn<'_> {
                 None,
                 &[],
             );
+            if clip.is_some() {
+                frame.clear_tex_program_override();
+            }
         }
     }
 }
@@ -346,8 +398,21 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_menu_opens_at_once_and_only_fades_out() {
-        assert_eq!(opening(MS(0), Style::Menu), None);
+    fn a_plain_menu_zooms_and_fades_in_then_only_fades_out() {
+        let start = opening(MS(0), Style::Menu).unwrap();
+        assert!((start.scale - MENU_START_SCALE).abs() < 1e-9);
+        assert_eq!(start.alpha, 0.0);
+        let mut last = start;
+        for ms in (16..170).step_by(16) {
+            let pose = opening(MS(ms), Style::Menu).unwrap();
+            assert!(pose.scale >= last.scale && pose.alpha >= last.alpha);
+            assert!(pose.scale <= 1.0 && pose.alpha <= 1.0);
+            last = pose;
+        }
+        let faded = opening(OPEN_MENU.mul_f64(MENU_FADE_END), Style::Menu).unwrap();
+        assert_eq!(faded.alpha, 1.0);
+        assert!(faded.scale > 0.99);
+        assert_eq!(opening(OPEN_MENU, Style::Menu), None);
         let half = closing(CLOSE_MENU / 2, Style::Menu).unwrap();
         assert_eq!(half.scale, 1.0);
         assert!((half.alpha - 0.5).abs() < 0.01);
@@ -379,7 +444,7 @@ mod tests {
                 outline: None,
                 glass: true,
             };
-            let shown = Shown { pieces: Vec::new(), body, arrow, dock: Some(side), scale: 2.0 };
+            let shown = Shown { pieces: Vec::new(), body, arrow, dock: Some(side), scale: 2.0, styled: false };
             for t in [0.1, 0.5, 0.9] {
                 let drawn = Drawn { shown: &shown, pose: dock_pose(t) };
                 let (s, sink) = dock_stack_anim_state(t);
