@@ -892,6 +892,7 @@ pub struct MalusState {
     /// Cristal que va debajo del icono cuando se arrastra un control del Centro de Control.
     pub dnd_icon_glass: Option<malus_de_common::ipc::GlassRegion>,
     pub active_screen_recording: Option<crate::recording::ScreenRecordingSession>,
+    pub cast: crate::screencast::Cast,
     pub spatial: crate::spatial::SpatialCompositorEngine,
     pub screenshot_ui: crate::screenshot_ui::ScreenshotUiState,
     pub snap_layouts: crate::snap_layouts::SnapLayoutsState,
@@ -2642,6 +2643,7 @@ impl MalusState {
             dnd_icon_cache_dirty: false,
             dnd_icon_glass: None,
             active_screen_recording: None,
+            cast: Default::default(),
             spatial: crate::spatial::SpatialCompositorEngine::new(),
             screenshot_ui: crate::screenshot_ui::ScreenshotUiState::new(),
             snap_layouts: crate::snap_layouts::SnapLayoutsState::new(),
@@ -3912,6 +3914,7 @@ impl MalusState {
                 IpcMessage::DockPopupKind { pid, surface, kind } => {
                     self.handle_dock_popup_kind(pid as i32, surface, kind);
                 }
+                IpcMessage::StopScreenCast => self.stop_cast(),
                 IpcMessage::StopScreenRecording => {
                     tracing::info!("📥 Solicitud IPC de parada de grabación recibida");
                     self.stop_screen_recording();

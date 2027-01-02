@@ -591,6 +591,9 @@ fn build_ui(app: &Application) {
                 malus_de_common::ipc::IpcMessage::DisplaysOffChanged { off } => {
                     services::battery::set_displays_off(off);
                 }
+                malus_de_common::ipc::IpcMessage::ScreenCastStatus { active } => {
+                    ui::recording_indicator::set_cast(active);
+                }
                 malus_de_common::ipc::IpcMessage::ScreenRecordingStatus {
                     is_recording,
                     elapsed_secs,
@@ -787,6 +790,7 @@ fn build_bar(
         .valign(gtk4::Align::Center)
         .spacing(6)
         .build();
+    right_box.append(&ui::recording_indicator::cast_button());
     right_box.append(&ui::recording_indicator::create_recording_indicator_widget());
     right_box.append(&ui::privacy_indicator::create_privacy_indicator_widget());
     right_box.append(&ui::auto_tiling::create_auto_tiling_widget());

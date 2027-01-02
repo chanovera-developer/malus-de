@@ -171,3 +171,35 @@ mod tests {
         assert_eq!(format_elapsed(3605), "60:05");
     }
 }
+
+thread_local! {
+    static CAST_BUTTONS: RefCell<Vec<glib::WeakRef<Button>>> = const { RefCell::new(Vec::new()) };
+    static CASTING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn set_cast(active: bool) {
+    CASTING.set(active);
+    CAST_BUTTONS.with_borrow_mut(|buttons| {
+        buttons.retain(|weak| weak.upgrade().is_some_and(|button| {
+            button.set_visible(active);
+            true
+        }));
+    });
+}
+
+pub fn cast_button() -> Button {
+    let button = Button::builder()
+        .css_classes(["topbar-btn", "recording-stop-pill"])
+        .label("■ Compartiendo")
+        .tooltip_text("Dejar de compartir")
+        .valign(Align::Center)
+        .visible(CASTING.get())
+        .build();
+    button.connect_clicked(|_| {
+        let _ = malus_de_common::ipc::send_ipc_message(
+            &malus_de_common::ipc::IpcMessage::StopScreenCast,
+        );
+    });
+    CAST_BUTTONS.with_borrow_mut(|buttons| buttons.push(button.downgrade()));
+    button
+}

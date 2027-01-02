@@ -689,7 +689,7 @@ impl MalusState {
 
     /// Alguien más ve la pantalla, o la verá: se graba, o la tiene otro equipo.
     fn is_screen_shared(&self) -> bool {
-        self.active_screen_recording.is_some() || self.spatial.is_sharing()
+        self.active_screen_recording.is_some() || self.spatial.is_sharing() || self.cast.active()
     }
 
     /// Se lo cuenta al resto de Malus cuando cambia.

@@ -4368,6 +4368,8 @@ pub fn run_drm() -> Result<()> {
     let mut was_session_locked = false;
     let mut last_seen_commit_counter = state.surface_commit_counter;
 
+    let cast_listener = crate::screencast::listen()
+        .map_err(|e| warn!("No se pudo iniciar ScreenCast: {e}")).ok();
     while state.is_running {
         if greeter_supervisor
             .as_ref()
@@ -4763,6 +4765,7 @@ pub fn run_drm() -> Result<()> {
                     || s.popup_motion.is_animating()
                     || s.dock_menu_motion.is_animating()
                     || s.topbar_menu_motion.is_animating()
+                    || state.cast.due(&out_name)
                     || state.active_screen_recording.as_ref().is_some_and(|rec| {
                         rec.matches_output(&out_name) && rec.needs_render_wakeup(Instant::now())
                     })
@@ -4795,6 +4798,7 @@ pub fn run_drm() -> Result<()> {
             || state.ssd.grab_active
             || state.canopy.is_visible()
             || state.screenshot_ui.is_open()
+            || state.cast.active()
             || state.active_screen_recording.is_some()
             || state.pending_displays_reload
             || state.pending_brightness_reload
@@ -4812,7 +4816,10 @@ pub fn run_drm() -> Result<()> {
         };
         let _ = event_loop.dispatch(Some(dispatch_timeout), &mut state);
         // La VT puede haberse cedido durante dispatch. En ese caso ya se restauró SDR.
-        if !session.is_active() { continue; }
+        if !session.is_active() {
+            state.stop_cast();
+            continue;
+        }
         state.frame_stats.work_begins();
         let _ = display.flush_clients();
 
@@ -4831,6 +4838,9 @@ pub fn run_drm() -> Result<()> {
             let _ = display.flush_clients();
         }
         state.space.refresh();
+        if let Some(listener) = &cast_listener {
+            state.poll_cast(listener);
+        }
         let expose_was_active = state.expose.active;
         let expose_animating = state.expose.tick();
         let expose_just_closed = expose_was_active && !state.expose.active;
@@ -4968,6 +4978,7 @@ pub fn run_drm() -> Result<()> {
                 let has_pending_captures = !state.pending_black_holes.is_empty()
                     || !state.active_animations.is_empty()
                     || !state.pending_window_screenshot_requests.is_empty()
+                    || state.cast.due(&out_surface.output.name())
                     || state.spatial.has_due_capture()
                     || theme_capture_request.is_some()
                     || workspace_switch_pending;
@@ -5944,6 +5955,7 @@ pub fn run_drm() -> Result<()> {
                 }
 
                 // Capturas offscreen de Continuidad Espacial (Pantalla Externa Virtual y Ventana Remota Individual).
+                state.cast_window(&mut renderer, window_squircle_shader.as_deref(), is_dark_theme);
                 state.tick_spatial_captures(
                     &mut renderer,
                     window_squircle_shader.as_deref(),
@@ -6853,7 +6865,7 @@ pub fn run_drm() -> Result<()> {
                         .max(damage_buffers_per_event);
                 }
 
-                let recording_due_on_output = state
+                let recording_due_on_output = state.cast.due(&out_name) || state
                     .active_screen_recording
                     .as_ref()
                     .is_some_and(|s| s.matches_output(&out_name) && !s.first_frame_captured);
@@ -7662,6 +7674,9 @@ pub fn run_drm() -> Result<()> {
                                 .is_none_or(|name| name == out_surface.output.name())
                         })
                         .and_then(|index| state.pending_screenshot_requests.remove(index));
+                    // El portal anuncia cursor oculto. En los fotogramas de captura
+                    // dibujamos el cursor por software después de la lectura.
+                    let defer_pointer = state.cast.due(&out_surface.output.name());
                     let pointer_in_frame =
                         screenshot_request.as_ref().is_none_or(|request| request.show_pointer);
                     if let Ok(mut frame) =
@@ -10421,7 +10436,7 @@ pub fn run_drm() -> Result<()> {
                         }
 
                         // Dibujar el puntero con el tamaño lógico configurado y el hotspot exacto
-                        if let Some((phys_x, phys_y)) = cursor_draw_point.filter(|_| pointer_in_frame) {
+                        if let Some((phys_x, phys_y)) = cursor_draw_point.filter(|_| pointer_in_frame && !defer_pointer) {
                             draw_pointer(
                                 &mut frame,
                                 (phys_x, phys_y),
@@ -10604,6 +10619,22 @@ pub fn run_drm() -> Result<()> {
                         if software_rendering {
                             if let Ok(sync) = finished {
                                 let _ = sync.wait();
+                            }
+                        }
+                    }
+                    if frame_rendered && defer_pointer && !state.cast.monitor(&out_surface.output,
+                        [out_surface.size.w, out_surface.size.h], &mut renderer, &target) {
+                        state.stop_cast();
+                    }
+                    if frame_rendered && defer_pointer && pointer_in_frame {
+                        if let Some(point) = cursor_draw_point {
+                            if let Ok(mut frame) = renderer.render(&mut target, out_surface.size, Transform::Normal) {
+                                draw_pointer(&mut frame, point, &cursor_elems, cursor_hotspot,
+                                    effective_cursor_size * scale,
+                                    themed_cursor(&state.cursor_status, &named_cursor_cache, cursor_texture.as_ref()));
+                                if let Some(sync) = frame.finish().ok().filter(|_| software_rendering) {
+                                    let _ = sync.wait();
+                                }
                             }
                         }
                     }

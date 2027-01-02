@@ -488,6 +488,8 @@ pub enum IpcMessage {
     },
     /// Detiene la grabación de pantalla activa
     StopScreenRecording,
+    StopScreenCast,
+    ScreenCastStatus { active: bool },
     /// Notificación periódica de estado de grabación activa
     ScreenRecordingStatus {
         is_recording: bool,

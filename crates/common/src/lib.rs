@@ -38,6 +38,7 @@ pub mod light_sensor;
 pub mod icon_tile;
 pub mod housekeeping;
 pub mod ipc;
+pub mod screencast;
 pub mod keyboard_layouts;
 pub mod link;
 pub mod logging;

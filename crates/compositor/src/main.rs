@@ -12,6 +12,7 @@ pub mod backend;
 pub mod black_hole;
 pub mod blur;
 pub mod capture;
+mod screencast;
 pub mod cc_glass;
 mod cpu_priority;
 pub mod desktop_on_demand;
