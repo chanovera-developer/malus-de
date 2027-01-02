@@ -85,6 +85,11 @@ En NixOS no se usa el instalador: Malus se declara en la configuración del sist
 - Continuidad: **PollenDrop** para enviar archivos a cualquier dispositivo con LocalSend, **Graft** entre equipos con Malus DE y duplicación de teléfonos Android.
 - Los nombres de las carpetas personales XDG estándar siguen el idioma de la interfaz y se actualizan en el siguiente inicio de sesión tras cambiarlo desde **Ajustes → General → Idioma y región**; se conservan las ubicaciones personalizadas y las carpetas existentes si hay conflictos de nombre.
 
+### Entrada y juegos
+
+- `Ctrl + Super + Espacio` abre el [selector de emojis y símbolos](./docs/decisiones/0034-selector-emojis-y-simbolos.md) junto al cursor de texto o, si la aplicación no indica su posición, junto al puntero. Prueba a buscar «raíz», «flecha derecha» o «kaomoji abrazo».
+- `Super + Esc` [libera el puntero](./docs/decisiones/0033-puntero-relativo-y-restricciones.md) cuando un juego o un cliente de escritorio remoto lo bloquea o limita su movimiento.
+
 ### Energía en portátiles
 
 - En **Ajustes → Pantalla bloqueada** puedes elegir cuándo apagar la pantalla y cuándo suspender el equipo, con tiempos distintos para batería y corriente. Ambos plazos cuentan desde la última actividad. La suspensión automática viene en «Nunca».
@@ -130,7 +135,7 @@ El proyecto sigue una hoja de ruta incremental por hitos. La base del escritorio
 | M18 | Energía, Batería e Inactividad | 🟡 | [Ahorro de batería, historial de 10 días, consumo estimado por app, recarga optimizada/límite manual, avisos, apagado de pantalla, bloqueo, suspensión automática y cierre de tapa](#energía-en-portátiles) ([ADR 0010](./docs/decisiones/0010-bateria-pendiente.md)). Pasaron las pruebas en un escritorio virtual; falta validar despertar por red, transición HDR10→SDR en batería y tapa cerrada con monitor externo. |
 | M19 | Night Shift y pantalla | 🟡 | Brillo real, Night Shift con horario, perfiles de color ICC, giro y duplicación de pantallas, y panel Pantallas estilo Apple con «Igualar a ojo» para cuadrar dos monitores. VRR y HDR10 por pantalla en DRM, pendientes de validación física. |
 | M20 | ScreenCast PipeWire | 🟡 | [Pantalla, ventana o área](docs/decisiones/0032-screencast-pipewire.md) con parada desde la barra. Pendiente de validar en navegadores y OBS. |
-| M21 | IME, Emojis y Juegos | 📋 | `text-input-v3`/Fcitx5, selector de emojis y `pointer-constraints`/`relative-pointer`. |
+| M21 | Métodos de entrada, emojis y juegos | 🟡 | Selector de emojis y símbolos, puntero relativo y confinamiento. Pendiente de integrar IBus y Fcitx5 y probar juegos. |
 | M22 | Concentración (DND) y Avisos | ✅ | Enfoque con perfiles propios: personas, apps y llamadas permitidas, activación por hora, Wi-Fi, app o pantalla completa, filtros (apariencia, energía, Dock y pantalla bloqueada) y No molestar compartido con el teléfono; `malus-de-notifications` con reglas por app (escritorio, centro y pantalla bloqueada), agrupación por app y conversación (pilas `+N más`), resúmenes locales opcionales, botones de acción, miniaturas `image-data`/`image-path`, `expire_timeout`, privacidad `WhenUnlocked` y Centro de Notificaciones desplegable al pulsar el reloj o esquina activa, con **widgets** también en el escritorio. |
 | M23 | Ajustes completos y Polkit | 🟡 | Paneles de Red, Wi-Fi, Bluetooth, VPN, Batería, Sonido, Notificaciones, Trackpad/Mouse y Usuarios/Biometría operativos, Privacidad y seguridad con permisos por app, accesorios USB y modo hermético, Pantalla bloqueada con actividades en vivo y ventana de inicio de sesión configurable, Tiempo en pantalla con límites, horario y filtro de sitios, agente Polkit nativo y avisos de cámara y micrófono en uso; pendiente el de pantalla compartida. |
 | M24 | Accesibilidad y Mezclador | 🟡 | Mezclador PipeWire por app (enrutamiento, balance L/R y sonidos), panel de Accesibilidad, reducir transparencia y reducir movimiento en el compositor (modales, apertura de apps y menús), zoom de pantalla, tecleado fácil, teclas lentas, teclas para el mouse y soporte Orca/`spd-say`; falta el teclado en pantalla dentro de la sesión. |

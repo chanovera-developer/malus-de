@@ -126,7 +126,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Decoraciones:** semáforo a la izquierda (cerrar, minimizar, maximizar) o a la derecha (minimizar, maximizar, cerrar) para las ventanas que no dibujan su propia barra.
 - **Pantallas:** escala fraccionaria por pantalla, conexión en caliente, disposición libre (también una encima de otra), giro, duplicación, perfiles de color, Night Shift con horario y enlace *TrueSize* 1:1 según la densidad física de cada panel. «Igualar a ojo» calcula la altura y la escala de un monitor con una ventana atravesada entre los dos.
 - **Fondo:** imagen, par claro/oscuro, degradado o color sólido. Lo dibuja el propio compositor.
-- **Pendiente:** validar ScreenCast en aplicaciones (M20), validación física de VRR y HDR10 (M19), métodos de entrada y protocolos para juegos (M21), y los puntos 2–4 y 7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
+- **Pendiente:** validar ScreenCast en aplicaciones (M20), validación física de VRR y HDR10 (M19), integración de métodos de entrada y pruebas en juegos (M21), y los puntos 2–4 y 7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
 
 ### 3.2. Ventanas y espacios (`crates/compositor`)
 
@@ -326,7 +326,7 @@ M1–M25 conservan su número original. M26–M37 recogen lo que se añadió des
 | **M18** | Energía e inactividad | 🟡 | Perfiles, apagado, bloqueo, suspensión automática y tapa implementados. Pendiente la validación física en portátil. |
 | **M19** | Night Shift y pantalla | 🟡 | Hay brillo por pantalla, Night Shift con horario, perfiles de color (con asistente para calibrar), giro, duplicación, VRR y HDR10 por pantalla. Falta validar los dos últimos en hardware compatible. |
 | **M20** | Compartir pantalla | 🟡 | Portal ScreenCast, selector y aviso en la barra implementados. Falta validar con aplicaciones y hardware. |
-| **M21** | Métodos de entrada, emojis y juegos | 📋 | Sin empezar. |
+| **M21** | Métodos de entrada, emojis y juegos | 🟡 | Selector ampliado y protocolos de puntero implementados. Faltan los métodos de entrada externos y pruebas en aplicaciones. |
 | **M22** | Concentración y avisos | ✅ | |
 | **M23** | Ajustes completos y privacidad | 🟡 | Hechos los paneles, polkit propio, huella, permisos por app, modo hermético y los avisos de cámara, micrófono y pantalla compartida. |
 | **M24** | Accesibilidad | 🟡 | Hechos mezclador, lector de pantalla, reducir transparencia, zoom de pantalla, tecleado fácil, teclas lentas y teclas para el mouse; reducir movimiento es parcial y falta el teclado en pantalla dentro de la sesión. |
@@ -355,7 +355,7 @@ El orden es una propuesta: primero lo que impide usar el escritorio a diario, al
 1. **M20, compartir pantalla:** validar la presentación en videollamadas y OBS.
 2. **M18**. Probar la suspensión automática y el cierre de tapa con batería, corriente y monitor externo.
 3. **Probar lo ya hecho:** M26, M27, M29, M31 y M36 dependen de pruebas en equipos reales ([5.10](#510-hecho-pero-sin-probar)).
-4. **M19 y M21.** Validar VRR y HDR10 y completar los métodos de entrada, emojis y protocolos para juegos.
+4. **M19 y M21.** Validar VRR y HDR10, probar el puntero en juegos y completar los métodos de entrada externos.
 5. **M23, M24, M28 y M30:** terminar lo empezado ([5.9](#59-módulos-por-terminar)).
 6. **M34 y M25:** aplicaciones y servicios nuevos. El navegador es, con diferencia, el mayor.
 
@@ -385,9 +385,9 @@ El [ADR 0031](docs/decisiones/0031-vrr-y-hdr10-por-pantalla.md) detalla las prue
 
 ### 5.4. Entrada, privacidad y accesibilidad (M21, M23, M24)
 
-- **Métodos de entrada:** `text-input-v3`, `input-method-v2` y `virtual-keyboard-v1`, para IBus y Fcitx5.
-- **Emojis y símbolos:** selector junto al cursor de texto, con búsqueda, símbolos matemáticos, flechas, divisas y kaomojis (`Ctrl + Super + Espacio`).
-- **Juegos y escritorio remoto:** `pointer-constraints-v1` y `relative-pointer-v1`.
+- **Métodos de entrada.** Malus recibe el texto y la ubicación del cursor mediante `text-input-v3`. Quedan pendientes `input-method-v2`, `virtual-keyboard-v1` y las pruebas con IBus y Fcitx5.
+- **[Emojis y símbolos](docs/decisiones/0034-selector-emojis-y-simbolos.md).** `Ctrl + Super + Espacio` abre el selector junto al cursor de texto o, si falta su ubicación, junto al puntero. Admite búsqueda en español e inglés, símbolos matemáticos, flechas, divisas y kaomojis.
+- **[Juegos y escritorio remoto](docs/decisiones/0033-puntero-relativo-y-restricciones.md).** El compositor admite `pointer-constraints-v1` y `relative-pointer-v1`. `Super + Esc` libera el puntero. Falta validar la captura en juegos nativos, XWayland y clientes remotos.
 - **Privacidad:** falta el aviso cuando la cámara del teléfono se use sin `v4l2loopback`: esa no pasa por `/dev/video*`.
 - **Accesibilidad:** el teclado en pantalla dentro de la sesión, los otros estilos de zoom y su gesto en el trackpad, un indicador de las teclas retenidas por el tecleado fácil, y reducir movimiento en todo el sistema. Hoy este solo lo respetan los modales, Canopy, el Hoyo Negro y la gelatina. El resto, en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
 

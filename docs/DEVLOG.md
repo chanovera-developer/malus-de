@@ -4,6 +4,14 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2027-01-02] — Puntero para juegos y selector de símbolos (M21)
+
+- El compositor anuncia `relative-pointer-v1` y `pointer-constraints-v1` ([ADR 0033](decisiones/0033-puntero-relativo-y-restricciones.md)). DRM entrega el desplazamiento de libinput con y sin aceleración. En dispositivos absolutos se calcula la diferencia entre muestras. El bloqueo y el confinamiento requieren foco. `Super + Esc` permite soltar el puntero.
+- El [selector de emojis](decisiones/0034-selector-emojis-y-simbolos.md) admite 40 símbolos y 12 kaomojis adicionales. El compositor conserva la posición del cursor comunicada por `text-input-v3` antes de dar foco al selector. Se corrigió un cierre doble al volver a pulsar `Ctrl + Super + Espacio`.
+- Pasaron 17 pruebas del compositor y tres del selector. Un cliente Wayland aislado comprobó los dos desplazamientos, la marca de tiempo y la liberación del bloqueo. Se probó la doble activación en GTK con Broadway.
+- Se instalaron y verificaron los binarios de producción del compositor y de `malus-de-clipboard-ui`.
+- Queda probar juegos nativos, XWayland y clientes remotos, verificar la posición del selector en varias pantallas e integrar IBus y Fcitx5.
+
 ## [2027-01-02] — Compartir pantalla por PipeWire (M20)
 
 - El portal ofrece pantalla, ventana o área con consentimiento por sesión. La barra permite detener la transmisión. El [ADR 0032](decisiones/0032-screencast-pipewire.md) describe la ruta de captura, las dependencias y las pruebas pendientes.

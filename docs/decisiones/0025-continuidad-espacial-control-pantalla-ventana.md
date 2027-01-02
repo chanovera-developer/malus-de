@@ -45,3 +45,7 @@ Con **Graft** ([ADR 0018](0018-graft-continuidad-entre-equipos-sin-cuenta.md)) y
   - Nueva tarjeta *Continuidad entre equipos*: asignación de **Borde izquierdo** y **Borde derecho** a equipos de «Mis equipos», y control de **Pantalla externa virtual** (equipo, resolución, lado y Conectar/Desconectar).
   - Botón `+ Añadir pantalla` en el escenario superior de monitores y soporte generalizado para arrastrar N monitores en *Organizar*.
 - **CLI (`malus-de-ctl spatial ...`):** `status`, `control`, `extend`, `disconnect-display`, `send-window` y `stop-window`.
+
+### 6. Movimiento remoto del puntero (M21)
+
+El compositor calcula el desplazamiento entre posiciones remotas consecutivas y aplica las mismas restricciones que a la entrada local. Descarta el movimiento remoto mientras la sesión está bloqueada. El [ADR 0033](0033-puntero-relativo-y-restricciones.md) detalla la liberación del puntero y las pruebas pendientes.
