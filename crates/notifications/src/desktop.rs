@@ -861,6 +861,7 @@ impl Desk {
     // ── Animación y pintado ─────────────────────────────────────────────────────────────────────
 
     fn advance(&self, dt: Option<f64>) -> bool {
+        let move_dt = if self.view.settings().is_gtk_enable_animations() { dt } else { None };
         let mut gone = Vec::new();
         let moving = {
             let mut st = self.state.borrow_mut();
@@ -879,11 +880,10 @@ impl Desk {
                     }
                 }
                 for v in [&mut s.x, &mut s.y] {
-                    moving |= v.step(dt, MOVE_OMEGA, 0.05);
+                    moving |= v.step(move_dt, MOVE_OMEGA, 0.05);
                 }
-                for v in [&mut s.grow, &mut s.a] {
-                    moving |= v.step(dt, MOVE_OMEGA, 0.004);
-                }
+                moving |= s.grow.step(move_dt, MOVE_OMEGA, 0.004);
+                moving |= s.a.step(dt, MOVE_OMEGA, 0.004);
                 s.minus.set_child_visible(st.editing.pos > 0.02 && !s.gone);
             }
             st.slots.retain_mut(|s| {

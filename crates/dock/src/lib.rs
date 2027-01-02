@@ -782,6 +782,38 @@ fn set_dock_auto_hide_visibility(
     let edge = dock_auto_hide_layer_edge(cfg.position);
     let supported = gtk4_layer_shell::is_supported();
 
+    if !refs.window.settings().is_gtk_enable_animations() {
+        DOCK_AUTO_HIDE_ANIM.with(|cell| {
+            let mut st = cell.borrow_mut();
+            st.position = cfg.position;
+            st.shown_margin = shown_margin;
+            st.hidden_margin = hidden_margin;
+            st.target_revealed = target_revealed;
+            st.running = false;
+            st.last_tick = None;
+            let margin = if target_revealed { shown_margin } else { hidden_margin };
+            st.current_margin = margin;
+            st.target_margin = margin;
+            st.last_applied_margin = margin.round() as i32;
+            st.collapsed = !target_revealed;
+        });
+        if target_revealed {
+            if supported {
+                refs.window.set_margin(edge, shown_margin.round() as i32);
+            }
+            refs.magnification_headroom.set_visible(true);
+            refs.dock_bar.set_visible(true);
+            refs.window.set_opacity(1.0);
+            queue_dock_resize_mode(&refs.window, &refs.dock_root, &refs.dock_bar, true);
+        } else {
+            if supported {
+                refs.window.set_margin(edge, hidden_margin.round() as i32);
+            }
+            collapse_dock_hidden_surface(refs);
+        }
+        return;
+    }
+
     enum Transition {
         Noop,
         ExpandAndAnimate(i32),
@@ -1107,6 +1139,8 @@ fn apply_dock_layout_config(
 
     let shown_margin = cfg.floating_gap as f64;
     let hidden_margin = dock_auto_hide_hidden_margin(cfg);
+    let animate_visibility =
+        animate_visibility && refs.window.settings().is_gtk_enable_animations();
     if animate_visibility {
         // Preservar visibilidad actual y deslizar suavemente hacia el nuevo estado
         let currently_collapsed = DOCK_AUTO_HIDE_ANIM.with(|cell| cell.borrow().collapsed);
@@ -4569,6 +4603,9 @@ fn bounce_dock_icon(
     let current_id = animation_id.get().wrapping_add(1);
     animation_id.set(current_id);
     clear_dock_bounce_classes(icon_container);
+    if !icon_container.settings().is_gtk_enable_animations() {
+        return;
+    }
 
     let target = icon_container.clone();
     let anim_id = animation_id.clone();

@@ -360,8 +360,11 @@ impl SnapTransition {
         }
     }
 
-    /// Tiempo recorrido, de 0 a 1.
+    /// Tiempo recorrido, de 0 a 1. Con «Reducir movimiento» termina de inmediato.
     pub fn progress(&self, now: Instant) -> f64 {
+        if is_reduced_motion() {
+            return 1.0;
+        }
         let elapsed = now.saturating_duration_since(self.start_time);
         (elapsed.as_secs_f64() / self.duration.as_secs_f64()).clamp(0.0, 1.0)
     }
@@ -3575,6 +3578,24 @@ impl MalusState {
                     .remove(&target_id)
                     .unwrap_or_else(|| self.fallback_dock_slot_for(dock_output.as_deref()));
 
+                if is_reduced_motion() {
+                    self.space.map_element(window.clone(), loc, true);
+                    self.space.raise_element(&window, true);
+                    let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+                    self.set_keyboard_focus_with_sync(Some(surf.clone()), serial);
+                    self.notify_active_app(Some(&surf));
+                    self.notify_running_apps();
+                    self.notify_minimized_windows();
+                    if self.auto_tiling_enabled {
+                        self.relayout_auto_tiling();
+                    }
+                    tracing::info!(
+                        "✨ Ventana id={} restaurada sin animación (Reducir movimiento)",
+                        target_id
+                    );
+                    return true;
+                }
+
                 // Iniciar animación Genie Effect inversa (expansión desde el Dock)
                 let anim = GenieAnimation {
                     window_id: target_id,
@@ -3649,20 +3670,22 @@ impl MalusState {
             let dock_slot = registered_dock_slot
                 .unwrap_or_else(|| self.fallback_dock_slot_for(dock_output.as_deref()));
 
-            // Registrar animación Genie Effect (Lámpara de Aladino hacia el Dock)
-            let anim = GenieAnimation {
-                window_id,
-                surface: surf.clone(),
-                window: window.clone(),
-                start_time: std::time::Instant::now(),
-                duration: std::time::Duration::from_millis(520),
-                is_minimizing: true,
-                waiting_for_dock_slot,
-                window_rect: Rectangle::new(loc, geo.size),
-                dock_slot_rect: dock_slot,
-                original_location: loc,
-            };
-            self.active_animations.push(anim);
+            // Registrar animación Genie Effect salvo que «Reducir movimiento» esté activo
+            if !is_reduced_motion() {
+                let anim = GenieAnimation {
+                    window_id,
+                    surface: surf.clone(),
+                    window: window.clone(),
+                    start_time: std::time::Instant::now(),
+                    duration: std::time::Duration::from_millis(520),
+                    is_minimizing: true,
+                    waiting_for_dock_slot,
+                    window_rect: Rectangle::new(loc, geo.size),
+                    dock_slot_rect: dock_slot,
+                    original_location: loc,
+                };
+                self.active_animations.push(anim);
+            }
 
             self.minimized_windows
                 .insert(surf.clone(), (window.clone(), loc));
@@ -4937,7 +4960,8 @@ impl MalusState {
                 None
             }
         });
-        let play_black_hole = self.desktop_dock_cfg.black_hole_close_effect
+        let play_black_hole = !is_reduced_motion()
+            && self.desktop_dock_cfg.black_hole_close_effect
             && should_play_black_hole_for_close(
                 surf_app_id.as_deref(),
                 surf_title.as_deref(),
@@ -5051,7 +5075,8 @@ impl MalusState {
                         cached_layers,
                     });
             }
-        } else if self.desktop_dock_cfg.black_hole_close_effect
+        } else if !is_reduced_motion()
+            && self.desktop_dock_cfg.black_hole_close_effect
             && !self.expose.active
             && !self.minimized_windows.contains_key(surf)
         {
@@ -7024,7 +7049,7 @@ impl MalusState {
             self.expose.close_immediately();
         }
         self.apply_workspace_switch(pending.target_index);
-        if captured_any_output {
+        if captured_any_output && !is_reduced_motion() {
             self.workspace_transition = Some(
                 crate::workspace_transition::WorkspaceTransitionState::new(direction),
             );
@@ -8726,6 +8751,7 @@ impl MalusState {
                         .entry(surface)
                         .or_insert_with(|| {
                             let mut z = QuickLookZoom::opening(None, now);
+                            z.reduced_motion = is_reduced_motion();
                             z.phase = crate::quicklook_zoom::ZoomPhase::Shown;
                             z
                         });
@@ -8818,8 +8844,9 @@ impl MalusState {
                 }
                 _ => None,
             };
-            self.quicklook_zooms
-                .insert(surface, QuickLookZoom::opening(origin, now));
+            let mut zoom = QuickLookZoom::opening(origin, now);
+            zoom.reduced_motion = is_reduced_motion();
+            self.quicklook_zooms.insert(surface, zoom);
         }
         for zoom in self.quicklook_zooms.values_mut() {
             zoom.advance(now);

@@ -759,10 +759,11 @@ impl CcGrid {
 
     fn animate(&self) {
         let imp = self.imp();
-        if !self.is_mapped() {
-            // Oculta no hay reloj de fotogramas.
+        if !self.is_mapped() || !self.settings().is_gtk_enable_animations() {
+            // Oculta o con «Reducir movimiento», coloca los controles de golpe.
             self.advance(None);
             self.queue_allocate();
+            self.queue_draw();
             return;
         }
         self.advance(Some(0.0));

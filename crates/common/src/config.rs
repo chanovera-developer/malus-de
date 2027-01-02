@@ -2505,6 +2505,47 @@ pub fn sync_system_appearance(to_dark: bool) {
     }
 }
 
+/// Sincroniza «Reducir movimiento» dentro del entorno aislado de Malus DE (`~/.config/malus-de`):
+/// - `org/gnome/desktop/a11y/interface` `reduced-motion` (leído por el compositor y portales).
+/// - `org/gnome/desktop/interface` `enable-animations` y `gtk-{3,4}.0/settings.ini`
+///   `gtk-enable-animations` (leídos por GTK3/GTK4 y el shell).
+pub fn sync_reduce_motion(reduced: bool) {
+    let malus_config_dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+            PathBuf::from(home).join(".config/malus-de")
+        });
+
+    let keyfile_path = malus_config_dir.join("glib-2.0/settings/keyfile");
+    let reduced_val = if reduced { "'reduce'" } else { "'no-preference'" };
+    let anim_keyfile = if reduced { "false" } else { "true" };
+    let _ = upsert_keyfile_entries(
+        &keyfile_path,
+        &[
+            (
+                "org/gnome/desktop/a11y/interface",
+                &[("reduced-motion", reduced_val)],
+            ),
+            (
+                "org/gnome/desktop/interface",
+                &[("enable-animations", anim_keyfile)],
+            ),
+        ],
+    );
+
+    let anim_ini = if reduced { "0" } else { "1" };
+    for ini_path in [
+        malus_config_dir.join("gtk-3.0/settings.ini"),
+        malus_config_dir.join("gtk-4.0/settings.ini"),
+    ] {
+        let _ = upsert_keyfile_entries(
+            &ini_path,
+            &[("Settings", &[("gtk-enable-animations", anim_ini)])],
+        );
+    }
+}
+
 /// Configuración de una aplicación anclada en el Dock
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DockAppConfig {

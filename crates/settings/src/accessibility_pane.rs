@@ -1176,11 +1176,16 @@ fn build_motion_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
                 c.borrow().save();
                 // Es un enum (`no-preference` / `reduce`), no un booleano: `set_boolean` fallaba
                 // sin avisar. Lo leen GTK y el compositor (ADR 0021).
+                malus_de_common::config::sync_reduce_motion(v);
                 set_gsetting_string(
                     "org.gnome.desktop.a11y.interface",
                     "reduced-motion",
                     if v { "reduce" } else { "no-preference" },
                 );
+                set_gsetting_bool("org.gnome.desktop.interface", "enable-animations", !v);
+                if let Some(settings) = gtk4::Settings::default() {
+                    settings.set_gtk_enable_animations(!v);
+                }
             }
         },
     ));

@@ -319,8 +319,7 @@ impl QuickLookZoom {
     /// Fotograma actual, o `None` cuando la ventana está en reposo (sin transformar).
     pub fn frame(&self, final_rect: ZRect, now: Instant) -> Option<ZoomFrame> {
         let frame = self.frame_with_motion(final_rect, now);
-        if (self.profile.is_modal() || self.profile == ZoomProfile::AppOpen) && self.reduced_motion
-        {
+        if self.reduced_motion {
             let (cx, cy) = final_rect.center();
             frame.map(|f| ZoomFrame { k: 1.0, cx, cy, alpha: f.alpha })
         } else {
@@ -578,5 +577,16 @@ mod tests {
         assert_eq!(early.k, 1.0);
         assert_eq!((early.cx, early.cy), FINAL.center());
         assert!(early.alpha > 0.0 && early.alpha < 1.0);
+    }
+
+    #[test]
+    fn reduced_motion_quicklook_only_fades() {
+        let t0 = Instant::now();
+        let mut z = QuickLookZoom::opening(Some(ICON), t0);
+        z.reduced_motion = true;
+        let mid = z.frame(FINAL, t0 + OPEN_DURATION / 3).unwrap();
+        assert_eq!(mid.k, 1.0);
+        assert_eq!((mid.cx, mid.cy), FINAL.center());
+        assert!(mid.alpha > 0.0 && mid.alpha <= 1.0);
     }
 }

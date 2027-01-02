@@ -1835,6 +1835,7 @@ impl Center {
 
     /// Avanza `dt` segundos (o hasta el final) y quita lo que ya se ha ido.
     fn advance(&self, dt: Option<f64>) -> bool {
+        let dt = if self.view.settings().is_gtk_enable_animations() { dt } else { None };
         self.retarget();
         let mut done = Vec::new();
         let mut headers = Vec::new();

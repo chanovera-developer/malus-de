@@ -51,5 +51,9 @@ Quedan «por implementar» los estilos de zoom que no son a pantalla completa y 
 
 ---
 
-## 4. Actualización del 2027-01-01: Reducir movimiento en el compositor
-`is_reduced_motion()` en `crates/compositor/src/state.rs` ya se consulta en las animaciones GPU de modales ([ADR 0021](./0021-animacion-modales.md)), apertura de ventanas de aplicaciones (`ZoomProfile::AppOpen` en `quicklook_zoom.rs`) y apertura de menús y globos (`popup_motion.rs`): cuando está activo (o durante el ahorro de batería con movimiento reducido), se eliminan escala y desplazamiento y se aplica únicamente el fundido de opacidad.
+## 4. Actualización del 2027-01-02: Reducir movimiento en todo el sistema
+`is_reduced_motion()` en `crates/compositor/src/state.rs` (activo tanto por `reduced-motion='reduce'` como por el ahorro de batería con movimiento reducido) cubre ahora todas las transiciones GPU del compositor:
+- Modales ([ADR 0021](./0021-animacion-modales.md)), apertura de ventanas de aplicación (`ZoomProfile::AppOpen`), Quick Look (`quicklook_zoom.rs`) y menús/globos (`popup_motion.rs`): solo fundido de opacidad, sin escala ni desplazamiento.
+- Cambio de Spaces (`commit_pending_workspace_switch`), ajuste/mosaico de ventanas (`SnapTransition`), minimizado y restauración (sin efecto Genio), Hoyo Negro (`play_black_hole`), Mission Control / Exposé (`expose.rs`), Mostrar escritorio (`show_desktop.rs`), Stage Manager (`stage_manager.rs`), Canopy y gelatina (`jelly/`): resuelven sin barridos ni resortes.
+
+Además, `malus_de_common::config::sync_reduce_motion` sincroniza en `~/.config/malus-de` tanto `org.gnome.desktop.a11y.interface` `reduced-motion` como `org.gnome.desktop.interface` `enable-animations` y `gtk-{3,4}.0/settings.ini` (`gtk-enable-animations`), y `malus-de-shell` mantiene actualizado `gtk4::Settings::default()` en vivo. Con ello el ajuste se aplica de inmediato en todo el shell y las apps GTK (Dock sin rebote ni deslizamiento de autoocultado, Centro de Notificaciones sin barrido lateral, widgets del escritorio sin resortes de posición/escala, rejilla y apertura del Centro de Control, Estante, Branches y componentes `malus-de-ui`).

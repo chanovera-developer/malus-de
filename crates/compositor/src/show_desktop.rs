@@ -217,6 +217,15 @@ impl ShowDesktop {
         self.last_tick = Some(now);
 
         let target = if self.open { 1.0 } else { 0.0 };
+        if !self.scrubbing && crate::state::is_reduced_motion() {
+            self.position = target;
+            self.velocity = 0.0;
+            self.frame = self.frame_goal();
+            if !self.open {
+                self.clear();
+            }
+            return true;
+        }
         if !self.scrubbing {
             // Muelle con amortiguación crítica, resuelto de forma exacta: no depende de los fotogramas.
             let a = self.position - target;

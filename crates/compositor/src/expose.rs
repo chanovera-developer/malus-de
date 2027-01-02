@@ -284,7 +284,11 @@ impl ExposeState {
             return (self.progress - target).abs() > 0.001;
         };
 
-        let raw_t = (started_at.elapsed().as_secs_f32() / ANIMATION_DURATION_SECS).clamp(0.0, 1.0);
+        let raw_t = if crate::state::is_reduced_motion() {
+            1.0
+        } else {
+            (started_at.elapsed().as_secs_f32() / ANIMATION_DURATION_SECS).clamp(0.0, 1.0)
+        };
         let eased = 1.0 - (1.0 - raw_t).powi(3);
         self.progress = self.anim_start_progress + (target - self.anim_start_progress) * eased;
         self.bump_revision();

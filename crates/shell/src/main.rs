@@ -38,6 +38,27 @@ fn parse_secondary_output_arg() -> Option<String> {
     None
 }
 
+fn setup_reduce_motion_sync() {
+    let reduced = malus_de_common::accessibility::AccessibilityConfig::load().reduce_motion;
+    malus_de_common::config::sync_reduce_motion(reduced);
+    if let Some(settings) = gtk4::Settings::default() {
+        settings.set_gtk_enable_animations(!reduced);
+    }
+    if let Some(source) = gio::SettingsSchemaSource::default() {
+        if source.lookup("org.gnome.desktop.interface", true).is_some() {
+            let gs = gio::Settings::new("org.gnome.desktop.interface");
+            gs.connect_changed(Some("enable-animations"), |s, _| {
+                let enabled = s.boolean("enable-animations");
+                if let Some(settings) = gtk4::Settings::default() {
+                    settings.set_gtk_enable_animations(enabled);
+                }
+            });
+            // Mantener vivo el objeto GSettings mientras viva el shell para recibir notificaciones.
+            std::mem::forget(gs);
+        }
+    }
+}
+
 fn spawn_language_restart_watcher() {
     let (tx, rx) = async_channel::bounded::<String>(2);
     std::thread::Builder::new()
@@ -116,6 +137,8 @@ fn main() {
         }
         // Mantener vivo el shell aunque no haya ventanas emergentes o banners visibles.
         std::mem::forget(app.hold());
+
+        setup_reduce_motion_sync();
 
         // 1. Capa inferior transparente del escritorio (iconos, pilas, menús)
         malus_de_wallpaper::attach(app);

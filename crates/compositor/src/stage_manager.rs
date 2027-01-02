@@ -1193,21 +1193,41 @@ impl MalusState {
         }
         let dt = self.stage.last_tick.map_or(0.0, |last| now.saturating_duration_since(last).as_secs_f64());
         self.stage.last_tick = Some(now);
+        let reduced = crate::state::is_reduced_motion();
         for strip in self.stage.strips.values_mut() {
-            strip.reveal.step(dt, 0.001);
-            strip.icons.step(dt, 0.004);
-            strip.widgets.step(dt, 0.004);
+            if reduced {
+                strip.reveal.snap();
+                strip.icons.snap();
+                strip.widgets.snap();
+            } else {
+                strip.reveal.step(dt, 0.001);
+                strip.icons.step(dt, 0.004);
+                strip.widgets.step(dt, 0.004);
+            }
         }
         for sprite in self.stage.sprites.values_mut() {
-            sprite.far.step(dt, 0.0004);
-            sprite.turn.step(dt, 0.0004);
-            sprite.hover.step(dt, 0.004);
-            sprite.show.step(dt, 0.004);
-            sprite.depth.step(dt, 0.004);
-            sprite.fit.step(dt, 0.0004);
-            sprite.offset.1.step(dt, 0.0004);
-            if !sprite.middle.x.is_nan() {
-                sprite.middle.step(dt, 0.05);
+            if reduced {
+                sprite.far.snap();
+                sprite.turn.snap();
+                sprite.hover.snap();
+                sprite.show.snap();
+                sprite.depth.snap();
+                sprite.fit.snap();
+                sprite.offset.1.snap();
+                if !sprite.middle.x.is_nan() {
+                    sprite.middle.snap();
+                }
+            } else {
+                sprite.far.step(dt, 0.0004);
+                sprite.turn.step(dt, 0.0004);
+                sprite.hover.step(dt, 0.004);
+                sprite.show.step(dt, 0.004);
+                sprite.depth.step(dt, 0.004);
+                sprite.fit.step(dt, 0.0004);
+                sprite.offset.1.step(dt, 0.0004);
+                if !sprite.middle.x.is_nan() {
+                    sprite.middle.step(dt, 0.05);
+                }
             }
         }
         let strips = &self.stage.strips;

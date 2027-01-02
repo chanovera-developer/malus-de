@@ -447,8 +447,15 @@ pub fn run(kind: ControlWidgetKind) {
         }
         ReduceMotion => {
             let on = flip(|cfg| &mut cfg.reduce_motion);
+            malus_de_common::config::sync_reduce_motion(on);
             if let Some(settings) = desktop_setting(A11Y_SCHEMA, "reduced-motion") {
                 let _ = settings.set_string("reduced-motion", if on { "reduce" } else { "no-preference" });
+            }
+            if let Some(settings) = desktop_setting("org.gnome.desktop.interface", "enable-animations") {
+                let _ = settings.set_boolean("enable-animations", !on);
+            }
+            if let Some(settings) = gtk4::Settings::default() {
+                settings.set_gtk_enable_animations(!on);
             }
         }
         ReduceTransparency => {
