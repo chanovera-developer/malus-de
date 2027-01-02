@@ -165,8 +165,24 @@ fn set_tile_editing(surface: &gtk4::Widget, editing: bool) {
     }
 }
 
+/// Asegura que la ventana flotante del Centro de Control esté construida antes de abrirla
+/// (construcción perezosa en el primer uso, ADR 0030 Fase 3).
+fn ensure_control_center_initialized() {
+    if CC_RUNTIME.with(|cell| cell.borrow().is_some()) {
+        return;
+    }
+    if let Some(master) = master_cc_toggle() {
+        let app = master
+            .root()
+            .and_then(|r| r.downcast::<gtk4::Window>().ok())
+            .and_then(|w| w.application());
+        build_control_center_overlay(&master, app.as_ref());
+    }
+}
+
 /// Abre el Centro de Control en «Editar controles», desde Ajustes.
 pub fn edit_control_center() {
+    ensure_control_center_initialized();
     let handles = CC_RUNTIME.with(|cell| {
         cell.borrow()
             .as_ref()
@@ -186,6 +202,7 @@ pub fn edit_control_center() {
 
 /// Abre el Centro de Control si estaba cerrado (usado cuando el usuario arrastra un icono de la bandeja).
 pub fn open_control_center_for_drag() {
+    ensure_control_center_initialized();
     let btn_to_open = CC_RUNTIME.with(|cell| {
         cell.borrow()
             .as_ref()
@@ -200,6 +217,7 @@ pub fn open_control_center_for_drag() {
 /// Alterna la visibilidad del Centro de Control (invocado por atajo o IPC).
 #[allow(dead_code)]
 pub fn toggle_control_center() {
+    ensure_control_center_initialized();
     let action = CC_RUNTIME.with(|cell| {
         cell.borrow()
             .as_ref()
@@ -294,21 +312,6 @@ pub fn create_control_center_widget() -> ToggleButton {
         .build();
     toggle_btn.set_child(Some(&cc_icon));
 
-    let initialized = Rc::new(Cell::new(false));
-    let ensure_init: Rc<dyn Fn(&ToggleButton)> = {
-        let init_flag = initialized.clone();
-        Rc::new(move |btn: &ToggleButton| {
-            if init_flag.replace(true) {
-                return;
-            }
-            let app = btn
-                .root()
-                .and_then(|r| r.downcast::<gtk4::Window>().ok())
-                .and_then(|w| w.application());
-            build_control_center_overlay(btn, app.as_ref());
-        })
-    };
-
     let is_master = CC_TOGGLES.with(|c| {
         let mut list = c.borrow_mut();
         list.retain(|w| w.upgrade().is_some());
@@ -341,9 +344,8 @@ pub fn create_control_center_widget() -> ToggleButton {
         return toggle_btn;
     }
 
-    let init_on_toggle = ensure_init.clone();
     toggle_btn.connect_toggled(move |btn| {
-        init_on_toggle(btn);
+        ensure_control_center_initialized();
         let active = btn.is_active();
         if active {
             if !CC_OPENING_FROM_SECONDARY.with(|f| f.get()) {
@@ -355,13 +357,6 @@ pub fn create_control_center_widget() -> ToggleButton {
             sync_secondary_cc_toggles(false);
             hide_control_center_animated();
         }
-    });
-
-    // Precalentar la ventana flotante oculta tras 350ms para que abrir el Centro de Control sea instantáneo
-    let btn_warm = toggle_btn.clone();
-    let init_warm = ensure_init;
-    glib::timeout_add_local_once(std::time::Duration::from_millis(350), move || {
-        init_warm(&btn_warm);
     });
 
     toggle_btn

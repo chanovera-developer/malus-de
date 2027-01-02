@@ -167,7 +167,7 @@ mod logind {
     }
 
     pub(super) async fn watch_lid(events: &Sender<SleepEvent>) -> zbus::Result<()> {
-        let bus = zbus::Connection::system().await?;
+        let bus = malus_de_common::dbus::system().await?;
         let service = manager(&bus).await?;
         let mut changes = service.receive_property_changed::<bool>("LidClosed").await;
         while let Some(change) = changes.next().await {
@@ -177,7 +177,7 @@ mod logind {
     }
 
     pub(super) async fn suspend(lid: bool) -> zbus::Result<()> {
-        let bus = zbus::Connection::system().await?;
+        let bus = malus_de_common::dbus::system().await?;
         let service = manager(&bus).await?;
         suspend_with(&service, lid).await
     }
@@ -196,7 +196,7 @@ mod logind {
     }
 
     pub(super) async fn watch(events: &Sender<SleepEvent>) -> zbus::Result<()> {
-        let connection = zbus::Connection::system().await?;
+        let connection = malus_de_common::dbus::system().await?;
         let manager = manager(&connection).await?;
         // Antes de pedir el inhibidor, para no perder ningún aviso.
         let mut signals = manager.receive_signal("PrepareForSleep").await?;

@@ -455,11 +455,23 @@ static THUMB_WORKER: OnceLock<ThumbWorker> = OnceLock::new();
 
 type ThumbReadyCallback = Box<dyn FnOnce(Option<gdk_pixbuf::Pixbuf>)>;
 
+fn dock_thumb_cache_limit() -> usize {
+    malus_de_common::memory::MemoryProfile::current().thumb_cache_capacity(MAX_THUMB_CACHE_ENTRIES)
+}
+
+fn dock_prewarm_limit() -> usize {
+    if malus_de_common::memory::MemoryProfile::current().is_tight() {
+        PREWARM_THUMB_LIMIT / 2
+    } else {
+        PREWARM_THUMB_LIMIT
+    }
+}
+
 thread_local! {
     static STACK_THUMB_CACHE: RefCell<BoundedThumbCache<Option<gdk::Texture>>> =
-        RefCell::new(BoundedThumbCache::new(MAX_THUMB_CACHE_ENTRIES));
+        RefCell::new(BoundedThumbCache::new(dock_thumb_cache_limit()));
     static STACK_PIXBUF_CACHE: RefCell<BoundedThumbCache<Option<gdk_pixbuf::Pixbuf>>> =
-        RefCell::new(BoundedThumbCache::new(MAX_THUMB_CACHE_ENTRIES));
+        RefCell::new(BoundedThumbCache::new(dock_thumb_cache_limit()));
     static FAN_ICON_PIXBUF_CACHE: RefCell<HashMap<(String, i32), Option<gdk_pixbuf::Pixbuf>>> =
         RefCell::new(HashMap::new());
     static PENDING_THUMB_CALLBACKS: RefCell<HashMap<ThumbCacheKey, Vec<(u64, ThumbReadyCallback)>>> =
@@ -540,7 +552,7 @@ fn ensure_thumb_worker() -> &'static ThumbWorker {
                                 continue;
                             }
                             let decoded = decode_thumb_bytes(&key.0, key.2);
-                            if prewarmed_keys.len() > MAX_THUMB_CACHE_ENTRIES * 2 {
+                            if prewarmed_keys.len() > dock_thumb_cache_limit() * 2 {
                                 prewarmed_keys.clear();
                             }
                             prewarmed_keys.insert(key.clone());
@@ -699,7 +711,7 @@ fn prewarm_pinned_folders_async(folders: Vec<DockFolderConfig>) {
                     dir,
                     sort_by: folder.sort_by,
                     view_as: folder.view_as,
-                    limit: PREWARM_THUMB_LIMIT,
+                    limit: dock_prewarm_limit(),
                 });
             }
         }
@@ -825,9 +837,10 @@ fn load_entry_icon_pixbuf(entry: &FolderEntry, size_px: i32) -> Option<gdk_pixbu
         .and_then(|path| {
             gdk_pixbuf::Pixbuf::from_file_at_scale(&path, size_px * 2, size_px * 2, true).ok()
         });
+    let fan_limit = malus_de_common::memory::MemoryProfile::current().thumb_cache_capacity(128);
     FAN_ICON_PIXBUF_CACHE.with(|c| {
         let mut map = c.borrow_mut();
-        if map.len() > 128 {
+        if map.len() > fan_limit {
             map.clear();
         }
         map.insert(cache_key, pb.clone());

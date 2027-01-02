@@ -104,7 +104,7 @@ pub(crate) fn build(close: Rc<dyn Fn()>, on_mode: Rc<dyn Fn(&str)>) -> LinkPanel
             close_c();
             let serial = adb_s.borrow().clone();
             glib::MainContext::default().spawn_local(async move {
-                if let Ok(conn) = zbus::Connection::session().await {
+                if let Ok(conn) = malus_de_common::dbus::session().await {
                     let _ = conn
                         .call_method(
                             Some("org.malus_de.Link"),
@@ -127,7 +127,7 @@ pub(crate) fn build(close: Rc<dyn Fn()>, on_mode: Rc<dyn Fn(&str)>) -> LinkPanel
             let cam_flag_c = cam_flag.clone();
             let btn_c = btn.clone();
             glib::MainContext::default().spawn_local(async move {
-                if let Ok(conn) = zbus::Connection::session().await {
+                if let Ok(conn) = malus_de_common::dbus::session().await {
                     if currently_on {
                         let _ = conn
                             .call_method(
@@ -168,7 +168,7 @@ pub(crate) fn build(close: Rc<dyn Fn()>, on_mode: Rc<dyn Fn(&str)>) -> LinkPanel
         phone_ring_btn.connect_clicked(move |_| {
             let id = kdc_id.borrow().clone();
             glib::MainContext::default().spawn_local(async move {
-                if let Ok(conn) = zbus::Connection::session().await {
+                if let Ok(conn) = malus_de_common::dbus::session().await {
                     let _ = conn
                         .call_method(
                             Some("org.malus_de.Link"),
@@ -417,7 +417,7 @@ async fn refresh_phone_widget_section(
     kdc_id_slot: &Rc<std::cell::RefCell<String>>,
     adb_serial_slot: &Rc<std::cell::RefCell<String>>,
 ) {
-    let Ok(conn) = zbus::Connection::session().await else {
+    let Ok(conn) = malus_de_common::dbus::session().await else {
         section.set_visible(false);
         return;
     };
@@ -530,7 +530,7 @@ pub(super) fn open_link_downloads() {
 
 /// Activa o desactiva la compatibilidad con AirDrop (AWDL).
 pub(super) async fn set_awdl_enabled(enabled: bool) {
-    if let Ok(conn) = zbus::Connection::session().await {
+    if let Ok(conn) = malus_de_common::dbus::session().await {
         let _ = conn
             .call_method(
                 Some("org.malus_de.Link"),
@@ -645,7 +645,7 @@ pub(super) fn pick_and_send_airdrop_file(target: String) {
             let path_str = path.to_string_lossy().into_owned();
             let target_c = target.clone();
             glib::MainContext::default().spawn_local(async move {
-                if let Ok(conn) = zbus::Connection::session().await {
+                if let Ok(conn) = malus_de_common::dbus::session().await {
                     let _ = conn
                         .call_method(
                             Some("org.malus_de.Link"),
@@ -663,7 +663,7 @@ pub(super) fn pick_and_send_airdrop_file(target: String) {
 
 pub(super) fn set_link_mode_dbus_and_refresh(mode: &'static str, refresh: Rc<dyn Fn()>) {
     glib::MainContext::default().spawn_local(async move {
-        if let Ok(conn) = zbus::Connection::session().await {
+        if let Ok(conn) = malus_de_common::dbus::session().await {
             let _ = conn
                 .call_method(
                     Some("org.malus_de.Link"),
@@ -686,7 +686,7 @@ pub(super) fn set_link_mode_dbus_and_refresh(mode: &'static str, refresh: Rc<dyn
 
 /// Modo de recepción sin arrancar PollenDrop: si no está en marcha, nadie puede enviar nada.
 pub(super) async fn link_mode_if_running() -> String {
-    let Ok(conn) = zbus::Connection::session().await else {
+    let Ok(conn) = malus_de_common::dbus::session().await else {
         return "off".to_string();
     };
     malus_de_common::link::call_if_running(&conn, "GetAirDropMode", &())
@@ -695,7 +695,7 @@ pub(super) async fn link_mode_if_running() -> String {
 }
 
 pub(super) async fn get_airdrop_status_json_dbus() -> Option<serde_json::Value> {
-    let conn = zbus::Connection::session().await.ok()?;
+    let conn = malus_de_common::dbus::session().await.ok()?;
     let reply = conn
         .call_method(
             Some("org.malus_de.Link"),
@@ -711,7 +711,7 @@ pub(super) async fn get_airdrop_status_json_dbus() -> Option<serde_json::Value> 
 }
 
 async fn scan_airdrop_peers_dbus(seconds: u32) -> Vec<(String, String, String)> {
-    if let Ok(conn) = zbus::Connection::session().await {
+    if let Ok(conn) = malus_de_common::dbus::session().await {
         if let Ok(reply) = conn
             .call_method(
                 Some("org.malus_de.Link"),
@@ -731,7 +731,7 @@ async fn scan_airdrop_peers_dbus(seconds: u32) -> Vec<(String, String, String)> 
 }
 
 pub(super) async fn get_link_mode_dbus() -> String {
-    if let Ok(conn) = zbus::Connection::session().await {
+    if let Ok(conn) = malus_de_common::dbus::session().await {
         if let Ok(reply) = conn
             .call_method(
                 Some("org.malus_de.Link"),

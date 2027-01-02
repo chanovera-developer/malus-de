@@ -404,19 +404,7 @@ fn unwrap_variant<'a>(mut value: &'a Value<'a>) -> &'a Value<'a> {
 
 impl MprisService {
     async fn shared_session_connection() -> Option<Connection> {
-        static SESSION_CONN: std::sync::OnceLock<std::sync::Mutex<Option<Connection>>> =
-            std::sync::OnceLock::new();
-        let lock = SESSION_CONN.get_or_init(|| std::sync::Mutex::new(None));
-        if let Ok(guard) = lock.lock() {
-            if let Some(conn) = guard.as_ref() {
-                return Some(conn.clone());
-            }
-        }
-        let conn = Connection::session().await.ok()?;
-        if let Ok(mut guard) = lock.lock() {
-            *guard = Some(conn.clone());
-        }
-        Some(conn)
+        malus_de_common::dbus::session().await.ok()
     }
 
     /// Obtiene información de la pista y estado del reproductor multimedia activo
@@ -610,7 +598,7 @@ impl MprisService {
 
     /// Alterna reproducción/pausa en el reproductor vía D-Bus
     pub async fn play_pause(player_bus: &str) -> bool {
-        if let Ok(conn) = Connection::session().await {
+        if let Ok(conn) = malus_de_common::dbus::session().await {
             info!("Enviando PlayPause a {}", player_bus);
             let res = conn
                 .call_method(
@@ -628,7 +616,7 @@ impl MprisService {
 
     /// Avanza a la siguiente pista vía D-Bus
     pub async fn next(player_bus: &str) -> bool {
-        if let Ok(conn) = Connection::session().await {
+        if let Ok(conn) = malus_de_common::dbus::session().await {
             let res = conn
                 .call_method(
                     Some(player_bus),
@@ -645,7 +633,7 @@ impl MprisService {
 
     /// Retrocede a la pista anterior vía D-Bus
     pub async fn previous(player_bus: &str) -> bool {
-        if let Ok(conn) = Connection::session().await {
+        if let Ok(conn) = malus_de_common::dbus::session().await {
             let res = conn
                 .call_method(
                     Some(player_bus),

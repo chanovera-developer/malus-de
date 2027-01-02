@@ -191,7 +191,9 @@ impl DesktopThumbLru {
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
         self.entries.insert(key, (seq, tex));
-        if self.entries.len() > MAX_DESKTOP_THUMB_CACHE_ENTRIES {
+        let limit = malus_de_common::memory::MemoryProfile::current()
+            .thumb_cache_capacity(MAX_DESKTOP_THUMB_CACHE_ENTRIES);
+        if self.entries.len() > limit {
             let mut by_age: Vec<(u64, DesktopThumbCacheKey)> = self
                 .entries
                 .iter()
@@ -274,7 +276,9 @@ fn enqueue_desktop_thumbnail_decode(key: DesktopThumbCacheKey) {
     static QUEUE: OnceLock<Arc<(Mutex<VecDeque<DesktopThumbCacheKey>>, Condvar)>> = OnceLock::new();
     let shared = QUEUE.get_or_init(|| {
         let pair = Arc::new((Mutex::new(VecDeque::<DesktopThumbCacheKey>::new()), Condvar::new()));
-        for idx in 0..DESKTOP_THUMB_WORKERS {
+        let workers = malus_de_common::memory::MemoryProfile::current()
+            .thumb_worker_threads(DESKTOP_THUMB_WORKERS);
+        for idx in 0..workers {
             let worker_pair = Arc::clone(&pair);
             let _ = std::thread::Builder::new()
                 .name(format!("malus-desktop-thumb-{idx}"))

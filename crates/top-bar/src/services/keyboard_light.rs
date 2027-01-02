@@ -32,7 +32,7 @@ pub fn set_level(percent: f64) {
     };
     glib::MainContext::default().spawn_local(async move {
         let set = async {
-            zbus::Connection::system()
+            malus_de_common::dbus::system()
                 .await?
                 .call_method(
                     Some("org.freedesktop.login1"),

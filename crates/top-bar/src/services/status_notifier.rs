@@ -189,10 +189,8 @@ async fn run(ui_tx: async_channel::Sender<SniEvent>) -> zbus::Result<()> {
         items: items.clone(),
         reg_tx,
     };
-    let conn = zbus::connection::Builder::session()?
-        .serve_at(WATCHER_PATH, watcher)?
-        .build()
-        .await?;
+    let conn = malus_de_common::dbus::session().await?;
+    conn.object_server().at(WATCHER_PATH, watcher).await?;
     if let Err(err) = conn.request_name(WATCHER_NAME).await {
         warn!("Otro programa ya ofrece {WATCHER_NAME}; la bandeja de apps no estará disponible: {err}");
         return Ok(());

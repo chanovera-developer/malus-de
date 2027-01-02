@@ -230,24 +230,36 @@ impl DbusMenuService {
     pub fn start_registrar_server(registrar: AppMenuRegistrar) {
         std::thread::spawn(move || {
             let rt = zbus::block_on(async move {
-                let _connection = match zbus::connection::Builder::session()?
-                    .name("com.canonical.AppMenu.Registrar")?
-                    .serve_at("/com/canonical/AppMenu/Registrar", registrar)?
-                    .build()
-                    .await
-                {
+                let connection = match malus_de_common::dbus::session().await {
                     Ok(c) => c,
                     Err(e) => {
                         warn!(
-                            "No se pudo iniciar com.canonical.AppMenu.Registrar: {:?}",
+                            "No se pudo conectar al bus de sesión para com.canonical.AppMenu.Registrar: {:?}",
                             e
                         );
                         return Ok::<(), zbus::Error>(());
                     }
                 };
+                if let Err(e) = connection
+                    .object_server()
+                    .at("/com/canonical/AppMenu/Registrar", registrar)
+                    .await
+                {
+                    warn!(
+                        "No se pudo registrar objeto com.canonical.AppMenu.Registrar: {:?}",
+                        e
+                    );
+                    return Ok::<(), zbus::Error>(());
+                }
+                if let Err(e) = connection.request_name("com.canonical.AppMenu.Registrar").await {
+                    warn!(
+                        "No se pudo iniciar com.canonical.AppMenu.Registrar: {:?}",
+                        e
+                    );
+                    return Ok::<(), zbus::Error>(());
+                }
 
                 info!("🌐 Servicio D-Bus com.canonical.AppMenu.Registrar activo y escuchando.");
-                std::future::pending::<()>().await;
                 Ok::<(), zbus::Error>(())
             });
 
@@ -318,7 +330,7 @@ impl DbusMenuService {
 
     /// Obtiene el árbol completo de menús de com.canonical.dbusmenu
     pub async fn fetch_layout(service: &str, path: &str) -> Result<Vec<DbusMenuCategory>> {
-        let connection = zbus::Connection::session().await?;
+        let connection = malus_de_common::dbus::session().await?;
         let reply = connection
             .call_method(
                 Some(service),
@@ -359,7 +371,7 @@ impl DbusMenuService {
     /// Elementos del primer nivel de un menú (menús contextuales de la bandeja: a
     /// diferencia del menú global, sus hijos directos son ya las opciones).
     pub async fn fetch_items(service: &str, path: &str) -> Result<Vec<DbusMenuItem>> {
-        let connection = zbus::Connection::session().await?;
+        let connection = malus_de_common::dbus::session().await?;
         let reply = connection
             .call_method(
                 Some(service),
@@ -381,7 +393,7 @@ impl DbusMenuService {
 
     /// Dispara el evento 'clicked' sobre un item de menú
     pub async fn trigger_event(service: &str, path: &str, item_id: i32) -> Result<()> {
-        let connection = zbus::Connection::session().await?;
+        let connection = malus_de_common::dbus::session().await?;
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -407,7 +419,7 @@ impl DbusMenuService {
 
     /// Notifica 'AboutToShow' antes de desplegar un submenú
     pub async fn about_to_show(service: &str, path: &str, item_id: i32) -> Result<()> {
-        let connection = zbus::Connection::session().await?;
+        let connection = malus_de_common::dbus::session().await?;
         connection
             .call_method(
                 Some(service),

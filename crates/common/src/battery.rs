@@ -105,8 +105,8 @@ pub fn read() -> Option<Battery> {
 
 #[cfg(feature = "dbus")]
 fn from_upower() -> Option<Battery> {
-    use zbus::blocking::{Connection, Proxy};
-    let bus = Connection::system().ok()?;
+    use zbus::blocking::Proxy;
+    let bus = crate::dbus::system_blocking().ok()?;
     let dev = Proxy::new(
         &bus, "org.freedesktop.UPower", "/org/freedesktop/UPower/devices/DisplayDevice",
         "org.freedesktop.UPower.Device",

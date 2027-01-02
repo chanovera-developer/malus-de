@@ -48,7 +48,7 @@ pub struct NetworkService;
 impl NetworkService {
     /// Obtiene si el Wi-Fi está activado en NetworkManager vía D-Bus
     pub async fn is_wifi_enabled() -> bool {
-        if let Ok(conn) = Connection::system().await {
+        if let Ok(conn) = malus_de_common::dbus::system().await {
             if let Ok(reply) = conn
                 .call_method(
                     Some("org.freedesktop.NetworkManager"),
@@ -71,7 +71,7 @@ impl NetworkService {
 
     /// Activa o desactiva el Wi-Fi en NetworkManager vía D-Bus (con fallback `nmcli radio wifi`).
     pub async fn set_wifi_enabled(enabled: bool) -> bool {
-        if let Ok(conn) = Connection::system().await {
+        if let Ok(conn) = malus_de_common::dbus::system().await {
             let res = conn
                 .call_method(
                     Some("org.freedesktop.NetworkManager"),
@@ -114,7 +114,7 @@ impl NetworkService {
     }
 
     async fn connection_status() -> Option<WifiStatus> {
-        let conn = Connection::system().await.ok()?;
+        let conn = malus_de_common::dbus::system().await.ok()?;
         let dev_path = Self::find_wifi_device(&conn).await?;
         let dev =
             Self::get_all(&conn, &dev_path, "org.freedesktop.NetworkManager.Device").await?;
@@ -163,7 +163,7 @@ impl NetworkService {
 
     /// Obtiene el SSID de la red Wi-Fi activa actualmente
     pub async fn get_active_wifi_ssid() -> Option<String> {
-        let conn = Connection::system().await.ok()?;
+        let conn = malus_de_common::dbus::system().await.ok()?;
         let wifi_dev_path = Self::find_wifi_device(&conn).await?;
 
         let reply = conn
@@ -200,7 +200,7 @@ impl NetworkService {
             return (false, Vec::new());
         }
 
-        let conn = match Connection::system().await {
+        let conn = match malus_de_common::dbus::system().await {
             Ok(c) => c,
             Err(_) => return (is_enabled, Vec::new()),
         };

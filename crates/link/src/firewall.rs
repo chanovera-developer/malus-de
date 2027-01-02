@@ -135,7 +135,7 @@ fn blocked() -> Option<Blocked> {
 /// La zona se puede preguntar siempre (`FirewallD1.info`). Sus reglas, solo si polkit las deja leer
 /// sin contraseña: activar la recepción nunca la pide. Si no, decide la marca del script.
 fn firewalld_blocked() -> zbus::Result<Option<Option<String>>> {
-    let conn = Connection::system()?;
+    let conn = malus_de_common::dbus::system_blocking()?;
     if !DBusProxy::new(&conn)?.name_has_owner(FIREWALLD.try_into()?)? {
         return Ok(None);
     }

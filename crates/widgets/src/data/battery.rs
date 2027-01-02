@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use malus_de_common::i18n::t;
-use zbus::blocking::{Connection, Proxy};
+use zbus::blocking::Proxy;
 use zbus::zvariant::OwnedObjectPath;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,7 +55,7 @@ fn device_of(kind: u32) -> Option<Device> {
 }
 
 fn accessories() -> zbus::Result<Vec<Power>> {
-    let bus = Connection::system()?;
+    let bus = malus_de_common::dbus::system_blocking()?;
     let upower = Proxy::new(
         &bus,
         "org.freedesktop.UPower",

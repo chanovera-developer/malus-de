@@ -77,7 +77,7 @@ pub fn register() -> bool {
         let path = service_path(&dir);
         std::fs::create_dir_all(path.parent().expect("tiene carpeta"))?;
         std::fs::write(&path, service_file(&std::env::current_exe()?))?;
-        let conn = zbus::blocking::Connection::session()?;
+        let conn = malus_de_common::dbus::session_blocking()?;
         let bus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
         bus.reload_config()?;
         Ok(bus.list_activatable_names()?.iter().any(|name| name.as_str() == BUS_NAME))
@@ -99,7 +99,7 @@ pub fn register() -> bool {
 pub fn unregister() {
     if let Some(dir) = runtime_dir() {
         if std::fs::remove_file(service_path(&dir)).is_ok() {
-            let _ = zbus::blocking::Connection::session()
+            let _ = malus_de_common::dbus::session_blocking()
                 .and_then(|conn| zbus::blocking::fdo::DBusProxy::new(&conn)?.reload_config().map_err(Into::into));
         }
     }

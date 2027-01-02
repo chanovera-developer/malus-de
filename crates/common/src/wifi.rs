@@ -355,7 +355,7 @@ fn wifi_profiles(conn: &Connection) -> Vec<(Vec<u8>, OwnedObjectPath, Settings)>
 
 /// Los nombres de las redes guardadas, por orden alfabético.
 pub fn saved_networks() -> Vec<String> {
-    let Ok(conn) = Connection::system() else { return Vec::new() };
+    let Ok(conn) = crate::dbus::system_blocking() else { return Vec::new() };
     let mut names: Vec<String> = wifi_profiles(&conn).into_iter().map(|(name, ..)| String::from_utf8_lossy(&name).trim().to_string()).collect();
     names.retain(|name| !name.is_empty());
     names.sort_by_key(|name| name.to_lowercase());

@@ -1454,7 +1454,7 @@ fn dispatch_mpris_method(method: &str) {
 
     // 2. Descubrimiento nativo MPRIS2 sobre D-Bus vía zbus
     let _ = zbus::block_on(async move {
-        let Ok(conn) = zbus::Connection::session().await else {
+        let Ok(conn) = malus_de_common::dbus::session().await else {
             return;
         };
         let Ok(reply) = conn

@@ -1176,15 +1176,16 @@ pub fn attach(app: &Application) {
         let rt = zbus::block_on(async {
             let gate = focus::Gate::default();
             let people = focus::People(gate.recent.clone());
-            let connection = zbus::connection::Builder::session()?
-                .serve_at(
+            let connection = malus_de_common::dbus::session().await?;
+            let server = connection.object_server();
+            server
+                .at(
                     "/org/freedesktop/Notifications",
                     NotificationServer { sender: s_clone, gate },
-                )?
-                .serve_at("/org/freedesktop/Notifications", people)?
-                .serve_at("/org/freedesktop/Notifications", lock_screen)?
-                .build()
+                )
                 .await?;
+            server.at("/org/freedesktop/Notifications", people).await?;
+            server.at("/org/freedesktop/Notifications", lock_screen).await?;
 
             connection
                 .request_name_with_flags(

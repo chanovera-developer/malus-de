@@ -3,7 +3,7 @@ use malus_de_common::battery::Battery;
 use malus_de_common::config::PowerConfig;
 use malus_de_common::i18n::{t, tf};
 use std::collections::HashMap;
-use zbus::blocking::{Connection, Proxy};
+use zbus::blocking::Proxy;
 use zbus::zvariant::Value;
 
 const CRITICAL: u8 = 5;
@@ -52,7 +52,7 @@ impl Alerts {
 }
 
 fn notify(level: Level, pct: u8) -> zbus::Result<()> {
-    let bus = Connection::session()?;
+    let bus = malus_de_common::dbus::session_blocking()?;
     let service = Proxy::new(&bus, "org.freedesktop.Notifications",
         "/org/freedesktop/Notifications", "org.freedesktop.Notifications")?;
     let critical = level == Level::Critical;

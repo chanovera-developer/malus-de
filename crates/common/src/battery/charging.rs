@@ -2,7 +2,7 @@
 use super::{history::Sample, settings::BatterySettingsConfig, Battery};
 use crate::usage::Moment;
 use std::{collections::BTreeMap, fs, path::Path};
-use zbus::blocking::{Connection, Proxy};
+use zbus::blocking::Proxy;
 use zbus::zvariant::OwnedObjectPath;
 
 const SERVICE: &str = "org.freedesktop.UPower";
@@ -96,7 +96,7 @@ fn schedule(cfg: &BatterySettingsConfig, departure: Option<u16>, now: u16, plugg
 /// Usar el dispositivo físico, nunca el DisplayDevice agregado ni otra batería.
 fn device(path: &Path) -> Option<Proxy<'static>> {
     let native = path.file_name()?.to_str()?;
-    let bus = Connection::system().ok()?;
+    let bus = crate::dbus::system_blocking().ok()?;
     let service = Proxy::new(&bus, SERVICE, "/org/freedesktop/UPower", SERVICE).ok()?;
     let devices: Vec<OwnedObjectPath> = service.call("EnumerateDevices", &()).ok()?;
     devices.into_iter().find_map(|id| {

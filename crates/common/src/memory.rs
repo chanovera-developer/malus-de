@@ -96,6 +96,31 @@ impl MemoryProfile {
             Duration::from_secs(90)
         }
     }
+
+    /// Capacidad acotada para cachés LRU de miniaturas/iconos según presión de memoria.
+    pub const fn thumb_cache_capacity(self, standard_entries: usize) -> usize {
+        if self.is_tight() {
+            let reduced = standard_entries / 3;
+            if reduced < 32 {
+                32
+            } else {
+                reduced
+            }
+        } else {
+            standard_entries
+        }
+    }
+
+    /// Número de hilos decodificadores de miniaturas en segundo plano.
+    pub const fn thumb_worker_threads(self, standard_threads: usize) -> usize {
+        if self.is_tight() {
+            1
+        } else if standard_threads == 0 {
+            1
+        } else {
+            standard_threads
+        }
+    }
 }
 
 fn detect_page_size() -> usize {
@@ -172,6 +197,13 @@ mod tests {
         assert_eq!(p.mmap_threshold(), 128 * 1024);
         assert_eq!(p.glass_cache_budget_pixels(2560 * 1600), (2560 * 1600) / 2);
         assert_eq!(p.idle_trim_interval(), Duration::from_secs(45));
+        assert_eq!(p.thumb_cache_capacity(384), 128);
+        assert_eq!(p.thumb_cache_capacity(256), 85);
+        assert_eq!(p.thumb_worker_threads(2), 1);
+
+        let std_p = MemoryProfile::from_metrics(16_384, 4096);
+        assert_eq!(std_p.thumb_cache_capacity(384), 384);
+        assert_eq!(std_p.thumb_worker_threads(2), 2);
     }
 
     #[test]

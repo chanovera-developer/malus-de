@@ -78,7 +78,7 @@ impl GtkMenu {
     /// Lee el menú entero y se queda atento a los cambios. `on_titles` avisa cuando cambian los
     /// títulos de la barra.
     pub async fn open(address: GtkMenuAddress, on_titles: impl Fn(&Rc<GtkMenu>) + 'static) -> Result<Rc<Self>> {
-        let conn = zbus::Connection::session().await?;
+        let conn = malus_de_common::dbus::session().await?;
         // Antes de leer: lo que cambie mientras tanto llega después de la respuesta.
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)

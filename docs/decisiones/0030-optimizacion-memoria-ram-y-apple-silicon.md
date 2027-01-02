@@ -1,6 +1,6 @@
 # ADR 0030 — Optimización de memoria RAM global y en equipos con páginas de 16 KiB / ≤ 8 GiB (Apple Silicon y modestos)
 
-- **Estado:** En curso (Fases 1 y 2 implementadas el 2027-01-02; Fases 3–4 propuestas)
+- **Estado:** En curso (Fases 1, 2 y 3 implementadas el 2027-01-02; Fase 4 propuesta)
 - **Fecha:** 2027-01-02
 - **Relacionados:** [ADR 0002](0002-arquitectura-damage-tracking-y-desenfoque-gpu.md) (desenfoque GPU), [ADR 0026](0026-arquitectura-ligera-shell-unificado.md) (shell unificado y demonios headless), [ADR 0027](0027-fluidez-equipos-modestos.md) (fluidez y memoria en equipos modestos)
 
@@ -73,10 +73,16 @@ De este modo, tanto un Mac Apple Silicon de 8 GB como un portátil x86 modesto d
   - En `desktop_on_demand.rs`, `hold_desktop_press`, `tick_desktop_on_demand` y `retarget_drag_over_desktop` comprueban que la capa cubra todo el monitor (`layer_covers_output`), expandiéndola de forma transparente al pulsar/arrastrar en espacio vacío o iniciar un DnD y compactándola de nuevo tras 5 s en reposo.
   - Negociado de forma retrocompatible mediante `compact_supported: bool` (`#[serde(default)]`) en `IpcMessage::DesktopSurfaceNeeded`, de modo que sesiones activas con un compositor anterior siguen funcionando sin cambios hasta el siguiente inicio de sesión.
 
-### Fase 3 — Consolidación de conexiones D-Bus y paneles perezosos (~15–25 MiB potenciales) ⏳
-- [ ] Compartir una única `zbus::Connection` de sesión por proceso en `malus-de-shell` (hoy 6 hilos `zbus::Connection`), `malus-de-compositor` (hoy 4) y `malus-de-link` (hoy 4).
-- [ ] Construir las subvistas del Centro de Control y del Centro de Notificaciones la primera vez que se abran, en lugar de instanciarlas al iniciar sesión.
-- [ ] Limitar con caché LRU acotada según `MemoryProfile` las miniaturas de pilas del Dock (`crates/dock/src/folders.rs`) y escritorio.
+### Fase 3 — Consolidación de conexiones D-Bus, paneles perezosos y cachés acotadas ✅ (2027-01-02)
+- [x] **Bus D-Bus compartido por proceso (`crates/common/src/dbus.rs`):** `session()`, `system()`, `session_blocking()` y `system_blocking()` con semáforo de inicialización libre de bloqueos para compartir una única conexión de sesión y una de sistema por proceso:
+  - `malus-de-shell` (`notifications`, `top-bar`, `widgets`, `common`): de **7** hilos `zbus::Connection` a **2** (y elimina el hilo estacionado de `com.canonical.AppMenu.Registrar`).
+  - `malus-de-compositor` (`idle.rs`, `sleep.rs`, `media_keys.rs`): de **4** hilos `zbus::Connection` a **2**.
+  - `malus-de-link` (`main.rs`, `kdeconnect.rs`, `firewall.rs`, `on_demand.rs`): consolidado sobre las conexiones compartidas.
+- [x] **Construcción perezosa de paneles:**
+  - Centro de Notificaciones (`ensure_notification_center` en `crates/notifications/src/lib.rs`) ya se construía bajo demanda al abrirlo por primera vez.
+  - Centro de Control (`crates/top-bar/src/ui/control_center.rs`): eliminado el precalentamiento automático a los 350 ms del arranque; ahora se construye en el primer clic, atajo o IPC (`ensure_control_center_initialized()`), conservando apertura instantánea en todos los usos posteriores.
+- [x] **Cachés de miniaturas y trabajadores acotados según `MemoryProfile` (`crates/common/src/memory.rs`, `crates/dock/src/folders.rs`, `crates/wallpaper/src/lib.rs`):**
+  - En `MemoryTier::Tight` (≤ 8 GiB): las cachés LRU de pilas del Dock (`384 → 128`, iconos en abanico `128 → 42`, precarga `36 → 18`) y del escritorio (`256 → 85`) se reducen a un tercio, y el decodificador de miniaturas del escritorio usa **1** hilo en lugar de **2**.
 
 ### Fase 4 — XWayland bajo demanda (~5–33 MiB potenciales) ⏳
 - [ ] Coordinado con Fase 6 del [ADR 0027](0027-fluidez-equipos-modestos.md): crear los sockets X11 en el compositor y lanzar `Xwayland` solo cuando se conecte el primer cliente X11.
@@ -109,3 +115,19 @@ Medido en vivo tras instalar `/usr/local/bin/malus-de-shell` y `/usr/local/bin/m
 | `malus-de-shell` `Pss_Shmem` | ~32,2 MiB | ~32,2 MiB | **17,5 MiB** | **−14,7 MiB** *(+ otros −14,7 MiB en compositor)* |
 
 *(En esta sesión en vivo sigue corriendo en memoria el compositor previo, que aún no anuncia `compact_supported: true`; al iniciar la próxima sesión con el nuevo `/usr/local/bin/malus-de-compositor`, los 2 búferes restantes de `16 032 KiB` de `malus-desktop-icons` bajarán también de `31,3 MiB` a `~0,6 MiB`, sumando otros **~30,7 MiB** de ahorro hasta **~60,7 MiB** totales solo en Fase 2.)*
+
+---
+
+## Medición tras Fase 3
+
+Medido en vivo tras instalar `/usr/local/bin/malus-de-shell`, `/usr/local/bin/malus-de-compositor` y `/usr/local/bin/malus-de-link`, reiniciar `malus-de-shell` y esperar al recorte inicial de memoria (13 s):
+
+| Métrica de `malus-de-shell` | Base | Tras Fase 1 | Tras Fase 2 | Tras Fase 3 (en vivo) | Cambio acumulado |
+|---|---:|---:|---:|---:|---:|
+| Hilos `zbus::Connection` | 6–7 | 6–7 | 7 | **2** (`1 session + 1 system`) | **−5 hilos (−71 %)** |
+| Hilos totales del proceso | 46–47 | 46–47 | 47 | **38** | **−9 hilos (−19 %)** |
+| Memoria privada anónima (`Pss_Anon`) | 40,2 MiB | 36,6 MiB | 36,1 MiB | **34,4 MiB** | **−5,8 MiB (−14,4 %)** |
+| Montón (`[heap]` PSS / Virt) | 28,2 / 30,0 MiB | 25,5 / 26,0 MiB | 24,8 / 25,8 MiB | **24,0 / 24,8 MiB** | **−4,2 MiB PSS / −5,2 MiB virt** |
+| RSS total | 194,5 MiB | 190,5 MiB | 157,2 MiB | **158,7 MiB** | **−35,8 MiB (−18,4 %)** |
+
+*(Adicionalmente, en el próximo inicio de sesión `malus-de-compositor` pasará de 4 a 2 hilos `zbus::Connection` y `malus-desktop-icons` activará su superficie compacta bajo demanda, sumando otros ~31 MiB de ahorro compartido en Retina 2×.)*

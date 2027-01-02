@@ -970,7 +970,7 @@ fn main() -> Result<()> {
     let kdc_sleep = Arc::clone(&kdeconnect);
     let cam_sleep = Arc::clone(&phone_camera);
     std::thread::spawn(move || {
-        let Ok(sys_conn) = zbus::blocking::Connection::system() else {
+        let Ok(sys_conn) = malus_de_common::dbus::system_blocking() else {
             return;
         };
         let Ok(proxy) = zbus::blocking::Proxy::new(
@@ -998,11 +998,12 @@ fn main() -> Result<()> {
 
     let for_idle = s_server.clone();
     zbus::block_on(async {
-        let connection = zbus::connection::Builder::session()?
-            .name("org.malus_de.Link")?
-            .serve_at("/org/malus_de/Link", s_server)?
-            .build()
+        let connection = malus_de_common::dbus::session().await?;
+        connection
+            .object_server()
+            .at("/org/malus_de/Link", s_server)
             .await?;
+        connection.request_name("org.malus_de.Link").await?;
 
         info!("Servicio D-Bus org.malus_de.Link listo (LocalSend v2.1 + Graft activos).");
         if on_demand {

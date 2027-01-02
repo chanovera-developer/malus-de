@@ -135,29 +135,14 @@ impl MalusBluetoothAgent {
     }
 }
 
-static SHARED_SYS_CONN: OnceLock<Mutex<Option<Connection>>> = OnceLock::new();
 static AGENT_CONN_SLOT: OnceLock<Mutex<Option<Connection>>> = OnceLock::new();
 
 async fn shared_system_connection() -> Result<Connection, String> {
-    let lock = SHARED_SYS_CONN.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = lock.lock() {
-        if let Some(conn) = guard.as_ref() {
-            return Ok(conn.clone());
-        }
-    }
-    let conn = Connection::system().await.map_err(|e| e.to_string())?;
-    if let Ok(mut guard) = lock.lock() {
-        *guard = Some(conn.clone());
-    }
-    Ok(conn)
+    crate::dbus::system().await.map_err(|e| e.to_string())
 }
 
 fn invalidate_shared_connection() {
-    if let Some(lock) = SHARED_SYS_CONN.get() {
-        if let Ok(mut guard) = lock.lock() {
-            *guard = None;
-        }
-    }
+    crate::dbus::invalidate_system();
 }
 
 /// Registra el agente Bluetooth de Malus DE en `org.bluez.AgentManager1` una sola vez por proceso.
@@ -171,11 +156,10 @@ pub async fn ensure_default_agent_registered() -> Result<(), String> {
         }
     }
 
-    let conn = zbus::connection::Builder::system()
-        .map_err(|e| e.to_string())?
-        .serve_at(AGENT_OBJECT_PATH, MalusBluetoothAgent)
-        .map_err(|e| e.to_string())?
-        .build()
+    let conn = crate::dbus::system().await.map_err(|e| e.to_string())?;
+    let _ = conn
+        .object_server()
+        .at(AGENT_OBJECT_PATH, MalusBluetoothAgent)
         .await
         .map_err(|e| e.to_string())?;
 

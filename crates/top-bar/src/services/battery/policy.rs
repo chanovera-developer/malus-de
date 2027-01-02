@@ -25,7 +25,7 @@ fn set_tuned(name: &str) -> bool {
 
 impl Saving {
     fn acquire() -> Option<Self> {
-        if let Ok(bus) = Connection::system() {
+        if let Ok(bus) = malus_de_common::dbus::system_blocking() {
             let service = Proxy::new(&bus, SERVICE, PATH, SERVICE).ok()?;
             let args = ("power-saver", "Malus DE", "org.malus_de.Shell");
             match service.call::<_, _, u32>("HoldProfile", &args) {

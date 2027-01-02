@@ -823,11 +823,10 @@ mod dbus {
             locked: locked.clone(),
         };
         // La especificación pide la primera ruta; Chromium y otras usan la segunda.
-        let connection = zbus::connection::Builder::session()?
-            .serve_at("/ScreenSaver", service())?
-            .serve_at("/org/freedesktop/ScreenSaver", service())?
-            .build()
-            .await?;
+        let connection = malus_de_common::dbus::session().await?;
+        let server = connection.object_server();
+        server.at("/ScreenSaver", service()).await?;
+        server.at("/org/freedesktop/ScreenSaver", service()).await?;
         // Antes de pedir el nombre, para no perder el cierre de ninguna app.
         let mut owners = zbus::fdo::DBusProxy::new(&connection)
             .await?
@@ -844,7 +843,7 @@ mod dbus {
     }
 
     async fn watch_logind(inhibitors: &DbusInhibitors) -> zbus::Result<()> {
-        let connection = zbus::Connection::system().await?;
+        let connection = malus_de_common::dbus::system().await?;
         let manager = zbus::Proxy::new(
             &connection,
             LOGIND,

@@ -20,7 +20,7 @@ const PATH: &str = "/org/mpris/MediaPlayer2";
 const IFACE: &str = "org.mpris.MediaPlayer2.Player";
 
 pub fn read() -> Option<Media> {
-    let bus = Connection::session().ok()?;
+    let bus = crate::dbus::session_blocking().ok()?;
     let names = DBusProxy::new(&bus).ok()?.list_names().ok()?;
     let mut paused = None;
     for name in names.iter().filter(|n| n.starts_with("org.mpris.MediaPlayer2.")) {
@@ -69,7 +69,7 @@ fn text(value: Option<&OwnedValue>) -> String {
 
 /// Manda `method` («PlayPause», «Next», «Previous») a `player`. Bloquea.
 pub fn send(player: &str, method: &str) {
-    let sent = Connection::session()
+    let sent = crate::dbus::session_blocking()
         .and_then(|bus| Proxy::new(&bus, player.to_string(), PATH, IFACE)?.call_method(method, &()).map(|_| ()));
     if let Err(err) = sent {
         tracing::warn!("El reproductor no aceptó {method}: {err}");

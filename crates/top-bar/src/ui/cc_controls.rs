@@ -510,7 +510,7 @@ fn quick_note() -> std::io::Result<()> {
 fn switch_user() {
     spawn("malus-de-session-lock", &["--user-switch"]);
     glib::MainContext::default().spawn_local(async {
-        let Ok(bus) = zbus::Connection::system().await else {
+        let Ok(bus) = malus_de_common::dbus::system().await else {
             return;
         };
         // LightDM y SDDM dicen en esta variable cuál es su puesto; GDM no usa esa interfaz.

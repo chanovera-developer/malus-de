@@ -121,7 +121,7 @@ async fn service_property(connection: &zbus::Connection, name: &str) -> Option<z
 
 /// Modo en uso, de `power-profiles-daemon` o, si no está, de `tuned`.
 pub async fn current_mode() -> Option<PowerMode> {
-    if let Ok(connection) = zbus::Connection::system().await {
+    if let Ok(connection) = malus_de_common::dbus::system().await {
         let active = service_property(&connection, "ActiveProfile").await;
         if let Some(name) = active.and_then(|v| String::try_from(v).ok()) {
             return Some(PowerMode::from_dbus(&name));
@@ -147,7 +147,7 @@ pub async fn current_mode() -> Option<PowerMode> {
 /// Modos que admite el equipo: no todos los procesadores tienen «Alto rendimiento».
 pub async fn supported_modes() -> Vec<PowerMode> {
     type Profiles = Vec<std::collections::HashMap<String, zbus::zvariant::OwnedValue>>;
-    let Ok(connection) = zbus::Connection::system().await else {
+    let Ok(connection) = malus_de_common::dbus::system().await else {
         return PowerMode::ALL.to_vec();
     };
     let profiles = service_property(&connection, "Profiles").await.and_then(|v| Profiles::try_from(v).ok());
@@ -165,7 +165,7 @@ pub async fn supported_modes() -> Vec<PowerMode> {
 pub async fn set_mode(mode: PowerMode) {
     info!("Cambiando el modo de rendimiento a {mode:?}");
     apply_mode_visual_all(mode);
-    if let Ok(connection) = zbus::Connection::system().await {
+    if let Ok(connection) = malus_de_common::dbus::system().await {
         let set = connection
             .call_method(
                 Some(SERVICE),

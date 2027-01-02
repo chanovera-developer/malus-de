@@ -1184,13 +1184,13 @@ impl Call {
 }
 
 fn close_desktop_notification(id: u32) {
-    let Ok(conn) = zbus::blocking::Connection::session() else { return };
+    let Ok(conn) = malus_de_common::dbus::session_blocking() else { return };
     let name = "org.freedesktop.Notifications";
     let _ = conn.call_method(Some(name), "/org/freedesktop/Notifications", Some(name), "CloseNotification", &id);
 }
 
 fn post_desktop_notification(summary: &str, body: &str, with_reply: bool, category: Option<&str>, timeout: i32) -> Option<u32> {
-    let conn = zbus::blocking::Connection::session().ok()?;
+    let conn = malus_de_common::dbus::session_blocking().ok()?;
     let actions: Vec<&str> = if with_reply {
         vec!["inline-reply", "Responder"]
     } else {
@@ -1226,7 +1226,7 @@ fn start_notification_signal_listener(
     let sh_rep = Arc::clone(&shared);
     let run_rep = Arc::clone(&running);
     std::thread::spawn(move || {
-        let Ok(conn) = zbus::blocking::Connection::session() else {
+        let Ok(conn) = malus_de_common::dbus::session_blocking() else {
             return;
         };
         let Ok(proxy) = zbus::blocking::Proxy::new(
@@ -1264,7 +1264,7 @@ fn start_notification_signal_listener(
     let sh_cls = Arc::clone(&shared);
     let run_cls = Arc::clone(&running);
     std::thread::spawn(move || {
-        let Ok(conn) = zbus::blocking::Connection::session() else {
+        let Ok(conn) = malus_de_common::dbus::session_blocking() else {
             return;
         };
         let Ok(proxy) = zbus::blocking::Proxy::new(
@@ -1485,7 +1485,7 @@ fn upgrade_tls_client(
 }
 
 fn detect_kdeconnect_conflict() -> Option<String> {
-    let Ok(conn) = zbus::blocking::Connection::session() else {
+    let Ok(conn) = malus_de_common::dbus::session_blocking() else {
         return None;
     };
     let reply = conn

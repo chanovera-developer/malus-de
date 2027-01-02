@@ -29,7 +29,7 @@ where
     R: for<'d> zbus::zvariant::DynamicDeserialize<'d>,
 {
     zbus::block_on(async {
-        let conn = zbus::Connection::session().await.ok()?;
+        let conn = crate::dbus::session().await.ok()?;
         call_if_running(&conn, method, body).await
     })
 }

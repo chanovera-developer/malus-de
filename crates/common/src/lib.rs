@@ -18,6 +18,8 @@ pub mod canopy;
 pub mod clipboard;
 #[cfg(feature = "dbus")]
 pub mod bluetooth;
+#[cfg(feature = "dbus")]
+pub mod dbus;
 pub mod config;
 pub mod controls;
 pub mod crash;
