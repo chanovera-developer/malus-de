@@ -16,7 +16,8 @@ const COLUMNS: u32 = 9;
 const MAX_RECENT: usize = 27;
 
 /// Grupo de la tabla de GTK, icono y nombre. El 2 son modificadores sueltos, que no se muestran.
-const CATEGORIES: [(u32, &str, &str); 9] = [
+const KAOMOJI: u32 = 10;
+const CATEGORIES: [(u32, &str, &str); 10] = [
     (0, "emoji-body-symbolic", "emoji.smileys"),
     (1, "emoji-people-symbolic", "emoji.people"),
     (3, "emoji-nature-symbolic", "emoji.nature"),
@@ -26,6 +27,7 @@ const CATEGORIES: [(u32, &str, &str); 9] = [
     (7, "emoji-objects-symbolic", "emoji.objects"),
     (8, "emoji-symbols-symbolic", "emoji.symbols"),
     (9, "emoji-flags-symbolic", "emoji.flags"),
+    (KAOMOJI, "face-smile-symbolic", "emoji.kaomoji"),
 ];
 
 const CSS: &str = "
@@ -38,7 +40,8 @@ gridview.emoji-grid { background: none; }
 gridview.emoji-grid > child { padding: 0; min-width: 34px; min-height: 34px; border-radius: 9px; background: none; }
 gridview.emoji-grid > child:hover, gridview.emoji-grid > child:selected { background: alpha(@view_fg_color, 0.1); }
 gridview.emoji-grid label { font-size: 21px; }
-button.emoji-tab { min-width: 30px; min-height: 26px; padding: 0; border: none; background: none; box-shadow: none; border-radius: 8px; color: alpha(@view_fg_color, 0.6); }
+gridview.emoji-grid label.kaomoji { font-size: 15px; }
+button.emoji-tab { min-width: 27px; min-height: 26px; padding: 0; border: none; background: none; box-shadow: none; border-radius: 8px; color: alpha(@view_fg_color, 0.6); }
 button.emoji-tab:hover { background: alpha(@view_fg_color, 0.07); }
 button.emoji-tab.active { background: alpha(@accent_bg_color, 0.18); color: @accent_color; }
 ";
@@ -72,6 +75,56 @@ fn search_key(text: &str) -> String {
     malus_de_common::keyboard_layouts::sort_key(text)
 }
 
+fn symbols() -> Vec<Emoji> {
+    let mut result = Vec::new();
+    for (group, category, entries) in [
+        (8, "matemáticas mathematics math", &[
+            ("±", "más menos", "plus minus"), ("×", "multiplicar", "multiply"),
+            ("÷", "dividir", "divide"), ("≠", "distinto", "not equal"),
+            ("≈", "aproximadamente", "approximately"), ("≤", "menor o igual", "less or equal"),
+            ("≥", "mayor o igual", "greater or equal"), ("∞", "infinito", "infinity"),
+            ("√", "raíz cuadrada", "square root"), ("π", "pi", "pi"),
+            ("∑", "sumatoria", "sum"), ("∫", "integral", "integral"),
+            ("∆", "delta", "delta"), ("∂", "derivada parcial", "partial derivative"),
+            ("∈", "pertenece", "member of"), ("∅", "conjunto vacío", "empty set"),
+            ("²", "cuadrado", "squared"), ("³", "cubo", "cubed"),
+        ][..]),
+        (8, "flechas arrows", &[
+            ("←", "izquierda", "left"), ("→", "derecha", "right"),
+            ("↑", "arriba", "up"), ("↓", "abajo", "down"),
+            ("↖", "noroeste", "northwest"), ("↗", "noreste", "northeast"),
+            ("↘", "sureste", "southeast"), ("↙", "suroeste", "southwest"),
+            ("↔", "horizontal", "horizontal"), ("↕", "vertical", "vertical"),
+            ("⇒", "implica", "implies"), ("⇔", "equivalencia", "equivalence"),
+        ][..]),
+        (8, "divisas monedas currency money", &[
+            ("$", "peso dólar", "peso dollar"), ("€", "euro", "euro"),
+            ("£", "libra", "pound"), ("¥", "yen yuan", "yen yuan"),
+            ("¢", "centavo", "cent"), ("₹", "rupia", "rupee"),
+            ("₩", "won", "won"), ("₽", "rublo", "ruble"),
+            ("₿", "bitcoin", "bitcoin"), ("₺", "lira", "lira"),
+        ][..]),
+        (KAOMOJI, "kaomoji emoticono emoticon", &[
+            ("(＾▽＾)", "alegría", "happy"), ("(╥﹏╥)", "llanto", "cry"),
+            ("(づ｡◕‿‿◕｡)づ", "abrazo", "hug"), ("(≧▽≦)", "risa", "laugh"),
+            ("(｡♥‿♥｡)", "amor", "love"), ("(¬_¬)", "sospecha", "suspicious"),
+            ("(=^･ω･^=)", "gato", "cat"), ("(￣o￣) zZ", "sueño", "sleep"),
+            ("(・_・;)", "nervios", "nervous"), ("(｡•̀ᴗ-)✧", "guiño", "wink"),
+            (r"¯\_(ツ)_/¯", "encogerse de hombros", "shrug"), ("(╯°□°)╯︵ ┻━┻", "volcar mesa", "table flip"),
+        ][..]),
+    ] {
+        for &(text, es, en) in entries {
+            result.push(Emoji {
+                text: text.into(),
+                name: if i18n::current_language().code() == "es" { es } else { en }.into(),
+                words: search_key(&format!("{category} {es} {en}")),
+                group,
+            });
+        }
+    }
+    result
+}
+
 fn load() -> Vec<Emoji> {
     let code = i18n::current_language().code();
     let path = format!("/org/gtk/libgtk/emoji/{code}.data");
@@ -79,7 +132,7 @@ fn load() -> Vec<Emoji> {
     let bytes = gio::Resource::load(format!("/usr/share/gtk-4.0/emoji/{code}.gresource"))
         .and_then(|resource| resource.lookup_data(&path, flags))
         .or_else(|_| gio::resources_lookup_data("/org/gtk/libgtk/emoji/en.data", flags));
-    match bytes {
+    let mut emojis = match bytes {
         Ok(bytes) => {
             let kind = glib::VariantTy::new("a(aussasasu)").expect("tipo fijo");
             parse(&glib::Variant::from_bytes_with_type(&bytes, kind))
@@ -88,12 +141,14 @@ fn load() -> Vec<Emoji> {
             tracing::warn!("GTK no trae la lista de emojis: {err}");
             Vec::new()
         }
-    }
+    };
+    emojis.extend(symbols());
+    emojis
 }
 
 /// Todas las palabras buscadas tienen que empezar alguna de las del emoji.
 fn matches(emoji: &Emoji, query: &str) -> bool {
-    query
+    emoji.text == query || query
         .split_whitespace()
         .all(|wanted| emoji.words.split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with(wanted)))
 }
@@ -176,6 +231,9 @@ fn build(app: &gtk4::Application) -> gtk4::ApplicationWindow {
     let selection = gtk4::SingleSelection::builder().model(&model).autoselect(false).can_unselect(true).build();
     let names: Rc<std::collections::HashMap<String, String>> =
         Rc::new(emojis.iter().map(|e| (e.text.clone(), e.name.clone())).collect());
+    let wide: Rc<std::collections::HashSet<String>> = Rc::new(emojis.iter()
+        .filter(|e| e.group == KAOMOJI).map(|e| e.text.clone()).collect());
+    let wide_labels = wide.clone();
     let factory = gtk4::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
         let Some(item) = item.downcast_ref::<gtk4::ListItem>() else { return };
@@ -185,6 +243,11 @@ fn build(app: &gtk4::Application) -> gtk4::ApplicationWindow {
         let Some(item) = item.downcast_ref::<gtk4::ListItem>() else { return };
         let text = item.item().and_downcast::<gtk4::StringObject>().map(|s| s.string()).unwrap_or_default();
         if let Some(label) = item.child().and_downcast::<Label>() {
+            if wide_labels.contains(text.as_str()) {
+                label.add_css_class("kaomoji");
+            } else {
+                label.remove_css_class("kaomoji");
+            }
             label.set_label(&text);
             label.set_tooltip_text(names.get(text.as_str()).map(String::as_str));
         }
@@ -220,6 +283,7 @@ fn build(app: &gtk4::Application) -> gtk4::ApplicationWindow {
         let (emojis, model, category, buttons) = (emojis.clone(), model.clone(), category.clone(), buttons.clone());
         let (search, heading, stack, scrolled) = (search.clone(), heading.clone(), stack.clone(), scrolled.clone());
         let recent = recent.clone();
+        let grid = grid.clone();
         Rc::new(move || {
             let query = search_key(search.text().trim());
             let shown: Vec<&str> = if !query.is_empty() {
@@ -230,6 +294,10 @@ fn build(app: &gtk4::Application) -> gtk4::ApplicationWindow {
                     None => recent.iter().map(String::as_str).collect(),
                 }
             };
+            let columns = if shown.iter().any(|s| wide.contains(*s)) { 2 } else { COLUMNS };
+            grid.set_min_columns(1);
+            grid.set_max_columns(columns);
+            grid.set_min_columns(columns);
             model.splice(0, model.n_items(), &shown);
             scrolled.vadjustment().set_value(0.0);
             stack.set_visible_child_name(if shown.is_empty() { "empty" } else { "grid" });
@@ -316,9 +384,15 @@ fn build(app: &gtk4::Application) -> gtk4::ApplicationWindow {
     search.add_controller(keys);
     // Al pinchar fuera desaparece, como el de macOS.
     window.connect_is_active_notify(|window| {
-        if !window.is_active() {
-            window.close();
-        }
+        if window.is_active() { return; }
+        // El cierre también quita el foco. Esperar a que GTK termine de retirar
+        // la ventana antes de decidir si el clic fuera aún requiere cerrarla.
+        let weak = window.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(window) = weak.upgrade().filter(|w| w.is_visible() && !w.is_active()) {
+                window.close();
+            }
+        });
     });
     malus_de_ui::modal::keys(window.upcast_ref::<gtk4::Window>(), None);
 
@@ -343,6 +417,15 @@ fn build(app: &gtk4::Application) -> gtk4::ApplicationWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn symbols_are_searchable_by_name_category_and_literal() {
+        let items = symbols();
+        for (query, text) in [("raiz", "√"), ("arrow right", "→"), ("divisa yen", "¥"),
+            ("kaomoji abrazo", "(づ｡◕‿‿◕｡)づ"), ("∫", "∫")] {
+            assert!(items.iter().any(|e| e.text == text && matches(e, &search_key(query))), "{query}");
+        }
+    }
 
     fn table() -> glib::Variant {
         let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();

@@ -676,6 +676,7 @@ disk_eject = "eject a disk"
 firmware = "manage the computer’s firmware"
 
 [emoji]
+kaomoji = "Kaomoji"
 title = "Emoji & Symbols"
 search = "Search"
 results = "Results"

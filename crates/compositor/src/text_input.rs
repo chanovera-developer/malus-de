@@ -28,6 +28,7 @@ pub struct Field {
     pub anchor: usize,
     pub hint: ContentHint,
     pub purpose: ContentPurpose,
+    pub caret: Option<(i32, i32)>,
 }
 
 impl Default for Field {
@@ -38,6 +39,7 @@ impl Default for Field {
             anchor: 0,
             hint: ContentHint::empty(),
             purpose: ContentPurpose::Normal,
+            caret: None,
         }
     }
 }
@@ -65,6 +67,7 @@ struct Pending {
     enabled: Option<bool>,
     surrounding: Option<(String, usize, usize)>,
     content: Option<(ContentHint, ContentPurpose)>,
+    caret: Option<(i32, i32)>,
 }
 
 #[derive(Debug)]
@@ -93,6 +96,9 @@ impl Input {
             field.text = valid.then_some(text);
             field.cursor = cursor;
             field.anchor = anchor;
+        }
+        if let Some(caret) = pending.caret {
+            field.caret = Some(caret);
         }
         if let Some((hint, purpose)) = pending.content {
             field.hint = hint;
@@ -137,6 +143,10 @@ impl TextInputs {
         self.inputs
             .iter_mut()
             .find(|input| input.field.is_some() && same_client(&input.resource, focus))
+    }
+
+    pub fn caret(&mut self) -> Option<(WlSurface, (i32, i32))> {
+        Some((self.focus.clone()?, self.field()?.caret?))
     }
 
     pub fn field(&mut self) -> Option<&Field> {
@@ -223,6 +233,9 @@ impl Dispatch<ZwpTextInputV3, ()> for MalusState {
             zwp_text_input_v3::Request::Disable => input.pending.enabled = Some(false),
             zwp_text_input_v3::Request::SetSurroundingText { text, cursor, anchor } => {
                 input.pending.surrounding = Some((text, cursor.max(0) as usize, anchor.max(0) as usize));
+            }
+            zwp_text_input_v3::Request::SetCursorRectangle { x, y, .. } => {
+                input.pending.caret = Some((x, y));
             }
             zwp_text_input_v3::Request::SetContentType { hint, purpose } => {
                 let hint = match hint {

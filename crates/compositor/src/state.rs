@@ -771,6 +771,7 @@ pub struct MalusState {
     pub key_remap: crate::key_remap::KeyRemap,
     pub colors: crate::color_management::Colors,
     pub capture: crate::pointer_capture::Capture,
+    emoji_anchor: Option<(Instant, Point<i32, Logical>)>,
     pub text_inputs: crate::text_input::TextInputs,
     pub keyboard_light: crate::keyboard_light::KeyboardLight,
     /// Tono de las pantallas: Night Shift y su horario.
@@ -1532,13 +1533,16 @@ pub fn is_get_info_identifier(lower: &str) -> bool {
     lower.contains("branches.info")
 }
 
+const EMOJI_APP_ID: &str = "dev.malus.emoji";
+
 /// Determina si una aplicación debe persistir y restaurar su tamaño/posición en `window_sizes.json`.
 /// Las ventanas de Quick Look y de Vista Previa se dimensionan dinámicamente según el archivo
 /// previsualizado y siempre deben abrirse centradas con su tamaño natural. Las ventanas de
 /// "Obtener información" también usan su tamaño natural y se colocan junto al elemento invocado.
 pub fn should_persist_window_geometry(app_id: &str) -> bool {
     let lower = app_id.trim().to_ascii_lowercase();
-    !is_quicklook_identifier(&lower)
+    lower != EMOJI_APP_ID
+        && !is_quicklook_identifier(&lower)
         && !is_preview_app_identifier(&lower)
         && !is_get_info_identifier(&lower)
 }
@@ -2570,6 +2574,7 @@ impl MalusState {
             key_remap: Default::default(),
             colors: Default::default(),
             capture: Default::default(),
+            emoji_anchor: None,
             text_inputs: Default::default(),
             keyboard_light: Default::default(),
             tone: Default::default(),
@@ -2886,11 +2891,38 @@ impl MalusState {
     ///
     /// Se calcula de forma perezosa porque en `new_toplevel` el cliente todavía no ha
     /// enviado su `app_id`; en el primer commit ya está disponible.
+    pub(crate) fn show_emoji_picker(&mut self) {
+        // Guardar la posición antes de que el selector reciba el foco y el
+        // campo anterior se desactive. El rectángulo es local a la superficie.
+        self.emoji_anchor = self.text_inputs.caret().and_then(|(surface, (x, y))| {
+            let window = self.window_for_surface(&surface)?;
+            let origin = self.space.element_location(&window)? - window.geometry().loc;
+            let point = Point::from((origin.x.checked_add(x)?, origin.y.checked_add(y)?));
+            self.space.outputs().any(|output| {
+                self.space.output_geometry(output).is_some_and(|geo| geo.contains(point))
+            }).then_some((Instant::now(), point))
+        });
+        self.ipc_broadcaster.broadcast(&IpcMessage::ToggleEmojiPicker);
+    }
+
     fn secondary_window_anchor(&mut self, surface: &WlSurface) -> Option<Point<i32, Logical>> {
         if let Some(anchor) = self.secondary_window_anchors.get(surface).copied() {
             return Some(anchor);
         }
         let app_id = app_id_for_surface(surface);
+        if app_id.as_deref() == Some(EMOJI_APP_ID) {
+            let trusted = surface.client().and_then(|client| {
+                crate::client_trust::malus_component(&self.display_handle, &client)
+            });
+            if trusted.as_deref() == Some("malus-de-clipboard-ui") {
+                let anchor = self.emoji_anchor.take()
+                    .filter(|(at, _)| at.elapsed() < Duration::from_secs(5))
+                    .map(|(_, point)| point)
+                    .or_else(|| self.seat.get_pointer().map(|p| p.current_location().to_i32_round()))?;
+                self.secondary_window_anchors.insert(surface.clone(), anchor);
+                return Some(anchor);
+            }
+        }
         // Quick Look siempre va centrado: si ya hay otro, es que se está cerrando para dejarle sitio.
         if app_id.as_deref().is_some_and(|id| is_quicklook_identifier(&id.to_lowercase())) {
             return None;
@@ -4130,7 +4162,7 @@ impl MalusState {
                 }
                 // Edición > Emojis y símbolos: lo abre el gestor del portapapeles.
                 IpcMessage::ToggleEmojiPicker => {
-                    self.ipc_broadcaster.broadcast(&IpcMessage::ToggleEmojiPicker);
+                    self.show_emoji_picker();
                 }
                 IpcMessage::InsertText { text } => {
                     self.pending_text = Some((text, Instant::now()));
@@ -8558,7 +8590,8 @@ fn is_window_tileable(state: &MalusState, window: &smithay::desktop::Window) -> 
     }
     if let Some(id) = app_id_for_surface(surf.as_ref()) {
         let lower = id.to_lowercase();
-        if is_quicklook_identifier(&lower)
+        if lower == EMOJI_APP_ID
+            || is_quicklook_identifier(&lower)
             || is_get_info_identifier(&lower)
             || is_sheet_identifier(&lower)
             || crate::shield::target(&lower).is_some()
@@ -14266,6 +14299,13 @@ mod tests {
         assert!(!super::opaque_reaches_left_edge(Some(&region(212)), geo));
         assert!(super::opaque_reaches_left_edge(Some(&region(0)), geo));
         assert!(!super::opaque_reaches_left_edge(None, geo), "sin región: todo puede ser translúcido");
+    }
+
+    #[test]
+    fn emoji_picker_uses_the_current_anchor_instead_of_saved_geometry() {
+        let id = super::normalize_app_id("dev.malus.Emoji");
+        assert_eq!(id, super::EMOJI_APP_ID);
+        assert!(!super::should_persist_window_geometry(&id));
     }
 
     #[test]

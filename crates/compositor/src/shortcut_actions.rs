@@ -164,7 +164,7 @@ impl MalusState {
             A::Shelf => self.ipc_broadcaster.broadcast(&IpcMessage::ToggleShelf),
             A::PreviousSource => return self.change_input_source(false),
             A::NextSource => return self.change_input_source(true),
-            A::EmojiPicker => self.ipc_broadcaster.broadcast(&IpcMessage::ToggleEmojiPicker),
+            A::EmojiPicker => self.show_emoji_picker(),
             A::ScreenshotFull => self.start_full_screenshot(false),
             A::ScreenshotFullClipboard => self.start_full_screenshot(true),
             A::ScreenshotArea => self.start_area_screenshot(false),
@@ -277,7 +277,7 @@ impl MalusState {
             0 => {
                 self.change_input_source(true);
             }
-            1 => self.ipc_broadcaster.broadcast(&IpcMessage::ToggleEmojiPicker),
+            1 => self.show_emoji_picker(),
             _ => {}
         }
     }
