@@ -1,6 +1,6 @@
 # ADR 0030 — Optimización de memoria RAM global y en equipos con páginas de 16 KiB / ≤ 8 GiB (Apple Silicon y modestos)
 
-- **Estado:** En curso (Fase 1 implementada el 2027-01-02; Fases 2–4 propuestas)
+- **Estado:** En curso (Fases 1 y 2 implementadas el 2027-01-02; Fases 3–4 propuestas)
 - **Fecha:** 2027-01-02
 - **Relacionados:** [ADR 0002](0002-arquitectura-damage-tracking-y-desenfoque-gpu.md) (desenfoque GPU), [ADR 0026](0026-arquitectura-ligera-shell-unificado.md) (shell unificado y demonios headless), [ADR 0027](0027-fluidez-equipos-modestos.md) (fluidez y memoria en equipos modestos)
 
@@ -60,9 +60,18 @@ De este modo, tanto un Mac Apple Silicon de 8 GB como un portátil x86 modesto d
 - [x] En `malus-de-shell`: añadir recorte de montón periódico en baja prioridad (`idle_trim_interval`: 45 s en `Tight`, 90 s en `Standard`), además del recorte a los 10 s del arranque.
 - [x] En `malus-de-compositor`: invocar `release_free_heap()` al cerrar la barra de captura (`screenshot_ui::close`) y aplicar el presupuesto adaptativo en `glass_cache::GlassCache::plan`.
 
-### Fase 2 — Reducir los 4 búferes SHM a pantalla completa del escritorio (~40–60 MiB potenciales) ⏳
-- [ ] Auditar por qué la capa de iconos del escritorio (`crates/wallpaper`) mantiene 4 `/memfd:gdk-wayland` de 15,7 MiB (`62,8 MiB` compartidos entre shell y compositor) cuando hay pocos iconos estáticos en el escritorio.
-- [ ] Evaluar limitar el tamaño de superficie o liberar búferes intermedios cuando no hay interacción en el escritorio, o migrar el renderizado estático de iconos a una sola superficie compacta/estática sin cuádruple buffering SHM.
+### Fase 2 — Reducir los 4 búferes SHM a pantalla completa del escritorio (~60 MiB en Retina 2×) ✅ (2027-01-02)
+- [x] **Diagnóstico exacto:** los 4 `/memfd:gdk-wayland` de `16 032 KiB` (`62,6 MiB` compartidos entre shell y compositor) correspondían a:
+  1. `malus-desktop-widgets` (`2 × 16 032 KiB = 31,3 MiB`), anclada a los 4 bordes incluso con un único widget en reposo.
+  2. `malus-desktop-icons` (`2 × 16 032 KiB = 31,3 MiB`), anclada a los 4 bordes siempre que exista al menos 1 archivo en el escritorio (`~/Escritorio`).
+- [x] **Superficie compacta en `malus-desktop-widgets` (`crates/notifications/src/desktop.rs`, `crates/notifications/src/stage.rs`, `crates/compositor/src/jelly/tiles.rs`):**
+  - En reposo se ancla únicamente a `Top + Left` con la caja mínima que envuelve los widgets activos (+4 px de margen, limitada al monitor), desplazando `layout`, `paint`, `update_input` y puntero por `(origin.x, origin.y)` mientras el cristal y el IPC al compositor permanecen en coordenadas de monitor.
+  - Al entrar en «Editar widgets», arrastrar un widget o recibir uno desde la galería se expande automáticamente a pantalla completa y vuelve a compactarse + `release_free_heap()` al terminar la animación.
+  - En el compositor, `follow_jelly_tiles` suma `layer_geometry(layer).loc` a `input_spots` para mantener coherencia de coordenadas en cualquier modo.
+- [x] **Superficie compacta bajo demanda en `malus-desktop-icons` (`crates/wallpaper/src/on_demand.rs`, `crates/wallpaper/src/lib.rs`, `crates/common/src/ipc.rs`, `crates/compositor/src/desktop_on_demand.rs`):**
+  - Contenedor `ViewportOffset` que mantiene la rejilla `Overlay`/`Fixed` en coordenadas de monitor completo mientras recorta y traslada la superficie Wayland a la caja mínima de los iconos visibles (+16 px de margen) cuando el escritorio está en reposo (si cubre < 85 % de la pantalla).
+  - En `desktop_on_demand.rs`, `hold_desktop_press`, `tick_desktop_on_demand` y `retarget_drag_over_desktop` comprueban que la capa cubra todo el monitor (`layer_covers_output`), expandiéndola de forma transparente al pulsar/arrastrar en espacio vacío o iniciar un DnD y compactándola de nuevo tras 5 s en reposo.
+  - Negociado de forma retrocompatible mediante `compact_supported: bool` (`#[serde(default)]`) en `IpcMessage::DesktopSurfaceNeeded`, de modo que sesiones activas con un compositor anterior siguen funcionando sin cambios hasta el siguiente inicio de sesión.
 
 ### Fase 3 — Consolidación de conexiones D-Bus y paneles perezosos (~15–25 MiB potenciales) ⏳
 - [ ] Compartir una única `zbus::Connection` de sesión por proceso en `malus-de-shell` (hoy 6 hilos `zbus::Connection`), `malus-de-compositor` (hoy 4) y `malus-de-link` (hoy 4).
@@ -84,4 +93,19 @@ Medido tras reiniciar `malus-de-shell` en esta misma sesión (13 s después del 
 | Montón (`[heap]` PSS / Virt) | 28,2 / 30,0 MiB | **25,5 / 26,0 MiB** | **−2,7 MiB PSS / −4,0 MiB virt** |
 | RSS total | 194,5 MiB | **190,5 MiB** | **−4,0 MiB** |
 
-*(Los cambios en `malus-de-compositor`, `malus-de-link`, `malus-de-polkit-agent` y `malus-de-clipboard` ya están instalados en `/usr/local/bin` y entrarán en vigor al iniciar la próxima sesión completa. Como muestra la tabla base, el mayor ahorro pendiente de una sola tacada está en la **Fase 2**: los 4 búferes SHM de 15,7 MiB = **62,8 MiB** de la capa del escritorio en Retina 2×.)*
+*(Los cambios en `malus-de-compositor`, `malus-de-link`, `malus-de-polkit-agent` y `malus-de-clipboard` ya están instalados en `/usr/local/bin` y entrarán en vigor al iniciar la próxima sesión completa.)*
+
+---
+
+## Medición tras Fase 2
+
+Medido en vivo tras instalar `/usr/local/bin/malus-de-shell` y `/usr/local/bin/malus-de-compositor` y reiniciar `malus-de-shell` (con 1 widget mediano y 1 archivo en `~/Escritorio` en pantalla Retina 2× `2560×1600`):
+
+| Métrica | Base | Tras Fase 1 | Tras Fase 2 (en vivo) | Cambio acumulado |
+|---|---:|---:|---:|---:|
+| Búferes SHM de `malus-desktop-widgets` (2× `/memfd:gdk-wayland`) | 31,3 MiB (`2 × 16 032 KiB`) | 31,3 MiB | **1,3 MiB (`2 × 672 KiB`)** | **−30,0 MiB (−95,8 %)** |
+| Total `/memfd:gdk-wayland` compartidos (shell + compositor) | ~64,4 MiB | ~64,4 MiB | **34,9 MiB** (`17,4 MiB` PSS c/u) | **−29,5 MiB inmediatos** |
+| `malus-de-shell` RSS total | 194,5 MiB | 190,5 MiB | **157,2 MiB** | **−37,3 MiB (−19,2 %)** |
+| `malus-de-shell` `Pss_Shmem` | ~32,2 MiB | ~32,2 MiB | **17,5 MiB** | **−14,7 MiB** *(+ otros −14,7 MiB en compositor)* |
+
+*(En esta sesión en vivo sigue corriendo en memoria el compositor previo, que aún no anuncia `compact_supported: true`; al iniciar la próxima sesión con el nuevo `/usr/local/bin/malus-de-compositor`, los 2 búferes restantes de `16 032 KiB` de `malus-desktop-icons` bajarán también de `31,3 MiB` a `~0,6 MiB`, sumando otros **~30,7 MiB** de ahorro hasta **~60,7 MiB** totales solo en Fase 2.)*

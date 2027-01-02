@@ -17,7 +17,7 @@ use smithay::desktop::layer_map_for_output;
 use smithay::input::pointer::{ButtonEvent, MotionEvent};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, SERIAL_COUNTER};
+use smithay::utils::{Logical, Point, Rectangle, Size, SERIAL_COUNTER};
 
 use crate::state::MalusState;
 
@@ -69,6 +69,18 @@ pub(crate) fn monotonic_msec() -> u32 {
     (now.tv_sec as u64 * 1000 + now.tv_nsec as u64 / 1_000_000) as u32
 }
 
+/// Comprueba si la geometría de la capa `malus-desktop-icons` cubre toda la pantalla (en lugar
+/// de estar reducida a la caja compacta de sus iconos).
+fn layer_covers_output(
+    layer_geo: Rectangle<i32, Logical>,
+    output_size: Size<i32, Logical>,
+) -> bool {
+    layer_geo.loc.x <= 1
+        && layer_geo.loc.y <= 1
+        && layer_geo.size.w >= output_size.w.saturating_sub(2)
+        && layer_geo.size.h >= output_size.h.saturating_sub(2)
+}
+
 impl MalusState {
     fn output_at(&self, point: Point<f64, Logical>) -> Option<Output> {
         self.space
@@ -82,17 +94,26 @@ impl MalusState {
     }
 
     /// Superficie del escritorio de `output`, con contenido ya en pantalla, y su posición global.
-    fn mapped_desktop_surface(&self, output: &Output) -> Option<(WlSurface, Point<f64, Logical>)> {
-        let output_loc = self.space.output_geometry(output)?.loc;
+    /// Si `require_full` es `true`, exige además que la capa cubra todo `output` (cuando está en
+    /// modo compacto solo cubre los iconos y debe expandirse para clics en espacio vacío o DnD).
+    fn mapped_desktop_surface(
+        &self,
+        output: &Output,
+        require_full: bool,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let output_geo = self.space.output_geometry(output)?;
         let map = layer_map_for_output(output);
         let layer = map
             .layers()
             .find(|l| l.namespace() == DESKTOP_ICONS_NAMESPACE)?;
-        let loc = map.layer_geometry(layer)?.loc;
+        let layer_geo = map.layer_geometry(layer)?;
+        if require_full && !layer_covers_output(layer_geo, output_geo.size) {
+            return None;
+        }
         let surface = layer.wl_surface().clone();
         with_renderer_surface_state(&surface, |s| s.buffer().is_some())
             .unwrap_or(false)
-            .then(|| (surface, (output_loc + loc).to_f64()))
+            .then(|| (surface, (output_geo.loc + layer_geo.loc).to_f64()))
     }
 
     /// Si `surface` es la ventana del escritorio de una pantalla, sus datos.
@@ -126,7 +147,7 @@ impl MalusState {
             .space
             .outputs()
             .find(|o| o.name() == output)
-            .and_then(|o| self.mapped_desktop_surface(o));
+            .and_then(|o| self.mapped_desktop_surface(o, false));
         // Si mientras tanto otra ventana tomó el foco, se le respeta.
         let taken = self
             .seat
@@ -144,11 +165,16 @@ impl MalusState {
 
     fn request_desktop_surface(&self, output: Option<String>, needed: bool) {
         self.ipc_broadcaster
-            .broadcast(&IpcMessage::DesktopSurfaceNeeded { output, needed });
+            .broadcast(&IpcMessage::DesktopSurfaceNeeded {
+                output,
+                needed,
+                compact_supported: true,
+            });
     }
 
-    /// Pulsación en un punto sin ninguna superficie debajo. Si es el escritorio sin su ventana,
-    /// la retiene, pide la ventana y devuelve `true`: no hay que procesarla más.
+    /// Pulsación en un punto sin ninguna superficie debajo. Si es el escritorio sin su ventana
+    /// (o con la ventana en modo compacto, sin cubrir el espacio vacío), la retiene, pide la
+    /// ventana completa y devuelve `true`: no hay que procesarla más.
     pub fn hold_desktop_press(
         &mut self,
         point: Point<f64, Logical>,
@@ -161,7 +187,7 @@ impl MalusState {
         let Some(output) = self.output_at(point) else {
             return false;
         };
-        if self.mapped_desktop_surface(&output).is_some() {
+        if self.mapped_desktop_surface(&output, true).is_some() {
             return false;
         }
         let output = output.name();
@@ -235,7 +261,7 @@ impl MalusState {
             .outputs()
             .find(|o| o.name() == held.output)
             .cloned()
-            .and_then(|o| self.mapped_desktop_surface(&o));
+            .and_then(|o| self.mapped_desktop_surface(&o, true));
         let expired = held.since.elapsed() > SURFACE_WAIT;
         if self.is_session_locked() || (target.is_none() && expired) {
             self.drop_held_desktop_press();
@@ -318,7 +344,7 @@ impl MalusState {
         let Some(output) = self.output_at(location) else {
             return;
         };
-        if self.mapped_desktop_surface(&output).is_none() {
+        if self.mapped_desktop_surface(&output, true).is_none() {
             return;
         }
         self.desktop_on_demand.retarget_drag = false;
@@ -559,7 +585,16 @@ mod tests {
             .space
             .outputs()
             .find(|o| o.name() == output)
-            .is_some_and(|o| state.mapped_desktop_surface(o).is_some())
+            .is_some_and(|o| state.mapped_desktop_surface(o, false).is_some())
+    }
+
+    #[test]
+    fn layer_covers_output_distinguishes_compact_from_fullscreen() {
+        let out = Size::from((1280, 800));
+        assert!(layer_covers_output(Rectangle::new((0, 0).into(), (1280, 800).into()), out));
+        assert!(layer_covers_output(Rectangle::new((0, 0).into(), (1279, 800).into()), out));
+        assert!(!layer_covers_output(Rectangle::new((1140, 36).into(), (132, 148).into()), out));
+        assert!(!layer_covers_output(Rectangle::new((0, 0).into(), (400, 300).into()), out));
     }
 
     fn desktop_focused(state: &MalusState, output: &str) -> bool {

@@ -106,7 +106,17 @@ impl MalusState {
         if !self.jelly_tiles_enabled() || self.desktop_widgets.widgets(output).is_empty() {
             return;
         }
-        let painted = crate::desktop_widgets::input_spots(layers).unwrap_or_default();
+        let at = layers
+            .layers()
+            .find(|l| l.namespace() == crate::desktop_widgets::NAMESPACE)
+            .and_then(|l| layers.layer_geometry(l))
+            .map(|g| g.loc)
+            .unwrap_or_default();
+        let painted: Vec<_> = crate::desktop_widgets::input_spots(layers)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| Rectangle::new(r.loc + at, r.size))
+            .collect();
         let held = self.desktop_widgets.held(output);
         for id in self.desktop_widgets.widgets(output).iter().map(|w| w.id) {
             let Some(rect) = self.desktop_widgets.shown_at(output, id, &painted) else { continue };

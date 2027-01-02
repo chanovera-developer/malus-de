@@ -40,6 +40,58 @@ const DIM_OMEGA: f64 = 11.0;
 const DIM_INK: f64 = 0.10;
 /// Margen alrededor de cada uno en el que también se recibe el puntero al editar, por el «−».
 const REACH: i32 = 8;
+/// Margen mínimo alrededor de la caja compacta en reposo para evitar recortes por redondeo.
+const COMPACT_PAD: i32 = 4;
+
+/// Geometría activa de la capa `malus-desktop-widgets`: compacta en reposo para no asignar
+/// búferes SHM a pantalla completa y expandida al editar, arrastrar o soltar desde la galería.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SurfaceMode {
+    FullScreen,
+    Compact { x: i32, y: i32, w: i32, h: i32 },
+}
+
+impl SurfaceMode {
+    fn origin(self) -> (i32, i32) {
+        match self {
+            Self::FullScreen => (0, 0),
+            Self::Compact { x, y, .. } => (x, y),
+        }
+    }
+}
+
+/// Calcula la caja mínima que cubre todos los rectángulos `rects` dentro de una pantalla
+/// `monitor` (`width`, `height`), con margen `pad`.
+fn compact_surface_mode(rects: &[Rect], monitor: (i32, i32), pad: i32) -> SurfaceMode {
+    let (mon_w, mon_h) = (monitor.0.max(1), monitor.1.max(1));
+    if rects.is_empty() {
+        return SurfaceMode::FullScreen;
+    }
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for r in rects {
+        min_x = min_x.min(r.x);
+        min_y = min_y.min(r.y);
+        max_x = max_x.max(r.x + r.w);
+        max_y = max_y.max(r.y + r.h);
+    }
+    if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
+        return SurfaceMode::FullScreen;
+    }
+    let x0 = (min_x.floor() as i32 - pad).clamp(0, mon_w - 1);
+    let y0 = (min_y.floor() as i32 - pad).clamp(0, mon_h - 1);
+    let x1 = (max_x.ceil() as i32 + pad).clamp(x0 + 1, mon_w);
+    let y1 = (max_y.ceil() as i32 + pad).clamp(y0 + 1, mon_h);
+    let w = x1 - x0;
+    let h = y1 - y0;
+    if x0 == 0 && y0 == 0 && w >= mon_w && h >= mon_h {
+        SurfaceMode::FullScreen
+    } else {
+        SurfaceMode::Compact { x: x0, y: y0, w, h }
+    }
+}
 
 thread_local! {
     static APP: RefCell<Option<Application>> = const { RefCell::new(None) };
@@ -143,6 +195,10 @@ struct Desk {
     sent: RefCell<Sent>,
     /// Cambia con cada región de entrada: GTK no manda un fotograma en el que no se pinta nada distinto.
     beat: Cell<bool>,
+    /// Modo de superficie solicitado a `gtk4-layer-shell`.
+    mode: Cell<Option<SurfaceMode>>,
+    /// Origen `(x, y)` de la superficie respecto a su monitor en el último tamaño asignado.
+    origin: Cell<(i32, i32)>,
 }
 
 /// Empieza a enseñar los widgets del escritorio.
@@ -238,7 +294,10 @@ pub fn set_editing(on: bool) {
 /// Mientras se arrastra uno desde la galería, todo el escritorio lo recibe.
 pub fn set_receiving(on: bool) {
     if RECEIVING.replace(on) != on {
-        desks().iter().for_each(|d| d.update_input());
+        desks().iter().for_each(|d| {
+            d.update_surface_mode();
+            d.update_input();
+        });
     }
 }
 
@@ -322,15 +381,19 @@ pub fn let_go() {
 impl Desk {
     fn new(app: &Application, monitor: gdk::Monitor) -> Rc<Self> {
         monitors::disconnect_layer_shell_invalidate(&monitor);
-        let window = Window::builder().application(app).decorated(false).css_classes(["nc-desktop"]).build();
+        let window = Window::builder()
+            .application(app)
+            .decorated(false)
+            .resizable(false)
+            .css_classes(["nc-desktop"])
+            .build();
         window.init_layer_shell();
         window.set_monitor(&monitor);
         window.set_layer(Layer::Bottom);
         window.set_namespace("malus-desktop-widgets");
         window.set_keyboard_mode(KeyboardMode::None);
-        for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
-            window.set_anchor(edge, true);
-        }
+        window.set_anchor(Edge::Top, true);
+        window.set_anchor(Edge::Left, true);
         window.set_exclusive_zone(-1);
         window.connect_close_request(|_| glib::Propagation::Stop);
         let view = Stage::new(0, 0);
@@ -352,6 +415,8 @@ impl Desk {
             input: RefCell::default(),
             sent: RefCell::default(),
             beat: Cell::new(false),
+            mode: Cell::new(None),
+            origin: Cell::new((0, 0)),
         });
         this.connect();
         // Otra resolución: los que ya no caben se acercan.
@@ -373,9 +438,9 @@ impl Desk {
 
     fn connect(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.view.set_layout(move |_, _| {
+        self.view.set_layout(move |w, h| {
             if let Some(d) = weak.upgrade() {
-                d.layout();
+                d.layout(w, h);
             }
         });
         let weak = Rc::downgrade(self);
@@ -395,21 +460,26 @@ impl Desk {
         self.view.add_controller(click);
 
         let drag = GestureDrag::new();
-        let begun: Rc<Cell<Option<(u32, f64, f64)>>> = Rc::default();
+        let begun: Rc<Cell<Option<(u32, f64, f64, i32, i32)>>> = Rc::default();
         let (weak, grab) = (Rc::downgrade(self), begun.clone());
         drag.connect_drag_begin(move |_, x, y| {
             // Del widget de la bandeja se cogen sus cosas; por lo demás se mueve, como todos.
-            let found = weak.upgrade().and_then(|d| d.widget_at(x, y));
-            let found = found.filter(|w| EDITING.get() || shelf_widget::grabbed(&w.1, w.2, w.3).is_empty());
-            grab.set(found.map(|w| (w.0, w.2, w.3)));
+            // El grab implícito del botón en Wayland mantiene el origen de la superficie al pulsar
+            // durante todo el arrastre aunque la ventana se expanda después a pantalla completa.
+            let found = weak.upgrade().and_then(|d| {
+                let (ox, oy) = d.origin.get();
+                d.widget_at(x, y).map(|w| (w, ox, oy))
+            });
+            let found = found.filter(|(w, _, _)| EDITING.get() || shelf_widget::grabbed(&w.1, w.2, w.3).is_empty());
+            grab.set(found.map(|(w, ox, oy)| (w.0, w.2, w.3, ox, oy)));
         });
         let (weak, grab) = (Rc::downgrade(self), begun.clone());
         drag.connect_drag_update(move |g, dx, dy| {
-            let Some((d, (id, gx, gy))) = weak.upgrade().zip(grab.get()) else { return };
+            let Some((d, (id, gx, gy, ox, oy))) = weak.upgrade().zip(grab.get()) else { return };
             let Some((x, y)) = g.start_point() else { return };
             if is_carrying() || dx.hypot(dy) >= LIFT_PX {
                 g.set_state(gtk4::EventSequenceState::Claimed);
-                carry(id, &d.monitor, (x + dx, y + dy), (gx, gy));
+                carry(id, &d.monitor, (f64::from(ox) + x + dx, f64::from(oy) + y + dy), (gx, gy));
             }
         });
         drag.connect_drag_end(move |_, _, _| {
@@ -425,7 +495,11 @@ impl Desk {
         let weak = Rc::downgrade(self);
         drop.connect_drop(move |_, _, x, y| {
             let Some((d, c)) = weak.upgrade().zip(carried()) else { return false };
-            d.receive(WidgetItem::new(c.kind, c.size), (x - c.grab.0, y - c.grab.1));
+            let (ox, oy) = d.origin.get();
+            d.receive(
+                WidgetItem::new(c.kind, c.size),
+                (f64::from(ox) + x - c.grab.0, f64::from(oy) + y - c.grab.1),
+            );
             true
         });
         self.view.add_controller(drop);
@@ -494,6 +568,7 @@ impl Desk {
                 s.gone |= !widgets.iter().any(|w| w.item.id == s.item.id);
             }
         }
+        self.update_surface_mode();
         self.show_if_needed();
         self.kick();
         sizes.iter().zip(places).map(|((size, _), (x, y))| Place::new(x, y, size.pixels().0, size.pixels().1)).collect()
@@ -557,7 +632,6 @@ impl Desk {
                 }
             };
             self.state.borrow_mut().slots.push(slot);
-            self.show_if_needed();
         }
         {
             let mut st = self.state.borrow_mut();
@@ -569,6 +643,8 @@ impl Desk {
                 s.y.snap(at.1);
             }
         }
+        self.update_surface_mode();
+        self.show_if_needed();
         self.kick();
     }
 
@@ -606,10 +682,12 @@ impl Desk {
     }
 
     fn widget_at(&self, x: f64, y: f64) -> Option<(u32, WidgetView, f64, f64)> {
+        let (ox, oy) = self.origin.get();
+        let (mx, my) = (x + f64::from(ox), y + f64::from(oy));
         let st = self.state.borrow();
         st.slots.iter().rev().filter(|s| !s.gone && !s.swallowed).find_map(|s| {
             let r = s.rect();
-            r.contains(x, y).then(|| (s.item.id, s.view.clone(), x - r.x, y - r.y))
+            r.contains(mx, my).then(|| (s.item.id, s.view.clone(), mx - r.x, my - r.y))
         })
     }
 
@@ -633,6 +711,85 @@ impl Desk {
 
     // ── Ventana ─────────────────────────────────────────────────────────────────────────────────
 
+    fn desired_mode(&self) -> SurfaceMode {
+        let st = self.state.borrow();
+        let finishing_fullscreen =
+            self.mode.get() == Some(SurfaceMode::FullScreen) && self.ticking.get();
+        if EDITING.get()
+            || RECEIVING.get()
+            || st.held.is_some()
+            || st.editing.pos > 0.004
+            || st.slots.is_empty()
+            || finishing_fullscreen
+        {
+            return SurfaceMode::FullScreen;
+        }
+        let geo = self.monitor.geometry();
+        if geo.width() <= 0 || geo.height() <= 0 {
+            return SurfaceMode::FullScreen;
+        }
+        let mut rects = Vec::with_capacity(st.slots.len() * 2);
+        for s in &st.slots {
+            let (w, h) = s.item.size.pixels();
+            rects.push(Rect::new(s.x.pos, s.y.pos, w, h));
+            rects.push(Rect::new(s.x.target, s.y.target, w, h));
+        }
+        compact_surface_mode(&rects, (geo.width(), geo.height()), COMPACT_PAD)
+    }
+
+    fn update_surface_mode(&self) {
+        if !self.is_needed() {
+            return;
+        }
+        let next = self.desired_mode();
+        let prev = self.mode.get();
+        if prev == Some(next) {
+            return;
+        }
+        let geo = self.monitor.geometry();
+        match next {
+            SurfaceMode::FullScreen => {
+                for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
+                    self.window.set_anchor(edge, true);
+                    self.window.set_margin(edge, 0);
+                }
+                let (w, h) = (geo.width().max(1), geo.height().max(1));
+                self.view.set_natural(w, h);
+                self.window.set_default_size(w, h);
+            }
+            SurfaceMode::Compact { x, y, w, h } => {
+                self.window.set_anchor(Edge::Top, true);
+                self.window.set_anchor(Edge::Left, true);
+                self.window.set_anchor(Edge::Right, false);
+                self.window.set_anchor(Edge::Bottom, false);
+                self.window.set_margin(Edge::Left, x);
+                self.window.set_margin(Edge::Top, y);
+                self.window.set_margin(Edge::Right, 0);
+                self.window.set_margin(Edge::Bottom, 0);
+                self.view.set_natural(w, h);
+                self.window.set_default_size(w, h);
+            }
+        }
+        self.mode.set(Some(next));
+        let same_size = matches!(
+            (prev, next),
+            (Some(SurfaceMode::Compact { w: pw, h: ph, .. }), SurfaceMode::Compact { w, h, .. })
+                if pw == w && ph == h
+        );
+        if !self.window.is_visible() || same_size {
+            self.origin.set(next.origin());
+        }
+        self.input.take();
+        self.view.queue_allocate();
+        self.view.queue_draw();
+        if matches!(prev, Some(SurfaceMode::FullScreen)) && matches!(next, SurfaceMode::Compact { .. }) {
+            // Dar margen a Wayland para soltar los búferes SHM antiguos antes de recortar el heap.
+            glib::timeout_add_local_once(Duration::from_millis(300), || {
+                malus_de_common::memory::release_free_heap();
+            });
+        }
+    }
+
     fn is_needed(&self) -> bool {
         EDITING.get() || !self.state.borrow().slots.is_empty()
     }
@@ -650,7 +807,10 @@ impl Desk {
         if !self.is_needed() && self.window.is_visible() {
             self.window.set_visible(false);
             gtk4::prelude::WidgetExt::unrealize(&self.window);
+            self.mode.set(None);
+            self.origin.set((0, 0));
             self.send_glass(Sent::default());
+            malus_de_common::memory::release_free_heap();
         }
     }
 
@@ -669,6 +829,7 @@ impl Desk {
 
     /// Fuera de los widgets, los clics son del escritorio.
     fn update_input(&self) {
+        let (ox, oy) = self.origin.get();
         let next: Vec<[i32; 4]> = if RECEIVING.get() {
             let geo = self.monitor.geometry();
             vec![[0, 0, geo.width(), geo.height()]]
@@ -678,7 +839,7 @@ impl Desk {
             let place = |s: &Slot| {
                 // Donde se ve: por ella sabe el compositor en qué sitio lo ha pintado este fotograma.
                 let [x, y, w, h] = s.spot();
-                [x - reach, y - reach, w + 2 * reach, h + 2 * reach]
+                [x - ox - reach, y - oy - reach, w + 2 * reach, h + 2 * reach]
             };
             st.slots.iter().filter(|s| !s.gone && !s.swallowed).map(place).collect()
         };
@@ -765,20 +926,40 @@ impl Desk {
             }
             d.ticking.set(false);
             d.hide_if_idle();
+            d.update_surface_mode();
             glib::ControlFlow::Break
         });
     }
 
-    fn layout(&self) {
+    fn layout(&self, alloc_w: i32, alloc_h: i32) {
+        if let Some(mode) = self.mode.get() {
+            let geo = self.monitor.geometry();
+            let matches_mode = match mode {
+                SurfaceMode::FullScreen => {
+                    alloc_w >= geo.width().saturating_sub(2) && alloc_h >= geo.height().saturating_sub(2)
+                }
+                SurfaceMode::Compact { w, h, .. } => {
+                    (alloc_w - w).abs() <= 2 && (alloc_h - h).abs() <= 2
+                }
+            };
+            if matches_mode && self.origin.replace(mode.origin()) != mode.origin() {
+                self.input.take();
+            }
+        }
+        let (ox, oy) = self.origin.get();
+        let (ox_f, oy_f) = (f64::from(ox), f64::from(oy));
         let next = {
             let st = self.state.borrow();
             let mut next = Sent::default();
             for s in &st.slots {
                 let (w, h) = s.item.size.pixels();
-                place(s.view.widget(), Rect::new(s.x.pos, s.y.pos, w, h));
+                place(s.view.widget(), Rect::new(s.x.pos - ox_f, s.y.pos - oy_f, w, h));
                 if s.minus.is_child_visible() {
                     let r = s.rect();
-                    place(&s.minus, Rect::new(r.x + MINUS_AT - MINUS * 0.5, r.y + MINUS_AT - MINUS * 0.5, MINUS, MINUS));
+                    place(
+                        &s.minus,
+                        Rect::new(r.x - ox_f + MINUS_AT - MINUS * 0.5, r.y - oy_f + MINUS_AT - MINUS * 0.5, MINUS, MINUS),
+                    );
                 }
             }
             for s in st.slots.iter().filter(|s| !(s.gone && s.swallowed)) {
@@ -806,6 +987,8 @@ impl Desk {
     }
 
     fn paint(&self, snap: &gtk4::Snapshot) {
+        let (ox, oy) = self.origin.get();
+        let (ox_f, oy_f) = (f64::from(ox), f64::from(oy));
         let st = self.state.borrow();
         let own_glass = own_glass();
         let dark = malus_de_common::config::is_dark_mode_active();
@@ -813,9 +996,12 @@ impl Desk {
         let trace = gdk::RGBA::new(0.0, 0.0, 0.0, if self.beat.get() { 0.008 } else { 0.004 });
         snap.append_color(&trace, &graphene::Rect::new(0.0, 0.0, 1.0, 1.0));
         for s in st.slots.iter().filter(|s| s.a.pos > 0.004) {
-            let (r, k, glass) = (s.rect(), s.grow.pos, is_glass(s.item.kind));
+            let (r_mon, k, glass) = (s.rect(), s.grow.pos, is_glass(s.item.kind));
+            let r = Rect::new(r_mon.x - ox_f, r_mon.y - oy_f, r_mon.w, r_mon.h);
             if own_glass {
-                if let Some(g) = slot_glass(s, dim) {
+                if let Some(mut g) = slot_glass(s, dim) {
+                    g.x -= ox;
+                    g.y -= oy;
                     paint_slab(snap, &g, dark);
                     // Sin el cristal del compositor hace falta algo de tono para leer el texto blanco.
                     let tone = if glass { 1.0 - 0.5 * dim } else { 0.5 * dim };
@@ -918,5 +1104,27 @@ mod tests {
         assert!(Look::from(&cfg).room);
         cfg.widgets_in_stage_manager = false;
         assert!(!Look::from(&cfg).shown && !Look::from(&cfg).room);
+    }
+
+    #[test]
+    fn compact_surface_bounds_shrink_single_and_multiple_widgets() {
+        // Un solo widget mediano en pantalla 1280×800: superficie mínima en vez de pantalla completa.
+        let one = [Rect::new(16.0, 55.57, 338.0, 158.0)];
+        assert_eq!(
+            compact_surface_mode(&one, (1280, 800), COMPACT_PAD),
+            SurfaceMode::Compact { x: 12, y: 51, w: 346, h: 167 }
+        );
+
+        // Varios widgets: cubre su unión con margen y respeta los bordes de la pantalla.
+        let two = [Rect::new(0.0, 38.0, 164.0, 164.0), Rect::new(1120.0, 640.0, 164.0, 164.0)];
+        assert_eq!(
+            compact_surface_mode(&two, (1280, 800), COMPACT_PAD),
+            SurfaceMode::Compact { x: 0, y: 34, w: 1280, h: 766 }
+        );
+
+        // Si cubre toda la pantalla, pasa a FullScreen; sin rects, también FullScreen.
+        let full = [Rect::new(0.0, 0.0, 1280.0, 800.0)];
+        assert_eq!(compact_surface_mode(&full, (1280, 800), COMPACT_PAD), SurfaceMode::FullScreen);
+        assert_eq!(compact_surface_mode(&[], (1280, 800), COMPACT_PAD), SurfaceMode::FullScreen);
     }
 }

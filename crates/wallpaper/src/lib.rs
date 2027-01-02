@@ -643,7 +643,7 @@ fn park_wallpaper_slot(mut slot: WallpaperWindowSlot) -> Vec<ApplicationWindow> 
         slot.window.remove_controller(&kc);
     }
     if slot.role_host.take().is_some() {
-        slot.window.set_child(gtk4::Widget::NONE);
+        slot.presence.clear_host();
     }
     vec![park_layer_window(slot.window)]
 }
@@ -6659,6 +6659,7 @@ fn create_desktop_icons_layer_window(
         .application(application)
         .title(t("wallpaper.window_title_icons"))
         .decorated(false)
+        .resizable(false)
         .css_classes(["malus-desktop-icons-window"])
         .build();
     icons_win.connect_close_request(|_| glib::Propagation::Stop);
@@ -6725,8 +6726,13 @@ fn create_wallpaper_window(
         is_primary,
     );
 
-    window.set_child(Some(&role_host));
-    let presence = on_demand::DesktopWindow::new(&window, monitor, &role_host, is_layer);
+    let presence = on_demand::DesktopWindow::new(
+        &window,
+        monitor,
+        &role_host,
+        (desktop_w, desktop_h),
+        is_layer,
+    );
     WallpaperWindowSlot {
         monitor: monitor.cloned(),
         window,
@@ -8848,8 +8854,12 @@ pub fn attach(application: &Application) {
                         refresh_cached_accent_color();
                         apply_wallpaper_liquid_glass_opacity(opacity);
                     }
-                    malus_de_common::ipc::IpcMessage::DesktopSurfaceNeeded { output, needed } => {
-                        on_demand::set_requested(output, needed);
+                    malus_de_common::ipc::IpcMessage::DesktopSurfaceNeeded {
+                        output,
+                        needed,
+                        compact_supported,
+                    } => {
+                        on_demand::set_requested(output, needed, compact_supported);
                     }
                     malus_de_common::ipc::IpcMessage::ReloadDesktopDockConfig => {
                         refresh_cached_desktop_dock_config();
@@ -9105,7 +9115,7 @@ pub fn attach(application: &Application) {
                                     slot.window.remove_controller(&old_kc);
                                 }
                                 if slot.role_host.take().is_some() {
-                                    slot.window.set_child(gtk4::Widget::NONE);
+                                    slot.presence.clear_host();
                                 }
                             }
                         }
@@ -9160,9 +9170,7 @@ pub fn attach(application: &Application) {
                                 &shortcut_handler_sync,
                                 is_primary,
                             );
-                            slot.window.set_child(Some(&new_host));
-                            slot.presence.track(&new_host);
-                            slot.presence.update();
+                            slot.presence.set_host(&new_host, (dw, dh));
                             slot.role_host = Some(new_host);
                             slot.key_controller = new_kc;
                             slot.desktop_w = dw;

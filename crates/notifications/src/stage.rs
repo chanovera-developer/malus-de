@@ -152,6 +152,12 @@ impl Stage {
         obj
     }
 
+    pub fn set_natural(&self, width: i32, height: i32) {
+        if self.imp().natural.replace((width, height)) != (width, height) {
+            self.queue_resize();
+        }
+    }
+
     pub fn set_layout(&self, f: impl Fn(i32, i32) + 'static) {
         *self.imp().layout.borrow_mut() = Some(Rc::new(f));
     }

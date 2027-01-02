@@ -741,6 +741,10 @@ pub enum IpcMessage {
         #[serde(default)]
         output: Option<String>,
         needed: bool,
+        /// Indica que este compositor expande automáticamente una superficie compacta de
+        /// `malus-desktop-icons` ante pulsaciones fuera de la caja de iconos o arrastres.
+        #[serde(default)]
+        compact_supported: bool,
     },
     /// Notificación de cambio de idioma activo del entorno (`"system"`, `"es"`, `"en"`)
     LanguageChanged { language: String },
@@ -1152,6 +1156,7 @@ impl IpcBroadcaster {
                     if let Ok(json) = serde_json::to_string(&IpcMessage::DesktopSurfaceNeeded {
                         output: None,
                         needed: false,
+                        compact_supported: true,
                     }) {
                         let _ = stream.write_all(format!("{json}\n").as_bytes());
                     }
