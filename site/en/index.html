@@ -573,7 +573,7 @@
     <section class="perf" aria-labelledby="performanceTitle">
       <h2 id="performanceTitle" class="section-head light reveal" data-i18n="perf.title">Rust, end to end.<br><span class="grad">Fast by nature.</span></h2>
       <div class="stats">
-        <div class="stat reveal"><span class="stat-num">16</span><span class="stat-label" data-i18n="perf.s1">specialized crates in one monorepo</span></div>
+        <div class="stat reveal"><span class="stat-num">36</span><span class="stat-label" data-i18n="perf.s1">specialized crates in one monorepo</span></div>
         <div class="stat reveal"><span class="stat-num">0<small>%</small></span><span class="stat-label"
             data-i18n="perf.s2">GPU usage at idle with DRM/KMS idle sleeping</span></div>
         <div class="stat reveal"><span class="stat-num">VSync</span><span class="stat-label"
@@ -954,7 +954,7 @@
               <path d="M8 21h8" />
             </svg></span>
           <h3 data-i18n="ft.1.t">Wayland compositor</h3>
-          <p data-i18n="ft.1.d">Smithay, DRM/KMS, XWayland, Snap Layouts and multi-monitor auto-tiling.</p>
+          <p data-i18n="ft.1.d">Smithay, DRM/KMS, XWayland, Snap Layouts, auto-tiling and GPU window & menu animations.</p>
         </div>
         <div class="feature reveal"><span class="ficon i-gray"><svg viewBox="0 0 24 24">
               <rect x="3" y="3" width="18" height="4" rx="1.5" />
@@ -970,7 +970,7 @@
               <circle cx="16" cy="17.5" r="1" />
             </svg></span>
           <h3 data-i18n="ft.3.t">Floating Dock</h3>
-          <p data-i18n="ft.3.d">Magnification, folder Stacks, window thumbnails and Trash.</p>
+          <p data-i18n="ft.3.d">Magnification, folder Stacks, live icons (mechanical Clock & Terminal) and adaptive icon styles.</p>
         </div>
         <div class="feature reveal"><span class="ficon i-orange"><svg viewBox="0 0 24 24">
               <rect x="3" y="3" width="8" height="8" rx="2" />
@@ -979,14 +979,14 @@
               <rect x="13" y="13" width="8" height="8" rx="2" />
             </svg></span>
           <h3 data-i18n="ft.4.t">Control Center & PollenDrop</h3>
-          <p data-i18n="ft.4.d">Wi-Fi, Bluetooth, sound, Focus and LocalSend v2.1 file sharing.</p>
+          <p data-i18n="ft.4.d">Editable grid, Wi-Fi, Bluetooth, sound, Focus and LocalSend v2.1 file sharing.</p>
         </div>
         <div class="feature reveal"><span class="ficon i-purple"><svg viewBox="0 0 24 24">
               <path d="M12 3a6 6 0 0 0 0 12 6 6 0 0 1 0-12z" />
               <circle cx="12" cy="12" r="9" />
             </svg></span>
-          <h3 data-i18n="ft.5.t">Focus</h3>
-          <p data-i18n="ft.5.d">Scheduled profiles and grouped notifications.</p>
+          <h3 data-i18n="ft.5.t">Focus & alerts</h3>
+          <p data-i18n="ft.5.d">Scheduled profiles, filters, grouped notifications and Notification Center.</p>
         </div>
         <div class="feature reveal"><span class="ficon i-teal"><svg viewBox="0 0 24 24">
               <rect x="3" y="5" width="18" height="14" rx="3" />
@@ -1010,6 +1010,35 @@
             </svg></span>
           <h3 data-i18n="ft.8.t">Mission Control</h3>
           <p data-i18n="ft.8.d">Exposé, virtual spaces and multi-touch gestures.</p>
+        </div>
+        <div class="feature reveal"><span class="ficon i-orange"><svg viewBox="0 0 24 24">
+              <rect x="4" y="3" width="16" height="18" rx="2.5" />
+              <path d="M8 8h8M8 12h8M8 16h5" />
+            </svg></span>
+          <h3 data-i18n="ft.9.t">Native apps suite</h3>
+          <p data-i18n="ft.9.d">Notes (drawing, tables & encryption), Clock with Pomodoro, Contacts (GOA/CardDAV), Preview, Passwords, Terminal and Store.</p>
+        </div>
+        <div class="feature reveal"><span class="ficon i-blue"><svg viewBox="0 0 24 24">
+              <rect x="3" y="3" width="7" height="7" rx="1.8" />
+              <rect x="14" y="3" width="7" height="7" rx="1.8" />
+              <rect x="3" y="14" width="18" height="7" rx="2" />
+            </svg></span>
+          <h3 data-i18n="ft.10.t">Widgets & Drop Shelf</h3>
+          <p data-i18n="ft.10.d">28 widgets on the desktop and Notification Center, plus a floating shelf when you shake what you drag.</p>
+        </div>
+        <div class="feature reveal"><span class="ficon i-green"><svg viewBox="0 0 24 24">
+              <rect x="2" y="7" width="17" height="10" rx="2" />
+              <path d="M21 10v4M6 12h7" />
+            </svg></span>
+          <h3 data-i18n="ft.11.t">Displays & power</h3>
+          <p data-i18n="ft.11.d">TrueSize 1:1, visual monitor matching, ICC profiles, Night Shift, VRR, HDR10 and battery with optimized charging & history.</p>
+        </div>
+        <div class="feature reveal"><span class="ficon i-purple"><svg viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-4-4M11 8v6M8 11h6" />
+            </svg></span>
+          <h3 data-i18n="ft.12.t">Canopy & optional assistant</h3>
+          <p data-i18n="ft.12.d">Reactive file and menu search with an optional assistant (Claude, ChatGPT, Gemini or Ollama).</p>
         </div>
       </div>
     </section>
@@ -1066,7 +1095,7 @@ rm -rf ~/.config/malus-de</pre>
         <li>XWayland</li>
         <li>Polkit</li>
       </ul>
-      <p class="section-sub light small reveal" data-i18n="in.tested">Mainly tested on Fedora 45. On NixOS? Support is experimental: <a href="https://github.com/chanovera-developer/malus-de/blob/main/docs/NIXOS.md" rel="noopener noreferrer">follow the guide</a>.</p>
+      <p class="section-sub light small reveal" data-i18n="in.tested">Mainly tested on Fedora 45 and compatible with Fedora Asahi Remix (Apple Silicon). On NixOS? Support is experimental: <a href="https://github.com/chanovera-developer/malus-de/blob/main/docs/NIXOS.md" rel="noopener noreferrer">follow the guide</a>.</p>
 
       <!-- Guía rápida de atajos -->
       <div class="shortcuts-card reveal" aria-labelledby="shortcutsHeading">
@@ -1107,20 +1136,20 @@ rm -rf ~/.config/malus-de</pre>
           <p class="section-sub" data-i18n="st.sub">Malus DE is a functional prototype in active maturation and stabilization. Its core infrastructure already runs daily in testing, though it is not yet intended as a drop-in stable production desktop on every machine.</p>
         </div>
 
-        <div class="status-meter reveal" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="51"
+        <div class="status-meter reveal" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"
           data-i18n-aria-label="st.meter.aria" aria-label="Malus DE milestone progress">
           <div class="status-meter-top">
-            <span class="status-meter-title" data-i18n="st.meter.title">Technical progress across milestones (M1 – M36)</span>
+            <span class="status-meter-title" data-i18n="st.meter.title">Technical progress across milestones (M1 – M37)</span>
             <div class="status-meter-counts">
               <span class="sm-pill done" data-i18n="st.meter.done">18 completed</span>
-              <span class="sm-pill wip" data-i18n="st.meter.wip">12 in progress</span>
-              <span class="sm-pill plan" data-i18n="st.meter.plan">5 planned</span>
+              <span class="sm-pill wip" data-i18n="st.meter.wip">14 in progress</span>
+              <span class="sm-pill plan" data-i18n="st.meter.plan">4 planned</span>
             </div>
           </div>
           <div class="status-bar" aria-hidden="true">
-            <span class="sb-done" style="width:51.4%"></span>
-            <span class="sb-wip" style="width:34.3%"></span>
-            <span class="sb-plan" style="width:14.3%"></span>
+            <span class="sb-done" style="width:50.0%"></span>
+            <span class="sb-wip" style="width:38.9%"></span>
+            <span class="sb-plan" style="width:11.1%"></span>
           </div>
         </div>
 
@@ -1129,11 +1158,11 @@ rm -rf ~/.config/malus-de</pre>
             <span class="status-tag done" data-i18n="st.c1.tag">Working today</span>
             <h3 data-i18n="st.c1.title">Daily foundation built</h3>
             <ul>
-              <li data-i18n="st.c1.l1">Smithay Wayland compositor (DRM/KMS + XWayland), Snap Layouts and auto-tiling.</li>
-              <li data-i18n="st.c1.l2">Global menu, Top Bar, Control Center and floating Dock with Stacks.</li>
-              <li data-i18n="st.c1.l3">Branches v0.2.0-beta.1 with 4 views, F3 split screen, Quick Look, OCR and Rust terminal.</li>
-              <li data-i18n="st.c1.l4">Reactive Canopy, Focus Modes, notifications, Clipboard, TrueSize 1:1 and bilingual Settings.</li>
-              <li data-i18n="st.c1.l5">The screen dims, turns off and locks by itself, and the menu bar shows when an app uses the camera or microphone.</li>
+              <li data-i18n="st.c1.l1">Smithay Wayland compositor (DRM/KMS + XWayland), Snap Layouts, auto-tiling and GPU window & menu animations.</li>
+              <li data-i18n="st.c1.l2">Global menu, Top Bar, editable Control Center, 28 widgets and floating Dock with Stacks & adaptive live icons.</li>
+              <li data-i18n="st.c1.l3">Native apps: Branches v0.2.0-beta.1, Notes, Clock, Contacts, Preview, Passwords, Terminal and Store.</li>
+              <li data-i18n="st.c1.l4">Reactive Canopy with optional assistant, Focus, Drop Shelf, Clipboard, TrueSize 1:1 and bilingual Settings.</li>
+              <li data-i18n="st.c1.l5">Battery (10-day history, per-app usage & optimized charging), Night Shift, ICC profiles and camera/mic indicators.</li>
             </ul>
           </article>
 
@@ -1141,10 +1170,10 @@ rm -rf ~/.config/malus-de</pre>
             <span class="status-tag wip" data-i18n="st.c2.tag">Stabilizing</span>
             <h3 data-i18n="st.c2.title">Real-world validation</h3>
             <ul>
-              <li data-i18n="st.c2.l1">Testing across varied hardware, GPUs and external multi-monitor setups.</li>
+              <li data-i18n="st.c2.l1">Physical validation of per-display VRR & HDR10, varied GPUs and multi-monitor setups.</li>
               <li data-i18n="st.c2.l2">PollenDrop (LocalSend v2.1), Graft and Android phone, pending tests on real devices.</li>
-              <li data-i18n="st.c2.l3">Lid close, automatic suspend and Night Shift.</li>
-              <li data-i18n="st.c2.l4">Accessibility zoom and reduced motion across the whole system.</li>
+              <li data-i18n="st.c2.l3">Lid close with external displays, Wake-on-LAN and HDR10→SDR switching on battery.</li>
+              <li data-i18n="st.c2.l4">In-session on-screen keyboard (screen zoom and reduced motion already work in the compositor).</li>
             </ul>
           </article>
 
@@ -1194,7 +1223,7 @@ rm -rf ~/.config/malus-de</pre>
           <details class="faq-item reveal">
             <summary data-i18n="faq.q3">Which distributions does the installer support?</summary>
             <div class="faq-body">
-              <p data-i18n="faq.a3">Primary validation runs on Fedora 45, and <code>automate-install.sh</code> automatically detects Fedora/RHEL, Arch Linux, Debian, Ubuntu and derivatives to install dependencies and build in Release mode. NixOS support is experimental: you declare it in your system configuration instead of using this installer.</p>
+              <p data-i18n="faq.a3">Primary validation runs on Fedora 45 (including Fedora Asahi Remix on Apple Silicon), and <code>automate-install.sh</code> automatically detects Fedora/RHEL, Arch Linux, Debian, Ubuntu and derivatives to install dependencies and build in Release mode. NixOS support is experimental: you declare it in your system configuration instead of using this installer.</p>
             </div>
           </details>
           <details class="faq-item reveal">
