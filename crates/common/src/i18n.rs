@@ -211,6 +211,7 @@ const ES_SOURCES: &[(&str, &str)] = &[
     ("preview", include_str!("../locales/es/preview.toml")),
     ("notes", include_str!("../locales/es/notes.toml")),
     ("clock", include_str!("../locales/es/clock.toml")),
+    ("camera", include_str!("../locales/es/camera.toml")),
     ("contacts", include_str!("../locales/es/contacts.toml")),
     ("widgets", include_str!("../locales/es/widgets.toml")),
 ];
@@ -237,6 +238,7 @@ const EN_SOURCES: &[(&str, &str)] = &[
     ("preview", include_str!("../locales/en/preview.toml")),
     ("notes", include_str!("../locales/en/notes.toml")),
     ("clock", include_str!("../locales/en/clock.toml")),
+    ("camera", include_str!("../locales/en/camera.toml")),
     ("contacts", include_str!("../locales/en/contacts.toml")),
     ("widgets", include_str!("../locales/en/widgets.toml")),
 ];

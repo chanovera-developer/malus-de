@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=Camera
+Name[es]=Cámara
+GenericName=Camera
+GenericName[es]=Cámara
+Comment=Take photos and record videos with your webcam
+Comment[es]=Toma fotos y graba vídeos con la cámara del dispositivo
+Exec=malus-de-camera
+Icon=dev.malus.Camera
+Terminal=false
+Type=Application
+StartupNotify=true
+StartupWMClass=dev.malus.Camera
+Categories=AudioVideo;Video;Photography;GTK;
+Keywords=Camera;Webcam;Photo;Video;Booth;Snapshot;Record;Malus;
+Keywords[es]=Cámara;Webcam;Foto;Vídeo;Video;Capturar;Grabar;Malus;

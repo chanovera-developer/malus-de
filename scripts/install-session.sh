@@ -66,6 +66,7 @@ BINARIES=(
     "malus-de-passwords"
     "malus-de-preview"
     "malus-de-notes"
+    "malus-de-camera"
     "malus-de-clock"
     "malus-de-contacts"
     "malus-de-store"
@@ -186,6 +187,11 @@ if [ -f "$PROJECT_DIR/data/dev.malus.Notes.desktop" ]; then
     chmod 644 /usr/share/applications/dev.malus.Notes.desktop
     echo "   ✔ /usr/share/applications/dev.malus.Notes.desktop"
 fi
+if [ -f "$PROJECT_DIR/data/dev.malus.Camera.desktop" ]; then
+    cp -f "$PROJECT_DIR/data/dev.malus.Camera.desktop" /usr/share/applications/dev.malus.Camera.desktop
+    chmod 644 /usr/share/applications/dev.malus.Camera.desktop
+    echo "   ✔ /usr/share/applications/dev.malus.Camera.desktop"
+fi
 if [ -f "$PROJECT_DIR/data/dev.malus.Clock.desktop" ]; then
     cp -f "$PROJECT_DIR/data/dev.malus.Clock.desktop" /usr/share/applications/dev.malus.Clock.desktop
     chmod 644 /usr/share/applications/dev.malus.Clock.desktop
@@ -269,6 +275,17 @@ if [ -f "$PROJECT_DIR/data/icons/notes-logo.svg" ]; then
         gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
     fi
     echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Notes.svg"
+fi
+if [ -f "$PROJECT_DIR/data/icons/camera-logo.svg" ]; then
+    mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps
+    cp -f "$PROJECT_DIR/data/icons/camera-logo.svg" /usr/share/icons/hicolor/scalable/apps/dev.malus.Camera.svg
+    chmod 644 /usr/share/icons/hicolor/scalable/apps/dev.malus.Camera.svg
+    cp -f "$PROJECT_DIR/data/icons/camera-logo.svg" /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Camera.svg
+    chmod 644 /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Camera.svg
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    fi
+    echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Camera.svg"
 fi
 if [ -f "$PROJECT_DIR/data/icons/clock-logo.svg" ]; then
     mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps

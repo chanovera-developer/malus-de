@@ -2593,6 +2593,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "malus-de-camera"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "gdk-pixbuf",
+ "gio",
+ "glib",
+ "gtk4",
+ "libadwaita",
+ "libc",
+ "malus-de-common",
+ "malus-de-ui",
+ "png",
+ "serde",
+ "toml 0.8.23",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
 name = "malus-de-canopy"
 version = "0.1.0"
 dependencies = [

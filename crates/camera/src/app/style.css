@@ -1,0 +1,305 @@
+/* Cámara — diseño sin bordes y minimalista para Malus DE */
+
+window.malus-camera-window,
+window.malus-camera-window.background {
+    background-color: #000000;
+    color: rgba(255, 255, 255, 0.94);
+    font-size: 13px;
+}
+
+/* Cabecera flotante transparente sobre el vídeo (alto canónico 53px y 8px al borde). */
+.cam-top-bar {
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0.0));
+    transition: opacity 260ms ease;
+}
+
+.cam-bottom-scrim {
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.52) 0%, rgba(0, 0, 0, 0.16) 62%, rgba(0, 0, 0, 0.0) 100%);
+    padding: 28px 20px 16px 20px;
+    transition: opacity 260ms ease;
+}
+
+.cam-chrome-idle {
+    opacity: 0;
+}
+
+/* Cápsula squircle Liquid Glass arriba a la derecha (concéntrica con la esquina de ventana). */
+box.cam-menu-pill {
+    padding: 4px;
+    min-height: 29px;
+}
+
+button.cam-menu-btn,
+button.cam-menu-btn:hover,
+button.cam-menu-btn:active {
+    min-width: 29px;
+    min-height: 29px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+    color: rgba(255, 255, 255, 0.90);
+}
+
+button.cam-menu-btn:hover {
+    color: #ffffff;
+}
+
+/* Pequeña insignia activa junto al menú (temporizador o filtro activo) */
+box.cam-active-pill-box {
+    padding: 4px;
+    min-height: 29px;
+}
+
+button.cam-active-pill,
+button.cam-active-pill:hover,
+button.cam-active-pill:active {
+    min-height: 29px;
+    padding: 0 10px;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: #ffd60a;
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: none;
+    outline: none;
+}
+
+/* Títulos de sección y filas del menú emergente (adaptan su color al tema del globo). */
+window.malus-camera-window popover.mui-bubble button.mui-menu-row label {
+    font-size: 13px;
+}
+
+window.malus-camera-window popover.mui-bubble label.mui-bubble-heading {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: alpha(currentColor, 0.55);
+    padding: 4px 10px 3px 10px;
+    margin-bottom: 1px;
+}
+
+/* Indicador flotante de grabación */
+.cam-rec-badge {
+    margin-top: 12px;
+    padding: 4px 12px;
+    border-radius: 9999px;
+    background-color: rgba(18, 18, 22, 0.68);
+    border: 1px solid rgba(255, 69, 58, 0.48);
+}
+
+.cam-rec-dot {
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 9999px;
+    background-color: #ff3b30;
+}
+
+.cam-rec-dot.dim {
+    opacity: 0.30;
+}
+
+.cam-rec-time {
+    font-family: monospace;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+/* Cápsula mínima Foto / Vídeo */
+.cam-mode-switch {
+    padding: 3px;
+    border-radius: 9999px;
+    background-color: rgba(18, 18, 22, 0.50);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+button.cam-mode-icon {
+    min-width: 34px;
+    min-height: 30px;
+    padding: 0 8px;
+    border-radius: 9999px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: rgba(255, 255, 255, 0.62);
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+button.cam-mode-icon:hover {
+    color: rgba(255, 255, 255, 0.94);
+}
+
+button.cam-mode-icon.active {
+    background-color: rgba(255, 255, 255, 0.20);
+    color: #ffffff;
+}
+
+/* Disparador minimalista */
+button.cam-shutter-btn {
+    min-width: 62px;
+    min-height: 62px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+}
+
+/* Miniatura flotante de última captura */
+button.cam-thumb-btn {
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0;
+    border-radius: 11px;
+    background-color: rgba(18, 18, 22, 0.46);
+    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    overflow: hidden;
+    box-shadow: none;
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+button.cam-thumb-btn:hover {
+    border-color: rgba(255, 255, 255, 0.72);
+    background-color: rgba(28, 28, 34, 0.68);
+}
+
+/* Tira flotante de filtros */
+.cam-filter-strip {
+    margin-bottom: 10px;
+    padding: 4px 6px;
+    border-radius: 9999px;
+    background-color: rgba(14, 14, 18, 0.66);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+button.cam-filter-chip {
+    padding: 4px 10px;
+    border-radius: 9999px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: rgba(255, 255, 255, 0.76);
+    font-size: 11.5px;
+    font-weight: 600;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+button.cam-filter-chip:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+}
+
+button.cam-filter-chip.active {
+    background-color: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+}
+
+/* Tira flotante de galería */
+.cam-gallery-floating {
+    margin-bottom: 10px;
+    padding: 6px 10px;
+    border-radius: 16px;
+    background-color: rgba(14, 14, 18, 0.70);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+button.cam-film-item {
+    padding: 2px;
+    border-radius: 9px;
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1.5px solid transparent;
+    box-shadow: none;
+}
+
+button.cam-film-item:hover {
+    border-color: rgba(255, 255, 255, 0.55);
+}
+
+button.cam-film-item.selected {
+    border-color: #ffd60a;
+}
+
+.cam-video-pill {
+    padding: 1px 5px;
+    margin: 3px;
+    border-radius: 9999px;
+    background-color: rgba(0, 0, 0, 0.74);
+    color: #ffffff;
+    font-size: 9px;
+    font-weight: 700;
+}
+
+.cam-gallery-empty {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.56);
+    padding: 8px 14px;
+}
+
+/* Barra flotante en vista de revisión */
+.cam-review-bar {
+    margin-bottom: 18px;
+    padding: 5px 8px;
+    border-radius: 9999px;
+    background-color: rgba(14, 14, 18, 0.74);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+button.cam-review-btn {
+    padding: 6px 12px;
+    border-radius: 9999px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: rgba(255, 255, 255, 0.92);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+button.cam-review-btn:hover {
+    background-color: rgba(255, 255, 255, 0.15);
+}
+
+button.cam-review-btn.destructive:hover {
+    background-color: rgba(255, 69, 58, 0.30);
+    color: #ff6961;
+}
+
+/* Estado sin cámara / error / conectando */
+.cam-status-box {
+    padding: 36px;
+}
+
+.cam-status-icon {
+    color: rgba(255, 255, 255, 0.36);
+    margin-bottom: 6px;
+}
+
+.cam-status-title {
+    font-size: 17px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.90);
+}
+
+.cam-status-desc {
+    font-size: 12.5px;
+    color: rgba(255, 255, 255, 0.56);
+}
+
+button.cam-retry-btn {
+    margin-top: 10px;
+    padding: 7px 18px;
+    border-radius: 9999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    background-color: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+button.cam-retry-btn:hover {
+    background-color: rgba(255, 255, 255, 0.24);
+}
