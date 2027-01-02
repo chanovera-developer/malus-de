@@ -659,6 +659,15 @@ pub enum IpcMessage {
         #[serde(default)]
         zoomed: Option<bool>,
     },
+    /// Muestra u oculta el teclado de accesibilidad en pantalla dentro de la sesión
+    SetOnScreenKeyboard {
+        visible: bool,
+    },
+    /// Inyecta una pulsación o liberación de tecla (código evdev) desde el teclado en pantalla
+    InjectVirtualKey {
+        keycode: u32,
+        pressed: bool,
+    },
     /// Solicitud de cambio en vivo de la distribución de teclado XKB (ej. "latam", "es", "us")
     SetKeyboardLayout {
         layout: String,

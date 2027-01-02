@@ -425,6 +425,23 @@ impl MalusState {
             self.wanted_terminal = terminal;
         }
     }
+
+    /// Inyecta una tecla virtual (código evdev) desde el teclado de accesibilidad en pantalla.
+    pub fn inject_virtual_key(&mut self, evdev_code: u32, pressed: bool) {
+        self.note_user_activity();
+        let Some(keyboard) = self.seat.get_keyboard() else { return };
+        let key_state = if pressed { KeyState::Pressed } else { KeyState::Released };
+        crate::shortcuts::dispatch_keyboard_input(
+            self,
+            &keyboard,
+            Keycode::new(evdev_code.saturating_add(8)),
+            key_state,
+            SERIAL_COUNTER.next_serial(),
+            now_msec(),
+            |_vt| {},
+            |_reason| {},
+        );
+    }
 }
 
 #[cfg(test)]

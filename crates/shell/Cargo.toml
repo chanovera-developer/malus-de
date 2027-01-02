@@ -17,6 +17,7 @@ malus-de-dock = { path = "../dock" }
 malus-de-notifications = { path = "../notifications" }
 malus-de-wallpaper = { path = "../wallpaper" }
 gtk4.workspace = true
+gtk4-layer-shell.workspace = true
 libadwaita.workspace = true
 gio.workspace = true
 glib.workspace = true

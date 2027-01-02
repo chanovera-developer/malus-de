@@ -177,7 +177,7 @@ controls! {
     FullKeyboardAccess "full_keyboard_access" A11yMotor (1, 1), BUTTON, false;
     VoiceControl "voice_control" A11yMotor (1, 1), BUTTON, false;
     HeadPointer "head_pointer" A11yMotor (1, 1), BUTTON, false;
-    OnScreenKeyboard "on_screen_keyboard" A11yMotor (1, 1), BUTTON, false;
+    OnScreenKeyboard "on_screen_keyboard" A11yMotor (1, 1), BUTTON, true;
     SlowKeys "slow_keys" A11yMotor (1, 1), BUTTON, false;
     MouseKeys "mouse_keys" A11yMotor (1, 1), BUTTON, false;
     StickyKeys "sticky_keys" A11yMotor (1, 1), BUTTON, false;

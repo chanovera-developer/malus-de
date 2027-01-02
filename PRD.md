@@ -329,7 +329,7 @@ M1–M25 conservan su número original. M26–M37 recogen lo que se añadió des
 | **M21** | Métodos de entrada, emojis y juegos | 🟡 | Selector ampliado y protocolos de puntero implementados. Faltan los métodos de entrada externos y pruebas en aplicaciones. |
 | **M22** | Concentración y avisos | ✅ | |
 | **M23** | Ajustes completos y privacidad | 🟡 | Hechos los paneles, polkit propio, huella, permisos por app, modo hermético y los avisos de cámara, micrófono y pantalla compartida. |
-| **M24** | Accesibilidad | 🟡 | Hechos mezclador, lector de pantalla, reducir transparencia, reducir movimiento en todo el sistema, zoom de pantalla, tecleado fácil, teclas lentas y teclas para el mouse; falta el teclado en pantalla dentro de la sesión. |
+| **M24** | Accesibilidad | ✅ | Mezclador por app, lector de pantalla, reducir transparencia, reducir movimiento en todo el sistema, zoom (pantalla completa, dividida, imagen dentro de otra y gesto de trackpad), tecleado fácil con indicador HUD, teclas lentas, teclas para el mouse y teclado en pantalla dentro de la sesión. |
 | **M25** | Navegador | 📋 | Sin empezar ([Anexo A](#anexo-a-plan-del-navegador-m25)). |
 | **M26** | Graft y continuidad entre equipos | 🟡 | Implementado para dos equipos; falta probarlo en equipos reales y admitir un tercero ([ADR 0018](docs/decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md), [0025](docs/decisiones/0025-continuidad-espacial-control-pantalla-ventana.md)). |
 | **M27** | Teléfono Android | 🟡 | Implementado; faltan pruebas con teléfonos y los paquetes ([ADR 0019](docs/decisiones/0019-telefono-android-duplicacion-y-continuidad.md)). |
@@ -389,7 +389,7 @@ El [ADR 0031](docs/decisiones/0031-vrr-y-hdr10-por-pantalla.md) detalla las prue
 - **[Emojis y símbolos](docs/decisiones/0034-selector-emojis-y-simbolos.md).** `Ctrl + Super + Espacio` abre el selector junto al cursor de texto o, si falta su ubicación, junto al puntero. Admite búsqueda en español e inglés, símbolos matemáticos, flechas, divisas y kaomojis.
 - **[Juegos y escritorio remoto](docs/decisiones/0033-puntero-relativo-y-restricciones.md).** El compositor admite `pointer-constraints-v1` y `relative-pointer-v1`. `Super + Esc` libera el puntero. Falta validar la captura en juegos nativos, XWayland y clientes remotos.
 - **Privacidad:** avisos activos para cámara (incluyendo la del teléfono por PipeWire sin `v4l2loopback`), micrófono y pantalla compartida; faltan pruebas con apps Flatpak y cámara en PipeWire.
-- **Accesibilidad:** reducir movimiento cubre todo el sistema (compositor, shell y aplicaciones GTK), el tecleado fácil muestra el indicador flotante de modificadores retenidos y bloqueados, y el zoom admite pantalla completa, pantalla dividida, imagen dentro de otra y gesto en el trackpad; queda pendiente el teclado en pantalla dentro de la sesión. El detalle está en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
+- **Accesibilidad (M24 ✅):** completado el núcleo de accesibilidad (reducir movimiento en todo el sistema, indicador HUD de teclas retenidas, zoom en los tres estilos con gesto en el trackpad y teclado en pantalla dentro de la sesión). Las funciones futuras con ASR local o DSP siguen listadas en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
 
 ### 5.5. Ajustes que se guardan pero no hacen nada
 

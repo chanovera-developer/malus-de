@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tracing::info;
 
+mod onscreen_keyboard;
+
 static SHELL_ATTACHED: AtomicBool = AtomicBool::new(false);
 static LANG_RESTARTING: AtomicBool = AtomicBool::new(false);
 
@@ -59,19 +61,32 @@ fn setup_reduce_motion_sync() {
     }
 }
 
+enum ShellIpcEvent {
+    LanguageChanged(String),
+    OnScreenKeyboard(bool),
+    KeyboardLayoutChanged,
+}
+
 fn spawn_language_restart_watcher() {
-    let (tx, rx) = async_channel::bounded::<String>(2);
+    let (tx, rx) = async_channel::bounded::<ShellIpcEvent>(16);
     std::thread::Builder::new()
         .name("malus-shell-lang-ipc".to_string())
         .spawn(move || loop {
             if let Ok(stream) = connect_ipc_socket() {
                 let reader = BufReader::new(stream);
                 for line in reader.lines().map_while(Result::ok) {
-                    if let Ok(IpcMessage::LanguageChanged { language }) =
-                        serde_json::from_str::<IpcMessage>(&line)
-                    {
-                        let _ = tx.send_blocking(language);
-                        return;
+                    match serde_json::from_str::<IpcMessage>(&line) {
+                        Ok(IpcMessage::LanguageChanged { language }) => {
+                            let _ = tx.send_blocking(ShellIpcEvent::LanguageChanged(language));
+                            return;
+                        }
+                        Ok(IpcMessage::SetOnScreenKeyboard { visible }) => {
+                            let _ = tx.send_blocking(ShellIpcEvent::OnScreenKeyboard(visible));
+                        }
+                        Ok(IpcMessage::KeyboardLayoutChanged { .. }) => {
+                            let _ = tx.send_blocking(ShellIpcEvent::KeyboardLayoutChanged);
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -80,18 +95,29 @@ fn spawn_language_restart_watcher() {
         .ok();
 
     glib::MainContext::default().spawn_local(async move {
-        if let Ok(language) = rx.recv().await {
-            if LANG_RESTARTING.swap(true, Ordering::SeqCst) {
-                return;
+        while let Ok(event) = rx.recv().await {
+            match event {
+                ShellIpcEvent::LanguageChanged(language) => {
+                    if LANG_RESTARTING.swap(true, Ordering::SeqCst) {
+                        return;
+                    }
+                    info!(
+                        "🌐 [Shell] IPC LanguageChanged recibido ({language}) — coordinando reinicio unificado"
+                    );
+                    malus_de_common::i18n::reload_from_disk();
+                    // Esperar a que Top Bar, Dock y Notificaciones completen sus fundidos (165–180 ms).
+                    glib::timeout_add_local_once(Duration::from_millis(210), || {
+                        malus_de_common::i18n::exec_restart_self();
+                    });
+                    return;
+                }
+                ShellIpcEvent::OnScreenKeyboard(visible) => {
+                    onscreen_keyboard::set_visible(visible);
+                }
+                ShellIpcEvent::KeyboardLayoutChanged => {
+                    onscreen_keyboard::notify_layout_changed();
+                }
             }
-            info!(
-                "🌐 [Shell] IPC LanguageChanged recibido ({language}) — coordinando reinicio unificado"
-            );
-            malus_de_common::i18n::reload_from_disk();
-            // Esperar a que Top Bar, Dock y Notificaciones completen sus fundidos (165–180 ms).
-            glib::timeout_add_local_once(Duration::from_millis(210), || {
-                malus_de_common::i18n::exec_restart_self();
-            });
         }
     });
 }
@@ -153,6 +179,8 @@ fn main() {
         malus_de_shelf::attach(app);
         // 6. Tiempo en pantalla: apunta el uso y tapa lo que no toca usar
         malus_de_screen_time::attach(app);
+        // 7. Teclado de accesibilidad en pantalla (construcción bajo demanda)
+        onscreen_keyboard::attach(app);
 
         spawn_language_restart_watcher();
 

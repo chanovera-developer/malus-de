@@ -51,7 +51,7 @@ El indicador visual de teclas retenidas (`sticky_keys_hud.rs`) también se rende
 
 El zoom del compositor (`zoom.rs`) admite ya los tres estilos configurables desde Ajustes (*Pantalla completa*, *Pantalla dividida* e *Imagen dentro de otra*) y el gesto de trackpad (doble toque con tres dedos para alternar y pellizco con tres dedos para ajustar el aumento).
 
-Queda «por implementar» el teclado en pantalla dentro de la sesión; el de la ventana de inicio (`crates/session-lock/src/screen_keyboard.rs`) escribe solo en sus propios campos.
+El teclado de accesibilidad en pantalla dentro de la sesión (`crates/shell/src/onscreen_keyboard.rs`) se crea bajo demanda como capa flotante `Layer::Overlay` sin foco (`KeyboardMode::None`), adapta sus etiquetas a la distribución XKB activa, ofrece modificadores de tres estados (`Off`/`Latched`/`Locked`) y flechas, y envía pulsaciones reales al compositor mediante `IpcMessage::InjectVirtualKey`, funcionando en cualquier aplicación (Wayland, XWayland, terminal, navegadores). El de la ventana de acceso (`crates/session-lock/src/screen_keyboard.rs`) sigue integrado en la pantalla de inicio de sesión.
 
 ---
 

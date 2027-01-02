@@ -4334,6 +4334,14 @@ impl MalusState {
                         self.zoom.show(on);
                     }
                 }
+                IpcMessage::SetOnScreenKeyboard { visible } => {
+                    tracing::info!("📥 IPC SetOnScreenKeyboard recibido: visible={visible}");
+                    self.ipc_broadcaster
+                        .broadcast(&IpcMessage::SetOnScreenKeyboard { visible });
+                }
+                IpcMessage::InjectVirtualKey { keycode, pressed } => {
+                    self.inject_virtual_key(keycode, pressed);
+                }
                 IpcMessage::SwitchToWindow { window_id } => {
                     tracing::info!("📥 IPC SwitchToWindow recibido para: {}", window_id);
                     self.dismiss_app_switcher_immediately();

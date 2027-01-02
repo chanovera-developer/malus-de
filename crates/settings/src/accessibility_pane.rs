@@ -1480,7 +1480,7 @@ fn build_keyboard_a11y_pane(
         t("settings_accessibility.kb_onscreen_title"),
         Some(t("settings_accessibility.kb_onscreen_desc")),
         cfg.borrow().onscreen_keyboard,
-        true,
+        false,
         {
             let c = cfg.clone();
             move |v| {
@@ -1490,6 +1490,9 @@ fn build_keyboard_a11y_pane(
                     "org.gnome.desktop.a11y.applications",
                     "screen-keyboard-enabled",
                     v,
+                );
+                let _ = malus_de_common::ipc::send_ipc_message(
+                    &malus_de_common::ipc::IpcMessage::SetOnScreenKeyboard { visible: v },
                 );
             }
         },

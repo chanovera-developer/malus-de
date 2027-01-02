@@ -3049,6 +3049,7 @@ dependencies = [
  "gio",
  "glib",
  "gtk4",
+ "gtk4-layer-shell",
  "libadwaita",
  "malus-de-common",
  "malus-de-dock",

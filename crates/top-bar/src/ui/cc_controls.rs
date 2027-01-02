@@ -248,6 +248,7 @@ pub fn state(kind: ControlWidgetKind) -> State {
         IncreaseContrast => accessibility().increase_contrast,
         InvertColors => accessibility().invert_colors,
         ReduceMotion => accessibility().reduce_motion,
+        OnScreenKeyboard => accessibility().onscreen_keyboard,
         ScreenReader => accessibility().voiceover_enabled,
         ReduceTransparency => malus_de_common::config::load_reduce_transparency(),
         OpenApp => {
@@ -470,6 +471,15 @@ pub fn run(kind: ControlWidgetKind) {
             send(IpcMessage::LiquidGlassOpacityChanged {
                 opacity: malus_de_common::config::load_liquid_glass_opacity(),
             });
+        }
+        OnScreenKeyboard => {
+            let on = flip(|cfg| &mut cfg.onscreen_keyboard);
+            if let Some(settings) =
+                desktop_setting("org.gnome.desktop.a11y.applications", "screen-keyboard-enabled")
+            {
+                let _ = settings.set_boolean("screen-keyboard-enabled", on);
+            }
+            send(IpcMessage::SetOnScreenKeyboard { visible: on });
         }
         ScreenReader => {
             let on = flip(|cfg| &mut cfg.voiceover_enabled);
