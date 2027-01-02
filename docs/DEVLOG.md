@@ -4,6 +4,12 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2027-01-02] — Compartir pantalla por PipeWire (M20)
+
+- El portal ofrece pantalla, ventana o área con consentimiento por sesión. La barra permite detener la transmisión. El [ADR 0032](decisiones/0032-screencast-pipewire.md) describe la ruta de captura, las dependencias y las pruebas pendientes.
+- En un bus aislado se comprobó la identidad del solicitante, el ciclo de la sesión y la cancelación sin fotogramas. Otro ensayo con PipeWire privado comprobó el tamaño y el color de tres fotogramas sintéticos.
+- Pasaron 891 pruebas de los cinco componentes. Falló una de Canopy que espera un icono de sustitución de 48 px. La prueba de vídeo se ejecutó por separado. Falta validar las tres fuentes en una sesión DRM con navegadores y OBS.
+
 ## [2027-01-02] — Estado de M19 y validación en monitores
 
 - El [ADR 0031](decisiones/0031-vrr-y-hdr10-por-pantalla.md) reúne las decisiones de VRR y HDR10 y la lista de pruebas físicas. El código está en `93be8165`.

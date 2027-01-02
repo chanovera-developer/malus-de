@@ -126,7 +126,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Decoraciones:** semáforo a la izquierda (cerrar, minimizar, maximizar) o a la derecha (minimizar, maximizar, cerrar) para las ventanas que no dibujan su propia barra.
 - **Pantallas:** escala fraccionaria por pantalla, conexión en caliente, disposición libre (también una encima de otra), giro, duplicación, perfiles de color, Night Shift con horario y enlace *TrueSize* 1:1 según la densidad física de cada panel. «Igualar a ojo» calcula la altura y la escala de un monitor con una ventana atravesada entre los dos.
 - **Fondo:** imagen, par claro/oscuro, degradado o color sólido. Lo dibuja el propio compositor.
-- **Pendiente:** compartir pantalla (M20), validación física de VRR y HDR10 (M19), métodos de entrada y protocolos para juegos (M21), y los puntos 2–4 y 7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
+- **Pendiente:** validar ScreenCast en aplicaciones (M20), validación física de VRR y HDR10 (M19), métodos de entrada y protocolos para juegos (M21), y los puntos 2–4 y 7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
 
 ### 3.2. Ventanas y espacios (`crates/compositor`)
 
@@ -146,7 +146,7 @@ Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea �
 - **Menús de estado:** Wi-Fi, Bluetooth, sonido con mezclador por aplicación, batería y perfil de energía, mosaico automático, PollenDrop y grabación en curso.
 - **Centro de Control:** cuadrícula editable con subvistas. Los controles se eligen en una galería, cambian de tamaño y pueden estar a la vez en la barra.
 - **Cámara y micrófono en uso:** aviso verde y naranja junto a los iconos de estado. Al pulsarlo dice qué aplicación los usa y lleva a Ajustes → Privacidad.
-- **Pendiente:** el aviso de pantalla compartida, que llegará con M20.
+- La barra muestra «Compartiendo» durante una transmisión del portal y permite detenerla.
 
 ### 3.4. Dock (`crates/dock`)
 
@@ -325,10 +325,10 @@ M1–M25 conservan su número original. M26–M37 recogen lo que se añadió des
 | **M17** | Gestos y esquinas activas | ✅ | |
 | **M18** | Energía e inactividad | 🟡 | Perfiles, apagado, bloqueo, suspensión automática y tapa implementados. Pendiente la validación física en portátil. |
 | **M19** | Night Shift y pantalla | 🟡 | Hay brillo por pantalla, Night Shift con horario, perfiles de color (con asistente para calibrar), giro, duplicación, VRR y HDR10 por pantalla. Falta validar los dos últimos en hardware compatible. |
-| **M20** | Compartir pantalla | 📋 | Sin empezar. |
+| **M20** | Compartir pantalla | 🟡 | Portal ScreenCast, selector y aviso en la barra implementados. Falta validar con aplicaciones y hardware. |
 | **M21** | Métodos de entrada, emojis y juegos | 📋 | Sin empezar. |
 | **M22** | Concentración y avisos | ✅ | |
-| **M23** | Ajustes completos y privacidad | 🟡 | Hechos los paneles, polkit propio, huella, permisos por app, modo hermético y los avisos de cámara y micrófono en uso; falta el de pantalla compartida, que depende de M20. |
+| **M23** | Ajustes completos y privacidad | 🟡 | Hechos los paneles, polkit propio, huella, permisos por app, modo hermético y los avisos de cámara, micrófono y pantalla compartida. |
 | **M24** | Accesibilidad | 🟡 | Hechos mezclador, lector de pantalla, reducir transparencia, zoom de pantalla, tecleado fácil, teclas lentas y teclas para el mouse; reducir movimiento es parcial y falta el teclado en pantalla dentro de la sesión. |
 | **M25** | Navegador | 📋 | Sin empezar ([Anexo A](#anexo-a-plan-del-navegador-m25)). |
 | **M26** | Graft y continuidad entre equipos | 🟡 | Implementado para dos equipos; falta probarlo en equipos reales y admitir un tercero ([ADR 0018](docs/decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md), [0025](docs/decisiones/0025-continuidad-espacial-control-pantalla-ventana.md)). |
@@ -352,7 +352,7 @@ Esta es la lista única de lo que falta. Los ADR guardan el detalle, y el DEVLOG
 
 El orden es una propuesta: primero lo que impide usar el escritorio a diario, al final lo más grande.
 
-1. **M20, compartir pantalla:** sin esto no se puede presentar en una videollamada.
+1. **M20, compartir pantalla:** validar la presentación en videollamadas y OBS.
 2. **M18**. Probar la suspensión automática y el cierre de tapa con batería, corriente y monitor externo.
 3. **Probar lo ya hecho:** M26, M27, M29, M31 y M36 dependen de pruebas en equipos reales ([5.10](#510-hecho-pero-sin-probar)).
 4. **M19 y M21.** Validar VRR y HDR10 y completar los métodos de entrada, emojis y protocolos para juegos.
@@ -361,9 +361,9 @@ El orden es una propuesta: primero lo que impide usar el escritorio a diario, al
 
 ### 5.1. Compartir pantalla (M20)
 
-- Interfaz `ScreenCast` de `xdg-desktop-portal` con PipeWire, para navegadores, OBS y videollamadas.
-- Elegir pantalla, ventana o área en un selector propio, y mostrar en la barra que se está compartiendo.
-- El compositor tampoco ofrece un protocolo de captura a otros programas: las herramientas de terceros como `grim` no funcionan.
+- El [portal ScreenCast de Malus](docs/decisiones/0032-screencast-pipewire.md) publica una fuente de vídeo por PipeWire. Permite seleccionar pantalla, ventana o área. La barra indica que se comparte y permite detenerlo.
+- Pendiente de validar en Firefox, Chromium y OBS en una sesión DRM. La primera versión admite una fuente y cursor oculto.
+- La captura directa con herramientas Wayland como `grim` sigue pendiente.
 
 ### 5.2. Energía e inactividad (M18)
 
@@ -388,7 +388,7 @@ El [ADR 0031](docs/decisiones/0031-vrr-y-hdr10-por-pantalla.md) detalla las prue
 - **Métodos de entrada:** `text-input-v3`, `input-method-v2` y `virtual-keyboard-v1`, para IBus y Fcitx5.
 - **Emojis y símbolos:** selector junto al cursor de texto, con búsqueda, símbolos matemáticos, flechas, divisas y kaomojis (`Ctrl + Super + Espacio`).
 - **Juegos y escritorio remoto:** `pointer-constraints-v1` y `relative-pointer-v1`.
-- **Privacidad:** aviso en la barra cuando se comparta la pantalla (M20), y también cuando la cámara del teléfono se use sin `v4l2loopback`: esa no pasa por `/dev/video*`.
+- **Privacidad:** falta el aviso cuando la cámara del teléfono se use sin `v4l2loopback`: esa no pasa por `/dev/video*`.
 - **Accesibilidad:** el teclado en pantalla dentro de la sesión, los otros estilos de zoom y su gesto en el trackpad, un indicador de las teclas retenidas por el tecleado fácil, y reducir movimiento en todo el sistema. Hoy este solo lo respetan los modales, Canopy, el Hoyo Negro y la gelatina. El resto, en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
 
 ### 5.5. Ajustes que se guardan pero no hacen nada
