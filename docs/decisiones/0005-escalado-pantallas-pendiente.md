@@ -3,6 +3,8 @@
 ## Estado
 Parcialmente resuelto el `2026-11-11`: **Problema 4 (heurística de diagonal/PPI y tamaño físico `mm`) corregido**. El punto 6 (grabar con escalas distintas) y el 5 (disposición forzada, resuelto el `2026-12-29`) también están hechos; los puntos 2–4 y 7 siguen pendientes.
 
+La validación de color, giro, duplicación y frecuencia variable de M19 se sigue en el [ADR 0031](0031-vrr-y-hdr10-por-pantalla.md).
+
 ## Resuelto
 
 ### 1. Heurística frágil de PPI/diagonal y alteración del tamaño físico (`mm`) *(Problema 4 — Resuelto el `2026-11-11`)*

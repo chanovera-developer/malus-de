@@ -28,5 +28,5 @@
 ## 3. Limitaciones y validación pendiente
 
 - Probar el despertar por red en un equipo compatible y la suspensión con la tapa cerrada y monitor externo.
-- Probar la transición HDR10 → SDR → HDR10 con una pantalla compatible al cambiar entre corriente y batería (M19).
+- Probar la transición HDR10 → SDR → HDR10 con una pantalla compatible al cambiar entre corriente y batería según el [ADR 0031 de M19](0031-vrr-y-hdr10-por-pantalla.md).
 - Sin umbral de carga ajustable se desactiva el deslizador. Si UPower no ofrece el límite del 80 %, se desactiva la recarga optimizada.
